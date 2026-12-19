@@ -5107,6 +5107,49 @@ button.processing-bubble > svg:last-child {
   font-size: 12px;
   color: var(--muted);
 }
+.plugin-install-actions {
+  --hh-icon-size: 15px;
+  --hh-button-height: var(--hh-button-height-sm);
+  --hh-button-padding-x: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.plugin-install-actions::after {
+  content: '';
+  height: 16px;
+  margin-inline-start: 8px;
+  border-inline-end: 1px solid var(--border);
+}
+.plugin-install-actions .pill {
+  min-width: 0;
+  gap: 6px;
+  font-size: 13px;
+}
+.plugin-install-actions .pill.plugin-trial {
+  --hh-hover-base: transparent;
+  background-color: transparent;
+  color: var(--foreground);
+}
+@container (max-width: 420px) {
+  .plugin-install-actions .plugin-trial {
+    --hh-button-padding-x: 0;
+    width: var(--hh-button-height-sm);
+  }
+  .plugin-install-actions .plugin-trial > span,
+  .plugin-install-actions::after {
+    display: none;
+  }
+}
+@container (max-width: 280px) {
+  .plugin-install-actions .primary {
+    --hh-button-padding-x: 0;
+    width: var(--hh-button-height-sm);
+  }
+  .plugin-install-actions .primary > span {
+    display: none;
+  }
+}
 .plugin-actions {
   display: flex;
   max-width: 60%;
@@ -5644,6 +5687,7 @@ button.processing-bubble > svg:last-child {
   min-height: 0;
 }
 .settings-heading {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;

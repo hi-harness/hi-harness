@@ -1055,7 +1055,6 @@ function PersonalAgentApp({
   }
 
   const agentName = desktopAgentName(agent);
-  const [mainGreeting, setMainGreeting] = useState(0);
   const [mainReplyPreview, setMainReplyPreview] = useState('');
   const selectedSkin = useSelectedSkin();
   const mainChatColor = selectedSkin.theme.appearance?.mainChatCardColor ?? 'default';
@@ -2451,13 +2450,10 @@ function PersonalAgentApp({
                 aria-current={chatTarget.kind === 'main' ? 'page' : undefined}
                 aria-label={mainChatLabel}
                 data-ui-tooltip={mainChatLabel}
-                onClick={() => {
-                  setMainGreeting(performance.now());
-                  navigate('chat');
-                }}
+                onClick={() => navigate('chat')}
               >
                 <MainChatCardContent
-                  avatar={<Avatar greeting={mainGreeting} onReadyChange={setRailAvatarReady} />}
+                  avatar={<Avatar still onReadyChange={setRailAvatarReady} />}
                   agentName={agentName}
                   message={mainChatPreview}
                 />
@@ -2570,25 +2566,6 @@ function PersonalAgentApp({
               onNavigate={navigate}
               onClose={closeSettings}
               storageSpaceAvailable={storageSpaceAvailable}
-              headingActions={
-                showStorageSpace && (
-                  <button
-                    type="button"
-                    className="icon-button storage-refresh"
-                    aria-label={
-                      storageSpace.busy === 'refresh'
-                        ? t('settings.App.refreshing2')
-                        : t('settings.App.refreshStorage')
-                    }
-                    aria-busy={storageSpace.busy === 'refresh'}
-                    data-ui-tooltip={t('settings.App.refreshStorage')}
-                    disabled={Boolean(storageSpace.busy)}
-                    onClick={storageSpace.refresh}
-                  >
-                    <Icon name="refresh" />
-                  </button>
-                )
-              }
               connectionsNeedAttention={connectorCli.needsAttention}
               runtimeCountRef={setRuntimeCountSlot}
               extraPages={pages.items.filter((item) => item.id.includes(':'))}

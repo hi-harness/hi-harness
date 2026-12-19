@@ -277,7 +277,7 @@ export function desktopAccounts(
         request.url === '/windows-host/attention' &&
         request.method === 'GET';
       const output =
-        installedHost &&
+        (installedHost || process.platform === 'win32') &&
         request.method === 'POST' &&
         /^\/windows-host\/outputs\/(presence|[a-f0-9]{64}\/(?:claim|receipt))$/.exec(request.url);
       const storageInstances = installedHost && path === '/windows-host/storage-instances';
@@ -643,6 +643,17 @@ export function desktopAccounts(
         }
         if (nativeIngest || nativeAttention || output) {
           thisIdentity();
+          // Only native pet delivery is needed on the development server. Browser requests
+          // and installed-only capabilities such as device presence stay outside this bridge.
+          if (output && !installedHost) {
+            if (
+              request.headers.origin !== undefined ||
+              request.headers['sec-fetch-site'] !== undefined ||
+              output[1] === 'presence' ||
+              (output[1].endsWith('/claim') && body?.channelId !== 'companion_bubble')
+            )
+              throw error('forbidden', 403);
+          }
           const route = output
             ? '/v1/outputs/' + output[1]
             : nativeIngest

@@ -90,6 +90,16 @@ To check desktop appearance, confirm that Blue is selected on a fresh install. I
 
 In **Tasks**, use an agent named Nova and check that the filter, task cards, and task details show **Nova负责** in Chinese and **Assigned to Nova** in English. Select the filter and verify that it shows only agent tasks. Expand a status group and check that goal headings and task cards indent one level at a time. Collapse adjacent status groups and check the spacing around their dividers. In both languages, focus **Search chats** and check for one outer focus ring with a visible text caret. Open a goal’s **More → View rules, tasks, and schedules** dialog and dismiss it with the mouse: focus should return to More without a ring. Tab navigation must still show the button’s focus indicator.
 
+### Desktop pet
+
+On a fresh public install, **Settings → Pets** should list only hi. Import another pet and select it. In the session list, hover over the Main Chat portrait and click it. The portrait stays still while the floating pet and the chat header can animate.
+
+On macOS or Windows, click the desktop pet and send a message from the bottom of the panel. Press Enter or click the send button. Check that Main Chat receives one message and the field clears. Send a second message without reopening the panel. Switch to another window and check that the panel closes. An unconfirmed send keeps the draft. The chat icon opens Main Chat directly. With the main window in the background, check that a single Main Chat reply shows just the excerpt in the bubble. Side chats and goals show their title before the excerpt. Both layouts use up to two lines. Turn off reply details in the pet menu and check that both the title and excerpt disappear. On macOS, verify that the system notification preview setting is unchanged. Dismiss a bubble without reading the message, then open the conversation from a new bubble.
+
+On macOS, the reply details switch stays disabled until the account preferences load. On Windows, hide and reopen the pet during a send. Check that the new panel reflects the receipt and keeps an unconfirmed draft. Also test a standalone Windows client with only a service URL and token. Changing notification sources should preserve the draft. On both macOS and Windows, interrupt the connection and reconnect. A reply received during the outage should appear in the list without a bubble. The next new reply should trigger one bubble.
+
+Delay a reply claim while an approval arrives. The approval should appear immediately and disappear when resolved. If one receipt fails, the list and other replies should remain available. Check that a failed Main Chat lookup and a rejected message keep the draft. Only a missing send confirmation should prompt you to check Main Chat.
+
 ## Desktop analytics
 
 Public production builds initialize Mixpanel on launch and send events to the EU endpoint. The desktop uses a random device ID stored locally. A second account on the same device shares that ID. The app never associates it with a signed-in account. It disables automatic page views, autocapture, session replay and IP-based geolocation.

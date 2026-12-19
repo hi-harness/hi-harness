@@ -40,6 +40,12 @@ export const isSettingsPage = (page: string) =>
   settingsNavigation.some(([id]) => id === page) || isModelUsagePage(page) || page.includes(':');
 
 const SettingsHeadingSlot = createContext<HTMLSpanElement | null>(null);
+const SettingsActionSlot = createContext<HTMLDivElement | null>(null);
+
+export function SettingsPageActions({ children }: { children: ReactNode }) {
+  const slot = useContext(SettingsActionSlot);
+  return slot ? createPortal(children, slot) : null;
+}
 
 export function SettingsListCount({ children }: { children: ReactNode }) {
   const slot = useContext(SettingsHeadingSlot);
@@ -54,7 +60,6 @@ export function SettingsDialog({
   extraPages,
   connectionsNeedAttention,
   storageSpaceAvailable,
-  headingActions,
   runtimeCountRef,
   detailHostRef,
 }: {
@@ -65,13 +70,13 @@ export function SettingsDialog({
   extraPages: PluginUiItem[];
   connectionsNeedAttention?: boolean;
   storageSpaceAvailable: boolean;
-  headingActions?: ReactNode;
   detailHostRef(slot: HTMLDivElement | null): void;
   runtimeCountRef(slot: HTMLSpanElement | null): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const [headingSlot, setHeadingSlot] = useState<HTMLSpanElement | null>(null);
+  const [actionSlot, setActionSlot] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const previous = document.activeElement;
     const element = dialog.current!;
@@ -176,13 +181,15 @@ export function SettingsDialog({
               ref={page === 'runtime' ? runtimeCountRef : setHeadingSlot}
             />
             <div className="settings-heading-actions">
-              {headingActions}
+              <div className="settings-page-actions" ref={setActionSlot} />
               <IconButton label={t('settings.close')} icon="close" onClick={onClose} />
             </div>
           </header>
           <div className="settings-body" key={category}>
             <SettingsHeadingSlot.Provider value={headingSlot}>
-              {children}
+              <SettingsActionSlot.Provider value={actionSlot}>
+                {children}
+              </SettingsActionSlot.Provider>
             </SettingsHeadingSlot.Provider>
           </div>
           <div className="settings-detail-host" ref={detailHostRef} />

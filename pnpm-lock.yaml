@@ -601,15 +601,6 @@ importers:
       '@hi-harness/observability-mixpanel':
         specifier: workspace:*
         version: link:../../plugins/observability/mixpanel
-      '@hi-harness/pet-blue-cat':
-        specifier: workspace:*
-        version: link:../../plugins/pets/blue-cat
-      '@hi-harness/pet-classic':
-        specifier: workspace:*
-        version: link:../../plugins/pets/classic
-      '@hi-harness/pet-fox-homie':
-        specifier: workspace:*
-        version: link:../../plugins/pets/fox-homie
       '@hi-harness/pet-hi':
         specifier: workspace:*
         version: link:../../plugins/pets/hi

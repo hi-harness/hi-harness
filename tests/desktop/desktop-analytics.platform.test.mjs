@@ -110,8 +110,14 @@ function exerciseDesktop(publicBuild, sidebar) {
         await until(() => row.getAttribute('aria-current') === 'page');
         if (!open()) throw new Error('Pinned list collapsed');
       }
-      document.querySelector('.main-chat-card').click();
+      const portrait = () => document.querySelector('.main-chat-card canvas');
+      await until(portrait);
+      const still = portrait().toDataURL();
+      portrait().dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+      portrait().click();
       await until(() => document.querySelector('.main-chat-card[aria-current=page]'));
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      if (portrait().toDataURL() !== still) throw new Error('Sidebar pet moved on hover or click');
       if (!open()) throw new Error('Main chat collapsed the pinned list');
       pin.click();
       await until(() => pin.getAttribute('aria-pressed') === 'false');

@@ -89,6 +89,9 @@ test(
 );
 
 for (const [feature, description] of [
+  ['Chat', 'submits to Main Chat once and isolates unconfirmed retries'],
+  ['Bubble', 'respects notification channels and never replays or bypasses a claim'],
+  ['Outputs', 'skips old outputs on reconnect and sends receipts only for claimed items'],
   ['Approval', 'limits one-time approval to fully displayed native requests'],
   ['Quota', 'distinguishes missing balances from zero and formats reset times'],
 ])
@@ -106,6 +109,11 @@ for (const [feature, description] of [
       'apps/desktop/native-windows/HH.Desktop.Windows/Pet' + feature + '.cs',
       join(dir, 'Pet' + feature + '.cs'),
     );
+    if (feature === 'Outputs')
+      await copyFile(
+        'apps/desktop/native-windows/HH.Desktop.Windows/PetAttention.cs',
+        join(dir, 'PetAttention.cs'),
+      );
     const project = join(dir, 'Check.csproj');
     await writeFile(
       project,
@@ -217,6 +225,37 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
     cookie: 'hh_desktop_session=' + Buffer.from(json).toString('base64url'),
     'x-hh-identity': createHash('sha256').update(json).digest('hex'),
   };
+  if (process.platform === 'win32') {
+    const development = await start((request, response) =>
+      accounts.handler(
+        () => development,
+        () => {},
+      )(request, response, () => response.writeHead(404).end()),
+    );
+    const output = (path, body, extraHeaders = {}) =>
+      fetch(development + '/windows-host/outputs/' + path, {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/json', ...extraHeaders },
+        body: JSON.stringify(body),
+      });
+    const id = 'a'.repeat(64);
+    const claim = { channelId: 'companion_bubble' };
+    const receipt = { deliveryId: 'delivery', state: 'accepted' };
+    for (const [action, data] of [
+      ['claim', claim],
+      ['receipt', receipt],
+    ]) {
+      const path = id + '/' + action;
+      assert.deepEqual(await (await output(path, data)).json(), {
+        route: '/v1/outputs/' + path,
+        method: 'POST',
+      });
+      assert.equal((await output(path, data, { origin: development })).status, 403);
+      assert.equal((await output(path, data, { 'x-hh-identity': 'stale' })).status, 409);
+    }
+    assert.equal((await output(id + '/claim', { channelId: 'desktop_notification' })).status, 403);
+    assert.equal((await output('presence', {})).status, 403);
+  }
   const post = (route, body) =>
     fetch(origin + '/hh-api/v1/plugins/' + route, {
       method: 'POST',

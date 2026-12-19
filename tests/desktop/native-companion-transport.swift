@@ -37,6 +37,9 @@ enum CollectorApp {
             var visibilityChanges: [Bool] = []
             model.onPetVisibilityChanged = { visibilityChanges.append($0) }
             model.show()
+            precondition(!model.canEditBubblePreviews)
+            model.setBubblePreviews(false)
+            precondition(model.showBubblePreviews)
             precondition(model.petVisible && app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
             precondition(model.petVisibilityMenuTitle == DesktopLanguage.text("隐藏宠物", "Hide pet"))
             let pet = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") }!
@@ -55,9 +58,22 @@ enum CollectorApp {
             precondition(visibilityChanges == [true, false, true])
             model.dismissPanel()
             do {
+                let startup = StartupPetAnimation.cacheURL(collector: URL(fileURLWithPath: CommandLine.arguments[2]))
+                precondition(FileManager.default.fileExists(atPath: startup.path))
+                let installed = DesktopPets(accounts: accounts, config: config)
+                await installed.refresh()
+                precondition(!installed.notice.isEmpty && !FileManager.default.fileExists(atPath: startup.path))
+                let reopened = DesktopPets(accounts: accounts, config: config)
+                await reopened.refresh()
+                precondition(reopened.notice == installed.notice && !FileManager.default.fileExists(atPath: startup.path))
                 try await until { model.pendingCount == 1 && model.resultCount == 2 }
                 let approval = model.items.first(where: { $0.key == "approval" })!
                 let english = DesktopLanguage.languageTag == "en"
+                precondition(model.showBubblePreviews && !model.showNotificationPreviews)
+                precondition(model.canEditBubblePreviews)
+                let approvalSpeech = CompanionSpeech([approval])!
+                precondition(approvalSpeech.headline(previews: true) == approvalSpeech.headline(previews: false))
+                precondition(approvalSpeech.detail(previews: true) == approvalSpeech.detail(previews: false))
                 precondition(approval.displayTitle == (english ? "Approval required" : "需要你确认"))
                 precondition(approval.displaySource == (english ? "Side chat: 团队 <Ops>" : "旁聊：团队 <Ops>"))
                 precondition(model.items.first(where: { $0.kind == "result" })?.displaySummary == "外部原文 / R&D")
@@ -81,6 +97,7 @@ enum CollectorApp {
                 _ = try await accounts.request("/fixture/advance", post: true)
                 try await until { model.speech?.items.count == 2 }
                 precondition(model.speech!.items.allSatisfy { $0.kind == "result" })
+                precondition(model.speech!.headline(previews: true) == (english ? "2 new messages" : "有 2 条新消息"))
                 model.openSpeech()
                 precondition(model.speech == nil && model.resultCount == 2 && model.unreadCount == 2)
                 precondition(opened == "approval")
@@ -98,14 +115,21 @@ enum CollectorApp {
                 try await until { model.pendingCount == 2 && model.resultCount == 1 }
                 try await Task.sleep(nanoseconds: 5_500_000_000)
                 precondition(model.speech == nil)
+                model.setBubblePreviews(false)
+                model.setNotificationPreviews(true)
                 model.resetIdentity()
+                precondition(!model.canEditBubblePreviews)
                 try await until { model.pendingCount == 2 && model.resultCount == 1 }
+                precondition(model.canEditBubblePreviews)
+                precondition(!model.showBubblePreviews && model.showNotificationPreviews)
                 precondition(model.speech == nil)
                 seen = []
                 // A newly selected PA never inherits the old PA's live items or responses.
+                model.chatDraft = "private first draft"
                 let revision = accounts.identity.revision
                 _ = try await accounts.perform(["action": "selectAgent", "identity": revision, "input": ["agentId": "second"]])
                 model.hideForIdentityChange()
+                precondition(model.chatDraft.isEmpty)
                 model.resetIdentity()
                 precondition(model.items.isEmpty && model.unreadCount == 0 && model.activeWork.isEmpty)
                 precondition(unreadChanges.last == CompanionUnread(main: false, goalIds: []))
@@ -140,8 +164,47 @@ enum CollectorApp {
                 seen.insert("second-next-approval"); model.viewingDidChange()
                 precondition(model.pendingCount == 3 && model.unreadCount == 1)
                 // Short completed replies also speak, then disappear when hi harness enters foreground.
+                let start = ContinuousClock.now
                 _ = try await accounts.request("/fixture/advance", post: true)
                 try await until { model.speech?.items.first?.key == "second-quick-result" }
+                precondition(ContinuousClock.now - start < .seconds(4))
+                precondition(model.showBubblePreviews && !model.showNotificationPreviews)
+                let bubble = model.speech!
+                precondition(bubble.headline(previews: model.showBubblePreviews) == "检查链接 可访问性")
+                precondition(bubble.detail(previews: model.showBubblePreviews) == "Private preview")
+                model.setBubblePreviews(false)
+                precondition(bubble.headline(previews: model.showBubblePreviews) == (english ? "New reply" : "收到了新回复"))
+                precondition(bubble.detail(previews: model.showBubblePreviews) == (english ? "Open conversation" : "打开会话查看详情"))
+                model.setBubblePreviews(true)
+                var mainReply = bubble.lead
+                mainReply.presentation = CompanionPresentation(source: "main", conversationTitle: nil, variant: "reply")
+                let mainBubble = CompanionSpeech([mainReply])!
+                precondition(mainBubble.headline(previews: true) == nil)
+                precondition(mainBubble.detail(previews: true) == "Private preview")
+                precondition(mainBubble.headline(previews: false) == (english ? "New reply" : "收到了新回复"))
+                var legacy = CompanionItem(key: "legacy", kind: "result", conversationId: "main", goalId: nil,
+                    runId: nil, approvalId: nil, title: "主聊", summary: "主聊原文", createdAt: "",
+                    requiresAction: false, systemNotification: false)
+                precondition(CompanionSpeech([legacy])!.headline(previews: true) == nil)
+                precondition(CompanionSpeech([legacy])!.detail(previews: true) == "主聊原文")
+                precondition(CompanionSpeech([mainReply, legacy])!.headline(previews: true) == (english ? "2 new messages" : "有 2 条新消息"))
+                let renamed = CompanionItem(key: "other", kind: "result", conversationId: "main", goalId: nil,
+                    runId: nil, approvalId: nil, title: "Custom title", summary: "Hello", createdAt: "",
+                    requiresAction: false, systemNotification: false)
+                precondition(CompanionSpeech([renamed])!.headline(previews: true) == nil)
+                legacy.conversationPurpose = "history"
+                precondition(CompanionSpeech([legacy])!.headline(previews: true) == "主聊")
+                mainReply.summary = "  \n"
+                let empty = CompanionSpeech([mainReply])!
+                precondition(empty.headline(previews: true) == (english ? "New reply" : "收到了新回复"))
+                precondition(empty.detail(previews: true) == (english ? "Open conversation" : "打开会话查看详情"))
+                mainReply.presentation = CompanionPresentation(source: "goal", conversationTitle: String(repeating: "研", count: 30), variant: "goal-update")
+                precondition(CompanionSpeech([mainReply])!.headline(previews: true) == String(repeating: "研", count: 19) + "…")
+                model.viewingDidChange()
+                precondition(model.speech!.detail(previews: true) == "Private preview")
+                var withdrawn = model.speech!.lead
+                withdrawn.outputChannels = []
+                precondition(model.speech!.retaining([withdrawn], seen: []) == nil)
                 precondition(model.speech!.items[0].systemNotification == false)
                 foreground = true; model.viewingDidChange()
                 precondition(model.speech == nil && model.resultCount == 1)
@@ -237,6 +300,68 @@ enum CollectorApp {
                 model.dismissPanel()
                 model.togglePanel()
                 precondition(usage.mode == .closed && usage.profiles == nil)
+                model.chatDraft = "   "
+                precondition(!model.canSendChat)
+                model.sendChat()
+                model.chatDraft = "lookup"
+                model.sendChat()
+                try await until { model.chatError == .notSent }
+                precondition(model.chatDraft == "lookup" && !model.sendingChat)
+                precondition(model.chatError?.message == (english ? "Couldn’t open Main Chat. Try again." : "未能连接主聊，请重试。"))
+                model.chatDraft = "rejected"
+                model.sendChat()
+                try await until { model.chatError == .rejected }
+                precondition(model.chatDraft == "rejected" && !model.sendingChat)
+                precondition(model.chatError?.message == (english ? "Message rejected. Check content or permissions." : "消息被拒绝，请检查内容或权限。"))
+                model.chatDraft = "  你好 / hello "
+                model.sendChat()
+                model.sendChat()
+                precondition(model.sendingChat && !model.canSendChat)
+                try await until { model.chatError == .unconfirmed }
+                precondition(model.chatDraft == "  你好 / hello ")
+                model.sendChat()
+                try await until { !model.sendingChat }
+                precondition(model.chatDraft.isEmpty && model.chatError == nil)
+                let panel = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages") }!
+                // SwiftUI commits the cleared draft to the field editor after the receipt.
+                try await until {
+                    guard panel.isVisible && panel.isKeyWindow, let editor = panel.firstResponder as? NSTextView else { return false }
+                    return editor.isFieldEditor && editor.isEditable && editor.string.isEmpty
+                }
+                (panel.firstResponder as! NSTextView).insertText("follow up", replacementRange: NSRange(location: 0, length: 0))
+                try await until { model.chatDraft == "follow up" }
+                model.sendChat()
+                try await until { !model.sendingChat && model.chatDraft.isEmpty }
+                precondition(panel.isVisible && panel.isKeyWindow)
+                let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 60),
+                    styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+                other.makeKeyAndOrderFront(nil)
+                try await until { !panel.isVisible }
+                // Switching away before a receipt arrives must not bring the panel back.
+                model.togglePanel()
+                try await until { panel.isKeyWindow }
+                model.chatDraft = "switch away"
+                model.sendChat()
+                precondition(model.sendingChat)
+                other.makeKeyAndOrderFront(nil)
+                try await until { !model.sendingChat && model.chatDraft.isEmpty }
+                precondition(!panel.isVisible && other.isKeyWindow)
+                other.orderOut(nil)
+                // A previous scenario explicitly opted out of result notifications for this PA.
+                model.setResultNotifications(true)
+                foreground = false
+                model.dismissSpeech()
+                _ = try await accounts.request("/fixture/disconnect", post: true)
+                try await until { model.connection == "offline" }
+                try await until { model.connection == "connected" && model.items.contains { $0.key == "missed" } }
+                precondition(model.speech == nil && model.resultCount == 1)
+                // Hold the claim while an approval arrives and is subsequently resolved.
+                _ = try await accounts.request("/fixture/slow", post: true, timeout: 5)
+                try await until { model.speech?.lead.key == "urgent" }
+                _ = try await accounts.request("/fixture/resolve", post: true)
+                try await until { model.speech?.lead.key == "live" && model.pendingCount == 0 }
+                _ = try await accounts.request("/fixture/release", post: true, timeout: 5)
+                precondition(model.speech?.items.map(\.key) == ["live"])
                 model.close()
                 print("native companion transport passed (\(DesktopLanguage.languageTag))")
                 exit(0)
