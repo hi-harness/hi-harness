@@ -736,6 +736,7 @@ export function desktopAccounts(
           if (
             target !== '/v1/sidechat-title/settings' &&
             !browserRoute &&
+            !(request.method === 'POST' && target === '/v1/chat/references/projects') &&
             !receiptRoute &&
             !approvalLookup &&
             !goalDraftRoute &&

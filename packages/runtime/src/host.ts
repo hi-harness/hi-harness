@@ -1109,7 +1109,7 @@ export function createRuntimeHost(
             await cached.dispose();
             return resource();
           }
-          const reader = await open();
+          const reader = await open(context);
           const existing = referenceReaders.get(key);
           if (key !== cachePrefix(context, profile.profileId)) {
             await reader.dispose();
