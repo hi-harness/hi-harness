@@ -10,6 +10,13 @@ import { Drawer, Icon, IconButton } from '../../ui/components.js';
 import { useResizableColumn } from '../../app/session-column.js';
 import { TopicIcon } from '../../ui/topic-icon.js';
 import { UiEmptyState } from '../../ui/ui-empty-state.js';
+import { UiSelect } from '../../ui/ui-select.js';
+import {
+  goalTemplates,
+  goalTemplatePreview,
+  isPublicRepoName,
+  type GoalTemplate,
+} from './goal-templates.js';
 import './goal-page.css';
 
 const goalSidebarResizeQuery = '(width > 680px)';
@@ -297,6 +304,12 @@ export function CreateGoalDialog({
 }) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [template, setTemplate] = useState<GoalTemplate | 'manual'>('manual');
+  const [repository, setRepository] = useState('');
+  const hintId = useId();
+  const repo = repository.trim();
+  const preview = template === 'manual' ? undefined : goalTemplatePreview(template, repo);
+  const valid = preview ? isPublicRepoName(repo) : Boolean(title.trim() && description.trim());
   return (
     <Drawer
       title={t('desktop.goal.create')}
@@ -308,39 +321,83 @@ export function CreateGoalDialog({
         className="goal-create-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (title.trim() && description.trim()) onCompose(title.trim(), description.trim());
+          if (!valid || preparing) return;
+          onCompose(preview?.title ?? title.trim(), preview?.description ?? description.trim());
         }}
       >
-        <label>
-          {t('desktop.goal.outcome')}
-          <Input
-            variant="secondary"
-            fullWidth
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            maxLength={100}
-            required
-          />
-        </label>
-        <label>
-          {t('desktop.goal.assistance')}
-          <TextArea
-            variant="secondary"
-            fullWidth
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            maxLength={1600}
-            required
-            rows={4}
-          />
-        </label>
+        <UiSelect
+          label={t('desktop.goal.template.picker')}
+          disabled={preparing}
+          value={template}
+          options={[
+            { value: 'manual', label: t('desktop.goal.template.manual') },
+            ...Object.entries(goalTemplates).map(([value, spec]) => ({
+              value,
+              label: t(spec.label),
+            })),
+          ]}
+          onChange={(value) =>
+            setTemplate(Object.hasOwn(goalTemplates, value) ? (value as GoalTemplate) : 'manual')
+          }
+        />
+        {preview ? (
+          <>
+            <label>
+              {t('desktop.goal.template.repo')}
+              <Input
+                variant="secondary"
+                fullWidth
+                disabled={preparing}
+                value={repository}
+                onChange={(event) => setRepository(event.target.value)}
+                aria-describedby={hintId}
+                aria-invalid={Boolean(repo && !valid)}
+                autoCapitalize="none"
+                spellCheck={false}
+                maxLength={140}
+                required
+              />
+              <small id={hintId}>{t('desktop.goal.template.repoHint')}</small>
+            </label>
+            <dl className="goal-template-preview">
+              {preview.details.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </>
+        ) : (
+          <>
+            <label>
+              {t('desktop.goal.outcome')}
+              <Input
+                variant="secondary"
+                fullWidth
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                maxLength={100}
+                required
+              />
+            </label>
+            <label>
+              {t('desktop.goal.assistance')}
+              <TextArea
+                variant="secondary"
+                fullWidth
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                maxLength={1600}
+                required
+                rows={4}
+              />
+            </label>
+          </>
+        )}
         {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
         <footer>
-          <button
-            type="submit"
-            className="pill primary"
-            disabled={preparing || !title.trim() || !description.trim()}
-          >
+          <button type="submit" className="pill primary" disabled={preparing || !valid}>
             {t('desktop.goal.reviewInMainChat')}
           </button>
         </footer>
