@@ -40,7 +40,7 @@ import { StorageSpacePanel, useStorageSpace } from '../pages/settings/storage/st
 import { chatPages, useScreenView } from '../host/analytics.js';
 import { recordMonitoringView } from '../host/monitoring.js';
 import { LanguageSettings } from '../pages/settings/language-settings.js';
-import { connectThemes, useSelectedSkin } from './themes/desktop-theme.js';
+import { connectThemes, useMainChatColor } from './themes/desktop-theme.js';
 import { isWorkbenchPagePreview } from './desktop-color-mode.js';
 import { ThemePicker } from './themes/theme-picker.js';
 import { AppearanceSettings } from '../pages/settings/appearance-settings.js';
@@ -1057,8 +1057,7 @@ function PersonalAgentApp({
   const agentName = desktopAgentName(agent);
   const [mainGreeting, setMainGreeting] = useState(0);
   const [mainReplyPreview, setMainReplyPreview] = useState('');
-  const selectedSkin = useSelectedSkin();
-  const mainChatColor = selectedSkin.theme.appearance?.mainChatCardColor ?? 'default';
+  const mainChatColor = useMainChatColor();
   const themeScope = JSON.stringify([session.account.tenantId, session.account.accountId]);
   useEffect(() => {
     if (!isWorkbenchPagePreview())

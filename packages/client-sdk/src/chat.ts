@@ -715,7 +715,10 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       return get(conversationId);
     },
     pluginCatalog: () => request<readonly PluginCatalogEntry[]>('/v1/plugins/catalog'),
-    themes: () => request<import('@hi-harness/contracts').ThemeCatalog>('/v1/themes'),
+    themes: (currentOnly = false) =>
+      request<import('@hi-harness/contracts').ThemeCatalog>(
+        currentOnly ? '/v1/themes/current' : '/v1/themes',
+      ),
     applyTheme: (id: string, contentDigest: string, failedDigest?: string) =>
       request('/v1/themes/apply', 'POST', {
         id,

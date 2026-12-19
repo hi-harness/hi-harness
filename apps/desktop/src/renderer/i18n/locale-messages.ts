@@ -821,6 +821,9 @@ export const zhCN = {
   'skin.remove': '卸载',
   'skin.confirm': '确认卸载',
   'skin.saveFailed': '外观设置保存失败，已恢复上次保存的设置。',
+  'skin.tooLarge':
+    '主题包超出 16 MiB 上限 {excess} 字节。请压缩或更换浅色或深色壁纸后再导出，本地设置已保留。',
+  'skin.invalidArchive': '主题包不完整或格式无效，请重新下载或打包。',
   'skin.error': '操作失败，请检查主题文件、图片大小或本地存储。',
   'skin.duplicate': '已存在同名标识的主题。',
   'settings.appearance.accent.theme': '跟随主题',
@@ -4469,6 +4472,9 @@ export const en = {
   'skin.remove': 'Uninstall',
   'skin.confirm': 'Confirm removal',
   'skin.saveFailed': 'Could not save appearance. Your previous settings were restored.',
+  'skin.tooLarge':
+    'Theme exceeds the 16 MiB limit by {excess} bytes. Compress or replace the light or dark wallpaper before exporting. Local settings are unchanged.',
+  'skin.invalidArchive': 'Incomplete or invalid theme archive. Download or package it again.',
   'skin.error': 'Check the theme file, image size or local storage and try again.',
   'skin.duplicate': 'A theme with this ID is already installed.',
   'settings.appearance.accent.theme': 'Use theme accent',

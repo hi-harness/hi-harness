@@ -111,16 +111,33 @@ export function themeManifestArchive(bytes: Uint8Array) {
   if (bytes.length > 65536) invalid();
   return zipSync({ 'theme.json': bytes });
 }
-function readPreferences(bytes: Uint8Array) {
+const preferenceUpdate = themePreferencesSchema.extend({ base: themePreferencesSchema.optional() });
+function readPreferences(bytes: Uint8Array, update = false) {
   const files = readAssetArchive(bytes, 'preferences');
   try {
-    const settings = themePreferencesSchema.parse(
+    const schema = update ? preferenceUpdate : themePreferencesSchema;
+    const settings: z.infer<typeof preferenceUpdate> = schema.parse(
       JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(files['preferences.json'])),
     );
     return { files, settings };
   } catch {
     invalid();
   }
+}
+function savedPreferences(bytes: Uint8Array | undefined, id: string, digest: string) {
+  if (!bytes?.length) return;
+  try {
+    const saved = readPreferences(bytes);
+    if (saved.settings.id === id && saved.settings.contentDigest === digest) return saved;
+  } catch {
+    // A damaged override must not prevent loading or resetting the original theme.
+  }
+}
+function mergeEdit<T extends object>(base: T, next: T, latest: T) {
+  const merged = { ...latest };
+  for (const key of Object.keys({ ...base, ...next }) as (keyof T)[])
+    if (base[key] !== next[key]) merged[key] = next[key];
+  return merged;
 }
 function inspect(bytes: Uint8Array) {
   const files = readAssetArchive(bytes, 'theme');
@@ -160,13 +177,13 @@ export function prepareInstalledThemes(entries: InstalledTheme[], directory: str
       const enabled = (id: string) => registry.policy(id)?.enabled !== false;
       return {
         reserved: (id: string) => installed.has(id),
-        catalog: () =>
+        catalog: (previews = true) =>
           Promise.all(
             entries
               .filter((entry) => enabled(entry.manifest.id))
               .map(async ({ manifest, contentDigest, files, assets }) => {
                 const item = { manifest, contentDigest, builtin: true };
-                if (!manifest.preview) return item;
+                if (!previews || !manifest.preview) return item;
                 const bytes = await readPackageAsset(
                   resolve(directory, assets),
                   manifest.preview,
@@ -248,21 +265,28 @@ export function createManagedThemes(builtin: InstalledThemes, root: string) {
       }
     },
   );
-  async function installed(ctx: RequestContext, id: string) {
+  async function installed(ctx: RequestContext, id: string, cache = catalogCache) {
     const path = pathFor(ctx, id);
-    const cached = catalogCache.get(path);
+    const cached = cache.get(path);
     if (cached && cached.revision === (await localFileRevision(path))) return cached.item;
     const archive = await readPrivateBytesFile(path, themeZipMaxBytes);
     return archive && archiveItem(path, archive);
   }
-  async function catalog(ctx: RequestContext): Promise<ThemeCatalog> {
-    const items: ThemeCatalogItem[] = await builtin.catalog();
-    for (const id of await listDirectories(directory(ctx))) {
-      if (!validId.test(id) || builtin.reserved(id)) continue;
-      const item = await installed(ctx, id);
+  async function catalog(ctx: RequestContext, currentOnly = false): Promise<ThemeCatalog> {
+    const saved = await readLocalConfigText(selection(ctx), { optional: true, maxBytes: 128 });
+    let items: ThemeCatalogItem[] = await builtin.catalog(!currentOnly);
+    // Preserve hits for this scan even when an earlier miss evicts a later entry.
+    const cache = currentOnly ? catalogCache : new Map(catalogCache);
+    const ids = currentOnly ? [saved] : await listDirectories(directory(ctx));
+    for (const id of ids) {
+      if (!id || !validId.test(id) || builtin.reserved(id)) continue;
+      const item = await installed(ctx, id, cache);
       if (item) items.push(item);
     }
-    const saved = await readLocalConfigText(selection(ctx), { optional: true, maxBytes: 128 });
+    if (currentOnly)
+      items = items
+        .filter((i) => i.manifest.id === saved || i.manifest.id === defaultThemeId)
+        .map(({ previewUrl, ...item }) => item);
     return {
       items,
       currentId:
@@ -273,7 +297,7 @@ export function createManagedThemes(builtin: InstalledThemes, root: string) {
     join(directory(ctx), id, 'preferences.zip');
   async function checked(ctx: RequestContext, id: string, digest: string) {
     const item: ThemeCatalogItem | null | undefined = builtin.reserved(id)
-      ? (await builtin.catalog()).find((i) => i.manifest.id === id)
+      ? (await builtin.catalog(false)).find((i) => i.manifest.id === id)
       : await installed(ctx, id);
     if (!item || item.invalid || item.contentDigest !== digest) conflict();
     return item;
@@ -302,24 +326,64 @@ export function createManagedThemes(builtin: InstalledThemes, root: string) {
     async preferences(ctx: RequestContext, id: string, digest: string) {
       if (!validId.test(id)) invalid();
       const archive = await readPrivateBytesFile(preferencesPath(ctx, id), themeZipMaxBytes);
-      if (!archive?.bytes.length) return new Uint8Array();
-      try {
-        const { id: owner, contentDigest } = readPreferences(archive.bytes).settings;
-        if (owner === id && contentDigest === digest) return archive.bytes;
-      } catch {
-        // A damaged override must not prevent loading or resetting the original theme.
-      }
-      return new Uint8Array();
+      return archive && savedPreferences(archive.bytes, id, digest)
+        ? archive.bytes
+        : new Uint8Array();
     },
     async savePreferences(ctx: RequestContext, bytes: Uint8Array) {
-      const { files, settings } = readPreferences(bytes);
-      const { id, contentDigest, ...patch } = settings;
-      await updatePrivateBytesFile(preferencesPath(ctx, id), themeZipMaxBytes, async () => {
+      const { files, settings } = readPreferences(bytes, true);
+      const { id, contentDigest, base, ...patch } = settings;
+      await updatePrivateBytesFile(preferencesPath(ctx, id), themeZipMaxBytes, async (previous) => {
         const item = await checked(ctx, id, contentDigest);
+        let saved = base ? savedPreferences(previous?.bytes, id, contentDigest) : undefined;
+        if (base) {
+          if (base.id !== id || base.contentDigest !== contentDigest) invalid();
+          const latest = saved?.settings;
+          const defaults =
+            item.manifest.appearance ??
+            ({ accent: 'theme', mainChatCardColor: 'default' } as const);
+          const colors = mergeEdit(
+            base.colors ?? defaults,
+            patch.colors ?? defaults,
+            latest?.colors ?? defaults,
+          );
+          patch.colors =
+            colors.accent === defaults.accent &&
+            colors.mainChatCardColor === defaults.mainChatCardColor
+              ? undefined
+              : colors;
+          if (base.hideDecoration === patch.hideDecoration)
+            patch.hideDecoration = latest?.hideDecoration;
+          for (const mode of ['light', 'dark'] as const) {
+            const layer = patch[mode];
+            if (layer && (files[layer.image] || layer.image !== base[mode]?.image)) continue;
+            // A replaced wallpaper owns its entire layer.
+            const before = base[mode],
+              current = latest?.[mode];
+            if (JSON.stringify(before) === JSON.stringify(layer)) patch[mode] = current;
+            else if (before && layer && current && before.image === current.image)
+              patch[mode] = mergeEdit(before, layer, current);
+          }
+          files['preferences.json'] = strToU8(JSON.stringify({ id, contentDigest, ...patch }));
+        }
         const original = themeResources(item.manifest);
         const needed = new Set<string>();
         for (const layer of [patch.light, patch.dark])
           if (layer && !original.has(layer.image)) needed.add(layer.image);
+        // A partial upload can reuse only this account's saved images for the same package.
+        if (Array.from(needed).some((path) => !files[path])) {
+          if (!previous?.bytes.length) invalid();
+          saved ??= readPreferences(previous.bytes);
+          if (saved.settings.id !== id || saved.settings.contentDigest !== contentDigest)
+            conflict();
+          for (const path of needed) {
+            if (!files[path] && saved.files[path]) files[path] = saved.files[path];
+          }
+        }
+        if (base || saved) {
+          bytes = zipSync(files, { level: 0 });
+          if (bytes.length > themeZipMaxBytes) invalid();
+        }
         if (Object.keys(files).length !== needed.size + 1) invalid();
         for (const path of needed) {
           const file = files[path];
@@ -330,7 +394,7 @@ export function createManagedThemes(builtin: InstalledThemes, root: string) {
             invalid();
           }
         }
-        return Object.keys(patch).length ? bytes : new Uint8Array();
+        return Object.values(patch).some((value) => value !== undefined) ? bytes : new Uint8Array();
       });
     },
     subscribe(ctx: RequestContext, send: (event: ThemeCatalogEvent) => void) {

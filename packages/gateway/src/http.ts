@@ -1219,6 +1219,10 @@ abstract class AssetPackageController {
 @UseGuards(AuthGuard)
 export class ThemeController extends AssetPackageController {
   protected limit = themeZipMaxBytes;
+  @Get('current')
+  current(@Req() request: GatewayRequest) {
+    return this.host().catalog(request.context, true);
+  }
   @Post('archive/preferences')
   @HttpCode(200)
   async savePreferences(@Req() request: GatewayRequest) {
