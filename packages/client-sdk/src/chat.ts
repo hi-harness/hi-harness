@@ -498,6 +498,16 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       ),
     installHarness: (kind: InstallableHarnessKind) =>
       request<{ version: string }>('/v1/harness-installations/' + kind + '/install', 'POST', {}),
+    harnessInstallProgress: (kind: InstallableHarnessKind) =>
+      request<import('@hi-harness/contracts').HarnessInstallProgress>(
+        '/v1/harness-installations/' + kind + '/install',
+      ),
+    cancelHarnessInstall: (kind: InstallableHarnessKind) =>
+      request<import('@hi-harness/contracts').HarnessInstallProgress>(
+        '/v1/harness-installations/' + kind + '/install/cancel',
+        'POST',
+        {},
+      ),
     openCodeSetup: () =>
       request<import('@hi-harness/contracts').OpenCodeSetupStatus>(
         '/v1/harness-installations/opencode/setup',

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
@@ -63,6 +63,55 @@ test('a transient npm TLS error retries only once and a failed transfer can be r
   assert.equal(downloads, 2);
   assert.equal(await readFile(await bootstrap(scratch), 'utf8'), 'fixture');
   assert.equal(downloads, 3);
+});
+
+test('cancelling the first npm bootstrap waiter keeps the shared download dir alive for a retry by the second waiter', async () => {
+  const { bytes, digest } = await fixture();
+  let downloads = 0;
+  let sharedDownloadDir = '';
+  let releaseFirstAttempt;
+  const firstAttemptStarted = new Promise((resolve) => {
+    releaseFirstAttempt = resolve;
+  });
+  let triggerFirstAttemptFailure;
+  const waitToFailFirstAttempt = new Promise((resolve) => {
+    triggerFirstAttemptFailure = resolve;
+  });
+
+  const bootstrap = createNpmBootstrap(digest, async (downloadDir) => {
+    downloads += 1;
+    sharedDownloadDir = downloadDir;
+    await writeFile(join(downloadDir, `attempt-${downloads}.headers`), 'HTTP/1.1 200 OK\r\n\r\n');
+    if (downloads === 1) {
+      releaseFirstAttempt();
+      await waitToFailFirstAttempt;
+      throw Object.assign(new Error('connection reset'), { code: 35 });
+    }
+    return bytes;
+  });
+
+  const first = await testDirectory('waiter-first-');
+  const second = await testDirectory('waiter-second-');
+  const firstAbort = new AbortController();
+
+  const firstTask = bootstrap(first, { signal: firstAbort.signal });
+  await firstAttemptStarted;
+  const secondTask = bootstrap(second);
+
+  assert.notEqual(sharedDownloadDir, first);
+  assert.notEqual(sharedDownloadDir, second);
+
+  // Cancel the first waiter and delete its staging directory while the second waiter is still pending.
+  firstAbort.abort();
+  await assert.rejects(firstTask, /harness_install_cancelled/);
+  await rm(first, { recursive: true, force: true });
+
+  // Fail attempt 1 so the shared download retries and writes into its own temp directory.
+  triggerFirstAttemptFailure();
+  const secondNpm = await secondTask;
+  assert.equal(downloads, 2);
+  assert.equal(await readFile(secondNpm, 'utf8'), 'fixture');
+  await assert.rejects(access(sharedDownloadDir), { code: 'ENOENT' });
 });
 
 test('registry checks retry transient failures within the same deadline and keep the release fresh', async (t) => {

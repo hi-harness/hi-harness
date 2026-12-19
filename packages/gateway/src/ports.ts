@@ -62,6 +62,14 @@ export interface GatewayServices {
     install(kind: import('@hi-harness/contracts').InstallableHarnessKind): Promise<{
       version: string;
     }>;
+    installProgress?(
+      kind: import('@hi-harness/contracts').InstallableHarnessKind,
+    ):
+      | Promise<import('@hi-harness/contracts').HarnessInstallProgress>
+      | import('@hi-harness/contracts').HarnessInstallProgress;
+    cancelInstall?(
+      kind: import('@hi-harness/contracts').InstallableHarnessKind,
+    ): Promise<import('@hi-harness/contracts').HarnessInstallProgress>;
     connect(context: RequestContext, kind: 'openclaw' | 'opencode'): Promise<{ profileId: string }>;
     openCodeSetup?(
       context: RequestContext,

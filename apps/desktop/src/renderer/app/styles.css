@@ -8919,10 +8919,18 @@ button.processing-bubble > svg:last-child {
   color: var(--auth-muted);
 }
 
+.harness-setup-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+}
 .harness-setup-progress {
   display: flex;
+  flex: 1;
+  min-width: 0;
   gap: 8px;
-  margin: 12px 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -8933,8 +8941,12 @@ button.processing-bubble > svg:last-child {
   font-size: 12px;
 }
 .harness-setup-progress li[aria-current] {
-  color: var(--blue);
+  color: var(--blue, var(--accent));
   font-weight: 600;
+}
+.harness-step-detail {
+  color: var(--muted);
+  font-weight: 400;
 }
 .harness-step-track {
   display: block;
@@ -8942,13 +8954,19 @@ button.processing-bubble > svg:last-child {
   margin-bottom: 6px;
   border-radius: 2px;
   overflow: hidden;
-  background: var(--line);
+  background: var(--line, var(--separator));
+}
+.harness-step-fill {
+  display: block;
+  height: 100%;
+  background: var(--blue, var(--accent));
+  transition: width 0.2s ease;
 }
 [data-state='done'] > .harness-step-track,
-[data-state='active'] > .harness-step-track::after {
-  background: var(--blue);
+[data-state='active'] > .harness-step-track:not([data-determinate='true'])::after {
+  background: var(--blue, var(--accent));
 }
-[data-state='active'] > .harness-step-track::after {
+[data-state='active'] > .harness-step-track:not([data-determinate='true'])::after {
   content: '';
   display: block;
   width: 36%;

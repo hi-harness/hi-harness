@@ -171,6 +171,16 @@ export async function routeRuntime(
       send(await service.setupStatus(kind, true));
       return true;
     }
+    if (
+      parts.length === 4 &&
+      parts[3] === 'install' &&
+      request.method === 'GET' &&
+      isInstallableHarnessKind(kind) &&
+      service.installProgress
+    ) {
+      send(await service.installProgress(kind));
+      return true;
+    }
     if (parts.length === 3 && kind === 'codex' && request.method === 'GET') {
       send(await service.codexStatus(context, url.searchParams.get('view') === 'selected'));
       return true;
@@ -178,6 +188,10 @@ export async function routeRuntime(
     if (parts.length === 5 && request.method === 'POST' && parts[4] === 'cancel') {
       if (kind === 'dsh' && parts[3] === 'configure' && service.cancelConfigure) {
         send(await service.cancelConfigure('dsh'));
+        return true;
+      }
+      if (parts[3] === 'install' && isInstallableHarnessKind(kind) && service.cancelInstall) {
+        send(await service.cancelInstall(kind));
         return true;
       }
     }

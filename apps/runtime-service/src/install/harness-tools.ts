@@ -7,18 +7,22 @@ import {
   isInstallableHarnessKind,
   type CodexInstallationStatus,
   type HarnessInstallationStatus,
+  type HarnessInstallProgress,
+  type HarnessInstallStage,
   type InstallableHarnessKind,
 } from '@hi-harness/contracts';
-import { execFile } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { devNull, homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import {
+  createPrivateFile,
   hashLocalFile,
   localFileRevision,
   prepareFilePath,
   readLocalConfigText,
+  removePrivateFile,
   updatePrivateTextFile,
   withPrivateTempDirectory,
   installPrivateDirectory,
@@ -46,7 +50,7 @@ import {
 } from './codex.js';
 import { antigravityRelease, antigravityCliVersion } from './antigravity.js';
 import { installEnvironment, shellArgument } from './environment.js';
-import { createNpmBootstrap } from './npm-bootstrap.js';
+import { createNpmBootstrap, type NpmBootstrapOptions } from './npm-bootstrap.js';
 import type { RuntimeLaunchInput } from '../launch/control.js';
 
 const exec = promisify(execFile);
@@ -142,6 +146,195 @@ function managedEntry(kind: ManagedInstallKind, root: string): Entry {
   };
 }
 
+const DEFAULT_INSTALL_STALL_TIMEOUT_MS = 4 * 60_000;
+const INSTALL_MAX_TIMEOUT_MS = 15 * 60_000;
+
+interface InstallRunContext {
+  signal?: AbortSignal;
+  stallTimeoutMs?: number;
+  onStage?: (stage: HarnessInstallStage) => void;
+  onProgress?: (receivedBytes: number, totalBytes?: number) => void;
+  bootstrap?: (scratch: string, options?: NpmBootstrapOptions) => Promise<string>;
+}
+
+function terminateProcessTree(child: ChildProcess) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (windows && child.pid) {
+    const killer = spawn(
+      join(process.env.SystemRoot!, 'System32', 'taskkill.exe'),
+      ['/PID', String(child.pid), '/T', '/F'],
+      { windowsHide: true, stdio: 'ignore' },
+    );
+    killer.unref();
+    killer.on('error', () => {
+      try {
+        child.kill();
+      } catch {}
+    });
+    killer.on('close', (code) => {
+      if (code !== 0 && child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill();
+        } catch {}
+      }
+    });
+    return;
+  }
+  if (child.pid) {
+    const pid = child.pid;
+    try {
+      process.kill(-pid, 'SIGTERM');
+    } catch {
+      child.kill('SIGTERM');
+    }
+    const force = setTimeout(() => {
+      try {
+        process.kill(-pid, 'SIGKILL');
+      } catch {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }
+    }, 1_000);
+    force.unref();
+    return;
+  }
+  try {
+    child.kill();
+  } catch {}
+}
+
+async function runInstallProcess(
+  command: string,
+  args: readonly string[],
+  options: {
+    cwd?: string;
+    env: NodeJS.ProcessEnv;
+    signal?: AbortSignal;
+    stallTimeoutMs?: number;
+    maxTimeoutMs?: number;
+    onStdout?: (chunk: Buffer) => void | Promise<void>;
+  },
+): Promise<void> {
+  if (options.signal?.aborted) throw new Error('harness_install_cancelled');
+  const child = spawn(command, args, {
+    ...(options.cwd ? { cwd: options.cwd } : {}),
+    env: options.env,
+    detached: !windows,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let abortReason: 'harness_install_cancelled' | 'harness_install_timed_out' | undefined;
+  let streamError: unknown;
+  let closeGrace: ReturnType<typeof setTimeout> | undefined;
+  let resolveClosed!: (result: { code: number | null; error?: Error }) => void;
+  const closed = new Promise<{ code: number | null; error?: Error }>((resolve) => {
+    resolveClosed = resolve;
+  });
+  child.once('error', (error) => resolveClosed({ code: null, error }));
+  child.once('close', (code) => resolveClosed({ code }));
+
+  const stop = (reason: 'harness_install_cancelled' | 'harness_install_timed_out') => {
+    if (abortReason) return;
+    abortReason = reason;
+    terminateProcessTree(child);
+    closeGrace = setTimeout(() => resolveClosed({ code: null }), 5_000);
+    closeGrace.unref();
+  };
+
+  const stallMs = options.stallTimeoutMs ?? DEFAULT_INSTALL_STALL_TIMEOUT_MS;
+  let stallTimer: ReturnType<typeof setTimeout> | undefined;
+  const resetStall = () => {
+    if (stallTimer) clearTimeout(stallTimer);
+    if (stallMs > 0) {
+      stallTimer = setTimeout(() => stop('harness_install_timed_out'), stallMs);
+      stallTimer.unref();
+    }
+  };
+  resetStall();
+  const maxTimer = setTimeout(
+    () => stop('harness_install_timed_out'),
+    options.maxTimeoutMs ?? INSTALL_MAX_TIMEOUT_MS,
+  );
+  maxTimer.unref();
+  const onAbort = () => stop('harness_install_cancelled');
+  options.signal?.addEventListener('abort', onAbort, { once: true });
+
+  child.stderr.on('data', resetStall);
+  const stdoutTask = options.onStdout
+    ? (async () => {
+        try {
+          for await (const chunk of child.stdout) {
+            resetStall();
+            await options.onStdout!(chunk as Buffer);
+          }
+        } catch (error) {
+          streamError = error;
+          terminateProcessTree(child);
+        }
+      })()
+    : (child.stdout.on('data', resetStall), Promise.resolve());
+
+  try {
+    const [, result] = await Promise.all([stdoutTask, closed]);
+    if (abortReason) throw new Error(abortReason);
+    if (streamError) throw streamError;
+    if (result.error) throw result.error;
+    if (result.code !== 0)
+      throw Object.assign(new Error(`${command} exited with ${result.code}`), {
+        code: result.code,
+      });
+  } finally {
+    if (stallTimer) clearTimeout(stallTimer);
+    clearTimeout(maxTimer);
+    if (closeGrace) clearTimeout(closeGrace);
+    options.signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+function parseFinalContentLength(headers: string): number | undefined {
+  const finalBlock = headers
+    .split(/\r?\n\r?\n/)
+    .map((block) => block.trim())
+    .filter((block) => /^HTTP\/[\d.]+\s+\d{3}\b/i.test(block))
+    .at(-1);
+  if (!finalBlock) return undefined;
+  const match = /^content-length:\s*(\d+)\s*$/im.exec(finalBlock);
+  const value = match ? Number(match[1]) : NaN;
+  return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function parseFinalHttpStatus(headers: string): number | undefined {
+  let status: number | undefined;
+  for (const match of headers.matchAll(/^HTTP\/[\d.]+\s+(\d{3})\b/gim)) {
+    status = Number(match[1]);
+  }
+  return status;
+}
+
+const RETRYABLE_CURL_CODES = new Set([6, 7, 18, 28, 35, 52, 55, 56, 92]);
+const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+
+async function isRetryableDownloadError(error: unknown, headerFile: string): Promise<boolean> {
+  if (error instanceof Error) {
+    if (
+      error.message === 'harness_install_cancelled' ||
+      error.message === 'harness_install_timed_out' ||
+      error.message === 'harness_install_download_too_large'
+    )
+      return false;
+  }
+  const code = Number((error as { code?: unknown })?.code);
+  if (RETRYABLE_CURL_CODES.has(code)) return true;
+  if (code === 22) {
+    const headers = await readLocalConfigText(headerFile, {
+      optional: true,
+      maxBytes: 32_768,
+    }).catch(() => undefined);
+    const status = headers ? parseFinalHttpStatus(headers) : undefined;
+    return status !== undefined && RETRYABLE_HTTP_STATUSES.has(status);
+  }
+  return false;
+}
+
 const curlDownload = [
   '--disable',
   '--fail',
@@ -154,60 +347,199 @@ const curlDownload = [
   '=https',
   '--connect-timeout',
   '15',
-  '--retry',
-  '2',
 ];
 
-async function fetchArchive(
+interface DownloadSink {
+  write(chunk: Buffer): void | Promise<void>;
+  close?(): Promise<void>;
+  discard?(): Promise<void>;
+}
+
+async function downloadWithProgress(
+  url: string,
+  scratch: string,
+  openSink: () => Promise<DownloadSink>,
+  options: {
+    signal?: AbortSignal;
+    stallTimeoutMs?: number;
+    maxTimeoutMs?: number;
+    maxRetries?: number;
+    retryDelayMs?: number;
+    curlCommand?: string;
+    onProgress?: (receivedBytes: number, totalBytes?: number) => void;
+  } = {},
+) {
+  const maxRetries = options.maxRetries ?? 2;
+  const retryDelayMs = options.retryDelayMs ?? 250;
+  const maxSeconds = Math.max(1, Math.floor((options.maxTimeoutMs ?? 600_000) / 1_000));
+  const curl = options.curlCommand ?? systemTool('curl');
+
+  for (let attempt = 0; ; attempt += 1) {
+    if (attempt > 0) options.onProgress?.(0, undefined);
+    const headerFile = join(
+      scratch,
+      'download-' + Math.random().toString(36).slice(2) + '.headers',
+    );
+    const sink = await openSink();
+    let receivedBytes = 0;
+    let totalBytes: number | undefined;
+    let headerRead = false;
+    let lastEmit = 0;
+    try {
+      await runInstallProcess(
+        curl,
+        [...curlDownload, '--dump-header', headerFile, '--max-time', String(maxSeconds), url],
+        {
+          env: installEnvironment(scratch),
+          ...(options.signal ? { signal: options.signal } : {}),
+          ...(options.stallTimeoutMs === undefined
+            ? {}
+            : { stallTimeoutMs: options.stallTimeoutMs }),
+          ...(options.maxTimeoutMs === undefined ? {} : { maxTimeoutMs: options.maxTimeoutMs }),
+          onStdout: async (chunk) => {
+            if (!headerRead) {
+              headerRead = true;
+              const headers = await readLocalConfigText(headerFile, {
+                optional: true,
+                maxBytes: 32_768,
+              }).catch(() => undefined);
+              if (headers) totalBytes = parseFinalContentLength(headers);
+            }
+            await sink.write(chunk);
+            receivedBytes += chunk.length;
+            const now = performance.now();
+            if (options.onProgress && now - lastEmit >= 150) {
+              options.onProgress(receivedBytes, totalBytes);
+              lastEmit = now;
+            }
+          },
+        },
+      );
+      await sink.close?.();
+      await removePrivateFile(headerFile).catch(() => {});
+      options.onProgress?.(receivedBytes, totalBytes);
+      return;
+    } catch (error) {
+      await sink.close?.().catch(() => {});
+      await sink.discard?.().catch(() => {});
+      const retryable =
+        attempt < maxRetries &&
+        !options.signal?.aborted &&
+        (await isRetryableDownloadError(error, headerFile));
+      await removePrivateFile(headerFile).catch(() => {});
+      if (!retryable) throw error;
+      try {
+        await delay(retryDelayMs * (attempt + 1), undefined, {
+          ...(options.signal ? { signal: options.signal } : {}),
+        });
+      } catch {
+        throw new Error('harness_install_cancelled');
+      }
+    }
+  }
+}
+
+export async function fetchArchive(
   url: string,
   archive: string,
+  scratch: string,
   hash: string,
   algorithm: 'sha256' | 'sha512',
   encoding: 'hex' | 'base64' = algorithm === 'sha256' ? 'hex' : 'base64',
+  context: InstallRunContext & { curlCommand?: string; retryDelayMs?: number } = {},
 ) {
-  await exec(systemTool('curl'), [...curlDownload, '--max-time', '600', '--output', archive, url], {
-    env: installEnvironment(dirname(archive)),
-    timeout: 900000,
-    windowsHide: true,
-  });
+  context.onStage?.('downloading');
+  await downloadWithProgress(
+    url,
+    scratch,
+    async () => {
+      await removePrivateFile(archive);
+      const file = await createPrivateFile(archive);
+      return {
+        write: (chunk) => file.writeFile(chunk),
+        close: () => file.close(),
+        discard: () => removePrivateFile(archive),
+      };
+    },
+    {
+      ...(context.signal ? { signal: context.signal } : {}),
+      ...(context.stallTimeoutMs === undefined ? {} : { stallTimeoutMs: context.stallTimeoutMs }),
+      ...(context.curlCommand ? { curlCommand: context.curlCommand } : {}),
+      ...(context.retryDelayMs === undefined ? {} : { retryDelayMs: context.retryDelayMs }),
+      maxTimeoutMs: 600_000,
+      ...(context.onProgress ? { onProgress: context.onProgress } : {}),
+    },
+  );
   if ((await hashLocalFile(archive, algorithm, encoding)) !== hash)
     throw new Error('harness_install_integrity');
 }
 
 const bootstrapNpm = createNpmBootstrap(
   'BBZoU926FCypj4b7V7ElinxsWcy4Kss88UG3ejFYmKyq7Uc5XnT34Me2nEhgCOaL5qY4HvGu5aI92C4OYd7NaA==',
-  async (scratch) => {
-    const { stdout } = await exec(
-      systemTool('curl'),
-      [...curlDownload, '--max-time', '60', 'https://registry.npmjs.org/npm/-/npm-11.9.0.tgz'],
+  async (scratch, options) => {
+    let chunks: Buffer[] = [];
+    let size = 0;
+    await downloadWithProgress(
+      'https://registry.npmjs.org/npm/-/npm-11.9.0.tgz',
+      scratch,
+      async () => {
+        chunks = [];
+        size = 0;
+        return {
+          write: (chunk) => {
+            size += chunk.length;
+            if (size > 8 * 1024 * 1024) throw new Error('harness_install_download_too_large');
+            chunks.push(chunk);
+          },
+        };
+      },
       {
-        encoding: 'buffer',
-        maxBuffer: 8 * 1024 * 1024,
-        env: installEnvironment(scratch),
-        timeout: 90_000,
-        windowsHide: true,
+        ...(options?.signal ? { signal: options.signal } : {}),
+        ...(options?.onProgress ? { onProgress: options.onProgress } : {}),
+        maxTimeoutMs: 90_000,
       },
     );
-    return stdout;
+    return Buffer.concat(chunks);
   },
 );
 
-async function npmInstaller(scratch: string, local?: string) {
-  const npm = local ?? (await bootstrapNpm(scratch));
-  async function installWith(node: string, prefix: string, packages: string[]) {
-    await exec(node, [npm, 'install', '--no-audit', '--no-fund', '--prefix', prefix, ...packages], {
-      cwd: scratch,
-      env: {
-        ...installEnvironment(scratch),
-        PATH: dirname(node) + delimiter + (process.env.PATH ?? ''),
-        npm_config_userconfig: devNull,
-        npm_config_globalconfig: join(scratch, 'npm-global-config'),
-        npm_config_cache: join(scratch, 'npm-cache'),
-      },
-      timeout: 900000,
-      windowsHide: true,
-      maxBuffer: 4000000,
+async function npmInstaller(scratch: string, local?: string, context: InstallRunContext = {}) {
+  let npm = local;
+  if (!npm) {
+    context.onStage?.('downloading');
+    npm = await (context.bootstrap ?? bootstrapNpm)(scratch, {
+      ...(context.signal ? { signal: context.signal } : {}),
+      ...(context.onProgress ? { onProgress: context.onProgress } : {}),
     });
+  }
+  async function installWith(node: string, prefix: string, packages: string[]) {
+    context.onStage?.('installing');
+    await runInstallProcess(
+      node,
+      [
+        npm!,
+        'install',
+        '--no-audit',
+        '--no-fund',
+        '--loglevel=http',
+        '--prefix',
+        prefix,
+        ...packages,
+      ],
+      {
+        cwd: scratch,
+        env: {
+          ...installEnvironment(scratch),
+          PATH: dirname(node) + delimiter + (process.env.PATH ?? ''),
+          npm_config_userconfig: devNull,
+          npm_config_globalconfig: join(scratch, 'npm-global-config'),
+          npm_config_cache: join(scratch, 'npm-cache'),
+        },
+        ...(context.signal ? { signal: context.signal } : {}),
+        ...(context.stallTimeoutMs === undefined ? {} : { stallTimeoutMs: context.stallTimeoutMs }),
+        maxTimeoutMs: INSTALL_MAX_TIMEOUT_MS,
+      },
+    );
   }
   return installWith;
 }
@@ -302,17 +634,27 @@ export async function installPluginPackage(
   });
 }
 
-async function installPackage(kind: ManagedInstallKind, stage: string, scratch: string) {
+async function installPackage(
+  kind: ManagedInstallKind,
+  stage: string,
+  scratch: string,
+  context: InstallRunContext = {},
+) {
   if (kind === 'antigravity') {
     const release = await antigravityRelease(platform);
     // Windows ships a single executable; Unix tarballs extract the `antigravity` binary.
     const payload = windows ? managedEntry(kind, stage).command : join(scratch, 'agy.tar.gz');
     if (windows) await prepareFilePath(payload);
-    await fetchArchive(release.url, payload, release.sha512, 'sha512', 'hex');
-    if (!windows)
-      await exec(systemTool('tar'), ['-xf', payload, '-C', stage, 'antigravity'], {
+    await fetchArchive(release.url, payload, scratch, release.sha512, 'sha512', 'hex', context);
+    if (!windows) {
+      context.onStage?.('installing');
+      await runInstallProcess(systemTool('tar'), ['-xf', payload, '-C', stage, 'antigravity'], {
         env: installEnvironment(scratch),
+        ...(context.signal ? { signal: context.signal } : {}),
+        ...(context.stallTimeoutMs === undefined ? {} : { stallTimeoutMs: context.stallTimeoutMs }),
+        maxTimeoutMs: 120_000,
       });
+    }
     return;
   }
   if (kind === 'pi') {
@@ -326,20 +668,26 @@ async function installPackage(kind: ManagedInstallKind, stage: string, scratch: 
         platform +
         (windows ? '.zip' : '.tar.gz'),
       archive,
+      scratch,
       hash,
       'sha256',
+      'hex',
+      context,
     );
+    context.onStage?.('installing');
     // The Windows ZIP has pi.exe at its root; the Unix archives include the pi directory.
     const executable = managedEntry('pi', stage).command;
     if (windows) await prepareFilePath(executable);
     const destination = windows ? dirname(executable) : stage;
-    await exec(systemTool('tar'), ['-xf', archive, '-C', destination], {
+    await runInstallProcess(systemTool('tar'), ['-xf', archive, '-C', destination], {
       env: installEnvironment(scratch),
-      windowsHide: true,
+      ...(context.signal ? { signal: context.signal } : {}),
+      ...(context.stallTimeoutMs === undefined ? {} : { stallTimeoutMs: context.stallTimeoutMs }),
+      maxTimeoutMs: 120_000,
     });
     return;
   }
-  const installWith = await npmInstaller(scratch);
+  const installWith = await npmInstaller(scratch, undefined, context);
   if (kind === 'opencode' || kind === 'claude-code') {
     const name = kind === 'opencode' ? openCodePackage : claudeCodePackage;
     await installWith(process.execPath, stage, [name + '@' + versions[kind]]);
@@ -372,13 +720,14 @@ export function openCodeTransport(version: string) {
 }
 
 // This lightweight probe only reads a CLI version.
-async function cliVersion(entry: Entry, cwd: string, env: NodeJS.ProcessEnv) {
+async function cliVersion(entry: Entry, cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
   const { stdout } = await exec(entry.command, [...entry.args, '--version'], {
     timeout: 5000,
     windowsHide: true,
     maxBuffer: 65536,
     cwd,
     env,
+    ...(signal ? { signal } : {}),
   });
   return parseCliVersion(stdout);
 }
@@ -409,10 +758,16 @@ async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSig
           commandArgs: entry.args,
           env,
         });
+        const stop = () => {
+          void harness.dispose().catch(() => {});
+        };
+        signal?.addEventListener('abort', stop, { once: true });
         try {
           const info = await harness.describe();
+          if (signal?.aborted) return;
           return info.availability === 'ready' ? (info.version ?? undefined) : undefined;
         } finally {
+          signal?.removeEventListener('abort', stop);
           await harness.dispose();
         }
       });
@@ -430,12 +785,17 @@ async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSig
           commandArgs: entry.args,
           env,
         });
+        const stop = () => {
+          void harness.dispose().catch(() => {});
+        };
+        signal?.addEventListener('abort', stop, { once: true });
         try {
           const info = await harness.describe();
-          if (info.availability !== 'ready') return;
+          if (signal?.aborted || info.availability !== 'ready') return;
           // The dsh ACP agent reports its plugin version independently of the installed CLI.
-          return kind === 'dsh' ? await cliVersion(entry, cwd, env) : info.version;
+          return kind === 'dsh' ? await cliVersion(entry, cwd, env, signal) : info.version;
         } finally {
+          signal?.removeEventListener('abort', stop);
           await harness.dispose();
         }
       });
@@ -505,6 +865,9 @@ export function createHarnessInstallations(
     now?: () => number;
     probeCacheTtlMs?: number;
     darwinLoginPathDirs?: () => Promise<string[]>;
+    installStallTimeoutMs?: number;
+    bootstrapNpm?: (scratch: string, options?: NpmBootstrapOptions) => Promise<string>;
+    curlCommand?: string;
   } = {},
 ) {
   const now = options.now ?? Date.now;
@@ -869,34 +1232,183 @@ export function createHarnessInstallations(
     }
     return signal?.aborted ? undefined : unsupported;
   }
-  const pending = new Map<
-    InstallKind,
-    Promise<NonNullable<Awaited<ReturnType<typeof discover>>>>
-  >();
-  async function install(kind: InstallKind) {
+  type DiscoveredHarness = NonNullable<Awaited<ReturnType<typeof discover>>>;
+  interface ActiveInstall {
+    controller: AbortController;
+    promise: Promise<DiscoveredHarness>;
+    settled: Promise<void>;
+    progress: HarnessInstallProgress;
+    cancelRequested: boolean;
+  }
+  const activeInstalls = new Map<InstallKind, ActiveInstall>();
+  const lastInstallProgress = new Map<InstallKind, HarnessInstallProgress>();
+  const stallTimeoutMs = options.installStallTimeoutMs ?? DEFAULT_INSTALL_STALL_TIMEOUT_MS;
+
+  function installProgress(kind: InstallKind): HarnessInstallProgress {
+    const active = activeInstalls.get(kind);
+    if (active) return { ...active.progress };
+    const terminal = lastInstallProgress.get(kind);
+    return terminal ? { ...terminal } : { kind, state: 'idle' };
+  }
+
+  function updateStage(job: ActiveInstall, stage: HarnessInstallStage) {
+    if (job.progress.stage === stage) return;
+    job.progress = {
+      kind: job.progress.kind,
+      state: 'running',
+      stage,
+      ...(job.cancelRequested ? { cancelling: true } : {}),
+    };
+  }
+
+  function updateDownloadBytes(job: ActiveInstall, receivedBytes: number, totalBytes?: number) {
+    const percent =
+      totalBytes && totalBytes > 0
+        ? Math.min(100, Math.round((receivedBytes / totalBytes) * 100))
+        : undefined;
+    job.progress = {
+      kind: job.progress.kind,
+      state: 'running',
+      stage: 'downloading',
+      receivedBytes,
+      ...(totalBytes && totalBytes > 0 ? { totalBytes } : {}),
+      ...(percent !== undefined ? { percent } : {}),
+      ...(job.cancelRequested ? { cancelling: true } : {}),
+    };
+  }
+
+  async function runInstall(kind: InstallKind, job: ActiveInstall) {
+    const { signal } = job.controller;
+    const checkAborted = () => {
+      if (signal.aborted) throw new Error('harness_install_cancelled');
+    };
     darwinShellPathCache = undefined;
     clearProbeCache();
     if (!selectedHarnesses().includes(kind)) throw new Error('harness_unavailable');
     if (!isInstallableHarnessKind(kind)) throw new Error('harness_install_unsupported');
-    const current = await discover(kind);
+    checkAborted();
+    const current = await discover(kind, false, signal);
+    checkAborted();
     if (current && !current.unsupportedOpenCode) return current;
     if (kind === 'codex') {
-      const command = await distributionCodex(directory, resources);
+      const onCodexProgress = (
+        progress:
+          | { phase: 'checking' | 'verifying' | 'installing' }
+          | { phase: 'downloading'; receivedBytes: number; totalBytes: number },
+      ) => {
+        if (progress.phase === 'downloading') {
+          updateDownloadBytes(job, progress.receivedBytes, progress.totalBytes);
+        } else {
+          updateStage(job, progress.phase === 'checking' ? 'downloading' : 'installing');
+        }
+      };
+      const command = await distributionCodex(
+        directory,
+        resources,
+        onCodexProgress,
+        signal,
+        options.curlCommand,
+      );
+      checkAborted();
       if (!command) {
         if (!supported) throw new Error('harness_install_unsupported');
-        await selectCodexRelease(directory, null);
+        await selectCodexRelease(
+          directory,
+          null,
+          onCodexProgress,
+          undefined,
+          signal,
+          options.curlCommand,
+        );
       }
     } else {
       await installPrivateDirectory(root(kind), async (stage, scratch) => {
-        await installPackage(kind, stage, scratch);
-        const version = await probeHarness(kind, managedEntry(kind, stage));
+        await installPackage(kind, stage, scratch, {
+          signal,
+          stallTimeoutMs,
+          onStage: (next) => updateStage(job, next),
+          onProgress: (receivedBytes, totalBytes) =>
+            updateDownloadBytes(job, receivedBytes, totalBytes),
+          ...(options.bootstrapNpm ? { bootstrap: options.bootstrapNpm } : {}),
+        });
+        checkAborted();
+        updateStage(job, 'initializing');
+        const probeSignal = AbortSignal.any([
+          signal,
+          AbortSignal.timeout(Math.max(stallTimeoutMs, 15_000)),
+        ]);
+        const version = await probeHarness(kind, managedEntry(kind, stage), probeSignal);
+        if (signal.aborted) throw new Error('harness_install_cancelled');
+        if (probeSignal.aborted) throw new Error('harness_install_timed_out');
         if (!version || (kind === 'opencode' && !/^2\.\d+\.\d+$/.test(version)))
           throw new Error('harness_install_probe_failed');
       });
     }
-    const result = await discover(kind);
+    checkAborted();
+    updateStage(job, 'initializing');
+    const result = await discover(kind, false, signal);
+    checkAborted();
     if (!result || result.unsupportedOpenCode) throw new Error('harness_install_probe_failed');
     return result;
+  }
+
+  async function startInstall(kind: InstallKind): Promise<DiscoveredHarness> {
+    while (true) {
+      const existing = activeInstalls.get(kind);
+      if (!existing) break;
+      if (!existing.cancelRequested) return existing.promise;
+      await existing.settled;
+    }
+    const controller = new AbortController();
+    let resolveSettled!: () => void;
+    const settled = new Promise<void>((resolve) => {
+      resolveSettled = resolve;
+    });
+    const job: ActiveInstall = {
+      controller,
+      promise: undefined as unknown as Promise<DiscoveredHarness>,
+      settled,
+      progress: { kind, state: 'running', stage: 'downloading' },
+      cancelRequested: false,
+    };
+    job.promise = runInstall(kind, job)
+      .then(
+        (result) => {
+          lastInstallProgress.set(kind, { kind, state: 'succeeded' });
+          return result;
+        },
+        (error) => {
+          const message = error instanceof Error ? error.message : String(error);
+          const state =
+            message === 'harness_install_cancelled'
+              ? 'cancelled'
+              : message === 'harness_install_timed_out'
+                ? 'timed_out'
+                : 'failed';
+          lastInstallProgress.set(kind, {
+            kind,
+            state,
+            ...(job.progress.stage ? { stage: job.progress.stage } : {}),
+          });
+          throw error;
+        },
+      )
+      .finally(() => {
+        if (activeInstalls.get(kind) === job) activeInstalls.delete(kind);
+        resolveSettled();
+      });
+    activeInstalls.set(kind, job);
+    return job.promise;
+  }
+
+  async function cancelInstall(kind: InstallKind): Promise<HarnessInstallProgress> {
+    const job = activeInstalls.get(kind);
+    if (!job) return installProgress(kind);
+    job.cancelRequested = true;
+    job.progress = { ...job.progress, cancelling: true };
+    job.controller.abort();
+    await job.settled;
+    return installProgress(kind);
   }
   async function codexCandidates() {
     const seen = new Set<string>();
@@ -998,13 +1510,8 @@ export function createHarnessInstallations(
     },
     discover,
     geminiDataRoot: directory,
-    install(kind: InstallKind) {
-      let task = pending.get(kind);
-      if (!task) {
-        task = install(kind).finally(() => pending.delete(kind));
-        pending.set(kind, task);
-      }
-      return task;
-    },
+    installProgress,
+    cancelInstall,
+    install: startInstall,
   };
 }

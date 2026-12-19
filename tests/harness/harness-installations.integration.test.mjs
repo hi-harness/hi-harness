@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import test from 'node:test';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { distributionRoot } from '../../scripts/dev/distribution.mjs';
 import {
   createHarnessInstallations,
+  fetchArchive,
   probeHarness,
   probeHarnessVersion,
 } from '../../apps/runtime-service/dist/install/harness-tools.js';
@@ -20,7 +22,11 @@ import {
   saveGeminiApiKey,
   geminiLaunch,
 } from '../../apps/runtime-service/dist/install/gemini-setup.js';
-import { provisionBundledCodex } from '../../apps/runtime-service/dist/install/codex.js';
+import {
+  distributionCodex,
+  provisionBundledCodex,
+  selectCodexRelease,
+} from '../../apps/runtime-service/dist/install/codex.js';
 import { piCli } from '../fixtures/pi-cli.mjs';
 import { cliFixture, cliName } from '../support/cli-fixture.mjs';
 import { codexTarget, writeCodexBinaries } from '../support/codex-package.mjs';
@@ -1010,4 +1016,349 @@ console.log(process.argv.includes('--version') ? '1.19.6' : 'serve');`,
   const recovered = await manager.discover('opencode', true);
   assert.equal(recovered?.command, wrapper);
   assert.equal(recovered?.version, '1.19.6');
+});
+
+async function createDshInstallFixtures(dir) {
+  const trace = join(dir, 'acp-trace');
+  const dshNodeBin = join(dir, cliName('dsh-node-fixture'));
+  await writeFile(
+    dshNodeBin,
+    await cliFixture(`
+      const fs = require('node:fs');
+      const path = require('node:path');
+      if (process.argv.includes('install')) {
+        const idx = process.argv.indexOf('--prefix');
+        const prefix = process.argv[idx + 1];
+        const script = path.join(prefix, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
+        fs.mkdirSync(path.dirname(script), { recursive: true });
+        fs.writeFileSync(script, '');
+      } else if (process.argv.includes('--version')) {
+        console.log('0.2.2-rc.5');
+      } else if (process.argv.includes('acp')) {
+        require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+          const req = JSON.parse(line);
+          if (req.method !== 'initialize') process.exit(1);
+          fs.appendFileSync(${JSON.stringify(trace)}, 'initialize\\n');
+          console.log(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: {
+            protocolVersion: 1,
+            agentInfo: { name: 'deepseek-harness-acp', version: '1.0.0' },
+            agentCapabilities: { loadSession: true, mcpCapabilities: { http: true } }
+          }}));
+        });
+      }
+    `),
+    { mode: 0o700 },
+  );
+  const pidFile = join(dir, 'hang-npm.pid');
+  const hangNpm = join(dir, 'hang-npm.cjs');
+  await writeFile(
+    hangNpm,
+    `const fs = require('node:fs');
+const path = require('node:path');
+const idx = process.argv.indexOf('--prefix');
+const prefix = process.argv[idx + 1];
+fs.mkdirSync(prefix, { recursive: true });
+fs.writeFileSync(path.join(prefix, 'partial.tmp'), 'staged');
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+setInterval(() => {}, 10000);
+`,
+  );
+  const succeedNpm = join(dir, 'succeed-npm.cjs');
+  await writeFile(
+    succeedNpm,
+    `const fs = require('node:fs');
+const path = require('node:path');
+const idx = process.argv.indexOf('--prefix');
+const prefix = process.argv[idx + 1];
+const target = path.join(prefix, 'node_modules', 'node', 'bin', ${JSON.stringify(cliName('node'))});
+fs.mkdirSync(path.dirname(target), { recursive: true });
+fs.copyFileSync(${JSON.stringify(dshNodeBin)}, target);
+fs.chmodSync(target, 0o700);
+`,
+  );
+  return { pidFile, hangNpm, succeedNpm };
+}
+
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForPidFile(pidFile) {
+  for (let i = 0; i < 120; i += 1) {
+    try {
+      const pid = Number((await readFile(pidFile, 'utf8')).trim());
+      if (Number.isInteger(pid) && pid > 0) return pid;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error('Timed out waiting for fixture npm subprocess to start');
+}
+
+test('cancel during npm install stops the subprocess, cleans staged files, and lets retry start a fresh attempt', async (t) => {
+  const dir = await temporary(t);
+  usePath(t, '');
+  const { pidFile, hangNpm, succeedNpm } = await createDshInstallFixtures(dir);
+  let attempts = 0;
+  const manager = createHarnessInstallations(
+    dir,
+    dir,
+    {},
+    {
+      bootstrapNpm: async (_scratch, opts) => {
+        attempts += 1;
+        opts?.onProgress?.(500_000, 1_000_000);
+        return attempts === 1 ? hangNpm : succeedNpm;
+      },
+    },
+  );
+
+  const firstAttempt = manager.install('dsh');
+  const pid = await waitForPidFile(pidFile);
+  assert.deepEqual(manager.installProgress('dsh'), {
+    kind: 'dsh',
+    state: 'running',
+    stage: 'installing',
+  });
+
+  const cancelled = await manager.cancelInstall('dsh');
+  assert.deepEqual(cancelled, { kind: 'dsh', state: 'cancelled', stage: 'installing' });
+  await assert.rejects(firstAttempt, /harness_install_cancelled/);
+  assert.equal(isPidAlive(pid), false);
+  const leftovers = (await readdir(join(dir, 'harnesses/tools'))).filter((name) =>
+    name.startsWith('.download-'),
+  );
+  assert.deepEqual(leftovers, []);
+  assert.equal(manager.installProgress('dsh').state, 'cancelled');
+
+  // Retry starts a fresh attempt and completes cleanly.
+  const installed = await manager.install('dsh');
+  assert.equal(attempts, 2);
+  assert.equal(installed.version, '0.2.2-rc.5');
+  assert.deepEqual(manager.installProgress('dsh'), { kind: 'dsh', state: 'succeeded' });
+});
+
+test('stalled npm install times out, terminates subprocess, cleans staged files, and allows retry', async (t) => {
+  const dir = await temporary(t);
+  usePath(t, '');
+  const { pidFile, hangNpm, succeedNpm } = await createDshInstallFixtures(dir);
+  let attempts = 0;
+  const manager = createHarnessInstallations(
+    dir,
+    dir,
+    {},
+    {
+      installStallTimeoutMs: 600,
+      bootstrapNpm: async () => {
+        attempts += 1;
+        return attempts === 1 ? hangNpm : succeedNpm;
+      },
+    },
+  );
+
+  const firstAttempt = manager.install('dsh');
+  const expectedRejection = assert.rejects(firstAttempt, /harness_install_timed_out/);
+  const pid = await waitForPidFile(pidFile);
+  await expectedRejection;
+  assert.equal(isPidAlive(pid), false);
+  const leftovers = (await readdir(join(dir, 'harnesses/tools'))).filter((name) =>
+    name.startsWith('.download-'),
+  );
+  assert.deepEqual(leftovers, []);
+  assert.deepEqual(manager.installProgress('dsh'), {
+    kind: 'dsh',
+    state: 'timed_out',
+    stage: 'installing',
+  });
+
+  const installed = await manager.install('dsh');
+  assert.equal(attempts, 2);
+  assert.equal(installed.version, '0.2.2-rc.5');
+  assert.deepEqual(manager.installProgress('dsh'), { kind: 'dsh', state: 'succeeded' });
+});
+
+test('fetchArchive retries with a fresh file and reset progress after a partial transfer', async (t) => {
+  const dir = await temporary(t);
+  const archive = join(dir, 'payload.tar.gz');
+  const attemptFile = join(dir, 'curl-attempts.txt');
+  const validPayload = Buffer.from('valid-archive-payload-for-checksum-verification');
+  const expectedSha256 = createHash('sha256').update(validPayload).digest('hex');
+
+  const fakeCurl = join(dir, cliName('curl-fixture'));
+  await writeFile(
+    fakeCurl,
+    await cliFixture(`
+      const fs = require('node:fs');
+      const headerIdx = process.argv.indexOf('--dump-header');
+      const headerFile = headerIdx >= 0 ? process.argv[headerIdx + 1] : null;
+      const attempt = (fs.existsSync(${JSON.stringify(attemptFile)})
+        ? Number(fs.readFileSync(${JSON.stringify(attemptFile)}, 'utf8'))
+        : 0) + 1;
+      fs.writeFileSync(${JSON.stringify(attemptFile)}, String(attempt));
+      if (attempt === 1) {
+        if (headerFile) fs.writeFileSync(headerFile, 'HTTP/1.1 200 OK\\r\\nContent-Length: 100\\r\\n\\r\\n');
+        process.stdout.write('PARTIAL_JUNK', () => {
+          process.exitCode = 18;
+        });
+      } else {
+        const valid = Buffer.from(${JSON.stringify(validPayload.toString('base64'))}, 'base64');
+        if (headerFile) {
+          fs.writeFileSync(
+            headerFile,
+            'HTTP/1.1 302 Found\\r\\nLocation: https://example.test/final\\r\\n\\r\\n' +
+              'HTTP/1.1 200 OK\\r\\nContent-Length: ' + valid.length + '\\r\\n\\r\\n',
+          );
+        }
+        process.stdout.write(valid);
+      }
+    `),
+    { mode: 0o700 },
+  );
+
+  const progressEvents = [];
+  await fetchArchive(
+    'https://example.test/archive.tar.gz',
+    archive,
+    dir,
+    expectedSha256,
+    'sha256',
+    'hex',
+    {
+      curlCommand: fakeCurl,
+      retryDelayMs: 10,
+      onProgress: (receivedBytes, totalBytes) => {
+        progressEvents.push({ receivedBytes, totalBytes });
+      },
+    },
+  );
+
+  assert.equal(Number(await readFile(attemptFile, 'utf8')), 2);
+  assert.deepEqual(await readFile(archive), validPayload);
+  assert.ok(
+    progressEvents.some((e) => e.receivedBytes === 12 && e.totalBytes === 100),
+    `Expected first attempt partial progress, got: ${JSON.stringify(progressEvents)}`,
+  );
+  assert.ok(
+    progressEvents.some((e) => e.receivedBytes === 0 && e.totalBytes === undefined),
+    `Expected progress reset before retry, got: ${JSON.stringify(progressEvents)}`,
+  );
+  assert.deepEqual(progressEvents.at(-1), {
+    receivedBytes: validPayload.length,
+    totalBytes: validPayload.length,
+  });
+});
+
+test('cancelling an in-flight Codex transfer stops curl, cleans staged files, and installs nothing', async (t) => {
+  const dir = await temporary(t);
+  const resources = join(dir, 'resources');
+  await mkdir(resources, { recursive: true });
+  const downloadUrl = 'https://example.test/codex-0.99.0.tar.gz';
+  const sha256 = '0'.repeat(64);
+  await writeFile(
+    join(resources, 'codex-distribution.json'),
+    JSON.stringify({
+      distribution: 'hi-harness',
+      mode: 'download',
+      version: '0.99.0',
+      target: codexTarget,
+      downloadURL: downloadUrl,
+      sha256,
+    }),
+  );
+
+  const pidFile = join(dir, 'codex-curl.pid');
+  const fakeCurl = join(dir, cliName('codex-curl-fixture'));
+  await writeFile(
+    fakeCurl,
+    await cliFixture(`
+      const fs = require('node:fs');
+      fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+      process.stdout.write(Buffer.alloc(128, 65));
+      setInterval(() => {}, 10000);
+    `),
+    { mode: 0o700 },
+  );
+
+  const codexRoot = join(dir, 'codex-cli', process.platform === 'darwin' ? codexTarget : '');
+
+  // 1. Cancel during distributionCodex download: stops curl, cleans staged dir, does not fall back.
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const href = String(url);
+    if (href === downloadUrl && init?.method === 'HEAD') {
+      return new Response(null, { status: 200, headers: { 'content-length': '1000000' } });
+    }
+    throw new Error('Unexpected fetch during distributionCodex cancel: ' + href);
+  });
+
+  const distAbort = new AbortController();
+  const distTask = distributionCodex(dir, resources, undefined, distAbort.signal, fakeCurl);
+  const distPid = await waitForPidFile(pidFile);
+  distAbort.abort();
+  await assert.rejects(distTask, /harness_install_cancelled/);
+  assert.equal(isPidAlive(distPid), false);
+  assert.deepEqual(await readdir(codexRoot), []);
+
+  // 2. Cancel during selectCodexRelease transfer: stops curl, cleans staged dir, installs nothing.
+  await rm(pidFile, { force: true });
+  const openaiAssetUrl = `https://releases.openai.com/codex/releases/0.99.0/codex-package-${codexTarget}.tar.gz`;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const href = String(url);
+    if (href.includes('releases.openai.com/codex/channels/latest')) {
+      return Response.json({
+        tag_name: 'rust-v0.99.0',
+        assets: [
+          {
+            name: `codex-package-${codexTarget}.tar.gz`,
+            browser_download_url: openaiAssetUrl,
+            digest: `sha256:${sha256}`,
+            size: 1_000_000,
+          },
+        ],
+      });
+    }
+    if (init?.method === 'HEAD') {
+      return new Response(null, { status: 200, headers: { 'content-length': '1000000' } });
+    }
+    throw new Error('Unexpected fetch during selectCodexRelease cancel: ' + href);
+  });
+
+  const selectAbort = new AbortController();
+  const selectTask = selectCodexRelease(
+    dir,
+    null,
+    undefined,
+    undefined,
+    selectAbort.signal,
+    fakeCurl,
+  );
+  const selectPid = await waitForPidFile(pidFile);
+  selectAbort.abort();
+  await assert.rejects(selectTask, /harness_install_cancelled/);
+  assert.equal(isPidAlive(selectPid), false);
+  assert.deepEqual(await readdir(codexRoot), []);
+
+  // 3. Verify manager.cancelInstall('codex') propagates abort end-to-end when no host Codex exists.
+  usePath(t, '');
+  const manager = createHarnessInstallations(dir, resources, {}, { curlCommand: fakeCurl });
+  if (!(await manager.discover('codex'))) {
+    await rm(pidFile, { force: true });
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      if (String(url) === downloadUrl && init?.method === 'HEAD') {
+        return new Response(null, { status: 200, headers: { 'content-length': '1000000' } });
+      }
+      throw new Error('Unexpected fetch during manager codex cancel: ' + String(url));
+    });
+    const installTask = manager.install('codex');
+    const mgrPid = await waitForPidFile(pidFile);
+    const cancelled = await manager.cancelInstall('codex');
+    assert.equal(cancelled.kind, 'codex');
+    assert.equal(cancelled.state, 'cancelled');
+    await assert.rejects(installTask, /harness_install_cancelled/);
+    assert.equal(isPidAlive(mgrPid), false);
+    assert.deepEqual(await readdir(codexRoot), []);
+  }
 });

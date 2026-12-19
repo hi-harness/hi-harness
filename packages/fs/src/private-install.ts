@@ -122,7 +122,8 @@ export async function installPrivateDirectory(
       throw error;
     }
   } finally {
-    if (cleanup) await rm(scratch, { recursive: true, force: true });
+    if (cleanup)
+      await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

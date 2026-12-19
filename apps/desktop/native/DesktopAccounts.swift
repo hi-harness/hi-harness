@@ -184,8 +184,11 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
             request.timeoutInterval = 1900
         } else if dshInstall {
             request.timeoutInterval = 50 * 60
+        } else if path.hasPrefix("/v1/harness-installations/") {
+            let installControl = (!post && path.hasSuffix("/install")) || (post && path.hasSuffix("/install/cancel"))
+            request.timeoutInterval = installControl ? 60 : 1200
         } else {
-            request.timeoutInterval = path.hasPrefix("/v1/harness-installations/") ? 1200 : 120
+            request.timeoutInterval = 120
         }
         request.httpMethod = post ? "POST" : "GET"
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
