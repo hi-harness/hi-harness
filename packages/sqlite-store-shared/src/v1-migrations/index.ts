@@ -1,3 +1,4 @@
+import { outputEngagementMigration } from './0040-output-engagement.js';
 import { deviceGrantsMigration } from './0039-device-grants.js';
 import { originalConversationMigration } from './0038-original-conversation.js';
 import { wikiManualObservationsMigration } from './0036-wiki-manual-observations.js';
@@ -85,6 +86,7 @@ const migrations = [
   wikiEvidenceMigration,
   originalConversationMigration,
   deviceGrantsMigration,
+  outputEngagementMigration,
 ];
 export const SQLITE_V1_LATEST_SCHEMA_VERSION = migrations.length;
 const latestVersion = SQLITE_V1_LATEST_SCHEMA_VERSION;

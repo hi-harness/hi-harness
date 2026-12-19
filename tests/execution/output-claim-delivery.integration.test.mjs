@@ -986,3 +986,40 @@ test('an unavailable scheduler does not hold up delivery; the window closes on t
   await f.create().resume(context);
   assert.deepEqual(e.outcomes(), [[r.requestId, 'no_conversation_activity', undefined, undefined]]);
 });
+
+test('engagement observation and restart include windows beyond the 100-item attention list', async (t) => {
+  const f = await fixture(t);
+  const e = engagementFixture(f);
+  const old = await settled(f.service, (await f.request('Oldest output', 'oldest')).requestId);
+  assert.equal(old.status, 'written');
+  e.later(3_600_000);
+  for (let i = 0; i < 100; i++) {
+    e.later(1000);
+    const req = await f.service.request(
+      context,
+      {
+        ...input('Newer output ' + i),
+        itemRef: { type: 'task', id: 'newer-' + i },
+      },
+      { origin: { ...origin, runId: 'synthetic-run-' + i }, callId: 'newer-' + i },
+    );
+    const written = await settled(f.service, req.requestId);
+    assert.equal(written.status, 'written');
+  }
+  assert.equal(e.windows().length, 101);
+  const attention = await f.storage.transaction(context, (tx) =>
+    tx.outputIds(context.principalId, { kind: 'attention' }),
+  );
+  assert.equal(attention.length, 100);
+  assert.ok(!attention.includes(old.requestId));
+  e.view('main');
+  const at = f.state.time.toISOString();
+  f.service.observeUserMessage(context, 'main');
+  await settled(f.service, old.requestId);
+  await f.service.close();
+  f.state.scheduled.clear();
+  f.state.time = new Date(Date.parse(old.writtenAt) + day + 1);
+  await f.create().resume(context);
+  assert.deepEqual(e.outcomes(), [[old.requestId, 'conversation_message', at, at]]);
+  assert.equal(e.windows().length, 100);
+});

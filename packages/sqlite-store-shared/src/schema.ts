@@ -9,6 +9,11 @@ export function assertSqlIdentifier(name: string, label = 'SQL identifier'): str
 
 export const SQLITE_V2_SCHEMA_VERSION = 2;
 
+export const OPEN_OUTPUT_ENGAGEMENT =
+  "collection='output-requests' AND json_extract(value,'$.engagement.until') IS NOT NULL AND json_extract(value,'$.engagement.closed') IS NULL";
+export const OPEN_OUTPUT_ENGAGEMENT_INDEX_SQL = `CREATE INDEX IF NOT EXISTS records_output_engagement ON records
+    (tenant,account,agent,json_extract(value,'$.principalId'),id) WHERE ${OPEN_OUTPUT_ENGAGEMENT};`;
+
 const OUTPUT_INDEX_COLUMNS =
   'tenant,account,agent,id,principal,fingerprint,run,merged,status,item,created,reserved,text,outstanding';
 
@@ -323,9 +328,12 @@ export const PROGRESS_META_TASK_INDEX_SQL = `CREATE INDEX IF NOT EXISTS records_
 export const PA_MAIN_RUNTIME_INDEX_STATEMENTS: readonly string[] = [
   PROGRESS_FEED_TIME_INDEX_SQL,
   PROGRESS_META_TASK_INDEX_SQL,
+  // Also install this on writable opens of existing split databases.
+  OPEN_OUTPUT_ENGAGEMENT_INDEX_SQL,
 ];
 
 export const PA_MAIN_INDEX_STATEMENTS: readonly string[] = [
+  OPEN_OUTPUT_ENGAGEMENT_INDEX_SQL,
   'CREATE INDEX IF NOT EXISTS output_duplicate ON output_index(tenant,account,agent,principal,fingerprint,run) WHERE merged IS NULL;',
   'CREATE INDEX IF NOT EXISTS output_resume ON output_index(tenant,account,agent,principal,id) WHERE outstanding=1;',
   'CREATE INDEX IF NOT EXISTS output_children ON output_index(tenant,account,agent,principal,merged) WHERE merged IS NOT NULL;',
