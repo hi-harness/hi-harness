@@ -8,9 +8,15 @@ import {
 } from '@hi-harness/contracts';
 import {
   connectHostToHub,
+  createNodeWebRtcPeerFactory,
+  createWebRtcHostManager,
+  fetchHubIceServers,
   formatHubPairingUri,
+  iceServerDisplayUrls,
+  normalizeIceServers,
   relayOrigin,
   type HubState,
+  type IceServerConfig,
 } from '@hi-harness/secure-transport';
 import { createRemoteHost, type RemoteHost, type RemoteHostOptions } from './remote-host.js';
 import type { HubAccessFileConfig } from '../api.js';
@@ -39,6 +45,18 @@ export async function createRemoteAccessManager(
   const disabledByHost = defaults.enabled === false;
   let enabled = !disabledByHost && (overrides.enabled ?? Boolean(relayUrl));
   let hostToken = overrides.hostToken;
+  let p2pEnabled = overrides.p2pEnabled ?? defaults.p2pEnabled ?? true;
+  let iceServersOverride: readonly string[] | undefined = overrides.iceServers;
+  let activeIceServers: readonly (string | IceServerConfig)[] | undefined =
+    iceServersOverride ?? defaults.iceServers;
+  const p2pHost = createWebRtcHostManager({
+    peerFactory: createNodeWebRtcPeerFactory(),
+    enabled: false,
+    ...(activeIceServers !== undefined ? { iceServers: activeIceServers } : {}),
+    resolveIceServers: () =>
+      relayUrl ? fetchHubIceServers(relayUrl, defaults) : Promise.resolve([]),
+    allowInsecureLoopbackHttp: defaults.allowInsecureLoopbackHttp === true,
+  });
   function tokenFor(url: string, token: string | undefined) {
     const value = token ?? (url === defaultUrl ? defaults.relayToken : undefined);
     if (value && options.isAccountToken(value))
@@ -83,6 +101,7 @@ export async function createRemoteAccessManager(
     if (builtin) return builtin;
     starting ??= createRemoteHost(directory, {
       ...options,
+      p2p: p2pHost,
       createDirectGatewayDependencies: (lookup) => ({
         ...options.createDirectGatewayDependencies(lookup),
         encryptedRoutes,
@@ -117,6 +136,7 @@ export async function createRemoteAccessManager(
   };
   function stopHub() {
     generation++;
+    p2pHost.setEnabled(false);
     agent?.close();
     agent = undefined;
     state = 'disconnected';
@@ -125,6 +145,7 @@ export async function createRemoteAccessManager(
   function connect(remote: RemoteHost) {
     const current = generation;
     const token = tokenFor(relayUrl, hostToken);
+    p2pHost.setEnabled(p2pEnabled);
     agent = connectHostToHub({
       relayUrl,
       secureHost: remote.host,
@@ -164,6 +185,17 @@ export async function createRemoteAccessManager(
     const token = update.hostToken ?? hostToken;
     tokenFor(url, token);
     const nextEnabled = update.enabled ?? enabled;
+    const nextP2pEnabled = update.p2pEnabled ?? p2pEnabled;
+    let nextIceServersOverride = iceServersOverride;
+    if (update.iceServers !== undefined) {
+      try {
+        normalizeIceServers(update.iceServers, defaults, { strict: true });
+      } catch {
+        throw new ApplicationError('invalid_request', 'Invalid ICE server URL');
+      }
+      nextIceServersOverride = [...update.iceServers];
+    }
+    const nextActiveIceServers = nextIceServersOverride ?? defaults.iceServers;
     const remote = nextEnabled ? await ensureHost() : undefined;
     await writePrivateTextFile(
       settingsFile,
@@ -171,9 +203,22 @@ export async function createRemoteAccessManager(
         enabled: nextEnabled,
         ...(token !== undefined || url !== defaultUrl ? { relayUrl: url } : {}),
         ...(token !== undefined ? { hostToken: token } : {}),
+        ...(update.p2pEnabled !== undefined ||
+        overrides.p2pEnabled !== undefined ||
+        nextP2pEnabled !== (defaults.p2pEnabled ?? true)
+          ? { p2pEnabled: nextP2pEnabled }
+          : {}),
+        ...(nextIceServersOverride !== undefined ? { iceServers: nextIceServersOverride } : {}),
       }) + '\n',
     );
-    if (agent && nextEnabled && url === relayUrl && token === hostToken) return;
+    p2pEnabled = nextP2pEnabled;
+    iceServersOverride = nextIceServersOverride;
+    activeIceServers = nextActiveIceServers;
+    p2pHost.setIceServers(nextActiveIceServers);
+    if (agent && nextEnabled && url === relayUrl && token === hostToken) {
+      p2pHost.setEnabled(nextP2pEnabled);
+      return;
+    }
     stopHub();
     enabled = nextEnabled;
     relayUrl = url;
@@ -194,6 +239,8 @@ export async function createRemoteAccessManager(
       relayUrl,
       tokenConfigured: Boolean(hostToken || (relayUrl === defaultUrl && defaults.relayToken)),
       state,
+      p2pEnabled,
+      ...(activeIceServers?.length ? { iceServers: iceServerDisplayUrls(activeIceServers) } : {}),
       ...(builtin ? { hostId: builtin.host.hostId } : {}),
     }),
     updateHub: (update) => serialize(() => saveHub(update)),
@@ -257,6 +304,7 @@ export async function createRemoteAccessManager(
     async close() {
       stopped = true;
       await pending;
+      p2pHost.stop();
       stopHub();
       await starting?.catch(() => undefined);
       await builtin?.close();

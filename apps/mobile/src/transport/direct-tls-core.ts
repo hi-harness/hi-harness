@@ -558,7 +558,7 @@ function openNativeSocket<T>(
 
 export interface MobileAuthenticatedTransport extends ChatTransport {
   readonly baseUrl: string;
-  readonly transportKind: 'direct' | 'hub' | 'direct-e2ee';
+  readonly transportKind: 'direct' | 'hub' | 'direct-e2ee' | 'p2p-webrtc';
   readonly trust?: DirectTlsTrust;
   close?(): void;
   readonly gateway: GatewayClient;

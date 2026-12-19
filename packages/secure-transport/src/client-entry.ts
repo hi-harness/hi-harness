@@ -3,3 +3,7 @@ export * from './client.js';
 export * from './wire-channel.js';
 export * from './pairing.js';
 export * from './connection.js';
+export * from './webrtc-types.js';
+export * from './webrtc-mux.js';
+export * from './webrtc-channel.js';
+export * from './webrtc-browser.js';

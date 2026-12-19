@@ -1,4 +1,4 @@
-import { relayOrigin } from '@hi-harness/secure-transport';
+import { normalizeIceServers, relayOrigin } from '@hi-harness/secure-transport';
 import path from 'node:path';
 import { validateGatewayAddress } from '@hi-harness/gateway';
 import { readLocalConfigText } from '@hi-harness/fs';
@@ -146,15 +146,33 @@ function parseFile(input: unknown): HhConfigFile {
       const hub = record(gateway['hubAccess'], 'gateway.hubAccess');
       keys(
         hub,
-        ['enabled', 'relayUrl', 'relayToken', 'allowInsecureLoopbackHttp'],
+        [
+          'enabled',
+          'relayUrl',
+          'relayToken',
+          'allowInsecureLoopbackHttp',
+          'p2pEnabled',
+          'iceServers',
+        ],
         'gateway.hubAccess',
       );
-      for (const key of ['enabled', 'allowInsecureLoopbackHttp']) {
+      for (const key of ['enabled', 'allowInsecureLoopbackHttp', 'p2pEnabled']) {
         if (hub[key] !== undefined && typeof hub[key] !== 'boolean')
           invalid('gateway.hubAccess.' + key, 'expected a boolean');
       }
       for (const key of ['relayUrl', 'relayToken'])
         if (hub[key] !== undefined) text(hub[key], 'gateway.hubAccess.' + key);
+      if (hub['iceServers'] !== undefined) {
+        try {
+          normalizeIceServers(
+            hub['iceServers'],
+            { allowInsecureLoopbackHttp: hub['allowInsecureLoopbackHttp'] === true },
+            { strict: true },
+          );
+        } catch {
+          invalid('gateway.hubAccess.iceServers', 'invalid ICE server configuration');
+        }
+      }
     }
     if (gateway['directAccess'] !== undefined) {
       const direct = record(gateway['directAccess'], 'gateway.directAccess');
@@ -398,6 +416,36 @@ export function readConfig(
   const flag = env['HH_HUB_ACCESS_ENABLED'];
   if (flag !== undefined && !['0', '1', 'true', 'false'].includes(flag))
     invalid('HH_HUB_ACCESS_ENABLED', 'expected true, false, 1 or 0');
+  const p2pFlag = env['HH_HUB_P2P_ENABLED'];
+  if (p2pFlag !== undefined && !['0', '1', 'true', 'false'].includes(p2pFlag))
+    invalid('HH_HUB_P2P_ENABLED', 'expected true, false, 1 or 0');
+  const p2pEnabled =
+    p2pFlag === undefined ? hub?.p2pEnabled : p2pFlag === 'true' || p2pFlag === '1';
+  let iceServers = hub?.iceServers;
+  if (env['HH_HUB_ICE_SERVERS'] !== undefined) {
+    const rawIce = env['HH_HUB_ICE_SERVERS'].trim();
+    if (!rawIce) {
+      iceServers = [];
+    } else {
+      try {
+        const parsed = rawIce.startsWith('[')
+          ? JSON.parse(rawIce)
+          : rawIce
+              .split(',')
+              .map((item) => item.trim())
+              .filter(Boolean);
+        iceServers = normalizeIceServers(parsed, hub, { strict: true });
+      } catch {
+        invalid('HH_HUB_ICE_SERVERS', 'invalid ICE server configuration');
+      }
+    }
+  } else if (iceServers !== undefined) {
+    try {
+      iceServers = normalizeIceServers(iceServers, hub, { strict: true });
+    } catch {
+      invalid('gateway.hubAccess.iceServers', 'invalid ICE server configuration');
+    }
+  }
   const enabled =
     flag === undefined ? (hub?.enabled ?? Boolean(relayUrl)) : flag === 'true' || flag === '1';
   if (enabled && !relayUrl) invalid('gateway.hubAccess.relayUrl', 'required when enabled');
@@ -459,13 +507,15 @@ export function readConfig(
     ...(decision === undefined ? {} : { decision }),
     gateway: {
       ...file.gateway,
-      ...(hub || relayUrl || flag !== undefined
+      ...(hub || relayUrl || flag !== undefined || p2pFlag !== undefined || iceServers !== undefined
         ? {
             hubAccess: {
               ...hub,
               ...(flag !== undefined || hub?.enabled !== undefined || relayUrl ? { enabled } : {}),
               ...(relayUrl ? { relayUrl } : {}),
               ...(relayToken ? { relayToken } : {}),
+              ...(p2pEnabled !== undefined ? { p2pEnabled } : {}),
+              ...(iceServers !== undefined ? { iceServers } : {}),
             },
           }
         : {}),

@@ -972,12 +972,25 @@ function hubSettings(value: JsonValue): HubAccessSettingsUpdate {
   if (
     !settingsObject(value) ||
     !Object.keys(value).length ||
-    Object.keys(value).some((key) => !['enabled', 'relayUrl', 'hostToken'].includes(key)) ||
+    Object.keys(value).some(
+      (key) => !['enabled', 'relayUrl', 'hostToken', 'p2pEnabled', 'iceServers'].includes(key),
+    ) ||
     (value['enabled'] !== undefined && typeof value['enabled'] !== 'boolean') ||
+    (value['p2pEnabled'] !== undefined && typeof value['p2pEnabled'] !== 'boolean') ||
     (value['relayUrl'] !== undefined &&
       (typeof value['relayUrl'] !== 'string' || value['relayUrl'].length > 2048)) ||
     (value['hostToken'] !== undefined &&
-      (typeof value['hostToken'] !== 'string' || !/^[!-~]{1,4096}$/.test(value['hostToken'])))
+      (typeof value['hostToken'] !== 'string' || !/^[!-~]{1,4096}$/.test(value['hostToken']))) ||
+    (value['iceServers'] !== undefined &&
+      (!Array.isArray(value['iceServers']) ||
+        value['iceServers'].length > 4 ||
+        value['iceServers'].some(
+          (item) =>
+            typeof item !== 'string' ||
+            item.length > 512 ||
+            /[\x00-\x20\x7f]/.test(item) ||
+            !/^(stuns?|turns?):/i.test(item),
+        )))
   )
     throw new ApplicationError('invalid_request', 'Invalid Hub settings');
   return value as HubAccessSettingsUpdate;

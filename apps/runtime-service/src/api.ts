@@ -360,6 +360,8 @@ export interface HubAccessFileConfig {
   relayUrl?: string;
   relayToken?: string;
   allowInsecureLoopbackHttp?: boolean;
+  p2pEnabled?: boolean;
+  iceServers?: readonly (string | import('@hi-harness/contracts').IceServerConfig)[];
 }
 export interface DirectAccessFileConfig {
   enabled?: boolean;

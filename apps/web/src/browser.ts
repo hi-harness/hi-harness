@@ -1,5 +1,6 @@
 import { createDeviceClient } from '@hi-harness/client-sdk';
 import {
+  createBrowserWebRtcPeerFactory,
   createEncryptedTransport,
   createHubRelayChannel,
   generateBrowserIdentity,
@@ -44,10 +45,12 @@ export async function openConnection(value: string | Host, saved: readonly Host[
           ...profile,
         })
       : value;
+  const browserPeerFactory = createBrowserWebRtcPeerFactory();
   const connection = await createEncryptedTransport({
     ...candidate,
     ...browser,
     deviceIdentity: identity,
+    ...(browserPeerFactory ? { p2p: { peerFactory: browserPeerFactory } } : {}),
   });
   try {
     const session = await createDeviceClient(connection).session();

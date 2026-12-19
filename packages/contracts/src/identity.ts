@@ -84,12 +84,21 @@ export interface PairingTicketView {
   expiresAt: string;
 }
 
+export interface IceServerConfig {
+  urls: string | readonly string[];
+  username?: string;
+  credential?: string;
+}
+
 export interface HubAccessStatusView {
   enabled: boolean;
   relayUrl: string;
   tokenConfigured: boolean;
   state: 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
   hostId?: string;
+  p2pEnabled?: boolean;
+  /** Display-safe STUN/TURN URLs (never credentials). */
+  iceServers?: readonly string[];
 }
 
 export interface HubAccessSettingsUpdate {
@@ -97,6 +106,8 @@ export interface HubAccessSettingsUpdate {
   relayUrl?: string;
   /** Write-only. Omit to retain the token for the same origin. */
   hostToken?: string;
+  p2pEnabled?: boolean;
+  iceServers?: readonly string[];
 }
 
 export interface DirectAccessStatusView {

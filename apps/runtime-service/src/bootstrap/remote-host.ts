@@ -14,6 +14,7 @@ import {
   generateIdentity,
   type Identity,
   type DeviceRegistration,
+  type WebRtcHostManager,
 } from '@hi-harness/secure-transport';
 import { bridge } from './remote-bridge.js';
 
@@ -34,6 +35,7 @@ export interface RemoteHostOptions {
     verifiedKeySession: (handle: string) => Promise<AuthenticatedSession>,
   ): GatewayDependencies;
   syncIntervalMs?: number;
+  p2p?: WebRtcHostManager;
 }
 
 // Legacy mobile clients used fixed names. This hint is display-only and never grants access.
@@ -233,6 +235,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
   const host = await createSecureHost({
     hostIdentity: store.identity,
     ...bridge(gateway.url, (id) => handles.get(id) ?? denied()),
+    ...(options.p2p ? { p2p: options.p2p } : {}),
     authority: {
       getDevice: (id) => bindings.get(id)?.device,
       async authorize(device) {

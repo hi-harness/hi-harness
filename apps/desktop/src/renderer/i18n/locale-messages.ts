@@ -723,6 +723,7 @@ export const zhCN = {
   'settings.devices.tokenSaved': '已保存，留空保持不变',
   'settings.devices.tokenPlaceholder': '输入 Hub 提供的主机令牌',
   'settings.devices.tokenHint': '更换地址需重新输入令牌。令牌不会写入二维码。',
+  'settings.devices.p2pEnabled': '允许 WebRTC P2P NAT 穿透直连（失败自动回退 Hub 中继）',
   'settings.devices.tokenRequired': '请填写 Hub 地址和对应的 Host Token。',
   'settings.devices.saveHub': '保存 Hub 设置',
   'settings.devices.hubFailed': '保存失败，请检查 Hub 的 HTTPS 地址和专用 Host Token。',
@@ -4366,6 +4367,8 @@ export const en = {
   'settings.devices.tokenPlaceholder': 'Enter the token issued by the Hub',
   'settings.devices.tokenHint':
     'Re-enter the token when changing the URL. It stays out of the QR code.',
+  'settings.devices.p2pEnabled':
+    'Allow WebRTC P2P NAT traversal (automatically falls back to Hub relay)',
   'settings.devices.tokenRequired': 'Enter the Hub URL and its Host Token.',
   'settings.devices.saveHub': 'Save Hub settings',
   'settings.devices.hubFailed': 'Could not save. Check the Hub HTTPS URL and dedicated Host Token.',
