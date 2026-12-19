@@ -1,0 +1,25 @@
+apps/desktop/native/DesktopWindow.swift
+  s_2eac2807a8fabc::t_ee1d5961c3b307 179,660,1260,1627,1630-1637,1694
+apps/desktop/src/renderer/app/App.tsx
+  s_2eac2807a8fabc::t_fec7cedc340162 25,1309,1803
+packages/conversations/src/runtime.ts
+  s_2eac2807a8fabc::t_9337469b24ea86 62,2104
+tests/conversations/conversation-runtime.integration.test.mjs
+  s_2eac2807a8fabc::t_45d6ecf7f04aee 162-223
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "4c310884265b90ffcc6d780ba9ff23e3be948772",
+  "prompts": {},
+  "sessions": {
+    "s_2eac2807a8fabc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a287fa-f73f-7981-8cc0-5e64fc7890f7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
