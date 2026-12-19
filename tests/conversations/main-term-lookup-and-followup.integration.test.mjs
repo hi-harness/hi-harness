@@ -259,7 +259,11 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
               description:
                 'Track the finalized GMV_NET metric definition and report back once confirmed.',
               doneWhen: ['GMV_NET metric definition is finalized and delivered to the user'],
-              checkAt: { date: '2026-12-18', time: '15:00' },
+              // Keep scheduled checks outside the two scripted user turns.
+              checkAt: {
+                date: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
+                time: '15:00',
+              },
               dueAt: null,
             },
           ]);

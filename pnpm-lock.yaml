@@ -613,9 +613,6 @@ importers:
       '@hi-harness/pet-hi':
         specifier: workspace:*
         version: link:../../plugins/pets/hi
-      '@hi-harness/theme-alpine':
-        specifier: workspace:*
-        version: link:../../plugins/themes/alpine
       '@hi-harness/theme-default':
         specifier: workspace:*
         version: link:../../plugins/themes/default
@@ -1818,8 +1815,6 @@ importers:
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
-
-  plugins/themes/alpine: {}
 
   plugins/themes/default: {}
 

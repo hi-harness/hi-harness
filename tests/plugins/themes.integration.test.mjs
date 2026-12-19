@@ -24,6 +24,8 @@ const manifest = {
   version: '1.0.0',
   name: 'Sample',
 };
+// A 1x1 lossless WebP, independent of the bundled themes.
+const previewWebp = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64');
 const context = (accountId) => ({ scope: { accountId, tenantId: 'test', agentId: 'main' } });
 const archive = (theme) => zipSync({ 'theme.json': Buffer.from(JSON.stringify(theme)) });
 test('declarative themes register without loading code and imports are account scoped', async (t) => {
@@ -81,7 +83,7 @@ test('compact runtime keeps theme resources loadable only under their own direct
   t.after(() => rm(root, { force: true, recursive: true }));
   const dist = join(root, 'dist');
   const path = 'assets/image.webp';
-  const bytes = await readFile('plugins/themes/alpine/assets/preview.webp');
+  const bytes = previewWebp;
   await mkdir(join(root, 'node_modules/test-theme/assets'), { recursive: true });
   await writeFile(join(root, 'node_modules/test-theme', path), bytes);
   const theme = { ...manifest, preview: path };
@@ -319,6 +321,34 @@ test('local selection survives restart, protects replacements and resets only on
   assert.equal(changes.length, 5);
   stop();
 });
+test('installing a custom theme cannot reactivate a retired built-in selection', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-retired-theme-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const builtin = { manifest, builtin: true, contentDigest: 'a'.repeat(64) };
+  const old = createManagedThemes(
+    { reserved: (id) => id === manifest.id, catalog: async () => [builtin] },
+    root,
+  );
+  const open = () => createManagedThemes({ reserved: () => false, catalog: async () => [] }, root);
+  for (const startup of [true, false]) {
+    const ctx = context(startup ? 'desktop' : 'agent');
+    await old.apply(ctx, manifest.id, builtin.contentDigest);
+    const themes = open();
+    if (startup) {
+      assert.equal((await themes.catalog(ctx)).currentId, 'official-default');
+      const { assetDirectory } = await import('../../packages/plugin-sdk/dist/asset-packages.js');
+      assert.equal(
+        await readFile(join(assetDirectory(root, ctx), 'current.txt'), 'utf8'),
+        'official-default',
+      );
+    }
+    const item = await themes.importArchive(ctx, archive(manifest), null);
+    assert.equal((await open().catalog(ctx)).currentId, 'official-default');
+    await themes.apply(ctx, manifest.id, item.contentDigest);
+    await themes.importArchive(ctx, archive(manifest), null);
+    assert.equal((await open().catalog(ctx)).currentId, manifest.id);
+  }
+});
 test('reading an incompatible archive never permits overwriting it without removal', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-theme-legacy-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -488,13 +518,11 @@ test('rejects WebP-SVG polyglots, malformed JPEGs, bad PNG IHDR, zip bombs, and 
     { code: 'invalid_request' },
   );
 
-  // Valid alpine WebP images must still import cleanly
-  const alpinePreview = await readFile('plugins/themes/alpine/assets/preview.webp');
   const imported = await themes.importArchive(
     ctx,
     zipSync({
       'theme.json': Buffer.from(JSON.stringify({ ...manifest, preview: 'assets/preview.webp' })),
-      'assets/preview.webp': alpinePreview,
+      'assets/preview.webp': previewWebp,
     }),
     null,
   );
@@ -550,26 +578,12 @@ test('theme tools expose localization and resolve relative and symlinked workspa
   await mkdir(realWorkspace);
   await mkdir(artifactRoot);
   await symlink(realWorkspace, linkedWorkspace);
-  const builtinAlpine = {
-    manifest: {
-      ...manifest,
-      id: 'alpine',
-      name: '松间雾',
-      localization: { defaultLocale: 'zh-CN', translations: { en: { name: 'Pine Mist' } } },
-    },
-    builtin: true,
-    contentDigest: 'b'.repeat(64),
-  };
+  const official = JSON.parse(await readFile('plugins/themes/default/theme.json', 'utf8'));
   const themes = createManagedThemes(
     {
-      reserved: (id) => id === 'alpine' || id === 'official-default',
+      reserved: (id) => id === official.id,
       catalog: async () => [
-        {
-          manifest: { ...manifest, id: 'official-default' },
-          builtin: true,
-          contentDigest: 'a'.repeat(64),
-        },
-        builtinAlpine,
+        { manifest: official, builtin: true, contentDigest: assetContentDigest(official, []) },
       ],
     },
     root,
@@ -596,8 +610,8 @@ test('theme tools expose localization and resolve relative and symlinked workspa
 
   const listed = await call('theme_list', {});
   assert.equal(
-    listed.items.find((i) => i.id === 'alpine').localization.translations.en.name,
-    'Pine Mist',
+    listed.items.find((i) => i.id === official.id).localization.translations.en.name,
+    'Official Default',
   );
 
   // Relative path in workspace must not be shadowed by artifactRoot

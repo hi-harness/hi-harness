@@ -52,7 +52,6 @@
     "@hi-harness/pet-classic": "workspace:*",
     "@hi-harness/pet-fox-homie": "workspace:*",
     "@hi-harness/theme-default": "workspace:*",
-    "@hi-harness/theme-alpine": "workspace:*",
     "@hi-harness/pet-hi": "workspace:*",
     "@hi-harness/local-runtime-host": "workspace:*"
   }

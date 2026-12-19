@@ -213,6 +213,24 @@ export function createManagedThemes(builtin: InstalledThemes, root: string) {
     if (builtin.reserved(id)) conflict();
     return join(directory(ctx), id, 'theme.zip');
   }
+  // A removed built-in can leave its ID in current.txt. Check again under
+  // the selection lock so a concurrent switch or install always wins.
+  async function resetMissing(ctx: RequestContext, id: string) {
+    await updatePrivateTextFile(
+      selection(ctx),
+      async (current) =>
+        current === id && !(await installed(ctx, id))
+          ? defaultThemeId
+          : (current ?? defaultThemeId),
+      128,
+    );
+  }
+  async function resolveSelection(ctx: RequestContext, items: ThemeCatalogItem[], saved?: string) {
+    if (!saved || !validId.test(saved)) return defaultThemeId;
+    const item = items.find((entry) => entry.manifest.id === saved);
+    if (!item && !builtin.reserved(saved)) await resetMissing(ctx, saved);
+    return item && !item.invalid ? saved : defaultThemeId;
+  }
   const listeners = new Map<(event: ThemeCatalogEvent) => void, string>();
   function changed(ctx: RequestContext) {
     const owner = directory(ctx);
@@ -265,8 +283,7 @@ export function createManagedThemes(builtin: InstalledThemes, root: string) {
     const saved = await readLocalConfigText(selection(ctx), { optional: true, maxBytes: 128 });
     return {
       items,
-      currentId:
-        items.find((i) => !i.invalid && i.manifest.id === saved)?.manifest.id ?? defaultThemeId,
+      currentId: await resolveSelection(ctx, items, saved),
     };
   }
   const preferencesPath = (ctx: RequestContext, id: string) =>
@@ -342,6 +359,12 @@ export function createManagedThemes(builtin: InstalledThemes, root: string) {
     async importArchive(ctx: RequestContext, bytes: Uint8Array, expected: string | null) {
       const item = inspect(bytes);
       const path = pathFor(ctx, item.manifest.id);
+      // Main Chat may install a package before the desktop first lists themes.
+      if (
+        (await readLocalConfigText(selection(ctx), { optional: true, maxBytes: 128 })) ===
+        item.manifest.id
+      )
+        await resetMissing(ctx, item.manifest.id);
       const revision = await updatePrivateBytesFile(path, themeZipMaxBytes, async (previous) => {
         const prior = previous && archiveItem(path, previous);
         if (prior?.invalid) conflict();

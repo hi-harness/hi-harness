@@ -122,11 +122,6 @@
       "manifestExport": "./manifest"
     },
     {
-      "kind": "theme",
-      "module": "@hi-harness/theme-alpine",
-      "manifestExport": "./manifest"
-    },
-    {
       "kind": "pet",
       "module": "@hi-harness/pet-hi",
       "manifestExport": "./manifest"
