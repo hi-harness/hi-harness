@@ -9,16 +9,12 @@ import { randomBytes } from 'node:crypto';
 import { openConnection } from '../dist/browser.js';
 import { syncProfile } from '../dist/device-info.js';
 import { runtime } from '../dist/runtime.js';
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { rm, writeFile, readFile } from 'node:fs/promises';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
-import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
 import { chatInlineImagePath } from '@hi-harness/client-sdk';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import '../../../scripts/dev/distribution.mjs';
-import { startHubRelayServer } from '../../hub/dist/index.js';
-import { readConfig, startRuntimeService } from '../../runtime-service/dist/index.js';
+import { startWebHost } from './web-host.mjs';
 
 const encode = (invite) => Buffer.from(JSON.stringify(invite)).toString('base64url');
 test('native and hash invites, invalid origins, expiry and unexpected fields', async (t) => {
@@ -77,91 +73,11 @@ test(
   'Web uses Runtime grants, isolated accounts and the shared SDK through the workspace Relay',
   { timeout: 30000 },
   async (t) => {
-    const dir = await mkdtemp(join(tmpdir(), 'hh-web-'));
-    const token = randomBytes(32).toString('hex');
-    const wire = [];
-    const relay = await startHubRelayServer({
-      host: '127.0.0.1',
-      port: 0,
-      onWireFrame: (_, text) => wire.push(text),
-    });
-    let service;
-    const connections = [];
-    t.after(async () => {
-      for (const c of connections) c.close();
-      await service?.stop();
-      await relay.close();
-      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
-    });
-    // Exercise production chat routes with a deterministic local executor.
-    const runtimeConfigPath = join(dir, 'profiles.json');
-    await writeFile(
-      runtimeConfigPath,
-      JSON.stringify({
-        profiles: [
-          {
-            kind: 'claude-code',
-            profileId: 'claude-code',
-            cwd: dir,
-            command: process.execPath,
-            commandArgs: [
-              fileURLToPath(
-                new URL(
-                  '../../../packages/harness-driver-claude-code/tests/fixtures/mock-claude.mjs',
-                  import.meta.url,
-                ),
-              ),
-            ],
-          },
-        ],
-      }),
-    );
-    const config = readConfig(
-      {},
-      {
-        version: 1,
-        runtimeConfigPath,
-        logLevel: 'silent',
-        gateway: {
-          port: 0,
-          hubAccess: {
-            enabled: true,
-            relayUrl: relay.url,
-            relayToken: relay.hostToken,
-            allowInsecureLoopbackHttp: true,
-          },
-        },
-        storage: { dataRoot: dir },
-        accounts: [{ tenantId: 'local', accountId: 'local-user', token }],
-        agent: { config: { workspaceRoot: join(dir, 'agents') } },
-      },
-    );
-    service = await startRuntimeService(config, { discoverLocalIps: () => [] });
-    for (let i = 0; i < 200 && !service.hubAccess.getStatus().connected; i++) await delay(10);
-    assert.ok(service.hubAccess.getStatus().connected);
-    async function api(owner, path, body) {
-      const result = await fetch(service.url + '/v1/' + path, {
-        method: body === undefined ? 'GET' : 'POST',
-        headers: {
-          authorization: 'Bearer ' + owner,
-          'x-hh-host-credential': token,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      });
-      assert.ok(result.ok, path + ' ' + result.status);
-      return result.json();
-    }
-    const register = async (name) =>
-      api(token, 'auth/register', {
-        username: name + '@example.com',
-        password: randomBytes(24).toString('hex'),
-      });
+    const { api, register, dir, token, relay, wire, connections } = await startWebHost(t);
     const first = await register('web-one'),
       second = await register('web-two');
     const main = await api(first.token, 'conversations/main');
     const saved = [];
-    await api(token, 'direct-access/settings', { enabled: true, host: '127.0.0.1', port: 0 });
     const roots = getCACertificates();
     t.after(() => setDefaultCACertificates(roots));
     setDefaultCACertificates([

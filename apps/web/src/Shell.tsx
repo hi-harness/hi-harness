@@ -3,22 +3,23 @@ import {
   ApprovalCard,
   ConnectionStatusBanner,
   ConversationRow,
-  GoalTaskRow,
+  useViewport,
   HaiAvatar,
   Icon,
   MessageBubble,
   NotificationRow,
   RunStepsTimeline,
   useCopy,
+  useLocale,
   type ConnectionState,
 } from './ui/index';
 import type { Preferences, Session } from './main';
 import {
   runtime,
   runDetails,
+  approvalRequest,
   extractMedia,
   type Agent,
-  type Conversation,
   type Permission,
   type Runtime,
 } from './runtime';
@@ -26,6 +27,8 @@ import { DeviceField, StatusPill } from './Connection';
 import { deviceProfile, syncProfile } from './device-info';
 import { AttachmentView, InlineImage } from './AttachmentView';
 import { demo } from './demo';
+import { Feedback, useRead } from './Read';
+import { Work } from './Work';
 
 export function Brand({ welcomeSize }: { welcomeSize?: number }) {
   return (
@@ -38,64 +41,6 @@ export function Brand({ welcomeSize }: { welcomeSize?: number }) {
 type Props = Preferences & { session: Session | 'demo'; leave: (id?: string | null) => void };
 type Page = 'chat' | 'work' | 'feed' | 'settings';
 
-// Serialize projection reads. Invalidations arriving during a read request one more pass.
-function useRead<T>(load: () => Promise<T>, version = 0) {
-  const [data, setData] = useState<T>(),
-    [error, setError] = useState('');
-  const refresh = useRef(() => {});
-  useEffect(() => {
-    let disposed = false,
-      reading = false,
-      dirty = false;
-    async function run() {
-      if (reading) {
-        dirty = true;
-        return;
-      }
-      reading = true;
-      do {
-        dirty = false;
-        try {
-          const result = await load();
-          if (!disposed) {
-            setData(result);
-            setError('');
-          }
-        } catch (e) {
-          if (!disposed) setError((e as Error).message);
-        }
-      } while (dirty && !disposed);
-      reading = false;
-    }
-    refresh.current = run;
-    return () => {
-      disposed = true;
-      refresh.current = () => {};
-    };
-  }, []);
-  useEffect(() => {
-    refresh.current();
-  }, [version]);
-  return { data, error, retry: () => refresh.current() };
-}
-function Feedback({
-  error,
-  retry,
-  loading,
-}: {
-  error: string;
-  retry: () => void;
-  loading?: boolean;
-}) {
-  const t = useCopy();
-  if (error)
-    return (
-      <div role="alert">
-        {error} <button onClick={retry}>{t('重试', 'Retry')}</button>
-      </div>
-    );
-  return loading ? <p role="status">{t('正在加载…', 'Loading…')}</p> : null;
-}
 export function Shell(props: Props) {
   const { session, leave } = props,
     t = useCopy();
@@ -164,22 +109,52 @@ function Workspace(
     };
   }, [session, id]);
   const list = useRead(api.conversations, catalogVersion);
-  const chatId = active || list.data?.[0]?.conversationId;
+  const main = list.data?.find((c) => c.purpose === 'main');
+  const chatId = active || main?.conversationId || list.data?.[0]?.conversationId;
   const current = list.data?.find((c) => c.conversationId === chatId);
+  const groups = [
+    ['goal', t('目标对话', 'Goal chats'), list.data?.filter((c) => c.purpose === 'goal')],
+    [
+      'sidechat',
+      t('旁聊', 'Side chats'),
+      list.data?.filter((c) => c.purpose !== 'goal' && c !== main),
+    ],
+  ] as const;
   const pages = [
-    ['chat', 'chat', t('对话', 'Chat')],
-    ['work', 'work', t('目标与待办', 'Work')],
-    ['feed', 'bell', t('通知与动态', 'Activity')],
+    ['chat', 'chat', t('主聊', 'Main chat')],
+    ['work', 'work', t('工作', 'Work')],
+    ['feed', 'bell', t('通知', 'Notifications')],
     ['settings', 'settings', t('设置', 'Settings')],
   ] as const;
+  const { isWide } = useViewport();
+  const menu = useRef<HTMLButtonElement>(null);
+  const closeMenu = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (isWide) setDrawer(false);
+    else if (drawer) {
+      const trigger = menu.current;
+      closeMenu.current?.focus();
+      return () => trigger?.focus();
+    }
+  }, [drawer, isWide]);
+
   function go(p: Page) {
     setPage(p);
     setDrawer(false);
   }
   function navigationButton([key, icon, label]: (typeof pages)[number]) {
+    const selected = page === key && (key !== 'chat' || current === main);
     return (
-      <button key={key} aria-current={page === key ? 'page' : undefined} onClick={() => go(key)}>
-        <Icon name={icon} size={18} />
+      <button
+        key={key}
+        aria-current={selected ? 'page' : undefined}
+        disabled={key === 'chat' && !main}
+        onClick={() => {
+          if (key === 'chat') setActive('');
+          go(key);
+        }}
+      >
+        <Icon name={icon} size={19} />
         {label}
       </button>
     );
@@ -199,50 +174,66 @@ function Workspace(
       {drawer && (
         <button
           className="scrim"
+          tabIndex={-1}
           aria-label={t('收起', 'Close')}
           onClick={() => setDrawer(false)}
         />
       )}
-      <aside>
-        <Brand />
-        <nav>{pages.slice(0, -1).map(navigationButton)}</nav>
-        <section className="catalog">
-          <div className="row">
-            <h3>{t('会话', 'Conversations')}</h3>
-            <button aria-label={t('刷新', 'Refresh')} onClick={list.retry}>
-              <Icon name="refresh" size={16} />
-            </button>
-          </div>
+      <aside id="navigation" aria-label={t('导航', 'Navigation')}>
+        <div className="sidebar-heading row">
+          <Brand />
+          <button
+            className="icon-button"
+            aria-label={t('刷新会话', 'Refresh conversations')}
+            onClick={list.retry}
+          >
+            <Icon name="refresh" size={16} />
+          </button>
+          <button
+            className="mobile"
+            ref={closeMenu}
+            aria-label={t('关闭菜单', 'Close menu')}
+            onClick={() => setDrawer(false)}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+        <div className="catalog">
+          <nav aria-label={t('常用入口', 'Workspace')}>
+            {pages.slice(0, -1).map(navigationButton)}
+          </nav>
           <Feedback {...list} loading={!list.data} />
-          {list.data?.map((c) => {
-            const kind =
-              c.purpose === 'goal' ? 'goal' : c.purpose === 'history' ? 'sidechat' : 'main';
-            return (
-              <ConversationRow
-                key={c.conversationId}
-                title={c.title || c.conversationId}
-                kind={kind}
-                preview={
-                  kind === 'main'
-                    ? t('主聊', 'Main')
-                    : kind === 'goal'
-                      ? t('目标对话', 'Goal')
-                      : t('旁聊', 'Sidechat')
-                }
-                active={page === 'chat' && c.conversationId === chatId}
-                onPress={() => open(c.conversationId)}
-              />
-            );
-          })}
-        </section>
+          {groups.map(([kind, label, items]) =>
+            items?.length ? (
+              <details key={kind} open>
+                <summary>
+                  {label}
+                  <Icon name="chevron-down" size={15} />
+                </summary>
+                {items.map((c) => (
+                  <ConversationRow
+                    key={c.conversationId}
+                    title={c.title || c.conversationId}
+                    kind={kind}
+                    active={page === 'chat' && c.conversationId === chatId}
+                    onPress={() => open(c.conversationId)}
+                  />
+                ))}
+              </details>
+            ) : null,
+          )}
+        </div>
         <footer>
-          <select value={id} aria-label="Agent" onChange={(e) => select(e.target.value)}>
-            {agents.map((a) => (
-              <option key={a.agentId} value={a.agentId}>
-                {a.name}
-              </option>
-            ))}
-          </select>
+          <div className="agent-picker">
+            <HaiAvatar size={32} />
+            <select value={id} aria-label="Agent" onChange={(e) => select(e.target.value)}>
+              {agents.map((a) => (
+                <option key={a.agentId} value={a.agentId}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </div>
           {navigationButton(pages[3])}
           <button className="exit" onClick={disconnect}>
             <Icon name="server" size={18} />
@@ -250,9 +241,16 @@ function Workspace(
           </button>
         </footer>
       </aside>
-      <main className="workspace">
+      <main className="workspace" inert={drawer && !isWide}>
         <header>
-          <button className="mobile" aria-label={t('菜单', 'Menu')} onClick={() => setDrawer(true)}>
+          <button
+            className="mobile"
+            ref={menu}
+            aria-label={t('菜单', 'Menu')}
+            aria-expanded={drawer}
+            aria-controls="navigation"
+            onClick={() => setDrawer(true)}
+          >
             <Icon name="menu" />
           </button>
           <strong>
@@ -394,50 +392,8 @@ function Settings({ mode, toggleTheme, toggleLanguage, session, leave }: Props) 
   );
 }
 type DataProps = { api: Runtime; version: number };
-function Work({
-  api,
-  version,
-  list,
-  open,
-}: DataProps & { list: Conversation[]; open: (id: string) => void }) {
-  const t = useCopy(),
-    result = useRead(api.work, version);
-  const labels = [t('目标', 'Goals'), t('待办', 'Tasks'), t('待确认', 'Pending confirmations')];
-  return (
-    <>
-      <Feedback {...result} loading={!result.data} />
-      {result.data?.map((items, i) => (
-        <section key={i}>
-          <h2>
-            {labels[i]} · {items.length}
-          </h2>
-          {items.map((item, j) => {
-            const c = item.goalId && list.find((c) => c.goalId === item.goalId);
-            return (
-              <GoalTaskRow
-                key={item.taskId ?? item.goalId ?? j}
-                title={item.title}
-                pending={i === 2}
-                owner={item.worker ?? item.state}
-                status={
-                  ['done', 'completed', 'succeeded', 'achieved'].includes(item.state)
-                    ? 'done'
-                    : ['active', 'running', 'in_progress'].includes(item.state)
-                      ? 'running'
-                      : item.state === 'failed'
-                        ? 'failed'
-                        : 'todo'
-                }
-                onPress={c ? () => open(c.conversationId) : undefined}
-              />
-            );
-          })}
-        </section>
-      ))}
-    </>
-  );
-}
 function Feed({ api, version, open }: DataProps & { open: (id: string) => void }) {
+  const locale = useLocale();
   const t = useCopy(),
     result = useRead(api.feed, version);
   return (
@@ -449,7 +405,7 @@ function Feed({ api, version, open }: DataProps & { open: (id: string) => void }
           key={i}
           title={n.title}
           body={n.summary}
-          time={new Date(n.createdAt).toLocaleDateString()}
+          time={new Date(n.createdAt).toLocaleDateString(locale)}
           icon={n.seen ? 'calendar' : 'bell'}
           unread={!n.seen}
           action={n.conversationId ? t('查看', 'Open') : undefined}
@@ -463,6 +419,7 @@ function Feed({ api, version, open }: DataProps & { open: (id: string) => void }
 }
 
 function Chat({ id, api, version }: DataProps & { id: string }) {
+  const locale = useLocale();
   const t = useCopy(),
     result = useRead(() => api.snapshot(id), version);
   const [text, setText] = useState(''),
@@ -553,7 +510,7 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
                 }
                 timestamp={
                   m.createdAt
-                    ? new Date(m.createdAt).toLocaleTimeString([], {
+                    ? new Date(m.createdAt).toLocaleTimeString(locale, {
                         hour: '2-digit',
                         minute: '2-digit',
                       })
@@ -566,11 +523,7 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
           {approvals.map((a) => (
             <fieldset key={a.id} disabled={busy} inert={busy}>
               <ApprovalCard
-                request={{
-                  type: 'tool_call',
-                  tool: a.kind,
-                  parameters: JSON.stringify(a.details, null, 2),
-                }}
+                request={approvalRequest(a)}
                 onDecision={(decision) => act(() => api.approve(id, a.id, decision))}
               />
             </fieldset>
@@ -589,6 +542,8 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
         {files.map((file) => (
           <button
             key={file.id}
+            className="file-chip"
+            aria-label={t(`移除附件 ${file.name}`, `Remove attachment ${file.name}`)}
             disabled={busy}
             onClick={() => {
               pending.current = null;
@@ -600,6 +555,7 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
         ))}
         <div className="editor">
           <textarea
+            rows={1}
             value={text}
             disabled={busy}
             placeholder={t('输入消息…', 'Message…')}

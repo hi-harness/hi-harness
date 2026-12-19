@@ -1,3 +1,4 @@
+import type { GoalSummary, Task } from '@hi-harness/contracts';
 import { View } from '../rn.js';
 import { useTheme, useCopy } from '../theme/index.js';
 import {
@@ -70,32 +71,31 @@ export function ConversationRow({
 }
 export interface GoalTaskRowProps {
   title: string;
-  status: 'todo' | 'running' | 'done' | 'failed';
-  pending?: boolean;
+  status: GoalSummary['state'] | Task['state'];
   owner?: string;
-  due?: string;
   onPress?: (() => void) | undefined;
 }
-export function GoalTaskRow({ title, status, pending, owner, due, onPress }: GoalTaskRowProps) {
+export function GoalTaskRow({ title, status, owner, onPress }: GoalTaskRowProps) {
   const t = useCopy();
   const labels = {
-    todo: t('待办', 'To do'),
-    running: t('进行中', 'In progress'),
-    done: t('已完成', 'Done'),
-    failed: t('失败', 'Failed'),
-  };
-  const tone = { todo: 'neutral', running: 'accent', done: 'success', failed: 'danger' } as const;
+    active: [t('跟进中', 'Active'), 'accent'],
+    paused: [t('已暂停', 'Paused'), 'neutral'],
+    cancelled: [t('已取消', 'Cancelled'), 'neutral'],
+    achieved: [t('已达成', 'Achieved'), 'success'],
+    open: [t('待办', 'To do'), 'neutral'],
+    in_progress: [t('进行中', 'In progress'), 'accent'],
+    done: [t('已完成', 'Done'), 'success'],
+    closed: [t('已关闭', 'Closed'), 'neutral'],
+    awaiting_confirmation: [t('待确认', 'Pending'), 'warning'],
+  } as const;
+  const [label, tone] = labels[status] ?? [status, 'neutral'];
   return (
     <ListRow
       onPress={onPress}
       title={title}
-      subtitle={[owner, due].filter(Boolean).join(' · ')}
-      trailing={
-        <View style={{ alignItems: 'flex-end', gap: 6 }}>
-          <StatusLabel tone={tone[status]} label={labels[status]} />
-          {pending && <Badge tone="warning" label={t('待确认', 'Pending confirmation')} />}
-        </View>
-      }
+      {...(owner && { subtitle: owner })}
+      chevron={!!onPress}
+      trailing={<StatusLabel tone={tone} label={label} />}
     />
   );
 }

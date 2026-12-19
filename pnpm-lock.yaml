@@ -445,6 +445,9 @@ importers:
       '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@hi-harness/design-tokens':
+        specifier: workspace:*
+        version: link:../../packages/design-tokens
       '@hi-harness/secure-transport':
         specifier: workspace:*
         version: link:../../packages/secure-transport
