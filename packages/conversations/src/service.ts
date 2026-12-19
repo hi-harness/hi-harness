@@ -1,5 +1,6 @@
 import { withModelUsageSource } from '@hi-harness/model-usage';
 import { extractAttachmentLinks } from '@hi-harness/contracts/chat-attachment';
+import { forkTranscript } from './sidechat-fork.js';
 import { indexTranscriptMessage } from './session-transcript.js';
 import { rowOutputMessages } from './output-context.js';
 import { conversationMessageKey } from '@hi-harness/storage';
@@ -146,57 +147,17 @@ async function forkTitle(state: ConversationRows, source: ConversationView) {
 
 async function copyForkTranscript(
   state: ConversationRows,
+  context: RequestContext,
   conversationId: string,
   end: MessageView,
 ) {
   // Copy display data only. Never clone work, approvals, deliveries or tool calls.
-  const rows = await state.messages({ conversationId: end.conversationId, throughSeq: end.seq });
-  // A follow-up can be saved before the previous reply arrives. Use the
-  // completed runs in this prefix, not the insertion order of questions.
-  const answered = new Set<string>();
-  const questionRuns = new Map<string, string>();
-  const questions: MessageView[] = [];
-  for (const row of rows) {
-    if (row.role === 'user') {
-      if (row.forkSourceRunId) questionRuns.set(row.messageId, row.forkSourceRunId);
-      else questions.push(row);
-    } else if (row.role === 'assistant' && !row.userInputRequest) {
-      const id = row.forkSourceRunId ?? row.originRunId;
-      if (id) answered.add(id);
-    }
-  }
-  const excluded = new Set<string>();
-  for (let offset = 0; offset < questions.length; offset += 512) {
-    const work = await state.work({
-      conversationId: end.conversationId,
-      messageIds: questions.slice(offset, offset + 512).map((row) => row.messageId),
-    });
-    for (const { view } of work) {
-      if (view.runId) questionRuns.set(view.messageId, view.runId);
-      else excluded.add(view.messageId);
-    }
-  }
+  const rows = await forkTranscript(state.tx, context, end);
   const ids = new Map<string, string>();
   let seq = 0;
-  for (const row of rows) {
-    const questionRun = questionRuns.get(row.messageId);
-    if (
-      excluded.has(row.messageId) ||
-      (questionRun && !answered.has(questionRun)) ||
-      row.role === 'system' ||
-      (row.displayText === '' && !row.quote)
-    )
-      continue;
+  for (const { message: row, runId: forkSourceRunId } of rows) {
     const messageId = randomUUID();
     ids.set(row.messageId, messageId);
-    // Copied chats have no work records. Keep the question's original boundary
-    // so another fork can still exclude follow-ups queued before this reply.
-    const forkSourceRunId =
-      row.role === 'user'
-        ? questionRun
-        : row.userInputRequest
-          ? undefined
-          : (row.forkSourceRunId ?? row.originRunId);
     const copy: MessageView = {
       conversationId,
       messageId,
@@ -1913,7 +1874,7 @@ export function createManagedConversationService(
           },
           conversationId,
         );
-        await copyForkTranscript(state, conversationId, end);
+        await copyForkTranscript(state, context, conversationId, end);
         await change(state, { type: 'conversation.created', conversation: fork });
         return conversationId;
       });

@@ -7,7 +7,7 @@ import {
 } from '@hi-harness/contracts';
 import type { StorageTransaction } from '@hi-harness/storage';
 import type { Work } from './conversation-rows.js';
-import { getRunDetails } from './run-details.js';
+import { getRunDetail, getRunDetails } from './run-details.js';
 import type { RuntimeConversationOptions } from './chat-api.js';
 
 type ConfirmedFork = { nativeId: string; messageId: string };
@@ -44,6 +44,92 @@ export async function requireSidechatOwner(
     throw new ApplicationError('forbidden', 'Session belongs to a different principal');
 }
 
+// Use the same transcript for native validation and the saved copy. A stopped
+// turn has a question and a native ID, but no assistant reply to carry that ID.
+export async function forkTranscript(
+  tx: StorageTransaction,
+  context: RequestContext,
+  end: MessageView,
+) {
+  const rows = await tx.conversationRows<MessageView>({
+    kind: 'messages',
+    conversationId: end.conversationId,
+    throughSeq: end.seq,
+  });
+  const visible = rows
+    .map(({ value }) => value)
+    .filter((m) => m.role !== 'system' && (m.displayText !== '' || m.quote));
+  const included = new Set<string>();
+  const questions: string[] = [];
+  const possiblyStopped = new Set<string>();
+  for (const row of visible) {
+    if (row.role === 'user') {
+      if (row.forkSourceRunId) possiblyStopped.add(row.forkSourceRunId);
+      else questions.push(row.messageId);
+    } else if (!row.userInputRequest) {
+      const id = row.forkSourceRunId ?? row.originRunId;
+      if (id) included.add(id);
+    }
+  }
+
+  const questionRuns = new Map<string, string | undefined>();
+  for (let start = 0; start < questions.length; start += 512) {
+    const work = await tx.conversationRows<Work>({
+      kind: 'work',
+      conversationId: end.conversationId,
+      messageIds: questions.slice(start, start + 512),
+    });
+    for (const { value } of work) {
+      const { view, origin } = value;
+      questionRuns.set(view.messageId, view.runId);
+      if (
+        view.runId &&
+        (view.state === 'failed' || view.state === 'cancelled') &&
+        !value.outcomeUnconfirmed &&
+        origin.principalId === context.principalId &&
+        origin.delegationRef === context.delegationRef
+      )
+        possiblyStopped.add(view.runId);
+    }
+  }
+
+  // A question can be queued before the selected reply, then fail after it.
+  // Compare dispatch sequence numbers only within the same source conversation.
+  const candidates = [...possiblyStopped].filter((id) => !included.has(id));
+  const endId = end.forkSourceRunId ?? end.originRunId;
+  if (candidates.length && endId) {
+    const boundary = (await getRunDetail(tx, endId))?.value.run;
+    const endSeq = boundary?.messages[0]?.seq;
+    if (!boundary || endSeq === undefined)
+      throw new ApplicationError('unavailable', 'Conversation run detail is missing');
+    for (let start = 0; start < candidates.length; start += 64) {
+      const details = await getRunDetails(tx, candidates.slice(start, start + 64));
+      for (const { id, value } of details) {
+        const { run, events } = value;
+        if (run.status !== 'failed' && run.status !== 'cancelled') continue;
+        const seq = run.messages[0]?.seq;
+        if (seq === undefined || (run.conversationId === boundary.conversationId && seq >= endSeq))
+          continue;
+        if (events.some((event) => event.nativeRunId)) included.add(id);
+      }
+    }
+  }
+
+  const transcript: { message: MessageView; runId: string | undefined }[] = [];
+  for (const message of visible) {
+    let runId: string | undefined;
+    if (message.role === 'user') {
+      runId = message.forkSourceRunId ?? questionRuns.get(message.messageId);
+      if (!runId && questionRuns.has(message.messageId)) continue;
+      if (runId && !included.has(runId)) continue;
+    } else if (!message.userInputRequest) {
+      runId = message.forkSourceRunId ?? message.originRunId;
+    }
+    transcript.push({ message, runId });
+  }
+  return transcript;
+}
+
 // Native history may contain turns written by another client. Verify the complete
 // visible prefix before creating a branch, including replies inherited from ancestors.
 export async function verifyForkHistory(
@@ -59,44 +145,37 @@ export async function verifyForkHistory(
     'Side chat history differs from native history',
   );
   return storage.transaction(context, async (tx) => {
-    const rows = await tx.conversationRows<MessageView>({
-      kind: 'messages',
-      conversationId: end.conversationId,
-      throughSeq: end.seq,
-    });
+    const rows = await forkTranscript(tx, context, end);
     const runs = new Set<string>();
-    for (const { value } of rows) {
-      if (
-        value.role !== 'assistant' ||
-        value.userInputRequest ||
-        (value.displayText === '' && !value.quote)
-      )
-        continue;
-      const id = value.forkSourceRunId ?? value.originRunId;
-      if (id) runs.add(id);
-    }
+    for (const { runId } of rows) if (runId) runs.add(runId);
     const ids = [...runs];
     // A reply fork only needs the selected prefix. A whole copy must also
     // account for any turns appended in another client.
     if (whole && ids.length !== nativeTurnIds.length) throw mismatch;
-    const last = nativeTurnIds[ids.length - 1];
-    if (
-      !last ||
-      rows.at(-1)?.value.messageId !== end.messageId ||
-      ids.at(-1) !== (end.forkSourceRunId ?? end.originRunId)
-    )
-      throw mismatch;
-    // A run can emit several assistant messages. Compare each run once, in
-    // transcript order. Storage does not guarantee the order of a batch read.
+    // Each ancestor contributes a contiguous prefix. Within that conversation,
+    // the first recorded message gives the dispatch order, even for queued inputs.
+    const sources = new Map<string, { id: string; seq: number; nativeId: string }[]>();
     for (let start = 0; start < ids.length; start += 64) {
-      const batch = ids.slice(start, start + 64);
-      const details = await getRunDetails(tx, batch);
-      const turns = new Map(details.map(({ id, value }) => [id, turnId(value)]));
-      for (const [i, id] of batch.entries()) {
-        const expected = turns.get(id);
-        if (!expected || expected !== nativeTurnIds[start + i]) throw mismatch;
+      const details = await getRunDetails(tx, ids.slice(start, start + 64));
+      for (const { id, value } of details) {
+        const nativeId = turnId(value);
+        const seq = value.run.messages[0]?.seq;
+        if (!nativeId || seq === undefined) throw mismatch;
+        const source = value.run.conversationId;
+        const group = sources.get(source) ?? [];
+        group.push({ id, seq, nativeId });
+        sources.set(source, group);
       }
     }
+    const ordered = [...sources.values()].flatMap((group) => group.sort((a, b) => a.seq - b.seq));
+    const last = nativeTurnIds[ordered.length - 1];
+    if (
+      !last ||
+      rows.at(-1)?.message.messageId !== end.messageId ||
+      ordered.at(-1)?.id !== (end.forkSourceRunId ?? end.originRunId) ||
+      ordered.some(({ nativeId }, i) => nativeId !== nativeTurnIds[i])
+    )
+      throw mismatch;
     return last;
   });
 }
