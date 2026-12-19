@@ -5,6 +5,7 @@ import { createDesktopGoals } from './goals/desktop-goals.js';
 import { selectedHarnesses } from '@hi-harness/harness-adapter';
 import { createHarnessRuntime, runHarnessInference } from '@hi-harness/execution';
 import { renderDeviceEnvironment } from './device-environment.js';
+import { delegationSupport } from './delegation-support.js';
 import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
 import { createChatInlineImages } from './conversations/chat-inline-images.js';
@@ -1091,18 +1092,16 @@ export async function assembleRuntime(
             .filter(Boolean)
             .join('\n\n');
         }
+        const reportsChildSessions =
+          profile?.kind !== 'codex' &&
+          runtimes
+            .list(request)
+            .some((item) => item.profileId === profileId && item.reportsChildSessions);
         const delegation = await createPromptService().render({
           id: 'runtime.delegation-support',
-          version: '1.1.0',
+          version: '1.2.0',
           variables: {
-            support:
-              profile?.kind === 'codex'
-                ? 'Codex persists subtask completion results, delivers them back to the owning conversation and wakes that conversation'
-                : runtimes
-                      .list(request)
-                      .some((item) => item.profileId === profileId && item.reportsChildSessions)
-                  ? 'OpenCode reports native subtask results to the owning conversation when the CLI advertises child session updates'
-                  : 'this runtime does not deliver native subtask results asynchronously, so do not end the parent turn expecting results to arrive automatically',
+            support: delegationSupport(profile?.kind, reportsChildSessions),
           },
         });
         runtime.systemPrompt = [runtime.systemPrompt, delegation.text].filter(Boolean).join('\n');
