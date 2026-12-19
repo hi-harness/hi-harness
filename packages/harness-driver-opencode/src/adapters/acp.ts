@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   AcpDriver,
@@ -19,6 +20,7 @@ import type { OpenCodeAcpOptions } from '../contract.js';
 
 import {
   childResult,
+  childResultsSince,
   historyReference,
   historyPage as readPage,
   turnReceipt,
@@ -90,13 +92,16 @@ export class OpenCodeAcpDriver extends AcpDriver {
       if (method !== 'opencode/session/child_update') return;
       const result = childStatus.safeParse(params);
       if (!result.success) return;
-      const { rootSessionId, parentSessionId, childSessionId, status } = result.data;
+      const { rootSessionId, childSessionId, status } = result.data;
       if (!ownsSession(rootSessionId)) return;
+      // ACP repeats the same status tuple across turns and supplies no event ID.
+      // Wake the reader for each notification. The persisted idle ID deduplicates results.
+      const activityId = randomUUID();
       for (const listener of this.childListeners)
         listener({
           parentThreadId: rootSessionId,
           childThreadId: childSessionId,
-          activityId: JSON.stringify([parentSessionId, childSessionId, status]),
+          activityId,
           kind:
             status === 'running'
               ? 'started'
@@ -111,6 +116,9 @@ export class OpenCodeAcpDriver extends AcpDriver {
     return () => {
       this.childListeners.delete(listener);
     };
+  }
+  readSubagentResultsSince(id: string, afterNativeId: string) {
+    return childResultsSince(this.nativeOptions, id, afterNativeId);
   }
   readSubagentResult(id: string): Promise<RunResult | null> {
     return childResult(this.nativeOptions, id);

@@ -36,6 +36,7 @@ import type {
   HookName,
   Json,
   RunResult,
+  SubagentResultRange,
   Session,
   SessionOptions,
   Snapshot,
@@ -397,6 +398,15 @@ export class Harness {
   subscribeSubagents(listener: (activity: SubagentActivity) => void): (() => void) | undefined {
     this.active();
     return this.driver.subscribeSubagents?.(listener);
+  }
+  /** Undefined means the driver can only be queried for the latest result. */
+  async readSubagentResultsSince(
+    nativeId: string,
+    afterNativeId: string,
+  ): Promise<SubagentResultRange | undefined> {
+    this.active();
+    if (!afterNativeId) return null;
+    return this.driver.readSubagentResultsSince?.(nativeId, afterNativeId);
   }
   async readSubagentResult(nativeId: string): Promise<RunResult | null> {
     this.active();
