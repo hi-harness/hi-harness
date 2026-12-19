@@ -127,11 +127,11 @@
   outline: none;
   box-shadow: none;
 }
-.cr-groups .cr-navigation[data-focus-visible] > span {
+.cr-groups .cr-navigation:is(:focus-visible, [data-focus-visible]) > span {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.cr-groups .cr-navigation:is([data-hovered], [data-focus-visible]) {
+.cr-groups .cr-navigation:is([data-hovered], :focus-visible, [data-focus-visible]) {
   background-color: var(--list-row-hover);
 }
 .cr-groups .cr-catalog,
