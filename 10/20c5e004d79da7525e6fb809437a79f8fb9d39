@@ -1,0 +1,153 @@
+apps/desktop/native/DesktopAccounts.swift
+  s_2eac2807a8fabc::t_952a16fd235d28 208
+apps/desktop/src/renderer/app/App.tsx
+  s_2eac2807a8fabc::t_00bbfc3584525f 1524,2091-2095,2433,2435
+apps/desktop/src/renderer/i18n/locale-messages.ts
+  s_2eac2807a8fabc::t_6c7ba67dc434f7 3377-3389,7467-7480
+apps/desktop/src/renderer/pages/chat/chat-layout.css
+  s_2eac2807a8fabc::t_97794d9421f078 218-245
+apps/desktop/src/renderer/pages/chat/chat-messages.tsx
+  s_2eac2807a8fabc::t_3df1e1be3802f8 140-142,145
+apps/desktop/src/renderer/pages/chat/chat.tsx
+  s_2eac2807a8fabc::t_2f4f559b4c8ca1 1-3,890-891,927-928,1568-1574,1929,3268,3466-3487,3558-3569
+apps/desktop/src/renderer/pages/chat/messages/message-quote.tsx
+  s_2eac2807a8fabc::t_467f27a7effab0 11,133,144,217,219-220,357
+apps/desktop/src/renderer/pages/chat/messages/message-references.ts
+  s_2eac2807a8fabc::t_3415447b3cdc60 3,30-38
+apps/desktop/src/renderer/pages/chat/messages/message-references.unit.test.ts
+  s_2eac2807a8fabc::t_77593de870c769 3-4,25-56
+apps/desktop/src/renderer/pages/chat/sidechat-fork.tsx
+  s_2eac2807a8fabc::t_f8b76d137e67d8 1-146
+apps/desktop/src/renderer/pages/chat/sidechats.css
+  s_2eac2807a8fabc::t_65ad5f1eaca058 254-264
+apps/desktop/src/renderer/pages/chat/sidechats.tsx
+  s_2eac2807a8fabc::t_4c73e696c863cd 1-3,125-126,139-140,175-192,408,421,430-434,439,444,703,939-961,1239,1335-1346,1386-1463
+apps/desktop/tests/sidechats-async.unit.test.mjs
+  s_2eac2807a8fabc::t_f6d7fb07521947 70,74,88-90,128-148,189-264
+apps/runtime-service/src/bootstrap/conversations/subagent-pending.ts
+  s_2eac2807a8fabc::t_0700972783832e 1-88
+apps/runtime-service/src/bootstrap/conversations/subagent-results.ts
+  s_2eac2807a8fabc::t_48d26b2c541030 10-11,47,49-59,63,66,72-74,194-198,206-209,266-270,276,299-303,306-309,316,326,330,332-333,358-370,378,383-386
+apps/runtime-service/src/bootstrap/events/main-followups.ts
+  s_2eac2807a8fabc::t_81c56c65c64e6e 73,88-89,91-92,102-108
+apps/runtime-service/src/harnesses.ts
+  s_2eac2807a8fabc::t_b1b22dba5a276e 5-10,75-80,151-152,155
+apps/runtime-service/tests/main-followups.unit.test.mjs
+  s_2eac2807a8fabc::t_0f91d15e2d89dd 192-244
+docs/developers/adapter.md
+  s_2eac2807a8fabc::t_d7d98c297dea55 58-63
+docs/guides/goals.md
+  s_2eac2807a8fabc::t_7709cccbc891a2 17-18
+docs/guides/runtime-model.md
+  s_2eac2807a8fabc::t_9d989b9fc43037 59-70
+docs/zh/developers/adapter.md
+  s_2eac2807a8fabc::t_f455e4d29ee896 58-63
+docs/zh/guides/goals.md
+  s_2eac2807a8fabc::t_250b9c7697a8ce 17-18
+docs/zh/guides/runtime-model.md
+  s_2eac2807a8fabc::t_37f3f0666f9796 59-70
+packages/client-sdk/src/chat.ts
+  s_2eac2807a8fabc::t_991f262f98efa7 470-471
+packages/contracts/src/chat.ts
+  s_2eac2807a8fabc::t_434e1858b98c63 53-55
+packages/contracts/src/conversation.ts
+  s_2eac2807a8fabc::t_b72060066bdfc9 30-31,54-57
+packages/contracts/src/errors.ts
+  s_2eac2807a8fabc::t_a1571278657cd0 14
+packages/contracts/src/output.ts
+  s_2eac2807a8fabc::t_d968278f766f77 143-144,176-178,271-272
+packages/contracts/src/sidechats.ts
+  s_2eac2807a8fabc::t_bd2993e5934339 8-17,46
+packages/conversations/src/api.ts
+  s_2eac2807a8fabc::t_9f0bbf0a5169c9 89-94
+packages/conversations/src/chat-api.ts
+  s_2eac2807a8fabc::t_7f47e5618a3bd5 43-46
+packages/conversations/src/runtime.ts
+  s_2eac2807a8fabc::t_6faf970245ece1 1,166,168,196-209,542-549,1693-1698,1761-1796,1831-1841,1989-1991,2000,2008,2680-2765,2767-2781,2789,2821,2832-2849,2854
+packages/conversations/src/service.ts
+  s_2eac2807a8fabc::t_a43f9c3b7114ea 3,128-179,1824-1882
+packages/conversations/src/sidechat-fork.ts
+  s_2eac2807a8fabc::t_211e0aae16f9e3 1-275
+packages/gateway/src/http.ts
+  s_2eac2807a8fabc::t_dfaf6601e85eb4 138,510,517-518
+packages/gateway/src/runtime-routes.ts
+  s_2eac2807a8fabc::t_fee7884b960e4c 18,1289-1296
+packages/goals/src/task-confirmation.ts
+  s_2eac2807a8fabc::t_ca6d44bbbe99a3 4,23-30,50-51,69-108,110-127,129,165-178,180-182
+packages/harness-adapter/src/api.ts
+  s_2eac2807a8fabc::t_afc57f9c77cf3e 259-263,271,310,425-433
+packages/harness-adapter/src/built.ts
+  s_2eac2807a8fabc::t_8cbb36db4301a4 3,11,26-28
+packages/harness-adapter/src/harness.ts
+  s_2eac2807a8fabc::t_cd7d6538a9440e 190-201,346-354,361-367,1045-1047,1059-1072
+packages/harness-adapter/src/index.ts
+  s_2eac2807a8fabc::t_5749bbe4902c5e 27
+packages/harness-adapter/tests/conversations.native.test.mjs
+  s_2eac2807a8fabc::t_d3d1c9e91dde35 205-218
+packages/harness-adapter/tests/harness.unit.test.mjs
+  s_2eac2807a8fabc::t_3f945bc6c174fc 55-96
+packages/harness-driver-claude-code/src/adapters/claude-code.ts
+  s_2eac2807a8fabc::t_e45eec4089291b 768-776,1046-1058,1071-1072,1078-1079,1083,1089,1094,1117-1124,1127-1128,1304,1375,1378-1379
+packages/harness-driver-claude-code/src/adapters/protocol.ts
+  s_2eac2807a8fabc::t_0075181785dd7d 108-109,115,124,126,128-130,132-134,136-141,145-149,151-157,166-169,171-189,236,300,346,362,397-412,414-417,419,423-424,426,431-435
+packages/harness-driver-claude-code/tests/driver.integration.test.mjs
+  s_2eac2807a8fabc::t_765a30fb50ea3c 2,6,8-9,12,16-21,33-294,296,326,346,389,463,493,552,602,654,683,736,770,790
+packages/harness-driver-codex/src/adapters/codex.ts
+  s_2eac2807a8fabc::t_ad629b725826d9 263-266,280,310-311,395-396,400,411,425-426,430,432,447,471-472,476,494,505-507,548-550,613-617,942,1312-1321,1324-1338,1343-1390,1628,1672,1696,1708,1930,2000-2003
+packages/harness-driver-codex/src/adapters/rpc.ts
+  s_2eac2807a8fabc::t_ca42081e7a7557 18,24,48,85,89-90,137-142,153-181,196,198-210,222,233-238,273-278,280,286-289,313,315
+packages/harness-driver-codex/src/build.ts
+  s_2eac2807a8fabc::t_5e38d562b9e1f8 9-12
+packages/harness-driver-codex/tests/exit.integration.test.mjs
+  s_2eac2807a8fabc::t_5b16098872efff 1-272
+packages/notifications/README.md
+  s_2eac2807a8fabc::t_37360f233cbed0 21-22
+packages/notifications/src/output-service.ts
+  s_2eac2807a8fabc::t_56ff2bfa4fe67c 43-47,49-50,186,588-589,794-798,801-807,810-865,1462-1484,2015-2017,2019,2027
+packages/runtime/src/api.ts
+  s_2eac2807a8fabc::t_375d8cd006ec1b 77-78,249-252,269-278
+packages/runtime/src/host.ts
+  s_2eac2807a8fabc::t_2698c58cefae67 1048-1051,1069-1117
+packages/storage/src/api.ts
+  s_2eac2807a8fabc::t_fdc57589024eb3 538-542
+packages/storage/src/planners/planning-planner.ts
+  s_2eac2807a8fabc::t_94cf52a2d0e556 459-463
+scripts/build/harness-adapter.mjs
+  s_2eac2807a8fabc::t_c6be1d62d2eae5 184
+tests/conversations/child-result-delivery.integration.test.mjs
+  s_2eac2807a8fabc::t_f2ebc59a862f1f 269-523
+tests/conversations/conversation-runtime.integration.test.mjs
+  s_2eac2807a8fabc::t_85f5f65a4a91cf 1271,1277-1278,1310-1320,1333-1454
+tests/execution/output-claim-delivery.integration.test.mjs
+  s_2eac2807a8fabc::t_7fb9ed142ed620 631,856-988
+tests/goals/task-decision-delivery.integration.test.mjs
+  s_2eac2807a8fabc::t_2e1fb195f1f488 11-13,167-464
+tests/harness/codex-sidechat-fork.platform.test.mjs
+  s_2eac2807a8fabc::t_11703942b49dbb 1-224
+tests/runtime/sidechat-history-decoupling.unit.test.mjs
+  s_2eac2807a8fabc::t_4e031a47bef390 169-213
+website/assets/blog/proactive-agent-architecture/en-145.svg
+  s_2eac2807a8fabc::t_3e63b7f699c767 1-30
+website/blog/posts.json
+  s_2eac2807a8fabc::t_e6048ee7be431c 2-14
+website/blog/proactive-agent-architecture/en.md
+  s_2eac2807a8fabc::t_95639268b5a910 1-343
+website/blog/proactive-agent-architecture/zh.md
+  s_2eac2807a8fabc::t_30f47daadaa693 1-324
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "1020c5e004d79da7525e6fb809437a79f8fb9d39",
+  "prompts": {},
+  "sessions": {
+    "s_2eac2807a8fabc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a287fa-f73f-7981-8cc0-5e64fc7890f7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
