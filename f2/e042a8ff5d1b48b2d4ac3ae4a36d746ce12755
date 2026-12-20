@@ -1,0 +1,25 @@
+website/assets/blog/proactive-agent-architecture/en-145.svg
+  s_fcffb9a51dbc20::t_8354e2a9d5cff6 1-30
+website/blog/posts.json
+  s_fcffb9a51dbc20::t_79a78d1b94ac94 2-14
+website/blog/proactive-agent-architecture/en.md
+  s_fcffb9a51dbc20::t_e1f871016e5173 1-343
+website/blog/proactive-agent-architecture/zh.md
+  s_fcffb9a51dbc20::t_af3e4fafb48c25 1-324
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "f2e042a8ff5d1b48b2d4ac3ae4a36d746ce12755",
+  "prompts": {},
+  "sessions": {
+    "s_fcffb9a51dbc20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25f02-dc56-7ea1-9dd9-d34aa8a40cb7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
