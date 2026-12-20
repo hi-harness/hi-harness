@@ -18,7 +18,7 @@ Open **Goals** and look for **Friday release**. Select the goal to open its deta
 
 ## Start from a GitHub template
 
-Open **Goals → New goal**. Under **Start from**, choose **Follow GitHub releases** or **Track GitHub star milestones**. Enter a public repository such as `octocat/Hello-World`. The preview shows what the goal checks, the access it needs, the daily schedule, and which changes trigger an update.
+In **Ideas**, choose **Follow GitHub releases** or **Track GitHub star milestones**. Enter a public repository such as `octocat/Hello-World` or paste its URL, such as `https://github.com/octocat/Hello-World`. The preview shows what the goal checks, the access it needs, the daily schedule, and which changes trigger an update.
 
 Choose **Review in Main Chat** to open an editable draft. You can change the schedule or notification conditions before confirming. Browsing the templates and preparing the draft make no requests to GitHub.
 

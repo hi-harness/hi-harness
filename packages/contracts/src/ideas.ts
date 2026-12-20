@@ -12,6 +12,25 @@ export const githubRepositorySchema = z
   .trim()
   .max(256)
   .regex(/^https:\/\/github\.com\/[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})\/[a-zA-Z0-9_.-]+\/?$/i);
+// Goal starters also accept owner/name. PR reviews still require a repository URL.
+export const githubGoalRepositorySchema = z
+  .string()
+  .trim()
+  .max(256)
+  .transform((value) =>
+    /^https:\/\/github\.com\//i.test(value)
+      ? value.slice('https://github.com/'.length).replace(/\/$/, '')
+      : value,
+  )
+  .pipe(
+    z
+      .string()
+      .regex(/^[a-z\d]+(?:-[a-z\d]+)*\/[a-z\d_.-]{1,100}$/i)
+      .refine((repo) => {
+        const [owner, name] = repo.split('/');
+        return !!owner && owner.length <= 39 && name !== '.' && name !== '..';
+      }),
+  );
 export const ideaScheduleSchema = z
   .string()
   .trim()
@@ -80,7 +99,7 @@ export const ideaDefinitionSchema = z.strictObject({
     .string()
     .regex(/^[a-z][a-z0-9-]{0,63}$/)
     .optional(),
-  form: z.enum(['goal', 'github-pr-review']).optional(),
+  form: z.enum(['goal', 'github-pr-review', 'github-goal']).optional(),
 });
 export type IdeaDefinition = z.infer<typeof ideaDefinitionSchema>;
 export type IdeaView = IdeaDefinition & { pluginId: string; activationId: string };

@@ -49,6 +49,8 @@ test('Ideas use the requesting desktop language through draft rendering and Main
     'daily-plan',
     'deadlines',
     'github-pr-review',
+    'github-releases',
+    'github-stars',
     'industry-watch',
     'intro-work',
     'meetings',
@@ -80,8 +82,39 @@ test('Ideas use the requesting desktop language through draft rendering and Main
       const selection =
         idea.id === 'github-pr-review'
           ? { repository: 'https://github.com/example/another-repo', timezone: 'America/New_York' }
-          : {};
+          : idea.form === 'github-goal'
+            ? { repository: 'https://github.com/example/another-repo/' }
+            : {};
       const { draft } = await client.startIdea(idea, randomUUID(), selection, locale);
+      if (idea.form === 'github-goal') {
+        assert.ok(idea.placements.includes('starters'));
+        const copy = locale === 'en' ? idea.translations.en : idea.copy;
+        assert.equal(copy.includes.length, 4);
+        const repository = 'example/another-repo';
+        const preview = copy.includes.map(([, detail]) => detail.replaceAll('{repo}', repository));
+        assert.ok(preview[0].includes(repository));
+        assert.ok(draft.includes(preview.join('\n')));
+        assert.ok(draft.startsWith(locale === 'en' ? 'I’d like to create' : '我想创建'));
+        assert.equal(
+          (await client.startIdea(idea, randomUUID(), { repository }, locale)).draft,
+          draft,
+        );
+        const longest = 'a'.repeat(39) + '/' + 'x'.repeat(100);
+        const longDraft = await client.startIdea(
+          idea,
+          randomUUID(),
+          { repository: longest },
+          locale,
+        );
+        assert.ok(longDraft.draft.includes(longest));
+        for (const invalid of [
+          {},
+          { repository: 'https://evil.example/owner/repo' },
+          { repository, description: 'Replace the preview' },
+        ]) {
+          await assert.rejects(client.startIdea(idea, randomUUID(), invalid, locale));
+        }
+      }
       if (idea.id === 'github-pr-review') {
         assert.ok(draft.includes(selection.repository));
         assert.ok(draft.includes('America/New_York'));

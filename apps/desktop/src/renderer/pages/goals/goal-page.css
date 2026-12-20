@@ -441,6 +441,9 @@
   line-height: 20px;
   font-size: var(--hh-font-size-base);
 }
+.goal-repo-error {
+  color: var(--danger);
+}
 .goal-template-preview {
   display: grid;
   gap: 12px;

@@ -2,8 +2,9 @@ import { FeedbackToast } from '../../ui/result-toast.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { t, desktopLanguage } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
+  githubGoalRepositorySchema,
   githubRepositorySchema,
   ideaScheduleSchema,
   type IdeaGroup,
@@ -54,7 +55,8 @@ export function ideaGroupTitle(group: IdeaGroupSection): string {
 export function ideaOpensDialog(
   idea: Pick<IdeaView, 'pluginId' | 'form' | 'action' | 'copy'>,
 ): boolean {
-  if (idea.form === 'goal' || idea.form === 'github-pr-review') return true;
+  if (idea.form === 'goal' || idea.form === 'github-pr-review' || idea.form === 'github-goal')
+    return true;
   if (idea.action) return false;
   return idea.pluginId !== 'hh-ideas' && Boolean(idea.copy.includes?.length || idea.copy.how);
 }
@@ -164,7 +166,10 @@ export function IdeaDialog({
 }) {
   const [preparing, setPreparing] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [repository, setRepository] = useState('https://github.com/hi-harness/hi-harness');
+  const repositoryHintId = useId();
+  const [repository, setRepository] = useState(
+    idea.form === 'github-pr-review' ? 'https://github.com/hi-harness/hi-harness' : '',
+  );
   const [repositoryTouched, setRepositoryTouched] = useState(false);
   const [schedule, setSchedule] = useState(() => t('desktop.ideas.reviewScheduleDefault'));
   const [reviewLanguage, setReviewLanguage] = useState('en');
@@ -206,6 +211,71 @@ export function IdeaDialog({
         }
       />
     );
+  if (idea.form === 'github-goal') {
+    const parsed = githubGoalRepositorySchema.safeParse(repository);
+    const invalid = !parsed.success && (repositoryTouched || Boolean(repository.trim()));
+    const repo = parsed.success ? parsed.data : t('desktop.goal.template.placeholder');
+    return (
+      <Drawer
+        title={title}
+        className="prd-dialog goal-form-dialog"
+        onClose={onClose}
+        focusTitleOnOpen
+      >
+        <form
+          className="goal-create-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (parsed.success) void start({ repository: parsed.data });
+          }}
+        >
+          <div>
+            <label>
+              {t('desktop.goal.template.repo')}
+              <Input
+                variant="secondary"
+                fullWidth
+                disabled={preparing}
+                value={repository}
+                onChange={(event) => setRepository(event.target.value)}
+                onBlur={() => setRepositoryTouched(true)}
+                aria-describedby={repositoryHintId}
+                aria-invalid={invalid}
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+              />
+            </label>
+            <small
+              id={repositoryHintId}
+              aria-live="polite"
+              className={invalid ? 'goal-repo-error' : undefined}
+            >
+              {t(invalid ? 'desktop.goal.template.repoError' : 'desktop.goal.template.repoHint')}
+            </small>
+          </div>
+          <dl className="goal-template-preview">
+            {includes.map(([label, detail]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{detail.replaceAll('{repo}', repo)}</dd>
+              </div>
+            ))}
+          </dl>
+          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+          <footer>
+            <button type="submit" className="pill primary" disabled={preparing || !parsed.success}>
+              {preparing ? (
+                <LoadingLabel>{t('desktop.ideas.preparingDraft')}</LoadingLabel>
+              ) : (
+                t('desktop.goal.reviewInMainChat')
+              )}
+            </button>
+          </footer>
+        </form>
+      </Drawer>
+    );
+  }
   if (idea.form === 'github-pr-review') {
     const repositoryValid = githubRepositorySchema.safeParse(repository).success;
     const valid = repositoryValid && ideaScheduleSchema.safeParse(schedule).success;

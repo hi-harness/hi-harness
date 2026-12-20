@@ -1,12 +1,15 @@
 import { z } from 'zod';
 import {
   ApplicationError,
+  githubGoalRepositorySchema,
   githubRepositorySchema,
   ideaScheduleSchema,
   type IdeaDefinition,
+  type IdeaLocale,
 } from '@hi-harness/contracts';
 import { createPromptService } from '@hi-harness/prompts';
 import type { PluginRegistration } from '@hi-harness/plugin-sdk';
+import { githubGoalIdeas } from './github-goal-ideas.js';
 
 const timezoneSchema = z
   .string()
@@ -310,6 +313,7 @@ const builtInSpecs: readonly BuiltInIdeaSpec[] = [
   },
 ];
 
+const githubGoalFields = z.strictObject({ repository: githubGoalRepositorySchema });
 const goalFields = z.strictObject({
   title: z.string().trim().min(1).max(100),
   description: z.string().trim().min(1).max(1600),
@@ -392,6 +396,35 @@ export const builtInIdeas = (prompts = createPromptService()): PluginRegistratio
           };
         });
       }
+      async function goalDraft(selection: unknown, locale: IdeaLocale) {
+        const parsed = goalFields.safeParse(selection);
+        if (!parsed.success) throw new ApplicationError('invalid_request', 'Invalid goal draft');
+        return {
+          draft: (
+            await prompts.render({
+              id: locale === 'en' ? 'goal.draft-create.en' : 'goal.draft-create',
+              version: '1.0.0',
+              variables: parsed.data,
+            })
+          ).text.trim(),
+        };
+      }
+      for (const idea of githubGoalIdeas) {
+        api.ideas.register(idea, async (_context, selection, _signal, locale) => {
+          const parsed = githubGoalFields.safeParse(selection);
+          if (!parsed.success) throw new ApplicationError('invalid_request', 'Invalid repository');
+          const { repository } = parsed.data;
+          const copy = locale === 'en' ? idea.translations.en : idea.copy;
+          const title = `${copy.title} · ${repository}`;
+          const description = copy.includes
+            .map(([, detail]) => detail.replaceAll('{repo}', repository))
+            .join('\n');
+          return goalDraft(
+            { title: title.length <= 100 ? title : copy.title, description },
+            locale,
+          );
+        });
+      }
       api.ideas.register(
         {
           id: 'goal',
@@ -405,19 +438,7 @@ export const builtInIdeas = (prompts = createPromptService()): PluginRegistratio
             en: { title: 'Create goal', description: 'Describe your goal and the help you need.' },
           },
         },
-        async (_context, selection, _signal, locale) => {
-          const parsed = goalFields.safeParse(selection);
-          if (!parsed.success) throw new ApplicationError('invalid_request', 'Invalid goal draft');
-          return {
-            draft: (
-              await prompts.render({
-                id: locale === 'en' ? 'goal.draft-create.en' : 'goal.draft-create',
-                version: '1.0.0',
-                variables: parsed.data,
-              })
-            ).text.trim(),
-          };
-        },
+        (_context, selection, _signal, locale) => goalDraft(selection, locale),
       );
     },
   },
