@@ -47,9 +47,15 @@ if (actions.forkConversation.available) {
 
 OpenCode 根据已注册的 JSON Schema 发布工具参数。字符串字段可以声明 `format: "uri"`，也可以通过 `allOf` 组合多条正则约束。本地引用可以指向 draft-07 的 `definitions` 或 `$defs`，也支持递归定义。工具宿主会按原始 schema 校验每次调用的参数。
 
-## DeepSeek Harness 附件与历史会话
+## 引用其他执行器的会话
 
-在使用 DeepSeek Harness 的主聊或旁聊中，打开「+」，点击 DeepSeek Harness 下的「更多会话」，即可按项目浏览当前配置的原生会话。选中会话后，Runtime 从主机上的 DSH 会话日志读取用户和助手的对话正文，将只读快照加入草稿。发给模型的消息包含正文前 3,000 个字符和完整快照路径。日志缺失或无法读取时，界面会提示引用失败。
+在聊天输入框打开「+」，或输入 `@` 和关键词。点击「更多会话」可以搜索、翻页，跨来源最多选择四条对话。即使当前聊天使用其他执行器，Runtime 仍会校验来源配置的访问权限。选中后，Runtime 保存正文的只读快照，不恢复原会话。发给模型的消息包含正文前 3,000 个字符和完整快照路径。
+
+Codex 保留原有的项目列表。Pi 读取当前身份和配置对应的原生会话目录。DeepSeek Harness 和 OpenCode 2.x 通过 ACP 列出会话。OpenCode 1.x 通过 HTTP 读取已配置目录的历史。OpenClaw 需要具备读取所绑定 Agent 的会话列表和聊天记录的权限。
+
+在单一所有者的私有 Runtime 上，Claude Code、Antigravity CLI 和 Gemini CLI 可以直接读取主机上的本地日志，无需启动 CLI。例如，用 `createHarness('claude-code', { cwd, historyOnly: true })` 创建只读实例，调用 `searchReferences({ query, cursor })` 和 `readReference(id)`，最后释放实例。Antigravity 需要完整的 JSONL 对话记录。日志缺失或无法读取时，无法插入引用。
+
+## DeepSeek Harness 附件
 
 DSH 可通过 ACP 资源链接读取文件。在输入框添加或拖入 PNG 后，若当前路由声明支持图片输入，HH 会发送内联图片。其他情况下，DSH 可使用原生图片读取工具打开工作区中经过校验的附件。
 

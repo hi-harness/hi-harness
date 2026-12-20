@@ -2774,9 +2774,9 @@ async function startWithProvider(
       },
     });
     let stopping: Promise<void> | undefined;
-    // Only the local desktop owner may use the OS user's OpenCode credentials and history.
+    // Only the local desktop owner may use the OS user's credentials and session files.
     // Re-evaluate the owner on restore so changing the Gateway configuration cannot grant access.
-    async function useHostOpenCode(scope: DataScope) {
+    async function canUseHostHistory(scope: DataScope) {
       if (!privateGatewayLocal || dependencies.authenticate || config.accounts.length !== 1)
         return false;
       const account = await activeLocalAccount(config.accounts[0]!);
@@ -2787,7 +2787,7 @@ async function startWithProvider(
       );
     }
     const localRuntimes: RuntimeServiceHandle['localRuntimes'] = nativeRuntime && {
-      useHostOpenCode,
+      useHostOpenCode: canUseHostHistory,
       async connection(scope: DataScope) {
         const context = await agents.resolve(
           { scope, principalId: scope.accountId, requestId: randomUUID(), traceId: randomUUID() },
@@ -2919,7 +2919,10 @@ async function startWithProvider(
                 'forbidden',
                 'Only the account owner can inspect its native login',
               );
-            return dependencies.openCodeSetup!(context.scope, await useHostOpenCode(context.scope));
+            return dependencies.openCodeSetup!(
+              context.scope,
+              await canUseHostHistory(context.scope),
+            );
           },
         }),
         setupStatus: (kind, canManage) =>
@@ -2998,7 +3001,11 @@ async function startWithProvider(
                     sessionReferences: createSessionReferenceService({
                       root: join(config.storage.dataRoot, 'session-references'),
                       providers: async (request) => [
-                        ...nativeRuntime!.referenceProviders(request),
+                        ...nativeRuntime!.referenceProviders(
+                          request,
+                          request.principalId === request.scope.accountId &&
+                            (await canUseHostHistory(request.scope)),
+                        ),
                         ...((await dependencies.referenceSources?.(request, ingestion?.channels)) ??
                           []),
                       ],

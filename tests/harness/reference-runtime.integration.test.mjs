@@ -1,9 +1,88 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { dataScopeKey } from '@hi-harness/contracts';
+import { piInstallations } from '../fixtures/pi-cli.mjs';
 import { createRuntimeHost } from '../../apps/runtime-service/dist/harnesses.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createSessionReferenceService } from '../../packages/context/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
+
+test('Pi references read the existing native directory only for its owning profile and principal', async (t) => {
+  const root = await testDirectory('hh-reference-pi-');
+  const scope = { tenantId: 'test', accountId: 'owner', agentId: 'default' };
+  const owner = { scope, principalId: 'owner' };
+  const profileId = 'local-pi';
+  const host = createRuntimeHost({
+    profiles: [
+      {
+        profileId,
+        hostId: 'local',
+        kind: 'pi',
+        nativeHistory: true,
+        driver: { kind: 'pi', options: { cwd: root }, historyDirectory: root },
+      },
+    ],
+    harnessInstallations: piInstallations,
+  });
+  t.after(() => host.close());
+  const key = JSON.stringify([dataScopeKey(scope), owner.principalId, profileId]);
+  const dir = join(root, createHash('sha256').update(key).digest('hex'), 'sessions');
+  await mkdir(dir, { recursive: true });
+  const rows = [
+    { type: 'session', version: 3, id: 'pi-native', cwd: root },
+    {
+      type: 'message',
+      id: 'user',
+      parentId: null,
+      message: {
+        role: 'user',
+        content:
+          '<system-reminder>hidden\n[Turn initiated directly by the user]\n</system-reminder>\n\nRelease plan',
+      },
+    },
+    {
+      type: 'message',
+      id: 'answer',
+      parentId: 'user',
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'hidden' },
+          { type: 'text', text: 'Ready' },
+        ],
+        provider: 'local',
+        model: 'test',
+      },
+    },
+  ];
+  await writeFile(
+    join(dir, 'session.jsonl'),
+    rows
+      .map((row) =>
+        JSON.stringify({
+          ...row,
+          timestamp: '2026-10-30T12:00:00Z',
+        }),
+      )
+      .join('\n') + '\n',
+  );
+  const [provider] = host.referenceProviders(owner);
+  assert.equal(provider.id, 'pi:local-pi');
+  assert.equal(provider.crossProfile, true);
+  const page = await provider.list('release');
+  assert.equal(page.items[0].id, 'pi-native');
+  assert.equal(page.items[0].title, 'Release plan');
+  assert.equal(
+    (await provider.read({ id: page.items[0].id })).content,
+    '用户：\nRelease plan\n\n助手：\nReady',
+  );
+  const [other] = host.referenceProviders({ ...owner, principalId: 'other' });
+  assert.deepEqual((await other.list('')).items, []);
+  await assert.rejects(other.read({ id: 'pi-native' }), { code: 'not_found' });
+});
 
 test('Codex references distinguish a missing CLI from a failed reader startup and retry on reopen', async () => {
   const root = await testDirectory('hh-reference-startup-');
