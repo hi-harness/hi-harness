@@ -73,11 +73,11 @@ export function useStorageSpace(active: boolean) {
   const [notice, setNotice] = useState('');
   const [previewValid, setPreviewValid] = useState(false);
   const running = useRef(false);
-  const visit = useRef(0);
+  const visit = useRef<symbol | null>(null);
 
   const update = useCallback(async (cleanup?: { kind: CleanupKind; id: string }) => {
-    if (running.current) return;
     const startedIn = visit.current;
+    if (running.current || !startedIn) return;
     running.current = true;
     setBusy(cleanup?.kind ?? 'refresh');
     setError('');
@@ -100,12 +100,16 @@ export function useStorageSpace(active: boolean) {
         setSnapshot(await request<Snapshot>('storageSpace'));
         setPreviewValid(true);
       } catch {
-        if (startedIn === visit.current)
+        // Cleanup feedback belongs to its original visit, but every visit needs a fresh preview.
+        if (visit.current) {
           setError((previous) =>
             [previous, t('settings.storageSpace.couldNotReadStorageUsage')]
               .filter(Boolean)
               .join(''),
           );
+        } else {
+          setSnapshot(undefined);
+        }
       }
     } finally {
       running.current = false;
@@ -121,8 +125,8 @@ export function useStorageSpace(active: boolean) {
   }, [active, snapshot, update]);
 
   useLayoutEffect(() => {
+    visit.current = active ? Symbol() : null;
     if (!active) {
-      visit.current++;
       setNotice('');
       setError('');
     }
