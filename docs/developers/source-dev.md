@@ -128,6 +128,8 @@ With the Runtime Service running, set `HH_URL` to its HTTP(S) URL and `HH_API_TO
 
 Generation opens a sidechat and waits for background extraction to produce a record citing the submitted message. The service can decide that a source does not warrant a memory. Configure a working generation model and enable the Memory Store. With the Memory Store enabled, main chats, sidechats, and Goal chats automatically retrieve the same relevant account-scoped local memories during conversation; memory is not isolated by Goal.
 
+To test partial preference updates, set `HH_MEMORY_PRESERVE_CONFLICT_PREFERENCES=1` on the Runtime Service before starting it. For example, first say “I like fountain pens and prefer dotted paper.” Later say “I switched to pencils.” When the organizer would delete one conflicting personal note, the service can keep an independently supported paper preference under the old ID. It reviews at most one eligible deletion per session batch using one extra generation request and a second only if a candidate passes the evidence checks. Reviews use the configured generation model and may include recent user text and earlier evidence. Removing the variable disables future reviews. Existing records are unaffected by changing the flag.
+
 Commands print JSON. Recall includes the server's partial-result status. Generation waits up to 20 minutes by default and Chat waits up to 2 minutes. Use `--wait-seconds 0` to return after submission, or pass `--request-id` to reuse the same submission identity on a retry. Timing out leaves the server-side work running.
 
 ## Package a macOS disk image

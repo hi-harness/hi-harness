@@ -104,12 +104,17 @@ function normalizeRawOperation(raw: unknown, fallbackNow: string): unknown {
   return obj;
 }
 
-function eligibleExistingMemories(request: MemoryRequest) {
+export function eligibleExistingMemories(request: MemoryRequest) {
   const existing = request.existingContext;
   if (!existing) return [];
   return existing.memories.filter(
     (m) => !existing.superseded[m.memoryId] && m.origin !== 'user' && m.applicability === 'user',
   );
+}
+
+// Keep full provenance in storage. Only active excerpts may be shown to either model.
+export function operationEvidence(m: MemoryDocument) {
+  return m.checkScope && m.changes?.length ? m.evidence.slice(-1) : m.evidence;
 }
 
 export function operationContext(request: MemoryRequest) {
@@ -124,10 +129,7 @@ export function operationContext(request: MemoryRequest) {
     content: m.content,
     confidence: m.confidence,
     global: existing.promotedIds.includes(m.memoryId),
-    // Keep full provenance in storage, not obsolete instructions in the next extraction.
-    evidence: (m.checkScope && m.changes?.length ? m.evidence.slice(-1) : m.evidence).map(
-      ({ sourceId, quote }) => ({ sourceId, quote }),
-    ),
+    evidence: operationEvidence(m).map(({ sourceId, quote }) => ({ sourceId, quote })),
     occur_date: m.occurDate ?? m.occurredAt,
     valid_to: m.validToDate ?? m.validTo,
     update_time: m.updatedAt ?? m.createdAt,

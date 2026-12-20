@@ -107,6 +107,27 @@ export const promptManifest = [
     variables: ['criteria'],
   },
   {
+    id: 'memory.preference-veto',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/memory/preference-veto.v1.md',
+    variables: [],
+  },
+  {
+    id: 'memory.verify-preferences',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/memory/verify-preferences.v1.md',
+    variables: [],
+  },
+  {
+    id: 'memory.conflict-preferences',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/memory/conflict-preferences.v1.md',
+    variables: [],
+  },
+  {
     id: 'memory.global-index',
     version: '1.0.0',
     status: 'draft',

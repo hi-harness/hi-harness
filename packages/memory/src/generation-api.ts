@@ -142,6 +142,8 @@ export interface MemoryEmbeddingConfig {
   timeoutMs?: number;
 }
 export interface MemoryRequest {
+  /** Only populated for a scoped review of a proposed conflict deletion. */
+  factUpdate?: Readonly<Record<string, unknown>>;
   systemPrompt: string;
   environment: MemoryInput['environment'];
   events: MemorySource[];
@@ -333,6 +335,7 @@ export interface MemoryGenerationC4aTrace {
 }
 
 export interface MemoryGenerationC4bTargetTrace {
+  retainedFacts?: number;
   targetMemoryId: string;
   relation: 'conflict' | 'merge' | 'contradict' | 'correct' | 'support' | 'forget';
   priorConfidence: number | null;

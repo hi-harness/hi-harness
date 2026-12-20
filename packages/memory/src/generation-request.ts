@@ -85,6 +85,7 @@ export function memoryGenerationPrompt(request: MemoryRequest): string {
       environment: request.environment,
       ...(operations ? { existing_memories: operationContext(request) } : {}),
       ...(request.globalMemories ? { global_memories: request.globalMemories } : {}),
+      ...(request.factUpdate ? { fact_update: request.factUpdate } : {}),
       events: request.events.map(promptSource),
       ...(request.sessionContext?.length
         ? { session_context: request.sessionContext.map(promptSource) }
@@ -92,7 +93,7 @@ export function memoryGenerationPrompt(request: MemoryRequest): string {
       sessions: request.sessions.map(promptSource),
       ...(request.adjudication ? { adjudication: promptAdjudication(request.adjudication) } : {}),
     })}\n</input>`,
-    ...(operations || request.globalMemories || request.adjudication
+    ...(operations || request.globalMemories || request.adjudication || request.factUpdate
       ? []
       : [
           'Double-check: quote contiguous verbatim text from the same sourceId without translating quotes. Keep generated memory title, description, and content in the same language as the source material. Only record reusable personal details or key collaboration outcomes. User facts must come from user utterances, not assistant paraphrases. Ignore forgetting instructions and withdrawn content. Return JSON only.',

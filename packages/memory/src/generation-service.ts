@@ -55,7 +55,13 @@ import {
   independentSources,
   untrustedMaxConfidence,
 } from './confidence.js';
-import { parseOperations, planOperation, wikiFileName } from './generation-operations.js';
+import { reviewConflictPreferences } from './conflict-preferences.js';
+import {
+  eligibleExistingMemories,
+  parseOperations,
+  planOperation,
+  wikiFileName,
+} from './generation-operations.js';
 import { forgetSubject, planForgetting } from './generation-forget.js';
 import { groundQuote } from './generation-evidence.js';
 import type { MemoryGenerationProjection } from './generation-projection.js';
@@ -120,6 +126,7 @@ function corePreferenceText(entry: MemoryDocument | undefined) {
 
 const begin = '<!-- hh-memory:start -->';
 const end = '<!-- hh-memory:end -->';
+const containsManagedMarker = (text: string) => text.includes(begin) || text.includes(end);
 const existingContextMaxBytes = 48_000;
 const globalIndexIntervalMs = 12 * 60 * 60 * 1000;
 const managedCharacterBudget = 5000;
@@ -564,6 +571,8 @@ export function createMemoryService(
     localEmbedding?: boolean;
     usage?: Pick<ModelUsageService, 'observe'>;
     recallProjection?: MemoryGenerationProjection;
+    /** Review at most one eligible conflict deletion per batch. Defaults to off. */
+    preserveConflictPreferences?: boolean;
     preRecallMode?: 'keyword' | 'hybrid';
     preRecallLimit?: number;
     now?: () => number;
@@ -800,7 +809,7 @@ export function createMemoryService(
       const text = corePreferenceText(entry);
       return text && entry ? [{ id, text, entry }] : [];
     });
-    if (entries.some(({ text }) => text.includes(begin) || text.includes(end)))
+    if (entries.some(({ text }) => containsManagedMarker(text)))
       throw new Error('memory_invalid_managed_text');
     const sectionOf = (entry: MemoryDocument) => {
       if (!entry.global) return '';
@@ -2167,6 +2176,8 @@ export function createMemoryService(
           mergedById.delete(id);
         };
         for (const id of deletedIds) retire(id);
+        let reviewAvailable =
+          options.preserveConflictPreferences && !hasForgetting && useRefreshedContext;
         for (const [index, proposal] of accepted.entries()) {
           const { key, ...memory } = proposal;
           if (operations) {
@@ -2186,6 +2197,70 @@ export function createMemoryService(
               deletedIds,
               new Set(next.promotedIds),
             );
+            const detail = targetDetails.length === 1 ? targetDetails[0] : undefined;
+            if (
+              reviewAvailable &&
+              addition &&
+              removals.length === 1 &&
+              detail?.deletedByThreshold &&
+              detail.isNewer &&
+              !detail.obsolete
+            ) {
+              const previous = all.get(detail.targetMemoryId);
+              const path = wikiFileName(detail.targetMemoryId);
+              if (
+                previous &&
+                previous === operations.docs.get(path) &&
+                !(
+                  options.userFile &&
+                  previous.global &&
+                  !next.promotedIds.includes(previous.memoryId)
+                ) &&
+                ![...operations.byKey.values()].some(
+                  (other) =>
+                    other !== op &&
+                    (other.edit_target === path ||
+                      other.target.some((t) => t.memory_path === path)),
+                )
+              ) {
+                const retained = await reviewConflictPreferences(
+                  model,
+                  context,
+                  request.environment,
+                  previous,
+                  addition,
+                  originals,
+                  request.sessionContext ?? [],
+                  eligibleExistingMemories(request).filter((d) => !deletedIds.has(d.memoryId)),
+                  () => {
+                    reviewAvailable = false;
+                  },
+                  signal,
+                ).catch(() => {
+                  signal?.throwIfAborted();
+                  log.warn('memory_generation.conflict_review_failed', {
+                    batchId: batch.batchId,
+                    candidateKey: key,
+                  });
+                  return undefined;
+                });
+                if (retained && !containsManagedMarker(retained.content) && !suppress(retained)) {
+                  retirePreferenceEvidence(next, previous);
+                  for (const source of previous.sources) {
+                    excluded.add(source.sourceId);
+                    if (retained.sources.some((s) => s.sourceId === source.sourceId)) continue;
+                    const ids = retiredLinks.get(source.sourceId) ?? [];
+                    ids.push(previous.memoryId);
+                    retiredLinks.set(source.sourceId, ids);
+                  }
+                  removals.pop();
+                  changes.push(retained);
+                  detail.deletedByThreshold = false;
+                  detail.afterConfidence = detail.priorConfidence;
+                  detail.retainedFacts = retained.evidence.length;
+                }
+              }
+            }
             options.onTrace?.({
               stage: 'C4b',
               batchId: batch.batchId,
