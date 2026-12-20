@@ -1,0 +1,208 @@
+apps/desktop/src/renderer/pages/harnesses/codex-account.tsx
+  s_2eac2807a8fabc::t_14818d9470c2c2 144-145,147-150,152-158,162-163,165-173,183-189,233
+  s_2eac2807a8fabc::t_2bc4b2d30704d6 15,24,33,164,195-197
+  s_2eac2807a8fabc::t_2855ea3db9a6ef 3,92,142-143,159-161,174-179,191-194,198-203,295
+  s_2eac2807a8fabc::t_1663ff8542f82a 57,146,151,180-182,190
+apps/desktop/src/renderer/pages/harnesses/install-tasks.ts
+  s_2eac2807a8fabc::t_14818d9470c2c2 8-11,22-27,173-176,253-254,296-307,309-315
+  s_2eac2807a8fabc::t_c7ea7a658ea37e 1-7,12-21,28-172,177-252,255-295,308,316-323
+  s_2eac2807a8fabc::t_4446e03ba80300 324-328
+apps/desktop/src/renderer/pages/harnesses/codex-account.css
+  s_2eac2807a8fabc::t_43f2b1d36e31b0 137-138,169,171-172,174-187,190-212,218,220-223,225-227,229,236
+  s_2eac2807a8fabc::t_b98df6f8b0c6b5 114-116,133
+apps/desktop/src/renderer/pages/connections/directory-entries.ts
+  s_2eac2807a8fabc::t_96a9b355d9fe63 34-59
+  s_2eac2807a8fabc::t_e5fb2be62a2467 1-33,64,66-91
+  s_2eac2807a8fabc::t_dcea8f79b2bd08 60-63,65
+packages/channel-host/src/api.ts
+  s_2eac2807a8fabc::t_32948a3ea9e622 40
+apps/desktop/src/renderer/pages/harnesses/install-progress.tsx
+  s_2eac2807a8fabc::t_c7ea7a658ea37e 5-30,34-76,164
+  s_2eac2807a8fabc::t_ff7ba7442fe94e 104-116
+  s_2eac2807a8fabc::t_14818d9470c2c2 1-4,31-33,77-103,117-163
+apps/desktop/src/renderer/pages/connections/connections.tsx
+  s_2eac2807a8fabc::t_0fb4e9f75723d4 13-14,21,173,230-234,378,380-388,391,498,507,513-521,664,666,735,739,747,752-757,764-765,767-769,773,775,780,824-828,835-847,850,857,861,870,872,876,921,932,934-938,1107,1158-1174,1176-1180,1196,1198-1213,1216,1222,1224,1226-1234,1241,1243,1246-1252,1262-1264,1268-1272,1301-1325,1327-1360,1370-1371,1380,1417,1443,1783-1787,1829
+  s_2eac2807a8fabc::t_4e6e39d08c6e26 389-390
+  s_2eac2807a8fabc::t_4627baceaf86f8 770,1235-1240,1242,1244-1245
+packages/contracts/src/channel.ts
+  s_2eac2807a8fabc::t_32948a3ea9e622 22,30-31
+  s_2eac2807a8fabc::t_ade10f3082ceef 21
+apps/desktop/src/renderer/i18n/locale-messages.ts
+  s_2eac2807a8fabc::t_053e66b279363a 5185
+  s_2eac2807a8fabc::t_04a420ada1e8c5 3341,7415
+  s_2eac2807a8fabc::t_43f2b1d36e31b0 1315-1318,1324,1329,5196-5199,5205,5211
+  s_2eac2807a8fabc::t_a6c6edfff93478 578-579,1414,3180-3340,3342-3358,4392-4393,5308,7249-7414,7416-7433
+apps/desktop/src/renderer/pages/harnesses/runtime-layout.css
+  s_2eac2807a8fabc::t_ff7ba7442fe94e 15,732,806-807,820-821,823-825,831-833,835
+  s_2eac2807a8fabc::t_2bc4b2d30704d6 54-56,301-303,737,739,746,755-756
+  s_2eac2807a8fabc::t_04a420ada1e8c5 125-126,643-644,647-648,652,654,656,658,670-671
+  s_2eac2807a8fabc::t_14818d9470c2c2 3-14,16-53,57-124,127-300,304-551,569-636,638-642,645-646,649-651,653,655,657,659-669,672-724,726,730,733-736,740-745,747-754,757-805,837,843-844
+  s_2eac2807a8fabc::t_050055229cab15 1-2,552-568,637,725,727-729,731,738,808-819,822,826-830,834,836,838-842
+docs/developers/plugin.md
+  s_2eac2807a8fabc::t_6beda766c8a841 268
+  s_2eac2807a8fabc::t_c1c4fd7c850c3a 267
+apps/desktop/src/renderer/pages/connections/application-directory.tsx
+  s_2eac2807a8fabc::t_e5fb2be62a2467 1-10,12-15,17,19-22,24-26,29-54,56-63,66-83,85-93,98-137,139-141,144-173,176-183,186-193,196-199,201-207,212,214-217,220-227,245-268,270-287,291-321,325-360,366-463,470-476,478-491,493,495,497-504,510-515,522,524-526,534,536-561,563-566,571-593,617-628,639,654-655,722-725,732-737,739-747,751-801,804-805
+  s_2eac2807a8fabc::t_0fb4e9f75723d4 11,219,229-232,235,237-239,242-244,269,322-324,477,507,535,562,567,570,594-616,726-731,738
+  s_2eac2807a8fabc::t_4e6e39d08c6e26 55,84,142-143,184-185,194-195,200,208,218,228,234,464-469,528-532,568-569,748-750
+  s_2eac2807a8fabc::t_96a9b355d9fe63 23,27-28,174-175,288-290,361-365,629-638,640-653,656-721
+  s_2eac2807a8fabc::t_a6b61df8d36e2f 16,18,64-65,94-97,138,209-211,213,233,236,240-241,492,494,496,505-506,508-509,516-521,523,527,533,802-803,806-811
+apps/desktop/src/renderer/pages/connections/connections-home.css
+  s_2eac2807a8fabc::t_96a9b355d9fe63 118,120-121,123,125,130-132,136-142,153-154,157,159,162-164,167-183
+  s_2eac2807a8fabc::t_4e6e39d08c6e26 18-19,40-43,67-68,74-75,114-115,350-352,378-380,393-396,399-401,407-410,415-420,446-447
+  s_2eac2807a8fabc::t_8613d4a35970f8 12,22-28,30-39,44-57,98-99,109-113,116-117,212,247,304-310,312,315-324,326-337,340-349,353,357,361-370,373-377,381-385,390-392,397-398,402,404-406,411-412,422,455-460
+  s_2eac2807a8fabc::t_0fb4e9f75723d4 1-3,6-11,13,16-17,20-21,29,58-66,69-73,76-97,100-108,119,122,124,126-129,133-135,143-152,155-156,158,160-161,165-166,184-211,213-219,221-246,248-301,311,313-314,325,354-356,358-360,371-372,389,413-414,421,423-432,435-445,448-452
+  s_2eac2807a8fabc::t_fcac2819b01285 386-388
+packages/channel-host/src/host.ts
+  s_2eac2807a8fabc::t_32948a3ea9e622 164-173,919-922,924
+apps/desktop/src/renderer/pages/harnesses/runtime-index.tsx
+  s_2eac2807a8fabc::t_04a420ada1e8c5 61-62,67,105-106,149,321,327,368-371,375,388-391,393-394,407
+  s_2eac2807a8fabc::t_eaf341e9cc5765 1-9,11-17,21-26,29-32,35-37,42-49,51,53-55,75,93-104,131,138,152-153,163,174-175,179-185,187,189-192,201,205-206,258,309
+  s_2eac2807a8fabc::t_ff7ba7442fe94e 18-20,227
+  s_2eac2807a8fabc::t_60d7e50e30b25b 141-144
+  s_2eac2807a8fabc::t_f6720a0c2b2456 10,56-57
+  s_2eac2807a8fabc::t_14818d9470c2c2 27-28,33-34,38-41,50,52,58-60,63-66,68-74,76-92,107-130,132-137,139-140,145-148,150-151,154-162,164-173,176-178,186,188,193-200,202-204,207-226,228-257,259-293,298-308,310-320,322-326,328-367,372-374,376-387,395-406,408-419
+  s_2eac2807a8fabc::t_51baa08de7b6a2 294-297,392
+apps/desktop/src/renderer/pages/harnesses/gemini-setup-card.tsx
+  s_2eac2807a8fabc::t_053e66b279363a 135
+  s_2eac2807a8fabc::t_43f2b1d36e31b0 3,126-130,134,137-140,142-144,146-150,152-154,156-174,182,186-293
+packages/gateway/src/route-template.ts
+  s_2eac2807a8fabc::t_32948a3ea9e622 63
+  s_2eac2807a8fabc::t_23fedf4951e50c 35,78
+apps/desktop/src/renderer/pages/connections/channel-settings.tsx
+  s_2eac2807a8fabc::t_0fb4e9f75723d4 7,9,49,55,57,60-86,88-154,157,241,265,274-286,289-295,297-306,309-310,312-324,326-361,364-387,389-393,395-410,412,416-417,420,424-439
+  s_2eac2807a8fabc::t_b2169efda758da 87
+apps/desktop/src/renderer/pages/connections/webhook.tsx
+  s_2eac2807a8fabc::t_0fb4e9f75723d4 194,200,254-258
+apps/desktop/src/renderer/pages/harnesses/runtime-labels.ts
+  s_2eac2807a8fabc::t_2855ea3db9a6ef 1-13
+  s_2eac2807a8fabc::t_14818d9470c2c2 42
+  s_2eac2807a8fabc::t_f6720a0c2b2456 36-41,43-56
+  s_2eac2807a8fabc::t_f92ca87ba3c10c 35
+apps/desktop/src/renderer/pages/onboarding/setup-runtime-choice.tsx
+  s_2eac2807a8fabc::t_521578b72a4d10 1-41,43-82
+  s_2eac2807a8fabc::t_4f341b1cad9250 42
+apps/desktop/src/renderer/pages/harnesses/opencode-login.tsx
+  s_2eac2807a8fabc::t_2855ea3db9a6ef 29
+tests/harness/harness-installations.integration.test.mjs
+  s_2eac2807a8fabc::t_fb6290c9dd7c24 409-411
+  s_2eac2807a8fabc::t_52c4f362905114 99-104,107-109
+tests/channels/channel-applications.integration.test.mjs
+  s_2eac2807a8fabc::t_6beda766c8a841 3-6,202-267
+  s_2eac2807a8fabc::t_85246e8f6e7391 268-269
+apps/desktop/src/renderer/pages/onboarding/onboarding-state.unit.test.ts
+  s_2eac2807a8fabc::t_f6720a0c2b2456 4,17-26
+  s_2eac2807a8fabc::t_597c7db99eae25 27-28
+apps/desktop/src/renderer/pages/onboarding/onboarding.tsx
+  s_2eac2807a8fabc::t_f6720a0c2b2456 51,103,291,415,423,460-464,485,496-503,521-525,535-568,593,712-717,726,747-750,763,765,821-862
+  s_2eac2807a8fabc::t_60d7e50e30b25b 1126-1144
+  s_2eac2807a8fabc::t_eae83d7d051ee0 3,15-16,21-27,32,50,863-1005,1007-1009,1011-1016,1018-1023,1026-1038,1040-1041,1043-1057,1059,1061-1096,1099-1101,1104-1109,1111-1125,1145-1167,1176,1190-1191,1199
+apps/desktop/src/renderer/pages/harnesses/harness-setup-progress.tsx
+  s_2eac2807a8fabc::t_14818d9470c2c2 1,45,85-86,88-93
+  s_2eac2807a8fabc::t_c7ea7a658ea37e 7-8,13-43,55,84
+  s_2eac2807a8fabc::t_0d7ebb8cb9a49b 44
+apps/desktop/src/renderer/pages/connections/directory-entries.unit.test.ts
+  s_2eac2807a8fabc::t_e5fb2be62a2467 1-6,9-45,66-100
+  s_2eac2807a8fabc::t_96a9b355d9fe63 7,46-65
+  s_2eac2807a8fabc::t_3e5204196465f5 8
+apps/desktop/src/renderer/pages/harnesses/harness-settings.tsx
+  s_2eac2807a8fabc::t_ff7ba7442fe94e 58,318-320,592,851,875,902-903,918,963,972-982,989,999-1000,1063,1066-1068,1074-1077,1079,1083,1359-1369,1552,1649-1650
+  s_2eac2807a8fabc::t_14818d9470c2c2 8-9,27-28,54-55,67-70,172-175,177-179,190-193,195-196,207-219,238,252,309,314-317,321-356,422,567-591,600-602,609,691,737,777,788,790-794,852,909,911-917,919,960,1072,1084-1087,1089-1120,1126,1128-1135,1138-1140,1142-1151,1153,1155-1170,1172-1205,1228,1242-1243,1318,1371,1458-1461
+  s_2eac2807a8fabc::t_14114ac2e05f15 56-57,61,65,176,795,798-802,819,821-834,853-861,863-874,876-882,920-930,943-944,957-959,961-962,1069-1071,1073,1081-1082,1088,1152,1154,1320-1327,1329,1370,1372-1378,1462-1470,1553-1555,1575,1633,1657-1664,1666-1669,1671-1673
+apps/desktop/src/renderer/pages/onboarding/setup-runtime-choice.css
+  s_2eac2807a8fabc::t_60d7e50e30b25b 7,15,19,22,33,36,43,61,65,73,76,79,82,90,100,109,115,121,126,129,135,144,156,160,164,171,174,179,190,195,208,212,221,224,227,231,234,237,252,258,263,266,287-295,299,304,307,310,318,325,330,333,337,341,345,352,357,363,366,369,372,375,383,387,391,397,400,405,411,422,445,453,456,459,463,468,473,477,480,485
+  s_2eac2807a8fabc::t_6f00ce2974cd40 1-6,8-14,16-18,20-21,23-32,34-35,37-42,44-60,62-64,66-72,74-75,77-78,80-81,83-89,91-99,101-108,110-114,116-120,122-125,127-128,130-134,136-143,145-155,157-159,161-163,165-170,172-173,175-178,180-189,191-194,196-207,209-211,213-220,222-223,225-226,228-230,232-233,235-236,238-251,253-257,259-262,264-265,267-286,296-298,300-303,305-306,308-309,311-317,319-324,326-329,331-332,334-336,338-340,342-344,346-351,353-356,358-362,364-365,367-368,370-371,373-374,376-382,384-386,388-390,392-396,398-399,401-404,406-410,412-421,423-444,446-452,454-455,457-458,460-462,464-467,469-472,474-476,478-479,481-484
+distributions/local-host/src/main.ts
+  s_2eac2807a8fabc::t_fb6290c9dd7c24 56-59,63-64
+apps/desktop/dev/accounts.mjs
+  s_2eac2807a8fabc::t_32948a3ea9e622 729-733,755
+  s_2eac2807a8fabc::t_ed62b11f658986 706,715,771-774,785,805
+packages/client-sdk/src/chat.ts
+  s_2eac2807a8fabc::t_6beda766c8a841 788-791
+  s_2eac2807a8fabc::t_32948a3ea9e622 778-787
+  s_2eac2807a8fabc::t_fa791d71706acd 9,500-503
+docs/zh/developers/plugin.md
+  s_2eac2807a8fabc::t_6beda766c8a841 270
+  s_2eac2807a8fabc::t_8a6d2810a40b93 269
+apps/desktop/native/DesktopWindow.swift
+  s_2eac2807a8fabc::t_32948a3ea9e622 1556
+  s_2eac2807a8fabc::t_20678b17edb166 1555,1557
+packages/gateway/src/routes.ts
+  s_2eac2807a8fabc::t_32948a3ea9e622 367-373,378,394-395
+  s_2eac2807a8fabc::t_6beda766c8a841 386-393
+  s_2eac2807a8fabc::t_3cccb72bb3771f 396-397
+apps/desktop/src/renderer/pages/harnesses/install-progress.css
+  s_2eac2807a8fabc::t_14818d9470c2c2 1-102
+packages/plugin-sdk/src/channel-deployment.ts
+  s_2eac2807a8fabc::t_32948a3ea9e622 92-93
+apps/desktop/native/DesktopAccounts.swift
+  s_2eac2807a8fabc::t_b41f6d421f61b2 149,154,182
+apps/desktop/src/renderer/app/App.tsx
+  s_2eac2807a8fabc::t_af3d7f0c24c870 1949-1964
+apps/desktop/src/renderer/host/chat-client.ts
+  s_2eac2807a8fabc::t_6edfd6d6c572ca 182-184
+apps/desktop/src/renderer/pages/connections/application-logos.ts
+  s_2eac2807a8fabc::t_abfdc217f1756f 1-76
+apps/desktop/src/renderer/pages/connections/application-logos.unit.test.ts
+  s_2eac2807a8fabc::t_ff95e7e782916a 1-54
+apps/desktop/src/renderer/pages/connections/connection-progress.tsx
+  s_2eac2807a8fabc::t_a1523588a6496d 2-3,7-41,44,54,66-76
+apps/desktop/src/renderer/pages/harnesses/install-tasks.unit.test.ts
+  s_2eac2807a8fabc::t_c3c752c2086005 1-347
+apps/desktop/src/renderer/pages/models/runtime-models.tsx
+  s_2eac2807a8fabc::t_94928ef3ed78a7 2-3,6,8-15,18-19,28-29,73,75-108,113,134-193
+apps/desktop/src/renderer/pages/onboarding/installed-setup.tsx
+  s_2eac2807a8fabc::t_9391543a88794b 11,34-36,153-156,180,444-447,450-451,453-463,465-466,468
+apps/desktop/src/renderer/pages/onboarding/onboarding-prewarm.unit.test.ts
+  s_2eac2807a8fabc::t_90fa54d36abd1f 66-67,104
+apps/runtime-service/src/bootstrap/application.ts
+  s_2eac2807a8fabc::t_922533ec53990a 2840-2841,2861-2862
+apps/runtime-service/src/install/codex.ts
+  s_2eac2807a8fabc::t_c4697a34cd17bd 2,92-94,510,513,553,566,598,613,616-617,631,653,719,730
+apps/runtime-service/src/install/install-progress.ts
+  s_2eac2807a8fabc::t_84a6a7bd124897 1-345
+apps/runtime-service/src/install/npm-bootstrap.ts
+  s_2eac2807a8fabc::t_63f03e7ac22549 11,14-17,19-24,26-27,31,37-50
+apps/runtime-service/src/install/npm-progress.ts
+  s_2eac2807a8fabc::t_1399cb6d346271 1-130
+apps/runtime-service/tests/deferred-startup.integration.test.mjs
+  s_2eac2807a8fabc::t_73a5b9eed36e2e 289-292,330-335
+apps/runtime-service/tests/harness-install-progress.unit.test.mjs
+  s_2eac2807a8fabc::t_40804ae58c30f1 1-195
+packages/contracts/src/runtime.ts
+  s_2eac2807a8fabc::t_cac46d9269c6e0 25-57,63-69,71-72
+packages/fs/tests/private-storage-locks-and-cleanup.unit.test.mjs
+  s_2eac2807a8fabc::t_8855926ffb6741 2,62-75
+packages/gateway/src/ports.ts
+  s_2eac2807a8fabc::t_9a3b09f4daa78c 53-57
+packages/gateway/src/runtime-routes.ts
+  s_2eac2807a8fabc::t_e7c31ba749e67f 153-156,183-194
+plugins/channels/composio/src/catalog.ts
+  s_2eac2807a8fabc::t_795050cb09b7ed 37-40,45-48,104-121,255-272,276
+plugins/channels/composio/src/index.ts
+  s_2eac2807a8fabc::t_7fe3dd63153648 111-114
+plugins/channels/composio/tests/project.unit.test.mjs
+  s_2eac2807a8fabc::t_7085843d1081fd 180-234
+scripts/build/compact-runtime.mjs
+  s_2eac2807a8fabc::t_56e0e05b0bac8b 87
+tests/harness/harness-installation-authorization.e2e.test.mjs
+  s_2eac2807a8fabc::t_4a4643fc28cc24 16-25,54-56,225-234,255-257,523-525
+tests/plugins/npm-bootstrap.unit.test.mjs
+  s_2eac2807a8fabc::t_d23d1b7f43b9f4 24,26-28,33-41,47-49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "b71fc1ea44cfaa211ae77b4d8c50937662403cb4",
+  "prompts": {},
+  "sessions": {
+    "s_2eac2807a8fabc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a287fa-f73f-7981-8cc0-5e64fc7890f7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
