@@ -133,8 +133,8 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         return (data, mime)
     }
 
-    func request(_ path: String, post: Bool = false, body: Any? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> Any {
-        let (data, _) = try await requestData(path, post: post, body: body, credential: credential, anonymous: anonymous)
+    func request(_ path: String, post: Bool = false, body: Any? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false, timeout: TimeInterval? = nil) async throws -> Any {
+        let (data, _) = try await requestData(path, post: post, body: body, credential: credential, anonymous: anonymous, timeout: timeout)
         return try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
     }
 
@@ -142,10 +142,13 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         let version = identity.revision
         var request = CollectorApp.request(config, path)
         let pluginPackageRequest = post && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")
+        let deviceManagementRequest =
+            (!post && (path == "/v1/direct-access/status" || path == "/v1/devices")) ||
+            (post && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/(?:revoke|rename)$"#, options: .regularExpression) != nil))
         var selected = anonymous ? nil : try (credential ?? identity.current())
         if let active = selected, !active.local, ownsManagementTarget(config),
            (pluginPackageRequest || path == "/v1/harness-installations" || path.hasPrefix("/v1/harness-installations/")),
-           !path.hasSuffix("/connect") {
+           path != "/v1/harness-installations/opencode/setup", !path.hasSuffix("/connect") {
             // Verify that the signed-in account is still active before using the owned worker's device credential.
             _ = try await self.request("/v1/auth/session", credential: active)
             guard version == identity.revision, ownsManagementTarget(config) else { throw BridgeError(code: "identity_changed") }
@@ -154,6 +157,22 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
                 request.setValue(identity.local.token, forHTTPHeaderField: "X-HH-Install-Credential")
             } else {
                 selected = identity.local
+            }
+        }
+        if let active = selected, deviceManagementRequest {
+            let canAuthorizeHost: Bool
+            #if HH_DESKTOP_DEV
+            let host = URL(string: config.url)?.host
+            canAuthorizeHost = ownsManagementTarget(config) || host == "127.0.0.1" || host == "::1" || host == "localhost"
+            #else
+            canAuthorizeHost = ownsManagementTarget(config)
+            #endif
+            if canAuthorizeHost {
+                if !active.local {
+                    _ = try await self.request("/v1/auth/session", credential: active)
+                    guard version == identity.revision else { throw BridgeError(code: "identity_changed") }
+                }
+                request.setValue(identity.local.token, forHTTPHeaderField: "X-HH-Host-Credential")
             }
         }
         request.setValue(selected.map { "Bearer " + $0.token }, forHTTPHeaderField: "Authorization")
@@ -173,7 +192,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         if let archive {
             request.httpBody = archive
             request.setValue("application/zip", forHTTPHeaderField: "Content-Type")
-            request.setValue(expectedDigest, forHTTPHeaderField: "X-HH-Pet-Expected-Digest")
+            request.setValue(expectedDigest, forHTTPHeaderField: path.hasPrefix("/v1/themes/") ? "X-HH-Asset-Expected-Digest" : "X-HH-Pet-Expected-Digest")
         }
         let (data, response) = try await transport.session.data(for: request)
         guard version == identity.revision else { throw BridgeError(code: "identity_changed") }
@@ -181,7 +200,11 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         guard (200..<300).contains(response.statusCode) else {
             if let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
                 let code = value["error"] as? String ?? (value["error"] as? [String: Any])?["code"] as? String
-                if let code, ["unauthenticated", "unauthorized", "forbidden", "invalid_request", "conflict", "local_data_conflict", "codex_thread_busy", "sidechat_running", "unavailable", "unknown_outcome", "not_implemented", "cursor_expired", "rate_limited", "not_found", "too_large"].contains(code) { throw BridgeError(code: code) }
+                if let code, (path == "/v1/chat/references" || path == "/v1/chat/references/list"),
+                   ["harness_cli_missing", "harness_startup_failed", "not_connected", "insufficient_scope"].contains(code) {
+                    throw BridgeError(code: code)
+                }
+                if let code, ["unauthenticated", "unauthorized", "pairing_invalid", "plugin_upgrade_required", "forbidden", "invalid_request", "conflict", "local_data_conflict", "codex_thread_busy", "sidechat_running", "unavailable", "unknown_outcome", "not_implemented", "cursor_expired", "rate_limited", "not_found", "too_large"].contains(code) { throw BridgeError(code: code) }
             }
             throw BridgeError(code: "gateway_http_\(response.statusCode)")
         }

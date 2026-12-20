@@ -1,4 +1,4 @@
-import { eventVectorExpired } from '@hh/storage';
+import { eventVectorExpired } from '@hi-harness/storage';
 import { prepareCached } from '../stmt-cache.js';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
@@ -16,7 +16,7 @@ import {
   type RecentMemoryPage,
   type RecentMessageHit,
   type RequestContext,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type {
   BackendMemoryChunk,
   BackendMemoryDocument,
@@ -34,7 +34,7 @@ import type {
   BackendRecentMessageRow,
   BackendRecentWindowRow,
   MemoryBackendReader,
-} from '@hh/storage';
+} from '@hi-harness/storage';
 
 type Row = Record<string, unknown>;
 
@@ -45,7 +45,7 @@ function scopeValues(scope: DataScope): [string, string, string] {
   return [scope.tenantId, scope.accountId, scope.agentId];
 }
 
-// Pure entity-alias helpers (structurally identical to `@hh/memory` links.ts, zero package cycle).
+// Pure entity-alias helpers (structurally identical to `@hi-harness/memory` links.ts, zero package cycle).
 const FULL_PERSON_NAME_RE =
   /(?:^|[^\p{L}\p{N}_.@/-])(\p{Script=Han}{2,6})\s*\(\s*(\p{Script=Han}{2,4})\s*\)/gu;
 const ROLE_NAMES = new Set(['用户', '同事', '助手', '员工', '实习', '实习生', '负责人', '管理员']);
@@ -131,6 +131,18 @@ function filtersSql(filter: BackendMemorySearchFilter): { sql: string; values: S
       `json_extract(d.document,'$.source.kind') NOT IN (${filter.excludeSourceKinds.map(() => '?').join(',')})`,
     );
     values.push(...filter.excludeSourceKinds);
+  }
+  if (filter.sourceIds?.length) {
+    clauses.push(
+      `json_extract(d.document,'$.source.id') IN (${filter.sourceIds.map(() => '?').join(',')})`,
+    );
+    values.push(...filter.sourceIds);
+  }
+  if (filter.conversationIds?.length) {
+    clauses.push(
+      `json_extract(d.document,'$.source.conversationId') IN (${filter.conversationIds.map(() => '?').join(',')})`,
+    );
+    values.push(...filter.conversationIds);
   }
   if (filter.types?.length) {
     clauses.push(`json_extract(d.document,'$.type') IN (${filter.types.map(() => '?').join(',')})`);

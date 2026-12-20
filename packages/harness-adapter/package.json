@@ -1,5 +1,5 @@
 {
-  "name": "@hh/harness-adapter",
+  "name": "@hi-harness/harness-adapter",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -28,7 +28,6 @@
   },
   "files": [
     "api.html",
-    "TODO.md",
     "extension-adapter/README.md",
     "control/README.md",
     "adapters/README.md",

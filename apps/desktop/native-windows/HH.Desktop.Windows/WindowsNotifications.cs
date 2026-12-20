@@ -59,7 +59,7 @@ internal sealed class WindowsNotifications : IDisposable
     internal string Phase { get; private set; } = "offline";
     internal int SourceCount => ledger.Apps.Count;
     internal string? Revision => revision;
-    internal event Action<JsonElement?>? Attention;
+    internal event Action<string?, JsonElement?>? Attention;
     private static Ledger Empty() => new(new(), new(), new());
     private static string Hash(object value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
 
@@ -104,7 +104,7 @@ internal sealed class WindowsNotifications : IDisposable
         ledger = Empty();
         since = DateTimeOffset.UtcNow;
         Phase = "offline";
-        Attention?.Invoke(null);
+        Attention?.Invoke(null, null);
         Unsubscribe();
         if (refresh && !disposed) dispatcher.BeginInvoke(Tick);
     }
@@ -152,7 +152,10 @@ internal sealed class WindowsNotifications : IDisposable
     private bool IsConnected(JsonElement catalog) => catalog.EnumerateArray().Any(c =>
         c.GetProperty("connectionId").GetString() == runtime.PairedConnection && c.GetProperty("state").GetString() == "connected");
 
-    private async void Tick()
+    private void Tick() => Sync(false);
+    internal void RefreshAttention() => Sync(true);
+
+    private async void Sync(bool attentionOnly)
     {
         if (disposed || !serial.Wait(0)) return;
         var token = epoch.Token;
@@ -160,7 +163,8 @@ internal sealed class WindowsNotifications : IDisposable
         {
             await Bind(token);
             if (revision == null) return;
-            await Task.WhenAll(SyncCapture(token), SyncAttention(token));
+            if (attentionOnly) await SyncAttention(token);
+            else await Task.WhenAll(SyncCapture(token), SyncAttention(token));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (HttpRequestException error) when (error.StatusCode is System.Net.HttpStatusCode.Unauthorized
@@ -188,15 +192,18 @@ internal sealed class WindowsNotifications : IDisposable
                 }
                 nextPresence = now.AddSeconds(15);
             }
-            var snapshot = await runtime.Request("/windows-host/attention", revision, null, token);
             token.ThrowIfCancellationRequested();
-            Attention?.Invoke(snapshot);
+            var expected = revision;
+            var snapshot = await runtime.Request("/windows-host/attention", expected, null, token);
+            token.ThrowIfCancellationRequested();
+            Attention?.Invoke(expected, snapshot);
             await Deliver(snapshot, token);
         }
         catch (HttpRequestException error) when (error.StatusCode is not (
             System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Conflict or System.Net.HttpStatusCode.Forbidden))
         {
-            Attention?.Invoke(null);
+            token.ThrowIfCancellationRequested();
+            Attention?.Invoke(revision, null);
             Console.Error.WriteLine("pet_attention_unavailable");
         }
     }

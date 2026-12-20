@@ -1,6 +1,7 @@
 import { desktopBridge, installedWindowsSync } from './desktop-bridge.js';
 import {
   createChatClient,
+  createDeviceClient,
   createIngestionClient,
   createMemoryClient,
   createSyncConnection,
@@ -9,10 +10,18 @@ import {
   type SyncConnection,
   type SyncOptions,
   type SyncState,
-} from '@hh/client-sdk';
+} from '@hi-harness/client-sdk';
 import { nativeSyncTransport } from './native-sync.js';
 import { desktopIdentity } from './account-client.js';
 
+import type { ThemeCatalogEvent } from '@hi-harness/contracts';
+const themeListeners = new Set<(event: ThemeCatalogEvent) => void>();
+export function subscribeThemeChanges(listener: (event: ThemeCatalogEvent) => void) {
+  themeListeners.add(listener);
+  return () => {
+    themeListeners.delete(listener);
+  };
+}
 function openSync(options: SyncOptions) {
   const native = desktopBridge() ?? installedWindowsSync();
   const transport = native
@@ -23,7 +32,29 @@ function openSync(options: SyncOptions) {
           encodeURIComponent(desktopIdentity() ?? ''),
         {},
       );
-  return createSyncConnection(transport, options);
+  return createSyncConnection(transport, {
+    ...options,
+    onEvent(event) {
+      if (event.type === 'theme.catalog') {
+        for (const listener of themeListeners) listener(event);
+        return;
+      }
+      // The chat watcher only projects its own conversation. Reuse this socket for
+      // sidebar changes, including conversations created by a Main Chat tool.
+      if (
+        (event.type === 'ready' && options.cursor) ||
+        (event.type === 'invalidate' && !event.conversationIds)
+      ) {
+        // A new conversation's cursor can be newer than the last sidebar read.
+        window.dispatchEvent(new Event('hh-sidechats-changed'));
+      } else if (event.type === 'invalidate' && event.conversationIds?.length) {
+        window.dispatchEvent(
+          new CustomEvent('hh-sidechats-changed', { detail: event.conversationIds }),
+        );
+      }
+      return options.onEvent(event);
+    },
+  });
 }
 
 // The native bridge has one socket per window. Observe chat's socket when present,
@@ -34,7 +65,9 @@ let recoveryRevision = 0;
 export const runtimeRecoveryRevision = () => recoveryRevision;
 let chatSync: SyncConnection | undefined;
 let idleSync: SyncConnection | undefined;
+let connected = false;
 function observeState(state: SyncState) {
+  connected = state === 'connected';
   if (state === 'connecting') return;
   const reconnecting = state === 'reconnecting';
   if (state !== 'connected' && reconnecting === connectionState.reconnecting) return;
@@ -54,6 +87,7 @@ function syncWhenIdle() {
   }
 }
 export const runtimeConnection = {
+  isConnected: () => connected && Boolean(chatSync || idleSync),
   getSnapshot: () => connectionState,
   subscribe(observer: () => void) {
     observers.add(observer);
@@ -64,6 +98,39 @@ export const runtimeConnection = {
     };
   },
 };
+
+function combineAbortSignals(
+  timeoutMs: number,
+  external?: AbortSignal,
+): { signal: AbortSignal; cleanup(): void } {
+  if (!external) return { signal: AbortSignal.timeout(timeoutMs), cleanup() {} };
+  if (typeof AbortSignal.any === 'function') {
+    return { signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), external]), cleanup() {} };
+  }
+  const controller = new AbortController();
+  if (external.aborted) {
+    controller.abort(external.reason);
+    return { signal: controller.signal, cleanup() {} };
+  }
+  const onExternalAbort = () => {
+    if (!controller.signal.aborted) controller.abort(external.reason);
+  };
+  const timer = setTimeout(() => {
+    if (!controller.signal.aborted) {
+      controller.abort(
+        new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+      );
+    }
+  }, timeoutMs);
+  external.addEventListener('abort', onExternalAbort, { once: true });
+  return {
+    signal: controller.signal,
+    cleanup() {
+      clearTimeout(timer);
+      external.removeEventListener('abort', onExternalAbort);
+    },
+  };
+}
 
 const transport: ChatTransport = {
   connect(options) {
@@ -87,7 +154,7 @@ const transport: ChatTransport = {
       },
     };
   },
-  async request(path, method = 'GET', body) {
+  async request(path, method = 'GET', body, reqOptions) {
     const native = desktopBridge();
     if (native) {
       try {
@@ -105,40 +172,46 @@ const transport: ChatTransport = {
         throw error;
       }
     }
-    const response = await fetch('/hh-api' + path, {
-      method,
-      headers: { 'content-type': 'application/json', 'x-hh-identity': desktopIdentity() ?? '' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      redirect: 'error',
-      signal: AbortSignal.timeout(
-        path === '/v1/plugins/install' ||
-          path === '/v1/plugins/update' ||
-          path === '/v1/plugins/uninstall'
-          ? 1_900_000
-          : path.startsWith('/v1/harness-installations')
-            ? method === 'GET'
-              ? 60_000
-              : path === '/v1/harness-installations/dsh/install'
-                ? 50 * 60_000
-                : 1_200_000
-            : method === 'GET'
-              ? 15_000
-              : path.endsWith('/reconnect')
-                ? 600_000
-                : 120_000,
-      ),
-    });
-    if (!response.ok) {
-      const body = await response.json();
-      const code = typeof body.error === 'string' ? body.error : body.error?.code;
-      if (code === 'unauthenticated' || code === 'identity_changed')
-        window.dispatchEvent(new Event('hh-session-expired'));
-      throw new Error(code || 'gateway_http_' + response.status);
+    const timeoutMs =
+      path === '/v1/plugins/install' ||
+      path === '/v1/plugins/update' ||
+      path === '/v1/plugins/uninstall'
+        ? 1_900_000
+        : path.startsWith('/v1/harness-installations')
+          ? method === 'GET'
+            ? 60_000
+            : path === '/v1/harness-installations/dsh/install'
+              ? 50 * 60_000
+              : 1_200_000
+          : method === 'GET'
+            ? 15_000
+            : path.endsWith('/reconnect')
+              ? 600_000
+              : 120_000;
+    const { signal, cleanup } = combineAbortSignals(timeoutMs, reqOptions?.signal);
+    try {
+      const response = await fetch('/hh-api' + path, {
+        method,
+        headers: { 'content-type': 'application/json', 'x-hh-identity': desktopIdentity() ?? '' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        redirect: 'error',
+        signal,
+      });
+      if (!response.ok) {
+        const body = await response.json();
+        const code = typeof body.error === 'string' ? body.error : body.error?.code;
+        if (code === 'unauthenticated' || code === 'identity_changed')
+          window.dispatchEvent(new Event('hh-session-expired'));
+        throw new Error(code || 'gateway_http_' + response.status);
+      }
+      return await response.json();
+    } finally {
+      cleanup();
     }
-    return response.json();
   },
 };
 export const client = createChatClient(transport);
+export const deviceClient = createDeviceClient(transport);
 export const ingestionClient = createIngestionClient(transport);
 export const memoryClient = createMemoryClient(transport);
 

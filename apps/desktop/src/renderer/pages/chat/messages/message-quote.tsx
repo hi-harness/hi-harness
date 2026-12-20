@@ -4,10 +4,11 @@ import { OverlayPresence } from '../../../ui/overlay-presence.js';
 import { desktopBridge, installedWindows, windowsHost } from '../../../host/desktop-bridge.js';
 import { desktopLanguage, t } from '../../../i18n/locale.js';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { ChatMessage, MessageQuote, MessageQuoteInput } from '@hh/contracts';
+import type { ChatMessage, MessageQuote, MessageQuoteInput } from '@hi-harness/contracts';
 import { Icon } from '../../../ui/components.js';
 import { desktopIdentity } from '../../../host/account-client.js';
 import { attachmentRequest, attachmentSummary } from '../attachments.js';
+import { messageClipboardText } from './message-references.js';
 import { messageTime } from './message-time.js';
 import { EventReference } from '../event-reference.js';
 import { UiTooltip } from '../../../ui/ui-tooltip.js';
@@ -211,13 +212,10 @@ export function QuotableMessage({
   async function copy() {
     try {
       const bridge = desktopBridge();
+      const text = messageClipboardText(message);
       if (bridge)
-        await bridge.postMessage({
-          method: 'copyText',
-          text: message.text || message.quote?.text || '',
-          identity: desktopIdentity(),
-        });
-      else await navigator.clipboard.writeText(message.text || message.quote?.text || '');
+        await bridge.postMessage({ method: 'copyText', text, identity: desktopIdentity() });
+      else await navigator.clipboard.writeText(text);
       setCopyState('copied');
     } catch {
       setCopyState('failed');

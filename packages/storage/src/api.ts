@@ -1,6 +1,8 @@
-import type { EventTarget } from '@hh/contracts';
+import type { EventTarget } from '@hi-harness/contracts';
 import type {
   ConversationRun,
+  DeviceGrantSource,
+  DevicePlatform,
   DiagnosticRange,
   RequestContext,
   EventRecord,
@@ -17,7 +19,7 @@ import type {
   TaskOwner,
   TaskPatch,
   GoalProgress,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 
 export interface SqliteStorageOptions {
   /** 可信启动配置提供的绝对目录，库文件固定为 db/pa.sqlite。 */
@@ -48,7 +50,7 @@ export interface SqliteStorageHandle extends StorageService {
   goalProgress: GoalProgressStore;
   readHistory(
     context: RequestContext,
-    query: import('@hh/contracts').ConversationHistoryQuery,
+    query: import('@hi-harness/contracts').ConversationHistoryQuery,
     startedAt?: number,
   ): Promise<JsonValue>;
   databasePath: string;
@@ -65,11 +67,27 @@ export interface StoredAccount {
   externalSubject?: string | null;
   createdAt: string;
 }
+export interface StoredDeviceGrant {
+  deviceId: string;
+  tenantId: string;
+  accountId: string;
+  platform: DevicePlatform;
+  deviceName: string;
+  grantSource: DeviceGrantSource;
+  createdAt: string;
+  lastSeenAt: string;
+  revokedAt: string | null;
+}
 export interface StoredLoginSession {
   tokenHash: string;
   tenantId: string;
   accountId: string;
   expiresAt: string;
+  deviceId?: string | null;
+}
+export interface StoredSessionLookup {
+  account: StoredAccount;
+  device: StoredDeviceGrant | null;
 }
 export interface AccountStore {
   currentGuestId(tenantId: string): Promise<string>;
@@ -98,6 +116,12 @@ export interface AccountStore {
     now: string,
     passwordHash: string | null,
   ): Promise<boolean>;
+  createDeviceSession(input: {
+    grant: Omit<StoredDeviceGrant, 'deviceId' | 'revokedAt'> & { deviceId?: string };
+    session: Omit<StoredLoginSession, 'deviceId'>;
+    now: string;
+    expectedPasswordHash?: string | null;
+  }): Promise<StoredDeviceGrant | null>;
   changePassword(input: {
     expectedPasswordHash: string;
     passwordHash: string;
@@ -105,7 +129,26 @@ export interface AccountStore {
     now: string;
   }): Promise<boolean>;
   session(tokenHash: string, now: string): Promise<StoredAccount | null>;
+  sessionWithDevice(tokenHash: string, now: string): Promise<StoredSessionLookup | null>;
   revokeSession(tokenHash: string): Promise<void>;
+  listDeviceGrants(tenantId: string, accountId: string): Promise<StoredDeviceGrant[]>;
+  getDeviceGrant(
+    tenantId: string,
+    accountId: string,
+    deviceId: string,
+  ): Promise<StoredDeviceGrant | null>;
+  touchDeviceGrant(
+    tenantId: string,
+    accountId: string,
+    deviceId: string,
+    lastSeenAt: string,
+  ): Promise<void>;
+  revokeDeviceGrant(
+    tenantId: string,
+    accountId: string,
+    deviceId: string,
+    revokedAt: string,
+  ): Promise<boolean>;
 }
 export interface StoredRecord<T> {
   id: string;
@@ -137,7 +180,11 @@ export type ConversationRowQuery =
   | {
       kind: 'views';
       main?: boolean;
-      recentSidechats?: { before?: { createdAt: string; id: string }; onlyId?: string };
+      recentSidechats?: {
+        before?: { createdAt: string; id: string };
+        onlyId?: string;
+        archived?: boolean;
+      };
       goalId?: string;
       history?: { nativeSessionId: string; profileId: string };
       limit?: number;
@@ -159,6 +206,7 @@ export type ConversationRowQuery =
       human?: boolean;
       latestHumanAt?: boolean;
       eventDecision?: boolean;
+      excludeTranscriptOnly?: boolean;
       cardResponses?: boolean;
       cardResponseRunIds?: readonly string[];
       from?: string;
@@ -171,6 +219,8 @@ export type ConversationRowQuery =
       conversationId?: string;
       unfinished?: boolean;
       nonterminal?: boolean;
+      /** Unknown executions, including settled turns with an unconfirmed run. */
+      unresolvedOutcome?: boolean;
       /** Work that can exclude triggers or runs from the current turn's reconstructed history. */
       historyExceptionsAfter?: string;
       latest?: boolean;
@@ -206,6 +256,12 @@ export type OutputIndexQuery =
   | { kind: 'resume'; after: string };
 
 export interface StorageTransaction {
+  /** Ownership-only keys for channel cleanup. Interceptors still govern each delete. */
+  channelGroupIds(
+    collection: 'channel_checkpoints' | 'channel_sync',
+    principalId: string,
+    connectionId: string,
+  ): AsyncIterable<string>;
   /** Runtime queue projections: no event or frozen delivery body is loaded. */
   eventInboxTargets(query: PageQuery): Promise<Page<{ key: string; target: EventTarget }>>;
   eventInboxPage(
@@ -291,7 +347,7 @@ export interface StorageTransactionOptions {
 export interface StorageService {
   readHistory?(
     context: RequestContext,
-    query: import('@hh/contracts').ConversationHistoryQuery,
+    query: import('@hi-harness/contracts').ConversationHistoryQuery,
     startedAt?: number,
   ): Promise<JsonValue>;
   accountTransaction<T>(
@@ -324,7 +380,7 @@ export interface CreateStoredGoalInput {
   rules?: readonly string[];
 }
 
-export type { StringListEdit } from '@hh/contracts';
+export type { StringListEdit } from '@hi-harness/contracts';
 
 export interface UpdateStoredGoalInput {
   goalId: string;
@@ -378,6 +434,8 @@ export interface GoalStore {
 }
 
 export interface CreateStoredTaskInput {
+  /** Trusted tool invocation identity. Omit for independent manual creates. */
+  operationId?: string;
   /** 归属二选一，由宿主按调用来源绑定；Agent 不指定。 */
   owner: TaskOwner;
   /** 省略时按 agent 处理：已有调用都是 Agent 推进的待办。 */
@@ -415,7 +473,8 @@ type InvalidItemNumber = { status: 'invalid_item_number' };
 /** 依赖须是同一 Goal 内的其他任务，且不能成环。 */
 type InvalidDependency = { status: 'invalid_dependency' };
 export type TaskCreateResult =
-  | { status: 'created'; task: Task }
+  | { status: 'created'; task: Task; replayed?: true }
+  | { status: 'conflict' }
   | { status: 'not_found' }
   | InvalidDependency;
 export type TaskEditResult =
@@ -459,7 +518,7 @@ export interface TaskStore {
     scope: GoalStorageScope,
     principalId: string,
     goalId?: string,
-  ): Promise<import('@hh/contracts').TaskGroupCount[]>;
+  ): Promise<import('@hi-harness/contracts').TaskGroupCount[]>;
   countOpen(
     scope: GoalStorageScope,
     principalId: string,
@@ -468,15 +527,23 @@ export interface TaskStore {
   ): Promise<{ current: number; total: number | null }>;
   respondConfirmation(
     scope: GoalStorageScope,
-    input: import('@hh/contracts').TaskConfirmationReply & { taskId: string; principalId: string },
+    input: import('@hi-harness/contracts').TaskConfirmationReply & {
+      taskId: string;
+      principalId: string;
+    },
   ): Promise<
-    | { status: 'saved'; receipt: import('@hh/contracts').TaskConfirmationReceipt }
+    | { status: 'saved'; receipt: import('@hi-harness/contracts').TaskConfirmationReceipt }
     | { status: 'not_found' | 'conflict' | 'invalid_transition' | 'invalid_input' }
   >;
+  getConfirmationReceipt(
+    scope: GoalStorageScope,
+    confirmationId: string,
+    principalId: string,
+  ): Promise<import('@hi-harness/contracts').TaskConfirmationReceipt | null>;
   pendingConfirmations(
     scope: GoalStorageScope,
     principalId: string,
-  ): Promise<import('@hh/contracts').TaskConfirmationReceipt[]>;
+  ): Promise<import('@hi-harness/contracts').TaskConfirmationReceipt[]>;
   markConfirmationDelivered(scope: GoalStorageScope, confirmationId: string): Promise<void>;
 
   create(
@@ -517,12 +584,52 @@ export interface AppendGoalProgressInput {
   runId?: string;
   evidenceRefs?: readonly string[];
   card?: GoalProgress['card'];
+  /** Write metadata atomically with the progress record. */
+  meta?: import('@hi-harness/contracts').ProgressMetaV1;
+  /** Allow evidence retries to return an existing entry when the body differs. */
+  allowChangedPayloadOnDuplicate?: boolean;
+  /** Commit hidden attachments only when the progress entry is created. */
+  pendingArtifacts?: readonly { id: string; record: JsonValue }[];
 }
 export type AppendGoalProgressResult =
-  | { status: 'created' | 'duplicate'; progress: GoalProgress; used: number }
+  | {
+      status: 'created' | 'duplicate';
+      progress: GoalProgress;
+      meta?: import('@hi-harness/contracts').ProgressMetaV1 | null;
+      used: number;
+    }
+  | { status: 'conflict' }
   | { status: 'quota_exceeded'; used: number }
-  | { status: 'not_found' };
-/** 发布配额：窗口起点以来的汇报数达到 limit 时拒绝写入。检查与写入在同一次操作内完成。 */
+  | { status: 'not_found' }
+  | { status: 'task_not_found' };
+export interface ProgressRecordWithMeta {
+  progress: GoalProgress;
+  seq: number;
+  meta: import('@hi-harness/contracts').ProgressMetaV1 | null;
+  taskTitle?: string;
+}
+export interface FeedProgressV2Query {
+  cursor?: string;
+  /** Local IANA time zone. Invalid values fall back to UTC. */
+  timezone?: string;
+  /** Maximum active days per page. Defaults to two. */
+  days?: number;
+  /** Page size defaults to 30 and is capped at 100. */
+  limit?: number;
+  /** Fetch later insertions, including backdated records. */
+  afterSeq?: number;
+}
+export interface FeedProgressV2Result {
+  items: ProgressRecordWithMeta[];
+  nextCursor?: string;
+  latestSeq: number;
+  hasMoreNewer?: boolean;
+}
+export type GoalTimelineScope = 'all' | 'goal_only' | 'legacy_only';
+export type GoalTimelinePage = Page<GoalProgress> & {
+  scopeApplied?: GoalTimelineScope;
+  hasLegacy?: boolean;
+};
 export interface GoalProgressQuota {
   since: string;
   limit: number;
@@ -540,14 +647,44 @@ export interface GoalProgressStore {
     subject: GoalProgress['subject'],
     query: PageQuery,
   ): Promise<Page<GoalProgress>>;
-  /** 目标时间线：已发布汇报与迁移前的旧记录按时间倒序合并分页，旧记录带 legacy。 */
+  /** Check the publication limit in the write transaction. */
+  /** The default scope includes legacy history. Goal-only excludes task entries. */
   timeline(
     scope: GoalStorageScope,
     subject: GoalProgress['subject'],
-    query: PageQuery,
-  ): Promise<Page<GoalProgress>>;
+    query: PageQuery & { scope?: GoalTimelineScope; ownerId?: string },
+  ): Promise<GoalTimelinePage>;
+  /** Read metadata in bulk to avoid per-entry lookups. */
+  getMetaByIds?(
+    scope: GoalStorageScope,
+    progressIds: readonly string[],
+  ): Promise<ReadonlyMap<string, import('@hi-harness/contracts').ProgressMetaV1>>;
   /** 当前用户的全部汇报；subjectTitle 随查询返回。 */
   feed(scope: GoalStorageScope, ownerId: string, query: PageQuery): Promise<Page<GoalProgress>>;
+  /** Page by recorded time and sequence, tolerating malformed metadata. */
+  feedV2(
+    scope: GoalStorageScope,
+    ownerId: string,
+    query?: FeedProgressV2Query,
+  ): Promise<FeedProgressV2Result>;
+  /** Read one entry and its metadata within the current scope. */
+  getById(
+    scope: GoalStorageScope,
+    ownerId: string,
+    progressId: string,
+  ): Promise<ProgressRecordWithMeta | null>;
+  /** Retrieve the existing operation and metadata for deduplication. */
+  getByOperation(
+    scope: GoalStorageScope,
+    operationId: string,
+  ): Promise<ProgressRecordWithMeta | null>;
+  /** Restrict task history to the current scope and optional goal. */
+  listByTask(
+    scope: GoalStorageScope,
+    ownerId: string,
+    taskId: string,
+    query: PageQuery & { goalId?: string },
+  ): Promise<Page<ProgressRecordWithMeta>>;
   /** 对象自 since（含）起的汇报数，用于发布配额。 */
   countSince(
     scope: GoalStorageScope,

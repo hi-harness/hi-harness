@@ -37,7 +37,7 @@ import type {
   TaskConfirmationReceipt,
   TaskGroupCount,
   TaskOwner,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type {
   ConversationRowQuery,
   DiagnosticCollection,
@@ -50,7 +50,9 @@ import type {
   OutputIndexQuery,
   ScheduleTiming,
   StoredAccount,
+  StoredDeviceGrant,
   StoredRecord,
+  StoredSessionLookup,
   StoredScheduleQuery,
   TaskTiming,
 } from '../api.js';
@@ -196,6 +198,13 @@ export interface AccountBackendReader {
   displayName(tenantId: string, accountId: string): Promise<string | null>;
   avatarDataUrl(tenantId: string, accountId: string): Promise<string | null>;
   session(tokenHash: string, now: string): Promise<StoredAccount | null>;
+  sessionWithDevice(tokenHash: string, now: string): Promise<StoredSessionLookup | null>;
+  listDeviceGrants(tenantId: string, accountId: string): Promise<StoredDeviceGrant[]>;
+  getDeviceGrant(
+    tenantId: string,
+    accountId: string,
+    deviceId: string,
+  ): Promise<StoredDeviceGrant | null>;
   /** Narrow pre-write check for `claimGuest` to verify whether an email account owns local data. */
   hasLocalData(tenantId: string, accountId: string): Promise<boolean>;
 }
@@ -261,13 +270,37 @@ export interface PlanningBackendReader {
   timelineProgress(
     scope: GoalStorageScope,
     subject: GoalProgress['subject'],
-    query: PageQuery,
-  ): Promise<Page<GoalProgress>>;
+    query: PageQuery & { scope?: import('../api.js').GoalTimelineScope; ownerId?: string },
+  ): Promise<import('../api.js').GoalTimelinePage>;
+  getProgressMetaByIds?(
+    scope: GoalStorageScope,
+    progressIds: readonly string[],
+  ): Promise<ReadonlyMap<string, import('@hi-harness/contracts').ProgressMetaV1>>;
   feedProgress(
     scope: GoalStorageScope,
     ownerId: string,
     query: PageQuery,
   ): Promise<Page<GoalProgress>>;
+  feedProgressV2?(
+    scope: GoalStorageScope,
+    ownerId: string,
+    query?: import('../api.js').FeedProgressV2Query,
+  ): Promise<import('../api.js').FeedProgressV2Result>;
+  getProgressById?(
+    scope: GoalStorageScope,
+    ownerId: string,
+    progressId: string,
+  ): Promise<import('../api.js').ProgressRecordWithMeta | null>;
+  getProgressWithMetaByOperation?(
+    scope: GoalStorageScope,
+    operationId: string,
+  ): Promise<import('../api.js').ProgressRecordWithMeta | null>;
+  listTaskProgress?(
+    scope: GoalStorageScope,
+    ownerId: string,
+    taskId: string,
+    query: PageQuery & { goalId?: string },
+  ): Promise<Page<import('../api.js').ProgressRecordWithMeta>>;
   countProgressSince(
     scope: GoalStorageScope,
     subject: GoalProgress['subject'],
@@ -279,7 +312,7 @@ export interface PlanningBackendReader {
   ): Promise<GoalProgress | null>;
 }
 
-// Structural storage-level memory types (cycle-free; structurally identical to @hh/memory).
+// Structural storage-level memory types (cycle-free; structurally identical to @hi-harness/memory).
 
 export type BackendMemoryIndexKind = 'vector' | 'graph';
 export type BackendMemoryIndexState = 'pending' | 'processing' | 'ready' | 'failed' | 'disabled';
@@ -330,6 +363,8 @@ export interface BackendMemorySearchFilter {
   goalId?: string;
   sourceKinds?: readonly string[];
   excludeSourceKinds?: readonly string[];
+  sourceIds?: readonly string[];
+  conversationIds?: readonly string[];
   tags?: readonly string[];
   types?: readonly string[];
 }
@@ -645,7 +680,7 @@ export interface MemoryBackendReader {
   ): Promise<BackendRecentJsonlImportRow | null>;
 }
 
-// Structural storage-level stats types (cycle-free; structurally identical to @hh/model-usage).
+// Structural storage-level stats types (cycle-free; structurally identical to @hi-harness/model-usage).
 
 export interface BackendUsageAggregate {
   stage: ModelUsageStage;

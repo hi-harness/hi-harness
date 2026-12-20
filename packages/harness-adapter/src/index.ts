@@ -15,11 +15,11 @@ export {
   createBridgeToolExtension,
   type BridgeConnection,
 } from './bridge.js';
-export { customModels, customCatalog, nativeModelRef } from './models.js';
+export { customModels, customCatalog, nativeModelRef, ModelSwitchBusyError } from './models.js';
 
 export { ExecutionEventGapError, UserInputDeniedError } from './execution.js';
 
-export { WorkspaceError } from './workspace.js';
+export { WorkspaceError, formatReferenceContent } from './workspace.js';
 
 export {
   createHarness,

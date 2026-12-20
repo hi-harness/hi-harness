@@ -91,7 +91,7 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
         bool own = url.Scheme == "https" && url.UserInfo.Length == 0 && url.Authority == InstalledRuntime.Origin.Authority;
         string path = url.AbsolutePath;
         if (own && !path.StartsWith("/hh-account/") && !path.StartsWith("/hh-api/") &&
-            !path.StartsWith("/hh-plugins/") && !path.StartsWith("/hh-pets/") && !path.StartsWith("/hh-pet-archive/") && !path.StartsWith("/hh-attachments/"))
+            !path.StartsWith("/hh-plugins/") && !path.StartsWith("/hh-pets/") && !path.StartsWith("/hh-theme-archive/") && !path.StartsWith("/hh-pet-archive/") && !path.StartsWith("/hh-attachments/"))
         {
             e.Response = e.Request.Method == "GET" ? Asset(path) : env.CreateWebResourceResponse(null, 405, "Method Not Allowed", "");
             return;
@@ -146,32 +146,31 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
                 request.Headers.Add("x-hh-identity", e.Request.Headers.GetHeader("x-hh-identity"));
             if (e.Request.Method == "POST")
             {
-                var zip = path is "/hh-pet-archive/inspect" or "/hh-pet-archive/import";
+                var zip = path is "/hh-pet-archive/inspect" or "/hh-pet-archive/import" or "/hh-theme-archive/import" or "/hh-theme-archive/preferences";
                 var attachment = path == "/hh-attachments/import";
                 var type = attachment ? "application/octet-stream" : zip ? "application/zip" : "application/json";
                 if (!string.Equals(e.Request.Headers.GetHeader("Content-Type").Split(';')[0],
                     type, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
-                if (path == "/hh-pet-archive/import" && e.Request.Headers.Contains("x-hh-pet-expected-digest"))
-                    request.Headers.Add("x-hh-pet-expected-digest", e.Request.Headers.GetHeader("x-hh-pet-expected-digest"));
-                // WebView request streams are apartment-bound. Read them on the UI thread.
+                var digestHeader = path == "/hh-theme-archive/import" ? "x-hh-asset-expected-digest" : "x-hh-pet-expected-digest";
+                if ((path is "/hh-pet-archive/import" or "/hh-theme-archive/import") && e.Request.Headers.Contains(digestHeader))
+                    request.Headers.Add(digestHeader, e.Request.Headers.GetHeader(digestHeader));
                 var input = e.Request.Content ?? (attachment ? Stream.Null : throw new InvalidDataException());
-                int max = zip || attachment ? 20 * 1024 * 1024 :
-                    path == "/hh-api/v1/chat/skills" ? 1024 * 1024 : 128 * 1024;
-                var bytes = new MemoryStream();
-                byte[] chunk = new byte[8192];
-                int count;
-                while ((count = input.Read(chunk)) != 0)
+                request.Content = InstalledRequestBody.Read(input, path, zip || attachment);
+                if (request.Content == null)
                 {
-                    if (bytes.Length + count > max) throw new InvalidDataException();
-                    bytes.Write(chunk, 0, count);
+                    e.Response = env.CreateWebResourceResponse(new MemoryStream("{\"error\":\"too_large\"}"u8.ToArray()),
+                        413, "Payload Too Large", "Content-Type: application/json\r\nCache-Control: no-store");
+                    return;
                 }
-                request.Content = new ByteArrayContent(bytes.ToArray());
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue(type);
             }
             using var installClient = request.Method == HttpMethod.Post &&
                 path == "/hh-api/v1/harness-installations/dsh/install"
                 ? runtime.CreateHttpClient(TimeSpan.FromMinutes(50))
-                : request.Method == HttpMethod.Post && path == "/hh-api/v1/harness-installations/antigravity/install"
+                : request.Method == HttpMethod.Post && path is
+                    "/hh-api/v1/harness-installations/antigravity/install" or
+                    "/hh-api/v1/harness-installations/gemini/install" or
+                    "/hh-api/v1/harness-installations/claude-code/install"
                     ? runtime.CreateHttpClient(TimeSpan.FromMinutes(20))
                 : null;
             using var response = await (installClient ?? runtime.Http).SendAsync(request, lifetime.Token);

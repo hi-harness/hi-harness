@@ -17,7 +17,7 @@ const web = resolve(webDirectory ?? join(root, 'apps/desktop/dist/web'));
 const development = mode === '--development';
 const collectorIdentifier =
   (development ? 'dev.hh.runtime-development' : 'dev.hh.collector') +
-  (distribution.package === '@hh/distribution-public' ? '.public' : '');
+  (distribution.package === '@hi-harness/distribution-public' ? '.public' : '');
 const devServer = devMode === '--dev-server';
 const standalone = devMode === '--client';
 const edition = macOSAppIdentity(distribution.package, false);
@@ -103,9 +103,11 @@ const sources = [
   'apps/desktop/native/CollectorApp.swift',
   'apps/desktop/native/DesktopCollector.swift',
   'apps/desktop/native/DesktopWindow.swift',
+  'apps/desktop/native/DesktopWebContentRecovery.swift',
   'apps/desktop/native/DesktopLanguage.swift',
   'apps/desktop/native/DesktopAttachments.swift',
   'apps/desktop/native/CompanionState.swift',
+  'apps/desktop/native/CompanionUsage.swift',
   'apps/desktop/native/DesktopCompanion.swift',
   'apps/desktop/native/CompanionView.swift',
   'apps/desktop/native/CompanionSprite.swift',

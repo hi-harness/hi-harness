@@ -9,7 +9,7 @@ import {
   desktopCodexBridge,
   windowsCodexBridge,
 } from '../../host/desktop-bridge.js';
-import { localizeChannelPresentation } from '@hh/plugin-sdk/browser';
+import { localizeChannelPresentation } from '@hi-harness/plugin-sdk/browser';
 import { desktopAgentName, desktopLanguage, t } from '../../i18n/locale.js';
 import {
   HarnessSetupProgress,
@@ -34,7 +34,7 @@ import {
   type AccountSessionView,
   type ChatProfile,
   type RuntimeKind,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { LocalNameForm } from '../accounts/account-form.js';
 import { changeIdentity, useAccountLoginOptions } from '../accounts/accounts.js';
 import { accountRequest, desktopIdentity } from '../../host/account-client.js';
@@ -93,22 +93,27 @@ type AgentScan = {
   detectionDone: boolean;
   codexDone: boolean;
 };
+// The selection catalog includes default profiles even when the CLI is missing.
+// Probe these profiles directly so a working custom command also remains selectable.
+function needsProfileProbe(kind: RuntimeKind) {
+  return kind === 'dsh' || kind === 'claude-code';
+}
+
 export function scanSelectionProfiles(
   readProfiles: typeof client.profiles = (...args) => client.profiles(...args),
 ): { kind: RuntimeKind; read: ReturnType<typeof client.profiles> }[] {
   const allProfiles = readProfiles(undefined, 'selection');
   return runtimeKinds.map((kind) => ({
     kind,
-    read:
-      kind === 'dsh'
-        ? readProfiles(kind).then((items) => items.filter((item) => item.kind === kind))
-        : allProfiles.then(
-            (items) => items.filter((item) => item.kind === kind),
-            () =>
-              readProfiles(kind, 'selection').then((items) =>
-                items.filter((item) => item.kind === kind),
-              ),
-          ),
+    read: needsProfileProbe(kind)
+      ? readProfiles(kind).then((items) => items.filter((item) => item.kind === kind))
+      : allProfiles.then(
+          (items) => items.filter((item) => item.kind === kind),
+          () =>
+            readProfiles(kind, 'selection').then((items) =>
+              items.filter((item) => item.kind === kind),
+            ),
+        ),
   }));
 }
 
@@ -191,14 +196,15 @@ export function OnboardingGate({
   const scan = useRef<AgentScan>(undefined);
   const [revision, setRevision] = useState(0);
   const key = onboardingKey(session);
+  const [stage, setStage] = useState(() => readOnboarding(localStorage, key));
   useEffect(() => {
+    if (!stage || !Object.hasOwn(setupSteps, stage)) return;
     void prefetchOnboardingConnections().pending.catch(() => {});
     scan.current ??= beginAgentScan(
       JSON.stringify([desktopIdentity(), 0, 0]),
       Boolean(desktopCodexBridge()),
     );
-  }, [key]);
-  const [stage, setStage] = useState(() => readOnboarding(localStorage, key));
+  }, [key, stage]);
   useLaunchContent(stage === 'welcome');
   useScreenView(stage && Object.hasOwn(setupSteps, stage) ? 'onboarding_' + stage : undefined);
   const [lastSelection, setLastSelection] = useState<string>();
@@ -433,9 +439,9 @@ function AgentSelection({
     scan.current?.profiles,
   );
   const profiles = confirmedProfiles ?? [];
-  const [installed, setInstalled] = useState<Record<string, boolean>>(
-    scan.current?.installed ?? {},
-  );
+  const [installed, setInstalled] = useState<
+    Partial<Awaited<ReturnType<typeof client.harnessInstallations>>>
+  >(scan.current?.installed ?? {});
   const [codex, setCodex] = useState<
     | {
         state: 'ready' | 'missing' | 'failed' | 'login';
@@ -452,6 +458,8 @@ function AgentSelection({
     | undefined
   >(scan.current?.codexResult);
   const [codexOpen, setCodexOpen] = useState(false);
+  const [claudeOpen, setClaudeOpen] = useState(false);
+  const [recheckingClaude, setRecheckingClaude] = useState(false);
   const [codexAction, setCodexAction] = useState<
     'install' | 'login' | 'choose' | 'local' | 'logout'
   >();
@@ -501,8 +509,10 @@ function AgentSelection({
     (item) =>
       !checkingKind(item.kind) &&
       (item.kind === 'antigravity' ||
-        item.kind === 'claude-code' ||
-        item.kind === 'dsh' ||
+        item.kind === 'gemini' ||
+        needsProfileProbe(item.kind) ||
+        !isInstallableHarnessKind(item.kind) ||
+        (item.kind === 'opencode' && installed.unsupportedOpenCode) ||
         installed[item.kind] !== false) &&
       (item.availability === 'ready' || (item.kind === 'codex' && codex?.state === 'ready')) &&
       (item.kind !== 'codex' ||
@@ -603,6 +613,7 @@ function AgentSelection({
             'openclaw',
             'opencode',
             'antigravity',
+            'gemini',
             'claude-code',
             'dsh',
           ]);
@@ -664,9 +675,21 @@ function AgentSelection({
   async function connect(kind: RuntimeKind) {
     if (actionPending.current || !isInstallableHarnessKind(kind)) return;
     actionPending.current = true;
+    const wasInstalled = !!installed[kind];
     setError('');
     try {
-      await setupHarness(kind, !!installed[kind]);
+      const result = await setupHarness(kind, wasInstalled);
+      if (kind === 'opencode' && result && desktopIdentity() === identity)
+        setSelected(result.profileId);
+      if (kind === 'claude-code' && !wasInstalled && desktopIdentity() === identity) {
+        setClaudeOpen(true);
+        setInstalled((current) => {
+          if (current[kind] !== false) return current;
+          const next = { ...current };
+          delete next[kind];
+          return next;
+        });
+      }
     } catch (error) {
       setError(
         t(
@@ -743,6 +766,26 @@ function AgentSelection({
       setCodexError(t('settings.onboarding.setupIsUnconfirmedCheckThe'));
     }
   }
+  async function recheckClaudeCode() {
+    if (
+      reconnecting ||
+      busy ||
+      loading ||
+      recheckingClaude ||
+      (!!codexAction && codexAction !== 'login')
+    )
+      return;
+    const currentIdentity = desktopIdentity();
+    setRecheckingClaude(true);
+    try {
+      await client.harnessInstallation('claude-code');
+    } catch {
+      // Continue into the standard onboarding recheck so failures surface through the scan.
+    } finally {
+      setRecheckingClaude(false);
+    }
+    if (desktopIdentity() === currentIdentity) recheck();
+  }
 
   return (
     <section
@@ -781,8 +824,12 @@ function AgentSelection({
                 : ready.filter((item) => item.kind === kind);
             const progress = setup.active[kind];
             const managed = kind === 'openclaw' || kind === 'opencode';
-            const supportsSetup = isInstallableHarnessKind(kind) && kind !== 'claude-code';
-            const installedCli = installed[kind];
+            const supportsSetup = isInstallableHarnessKind(kind);
+            const installedCli = supportsSetup ? installed[kind] : undefined;
+            const incompatible =
+              kind === 'opencode' && installedCli === false
+                ? installed.unsupportedOpenCode
+                : undefined;
             const checking = checkingKind(kind);
             const statusUnverified =
               failedKinds.includes(kind) ||
@@ -792,8 +839,7 @@ function AgentSelection({
               : statusUnverified
                 ? 'settings.onboarding.unverified'
                 : (nativeCodex && codex?.state === 'missing') ||
-                    ((managed || kind === 'dsh' || kind === 'claude-code') &&
-                      installedCli === false)
+                    ((managed || needsProfileProbe(kind)) && installedCli === false)
                   ? 'settings.onboarding.notInstalled'
                   : profiles.some((item) => item.kind === kind) ||
                       (nativeCodex && codex?.state === 'failed')
@@ -807,7 +853,7 @@ function AgentSelection({
                 !item &&
                 installedCli !== undefined &&
                 (installedCli || installed.canManage) &&
-                (kind !== 'dsh' || !installedCli);
+                (!needsProfileProbe(kind) || !installedCli);
               const showInstallActionOnly =
                 showSetupAction && installedCli === false && !checking && !statusUnverified;
               const applyingLocal = activeCodex?.state === 'login' && codexAction === 'local';
@@ -818,6 +864,15 @@ function AgentSelection({
               const missingCli = activeCodex?.state === 'missing';
               const repairCli = activeCodex?.state === 'failed' && activeCodex.canInstall;
               const expanded = showCodexControls && codexOpen;
+              const showClaudeSignIn =
+                kind === 'claude-code' &&
+                !item &&
+                installedCli === true &&
+                installed.canManage === true &&
+                !checking &&
+                !statusUnverified &&
+                !progress;
+              const claudeExpanded = showClaudeSignIn && claudeOpen;
               const installingSelectedCodex =
                 showCodexControls &&
                 codexAction === 'install' &&
@@ -831,7 +886,8 @@ function AgentSelection({
                 !codexAction &&
                 (activeCodex ? missingCli : installedCli === false);
               const canSelect = Boolean(item || installingSelectedCodex);
-              const hasHeaderAction = canSelect || Boolean(activeCodex) || requiresInstall;
+              const hasHeaderAction =
+                canSelect || Boolean(activeCodex) || requiresInstall || showClaudeSignIn;
               const checked =
                 (item && selected === item.profileId) ||
                 (showCodexControls && selection === codexInstallSelection);
@@ -856,6 +912,10 @@ function AgentSelection({
                     <small>{t('settings.onboarding.downloadCodexHint')}</small>
                   ) : item && !showLogin ? (
                     <small className="ready">{t('settings.onboarding.ready')}</small>
+                  ) : incompatible && !progress ? (
+                    <small>
+                      {t('settings.harnessSettings.opencodeVersionUnsupported', incompatible)}
+                    </small>
                   ) : !item && !showLogin && !progress && !showInstallActionOnly ? (
                     <small>{t(unavailableLabel)}</small>
                   ) : null}
@@ -882,7 +942,9 @@ function AgentSelection({
               return (
                 <div
                   key={item?.profileId ?? kind}
-                  className={expanded || progress ? 'harness-pick-expanded' : undefined}
+                  className={
+                    expanded || claudeExpanded || progress ? 'harness-pick-expanded' : undefined
+                  }
                   onClickCapture={
                     showCodexControls && !busy && !checking
                       ? (event) => {
@@ -913,9 +975,19 @@ function AgentSelection({
                             ? t('settings.onboarding.installFirst', { name: harnessLabels[kind] })
                             : undefined
                         }
-                        aria-expanded={canSelect || requiresInstall ? undefined : expanded}
+                        aria-expanded={
+                          canSelect || requiresInstall
+                            ? undefined
+                            : showClaudeSignIn
+                              ? claudeExpanded
+                              : expanded
+                        }
                         aria-controls={
-                          canSelect || requiresInstall ? undefined : 'onboarding-codex'
+                          canSelect || requiresInstall
+                            ? undefined
+                            : showClaudeSignIn
+                              ? 'onboarding-claude-code'
+                              : 'onboarding-codex'
                         }
                         disabled={
                           !!busy || checking || applyingLocal || (canSelect && !item && !expanded)
@@ -925,6 +997,10 @@ function AgentSelection({
                             showToast(
                               t('settings.onboarding.installFirst', { name: harnessLabels[kind] }),
                             );
+                            return;
+                          }
+                          if (showClaudeSignIn) {
+                            setClaudeOpen((open) => !open);
                             return;
                           }
                           if (expanded || !canSelect) setCodexOpen(!expanded);
@@ -978,6 +1054,19 @@ function AgentSelection({
                       >
                         {t('settings.onboarding.configure')}
                       </Button>
+                    ) : showClaudeSignIn ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="harness-row-action"
+                        aria-expanded={claudeExpanded}
+                        aria-controls="onboarding-claude-code"
+                        isDisabled={!!busy}
+                        onPress={() => setClaudeOpen((open) => !open)}
+                      >
+                        {t('settings.onboarding.configure')}
+                      </Button>
                     ) : showSetupAction ? (
                       <Button
                         type="button"
@@ -989,10 +1078,16 @@ function AgentSelection({
                       >
                         {progress ? (
                           <LoadingLabel>{setupLabel(progress)}</LoadingLabel>
+                        ) : incompatible ? (
+                          t('settings.harnessSettings.installVersion', {
+                            version: incompatible.managedVersion,
+                          })
                         ) : (
                           t(
                             installedCli
-                              ? 'settings.onboarding.connect'
+                              ? kind === 'opencode'
+                                ? 'settings.harnessSettings.setRuntime'
+                                : 'settings.onboarding.connect'
                               : 'settings.harnessSettings.installCli',
                           )
                         )}
@@ -1002,6 +1097,36 @@ function AgentSelection({
                   {progress && (
                     <div className="harness-pick-drawer">
                       <HarnessSetupProgress progress={progress} />
+                    </div>
+                  )}
+                  {claudeExpanded && (
+                    <div
+                      id="onboarding-claude-code"
+                      className="harness-pick-drawer harness-pick-sign-in"
+                    >
+                      <p>{t('settings.harnessSettings.claudeCodeSignIn')}</p>
+                      <CliCode>{installed.claudeCodeLoginCommand ?? 'claude auth login'}</CliCode>
+                      <div className="harness-pick-account-actions">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          isDisabled={
+                            reconnecting ||
+                            !!busy ||
+                            loading ||
+                            recheckingClaude ||
+                            (!!codexAction && codexAction !== 'login')
+                          }
+                          onPress={() => void recheckClaudeCode()}
+                        >
+                          {recheckingClaude ? (
+                            <LoadingLabel>{t('settings.onboarding.checking')}</LoadingLabel>
+                          ) : (
+                            t('settings.onboarding.checkAgain')
+                          )}
+                        </Button>
+                      </div>
                     </div>
                   )}
                   {expanded && (

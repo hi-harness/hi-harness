@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ApplicationError, SourceConversationSchema } from '@hh/contracts';
+import { ApplicationError, SourceConversationSchema } from '@hi-harness/contracts';
 import { recentRecallOptionsSchema } from './recent.js';
 
 export const memoryId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
@@ -78,6 +78,8 @@ export const recallSchema = z
         types: z.array(memoryType).min(1).max(32).optional(),
         sourceKinds: z.array(bounded(128)).min(1).max(32).optional(),
         excludeSourceKinds: z.array(bounded(128)).min(1).max(32).optional(),
+        sourceIds: z.array(bounded(512)).min(1).max(64).optional(),
+        conversationIds: z.array(bounded(256)).min(1).max(64).optional(),
         tags: z.array(bounded(128)).min(1).max(32).optional(),
       })
       .optional(),

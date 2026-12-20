@@ -1,17 +1,17 @@
-# @hh/model-usage
+# @hi-harness/model-usage
 
-统一模型 Token 消耗观测切面、持久化与查询聚合。由应用显式创建并注入，不在 import 时打开数据库或注册全局导出器。SDK 不依赖本包；公开产品 DTO 归 `@hh/contracts`。
+统一模型 Token 消耗观测切面、持久化与查询聚合。由应用显式创建并注入，不在 import 时打开数据库或注册全局导出器。SDK 不依赖本包；公开产品 DTO 归 `@hi-harness/contracts`。
 
 ## 入口与边界
 
 - `createModelUsageService({ store, onError })`：`record` 接收稳定观测身份和单调累计快照，`observe` 包裹一次模型操作并保持原返回值、异常及执行次数。
 - `captureModelResponse` / `captureTokenUsage`：只向活动的异步局部切面提供真实回执。并行账号、会话、模型互不串用；不解析 Prompt 或用文本长度推算 Token。
-- `@hh/model-usage/sqlite`：专用 SQL 与幂等覆盖，显式接到 Storage 的同一连接、操作队列、迁移和关闭生命周期；不自行打开另一份数据库。
-- `@hh/model-usage/totals`：浏览器可用的纯聚合函数，不引入 Node、数据库或采集设施。
+- `@hi-harness/model-usage/sqlite`：专用 SQL 与幂等覆盖，显式接到 Storage 的同一连接、操作队列、迁移和关闭生命周期；不自行打开另一份数据库。
+- `@hi-harness/model-usage/totals`：浏览器可用的纯聚合函数，不引入 Node、数据库或采集设施。
 
 应用为事件判断的每次 provider 调用和记忆生成/图谱请求注入切面，HTTP 适配器在业务响应校验前捕获用量；业务解析失败也保留已报告消耗。Codex 聊天按 Run 记录快照，按持久化 Conversation purpose 归属主聊、旁聊和目标会话，按冻结 Session 模型归属。观测不增加模型调用、不重试未知执行、不把错误当成功。
 
-账本记录 `tenant/account/agent`、稳定身份、开始时间、触发来源、场景、会话标题/标识、模型/供应商和计数，不保存 Prompt、回复、工具载荷、凭据或服务地址。标题只供当前作用域的设置页展示。SDK 当前上报 Codex 的原生使用量；未报告用量的 Runtime/供应商依然显示观测缺口，不冒充完成覆盖。没有历史转录扫描或补填能力。
+账本记录 `tenant/account/agent`、稳定身份、开始时间、触发来源、场景、会话标题/标识、模型/供应商和计数，不保存 Prompt、回复、工具载荷、凭据或服务地址。标题只供当前作用域的设置页展示。SDK 按执行器的原生回执上报用量；未报告用量的 Runtime/供应商依然显示观测缺口，不冒充完成覆盖。没有历史转录扫描或补填能力。
 
 ## 统计口径
 
@@ -29,7 +29,7 @@
 未返回输出时保持用量缺失，模型归属沿用明确的选择或回执。
 覆盖核对：事件判断与记忆生成（含手工元数据、裁定）、图谱抽取与整理均经既有切面；Memory 召回判断由装配层注入切面，远程 Embedding 每个 HTTP 批次单独记录并传递调用主体，召回和远程 Embedding 归记忆场景，通过独立环节区分用途。Embedding 只有输入，输出为 0；本地 ONNX/哈希计算不虚构远端用量。独立使用 Memory 提供者时需注入 usage 并在调用传递 RequestContext。
 
-目前仍不能宣称全部供应商用量已可见：Codex 使用已实现的原生事件；OpenClaw、OpenCode 的当前适配器尚未报告 Token 事件，聊天只显示观测缺口。没有用量回执的 HTTP 供应商、未报告缓存字段、SDK 内部未对外提供的压缩/路由子请求亦无法据此获得完整账单。
+目前仍不能宣称全部供应商用量已可见：Codex 使用已实现的原生事件；OpenClaw 和 OpenCode 1.x 的 HTTP 适配器尚未报告 Token 事件，OpenCode 2.x 的 ACP 适配器按轮上报 CLI 返回的计数，聊天只显示观测缺口。没有用量回执的 HTTP 供应商、未报告缓存字段、SDK 内部未对外提供的压缩/路由子请求亦无法据此获得完整账单。
 
 用途标识固定区分：事件判断 event-decision；记忆生成/压缩 memory-compress；图谱生成/整理 graph-generate；主聊 direct；旁聊 side；Memory 召回与远程向量分别为 memory-recall、memory-embedding。本地记忆账本按子用途会话标识下钻，图谱生成单独汇总，历史图谱用量按原始观测 ID 归类，历史未留存的正文不回填；原生聊天角色和账号模型转发同时传递用途。
 
@@ -54,6 +54,8 @@
 [预算周期单元测试](tests/budget-cycle.unit.test.mjs) 检查 08:00、夏令时和工作时段权重。[预算集成测试](tests/background-budget.integration.test.mjs) 使用真实 SQLite 检查跨 Agent 的账号计费、重启后迟到用量、并发配置和每周期只领取一次暂停通知。
 
 后台准入使用 `checkAdmission`，首次实际拒绝时记录本周期暂停，并返回当次判定使用的额度、用量和周期。`canStart` 继续为旧调用方提供布尔结果。桌面仅对仍耗尽且曾暂停的周期申请通知；`claimPauseNotification` 在账号事务中原子领取一次发送机会，跨助理、重启、同周期升限后再次耗尽均不重复。日界切换重置领取标记，过期周期不能领取；发送结果未知不重试。
+
+`update({ paused: true })` 暂停本机同账号全部助理的自动工作：`checkAdmission` 在读取用量前返回 `background_paused_by_user`，不受额度、不限量、用量读取失败和周期重置影响，跨重启保留，直到用户以 `paused: false` 恢复。快照用 `pausedByUser` 表示，`allowed` 仍只表示额度。用户暂停不记录额度暂停，也不领取系统通知。
 
 预算页可配置 `remindersEnabled`（默认 true）和 `resetTime`（当地 HH:mm，默认 08:00）。提醒关闭只停止注入模型预算 Prompt，不改变统计、准入、合并窗口或系统通知；保留会话上次已确认阶段，重新开启后按当前状态判断是否需要恢复提醒。修改重置时间保持周期起点、用量与通知领取记录，仅调整到下一个设定时间；始终每日自动重置。旧配置缺项采用默认值，夏令时空档顺延、回拨重叠取较早一次。
 

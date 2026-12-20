@@ -5,7 +5,7 @@ import {
   windowsHost,
   windowsRequest,
 } from './desktop-bridge.js';
-import type { AccountSessionView } from '@hh/contracts';
+import type { AccountSessionView } from '@hi-harness/contracts';
 import type { AccountLoginProvider } from '../pages/accounts/account-form.js';
 
 export interface DesktopAccountStatus {
@@ -143,9 +143,9 @@ try {
   /* Storage may be unavailable. */
 }
 changes?.addEventListener('message', () => location.reload());
-export function reloadIdentity() {
+export function reloadIdentity(nextHash = '#chat') {
   changes?.postMessage('changed');
-  history.replaceState(null, '', '#chat');
+  history.replaceState(null, '', nextHash);
   const root = document.getElementById('root');
   if (!desktopBridge() || !root || matchMedia('(prefers-reduced-motion: reduce)').matches) {
     location.reload();

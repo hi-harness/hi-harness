@@ -2,13 +2,19 @@
 
 Keep one outcome, its remaining work and its progress together. For example, **Friday release** is a goal. **Verify the installer checksum** is one task inside it.
 
+When the assistant retries the same task creation call after a lost reply, it gets the existing task and its current revision. For example, retrying the original checksum call after an edit keeps the edit. A new call can still create a separate task with the same title.
+
 ## Inspect or add a task
 
 Open **Goals**, select the goal, then use its details menu and choose **View rules, tasks, and schedules**. Under **Tasks**, expand an existing task to inspect its description and completion conditions. Use **Add task** to record another action.
 
+An in-progress assistant task shows its current step below the title. For example, a registration task can show that a template number is waiting for the original notice. Once verified, the assistant updates the same task with the confirmed number.
+
 ![The Tasks section shows Add task and an open task named Verify the installer checksum.](../assets/goals/example.png)
 
 _Expand the row to inspect the work. Use Add task for a separate action._
+
+If you confirmed work before a restart, the assistant can pick up the saved decision in the original conversation. For example, one stalled goal no longer holds up all the other goals waiting for their decisions.
 
 ## Give the assistant an update
 

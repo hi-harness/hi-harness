@@ -8,6 +8,7 @@ export const runtimeKinds = [
   'opencode',
   'claude-code',
   'antigravity',
+  'gemini',
   'dsh',
 ] as const;
 export const installableHarnessKinds = [
@@ -17,15 +18,32 @@ export const installableHarnessKinds = [
   'opencode',
   'claude-code',
   'antigravity',
+  'gemini',
   'dsh',
 ] as const;
 export type InstallableHarnessKind = (typeof installableHarnessKinds)[number];
-export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, boolean>>;
+export interface OpenCodeSetupStatus {
+  hasCredentials: boolean;
+  /** Run on the Runtime host in the same OpenCode environment as the managed CLI. */
+  command: string;
+}
+export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, boolean>> & {
+  /** Only administrators receive the login command, which can include a private host path. */
+  claudeCodeLoginCommand?: string;
+  /** Usable default on the Runtime host, across supported transports. */
+  openCodeVersion?: string;
+  /** Version of a local OpenCode CLI with a verified ACP connection. */
+  openCodeAcpVersion?: string;
+  /** Only present when OpenCode was found but no CLI compatible with the local driver was found. */
+  unsupportedOpenCode?: { version: string; managedVersion: string };
+};
 export interface NativeCliSetupStatus {
-  kind: 'dsh';
+  kind: 'dsh' | 'gemini' | 'antigravity';
   installed: boolean;
-  /** For DSH: whether provider/credentials are configured in the Runtime environment. */
+  /** Whether provider/credentials are configured in the Runtime environment. */
   providerConfigured?: boolean;
+  /** Gemini key accepted by the model catalog. Absent when no check was possible. */
+  apiKeyVerified?: boolean;
   /** True while a local interactive sign-in or configuration flow is running. */
   actionPending?: boolean;
   modelReady: boolean;
@@ -33,6 +51,10 @@ export interface NativeCliSetupStatus {
   user: string;
   /** Environment home directory (e.g. DSH_HOME) used by the Runtime Service, for administrators. */
   configHome?: string;
+  /** Safe masked representation of a saved credential (never the raw secret). */
+  maskedCredential?: string;
+  /** The saved key could not be decoded. An administrator can explicitly reset it. */
+  savedCredentialUnreadable?: boolean;
   /** Safe setup or sign-in command hint for the Runtime host. */
   commandHint?: string;
   canManage: boolean;
@@ -58,6 +80,8 @@ export interface RuntimeCapabilities {
   kind: RuntimeKind;
   version: string;
   supportsResume: boolean;
+  /** The native runtime can start a turn (e.g. OpenClaw `chat.send` with observable `chat` events). Missing means unsupported. */
+  supportsTurnStart?: boolean;
   supportsSteer: boolean;
   /** Safe to append without creating an unobserved native follow-up. Missing means unsupported. */
   supportsCurrentRunSteer?: boolean;
@@ -164,14 +188,17 @@ export type RuntimeFailureReason =
   | 'runtime_timeout'
   | 'runtime_wake_interrupted'
   | 'runtime_connection_lost'
+  | 'image_input_unavailable'
+  | 'image_input_limit'
   | 'image_input_unsupported';
 
 /** Observed model usage; cache/reasoning counts are subsets, not extra tokens. */
 export interface RuntimeTokenUsage {
   inputTokens: number;
-  cachedInputTokens: number;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
   outputTokens: number;
-  reasoningOutputTokens: number;
+  reasoningOutputTokens?: number;
   totalTokens: number;
 }
 
@@ -203,6 +230,12 @@ export type RuntimeEvent = {
   | { type: 'approval_required'; approvalRef: string; request: RuntimeApproval }
   | { type: 'approval_resolved'; approvalRef: string; decision: 'allow' | 'deny' | 'expired' }
   | {
+      type: 'steer_updated';
+      inputId: string;
+      attemptId?: string;
+      receipt: RuntimeControlReceipt;
+    }
+  | {
       type: 'terminal';
       state: 'succeeded' | 'failed' | 'cancelled' | 'unknown_outcome';
       failureReason?: RuntimeFailureReason;
@@ -219,6 +252,11 @@ export type RuntimeControlReceipt = {
   nativeInputId?: string;
   reason?: string;
 };
+
+export interface RuntimeSteerOptions {
+  inputId?: string;
+  attemptId?: string;
+}
 
 export type RuntimeApprovalDecision = 'allow' | 'deny' | 'allow-always';
 export interface ComputerUseAppGrant {
@@ -292,13 +330,22 @@ export interface RuntimeAdapter {
   /** With a run handle, query the connection executing that run. */
   capabilities(handle?: RuntimeRunHandle): Promise<RuntimeCapabilities>;
   createSession(input: CreateRuntimeSessionInput): Promise<RuntimeSession>;
+  /** Check an immediate model switch. False requires a new session; omission preserves next-turn updates. */
+  canUpdateSessionModel?(
+    session: RuntimeSession,
+    model?: import('./model.js').RuntimeModelSelection,
+  ): boolean;
   /** Change only the model of an idle native session; preserve its history and identity. */
   updateSessionModel?(session: RuntimeSession, context: ContextPack): Promise<void>;
   /** Change only system instructions of an idle native session and preserve history. */
   updateSessionSystemPrompt?(session: RuntimeSession, context: ContextPack): Promise<void>;
   send(input: RuntimeRunInput): Promise<RuntimeRunHandle>;
   observe(handle: RuntimeRunHandle, afterSequence?: number): AsyncIterable<RuntimeEvent>;
-  steer(handle: RuntimeRunHandle, instruction: string): Promise<RuntimeControlReceipt>;
+  steer(
+    handle: RuntimeRunHandle,
+    instruction: string,
+    options?: RuntimeSteerOptions,
+  ): Promise<RuntimeControlReceipt>;
   interrupt(handle: RuntimeRunHandle): Promise<RuntimeControlReceipt>;
   respondUserInput?(
     handle: RuntimeRunHandle,

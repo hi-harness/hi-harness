@@ -492,7 +492,7 @@
       </aside>
       <main id="main">
         <div class="intro">
-          <div class="eyebrow">@hh/harness-adapter</div>
+          <div class="eyebrow">@hi-harness/harness-adapter</div>
           <h1>
             <span data-lang="zh">Adapter 使用 API</span
             ><span data-lang="en">Adapter consumer API</span>
@@ -523,7 +523,8 @@
             <a data-peer href="driver-api.html">Driver 协议页</a>。Adapter 不依赖 hi harness
             Runtime，可以在其他服务中独立使用。hi harness 的业务调用方从已授权 Profile 获取实例，
             其他服务可通过已构建的 Adapter 创建自己的 Harness 实例。构建从所选 Driver
-            生成配置类型，供业务方从 <code>@hh/harness-adapter/harness/&lt;kind&gt;</code> 导入。
+            生成配置类型，供业务方从
+            <code>@hi-harness/harness-adapter/harness/&lt;kind&gt;</code> 导入。
           </p>
           <p data-lang="en">
             Business services import <code>Harness</code> from the package root. Implementers of a
@@ -531,9 +532,9 @@
             Adapter is independent of the hi harness Runtime. hi harness consumers obtain the
             instance through an authorized Profile. Other services create their own Harness through
             the configured Adapter. The build exposes each selected Driver’s configuration types at
-            <code>@hh/harness-adapter/harness/&lt;kind&gt;</code>.
+            <code>@hi-harness/harness-adapter/harness/&lt;kind&gt;</code>.
           </p>
-          <pre><code>import { createHarness } from '@hh/harness-adapter';
+          <pre><code>import { createHarness } from '@hi-harness/harness-adapter';
 
 const harness = createHarness('codex', { cwd: process.cwd() });
 try {
@@ -936,6 +937,15 @@ workspace.desktopProjects() → WorkspaceDesktopProjects | undefined</code></pre
               directory is kept by default. Independent conversation identity does not imply
               directory, process or filesystem isolation.
             </p>
+            <p data-lang="zh">
+              Pi 需要 sessionDir
+              和已保存的空闲会话。它只复制当前分支的历史，新会话沿用工作目录，按本次配置启用工具并重新申请审批。
+            </p>
+            <p data-lang="en">
+              Pi requires sessionDir and a saved, idle session. It copies only the active path,
+              shares the working directory and uses the requested tools with fresh session
+              approvals.
+            </p>
           </div>
           <pre><code>const history = await adapter.readConversation(nativeSessionId);
 const session = await adapter.continueConversation(nativeSessionId, {
@@ -1215,15 +1225,22 @@ await adapter.listModels() → readonly HarnessModel[]</code></pre>
             </p>
           </div>
           <div class="method">
-            <pre><code>adapter.setSessionModel(id, model?)
+            <pre><code>adapter.canSetSessionModel?.(id, model?) → boolean | undefined
+await adapter.setSessionModel(id, model?)
 await adapter.setSessionSystemPrompt(id, systemPrompt)</code></pre>
             <p data-lang="zh">
-              仅在原生支持且会话空闲、结果已知时修改下一轮配置；保留原生身份，更新配置指纹。
+              可选查询返回 true 表示当前会话可以直接切到目标模型，false 表示需要新会话。ACP
+              连接已断开时返回 false。会话忙时查询会抛出
+              ModelSwitchBusyError，请在当前回合结束后重试。未实现查询时沿用下一轮的配置流程。
+              实际修改前要求会话空闲、结果已知。修改成功后保留原生身份，更新配置指纹。
             </p>
             <p data-lang="en">
-              Updates next-turn configuration only when supported and the session is idle with a
-              known outcome. Native identity is retained and the configuration fingerprint is
-              updated.
+              The optional query returns true for an immediate switch and false when the target
+              requires a new session. A disconnected ACP session returns false. A busy session
+              throws ModelSwitchBusyError. Retry after the current turn ends. If absent, use the
+              existing next-turn configuration flow. Updates require an idle session with a known
+              outcome. A confirmed switch retains native identity and updates the configuration
+              fingerprint.
             </p>
           </div>
           <p data-lang="zh">
@@ -1302,12 +1319,15 @@ adapter.releaseRun(run.id);</code></pre>
                   </td>
                 </tr>
                 <tr>
-                  <td><code>steer(runId, text)</code></td>
+                  <td><code>steer(runId, text, options?)</code></td>
                   <td>
-                    <span data-lang="zh">追加指令，保留 current-or-next-turn 等原生语义。</span
+                    <span data-lang="zh"
+                      >追加指令，保留 current-or-next-turn 等原生语义。传入 inputId 和 attemptId
+                      后，迟到的确认通过 steer.updated 事件关联到原尝试。</span
                     ><span data-lang="en"
-                      >Adds instructions while retaining native scope such as
-                      current-or-next-turn.</span
+                      >Adds instructions while retaining native scope such as current-or-next-turn.
+                      Supply inputId and attemptId to correlate a late steer.updated event with the
+                      original attempt.</span
                     >
                   </td>
                 </tr>

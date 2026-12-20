@@ -22,8 +22,12 @@ import { AssistantStyleSettings } from '../pages/settings/assistant-style.js';
 import { OnboardingGate, OnboardingCard } from '../pages/onboarding/onboarding.js';
 import { onboardingKey, readOnboarding } from '../pages/onboarding/onboarding-state.js';
 import { DeveloperTools } from '../pages/diagnostics/developer-tools.js';
+import { updateUnread, type Unread } from './unread.js';
 import { useLaunchContent } from './launch-content.js';
 import { Sidechats } from '../pages/chat/sidechats.js';
+import { NewSidechatPage } from '../pages/chat/new-sidechat-page.js';
+import { ConversationSearchPalette } from '../pages/chat/conversation-search-palette.js';
+import { createNavigationIntentGuard } from '../pages/chat/conversation-search.js';
 import { UiTooltip } from '../ui/ui-tooltip.js';
 import {
   SettingsDialog,
@@ -36,21 +40,18 @@ import { StorageSpacePanel, useStorageSpace } from '../pages/settings/storage/st
 import { chatPages, useScreenView } from '../host/analytics.js';
 import { recordMonitoringView } from '../host/monitoring.js';
 import { LanguageSettings } from '../pages/settings/language-settings.js';
+import { connectThemes, useSelectedSkin } from './themes/desktop-theme.js';
+import { isWorkbenchPagePreview } from './desktop-color-mode.js';
+import { ThemePicker } from './themes/theme-picker.js';
 import { AppearanceSettings } from '../pages/settings/appearance-settings.js';
-import {
-  MainChatAppearanceSettings,
-  MainChatCardContent,
-  mainChatColorKey,
-  mainChatColorStyle,
-  readMainChatColor,
-} from '../pages/settings/main-chat-appearance.js';
+import { MainChatCardContent, mainChatColorStyle } from '../pages/settings/main-chat-appearance.js';
 import { desktopAgentName, desktopLanguage, t, useDesktopLanguage } from '../i18n/locale.js';
 import { AutoDownloadUpdateSetting, BuildInfo } from '../pages/settings/build-info.js';
 import { DesktopUpdateButton, DesktopUpdateProvider } from '../pages/settings/desktop-update.js';
 import { appendDraftText, ConversationDrafts } from '../pages/chat/composer-draft.js';
 import { ChatView, type AttentionNavigation, type MainDraftRequest } from '../pages/chat/chat.js';
 import { SchedulesPanel } from '../pages/schedules/schedules.js';
-import type { IdeaView } from '@hh/contracts';
+import type { IdeaView } from '@hi-harness/contracts';
 import {
   IdeaChoice,
   IdeaDialog,
@@ -61,24 +62,35 @@ import {
   ideaGroupTitle,
   ideaOpensDialog,
 } from '../pages/ideas/ideas.js';
-import { GoalUpdatesPanel, useGoalUpdates } from '../pages/goals/goal-updates.js';
-import { dataScopeKey } from '@hh/contracts';
-import { GoalRules, GoalTasks } from '../pages/goals/goal-detail.js';
+import {
+  GoalUpdatesPanel,
+  isNotFoundError,
+  ProgressMarkdownBody,
+  useGoalUpdates,
+  useProgressOverlays,
+  type ProgressFeedDelta,
+} from '../pages/goals/goal-updates.js';
+import { GoalTaskDetailPanel } from '../pages/goals/task-progress-timeline.js';
+import { dataScopeKey } from '@hi-harness/contracts';
+import { GoalRules, GoalTaskPreviewList, GoalTasks } from '../pages/goals/goal-detail.js';
 import { ItemsPage } from '../pages/goals/items-page.js';
 import { GoalActions, GoalPage } from '../pages/goals/goal-page.js';
 import { GoalStatusChip } from '../pages/goals/goal-status-chip.js';
 import { PartnerArchive } from '../pages/archive/partner-archive.js';
 import { OutputRulesSettings } from '../pages/settings/output-rules-settings.js';
+import { MultiDeviceAccessSettings } from '../pages/settings/multi-device-access.js';
 import { MemorySettingsPage } from '../pages/memory/memory-settings.js';
 import { useGoalPages, useGoalVersions } from '../pages/goals/goal-pages.js';
-import { client } from '../host/chat-client.js';
+import { client, subscribeThemeChanges, runtimeConnection } from '../host/chat-client.js';
 import type {
   Goal as FullGoal,
   GoalProgress,
   GoalSummary,
+  GoalUpdateV2FeedItem,
   AccountSessionView,
   ChatSnapshot,
-} from '@hh/contracts';
+  Task,
+} from '@hi-harness/contracts';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Drawer, Icon, SettingsDetailContext } from '../ui/components.js';
@@ -92,6 +104,7 @@ import {
 import { AccountGate, AccountPanel, AccountMenu } from '../pages/accounts/accounts.js';
 import { desktopIdentity } from '../host/account-client.js';
 import { PluginsPanel } from '../pages/plugins/plugins.js';
+import { usePluginUpdates } from '../pages/plugins/plugin-updates.js';
 import { PetsPanel } from '../pages/pets/pets.js';
 import { PetAvatar as Avatar } from '../pages/pets/pet-avatar.js';
 import { SkillsPanel } from '../pages/skills/skills.js';
@@ -130,6 +143,12 @@ type ChatTarget =
   | {
       kind: 'history';
       snapshot: ChatSnapshot;
+    }
+  | {
+      kind: 'new-sidechat';
+      projectId: string | null;
+      projectName?: string | undefined;
+      sources: import('@hi-harness/contracts').SidechatWorkspace['sources'];
     };
 const pageFromHash = (): Page => {
   const value = normalizeAppPage(location.hash.slice(1));
@@ -252,23 +271,118 @@ const goalTimelineTime = (value: string) =>
     hour12: false,
   });
 
+function progressToFeedItem(item: GoalProgress, goalTitle: string): GoalUpdateV2FeedItem {
+  const preview = (
+    (item as { previewText?: string }).previewText ??
+    (item.content.trim() === item.summary.trim() ? '' : item.content)
+  ).trim();
+  return {
+    updateId: item.progressId,
+    seq: 0,
+    goalId: item.subject.id,
+    goalTitle: item.subjectTitle ?? goalTitle,
+    kind: item.kind ?? 'update',
+    emoji: item.emoji ?? '📌',
+    title: item.summary,
+    preview,
+    hasDetail: true,
+    publishedAt: item.recordedAt,
+    extraAttachmentCount: 0,
+  };
+}
+
+function feedDeltaToGoalProgress(item: GoalUpdateV2FeedItem): GoalProgress & {
+  previewText?: string;
+} {
+  return {
+    progressId: item.updateId,
+    seq: item.seq,
+    subject: { type: 'goal', id: item.goalId },
+    subjectTitle: item.goalTitle,
+    summary: item.title,
+    content: item.preview || item.title,
+    previewText: item.preview,
+    kind: item.kind,
+    emoji: item.emoji,
+    evidenceRefs: [],
+    actor: { type: 'agent', id: '' },
+    recordedAt: item.publishedAt,
+  };
+}
+
+function mergeGoalProgressItems(
+  current: readonly GoalProgress[],
+  incoming: readonly GoalProgress[],
+): GoalProgress[] {
+  return [
+    ...new Map([...current, ...incoming].map((item) => [item.progressId, item])).values(),
+  ].sort((a, b) => {
+    if (a.recordedAt !== b.recordedAt) return b.recordedAt < a.recordedAt ? -1 : 1;
+    if (a.seq !== undefined && b.seq !== undefined) return b.seq - a.seq;
+    if (a.progressId === b.progressId) return 0;
+    return b.progressId < a.progressId ? -1 : 1;
+  });
+}
+
 function GoalRuntimeDetail({
   versions,
+  latestDelta,
   goalId,
+  goalTitle,
   state,
   managing,
   onCloseManagement,
+  activeTaskId,
+  selectedTaskSnapshot,
+  onSelectTask,
+  onBackToGoal,
+  onActiveTaskTitleChange,
+  restoreTask,
 }: {
   goalId: string;
+  goalTitle: string;
   versions: ReturnType<typeof useGoalVersions>;
+  latestDelta?: ProgressFeedDelta | undefined;
   state: GoalSummary['state'];
   managing: boolean;
   onCloseManagement(): void;
+  activeTaskId: string;
+  selectedTaskSnapshot?: Task | undefined;
+  onSelectTask(task: Task, scrollTop: number): void;
+  onBackToGoal(deleted?: boolean): void;
+  onActiveTaskTitleChange(title: string): void;
+  restoreTask?: { taskId: string; scrollTop: number; seq: number } | undefined;
 }) {
+  useDesktopLanguage();
   const [goal, setGoal] = useState<FullGoal>();
-  const [progress, setProgress] = useState<readonly GoalProgress[]>([]);
   const [failed, setFailed] = useState(false);
-  const [selectedProgressId, setSelectedProgressId] = useState('');
+  const [fallbackDetailItem, setFallbackDetailItem] = useState<GoalProgress>();
+  const [deletedNotice, setDeletedNotice] = useState(false);
+
+  // Layer 1 goal-only progress state (tracks scopeApplied + hasLegacy + live incremental updates without page resets).
+  const [progressItems, setProgressItems] = useState<GoalProgress[]>([]);
+  const [progressCursor, setProgressCursor] = useState<string>();
+  const [progressLoading, setProgressLoading] = useState(true);
+  const [progressLoadingMore, setProgressLoadingMore] = useState(false);
+  const [progressFailed, setProgressFailed] = useState(false);
+  const [progressScopeApplied, setProgressScopeApplied] = useState<
+    'all' | 'goal_only' | 'legacy_only' | undefined
+  >('goal_only');
+  const [hasLegacy, setHasLegacy] = useState(false);
+  const [progressReloadTick, setProgressReloadTick] = useState(0);
+  const progressReqSeqRef = useRef(0);
+  const lastAppliedGoalDeltaSeqRef = useRef(0);
+
+  // Pre-migration legacy archive (lazy-loaded on demand when hasLegacy === true).
+  const [legacyOpen, setLegacyOpen] = useState(false);
+  const [legacyItems, setLegacyItems] = useState<GoalProgress[]>([]);
+  const [legacyCursor, setLegacyCursor] = useState<string>();
+  const [legacyLoading, setLegacyLoading] = useState(false);
+  const [legacyFailed, setLegacyFailed] = useState(false);
+  const [legacyLoadedOnce, setLegacyLoadedOnce] = useState(false);
+
+  const progressOverlays = useProgressOverlays({});
+
   useEffect(() => {
     let live = true;
     void client
@@ -286,31 +400,286 @@ function GoalRuntimeDetail({
       live = false;
     };
   }, [goalId, versions?.goalsVersion]);
+
   useEffect(() => {
+    const seq = ++progressReqSeqRef.current;
     let live = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function read() {
-      try {
-        if (!document.hidden) {
-          const page = await client.progress(goalId);
-          if (live) setProgress(page.items);
+    lastAppliedGoalDeltaSeqRef.current = latestDelta?.seq ?? 0;
+    setProgressItems([]);
+    setProgressCursor(undefined);
+    setProgressLoadingMore(false);
+    setProgressScopeApplied(undefined);
+    setProgressLoading(true);
+    setProgressFailed(false);
+    setLegacyOpen(false);
+    setLegacyItems([]);
+    setLegacyCursor(undefined);
+    setLegacyLoadedOnce(false);
+    setLegacyFailed(false);
+    void client
+      .progress(goalId, undefined, 20, 'goal_only')
+      .then((page) => {
+        if (!live || progressReqSeqRef.current !== seq) return;
+        // Keep deltas received while the initial page was in flight.
+        if (page.scopeApplied === 'goal_only') {
+          setProgressItems((current) => mergeGoalProgressItems(current, page.items));
+          setProgressCursor(page.nextCursor);
+        } else {
+          setProgressItems([]);
         }
-      } catch {
-        if (live) setFailed(true);
-      } finally {
-        if (live) timer = setTimeout(() => void read(), 4000);
-      }
-    }
-    void read();
+        setProgressScopeApplied(page.scopeApplied);
+        setHasLegacy(page.scopeApplied === 'goal_only' && Boolean(page.hasLegacy));
+        setProgressLoading(false);
+      })
+      .catch(() => {
+        if (!live || progressReqSeqRef.current !== seq) return;
+        setProgressFailed(true);
+        setProgressLoading(false);
+      });
     return () => {
       live = false;
-      clearTimeout(timer);
     };
-  }, [goalId]);
+  }, [goalId, progressReloadTick]);
+
+  // Incrementally prepend new goal-overall progress without extra queries or pagination resets.
+  useEffect(() => {
+    if (!latestDelta || latestDelta.seq <= lastAppliedGoalDeltaSeqRef.current) return;
+    lastAppliedGoalDeltaSeqRef.current = latestDelta.seq;
+    if (!progressLoading && progressScopeApplied !== 'goal_only') return;
+    const matching = latestDelta.items
+      .filter((item) => item.goalId === goalId && !item.taskId)
+      .map(feedDeltaToGoalProgress);
+    if (matching.length === 0) return;
+    setProgressItems((current) => mergeGoalProgressItems(current, matching));
+  }, [latestDelta, goalId, progressLoading, progressScopeApplied]);
+
+  const loadMoreProgress = useCallback(async () => {
+    if (!progressCursor || progressLoadingMore) return;
+    const seq = progressReqSeqRef.current;
+    setProgressLoadingMore(true);
+    try {
+      const page = await client.progress(goalId, progressCursor, 20, 'goal_only');
+      if (progressReqSeqRef.current !== seq) return;
+      setProgressFailed(false);
+      if (page.scopeApplied !== 'goal_only') {
+        setProgressScopeApplied(page.scopeApplied);
+        setProgressCursor(undefined);
+        setHasLegacy(false);
+        return;
+      }
+      setProgressItems((current) => mergeGoalProgressItems(current, page.items));
+      setProgressCursor(page.nextCursor);
+    } catch {
+      if (progressReqSeqRef.current === seq) setProgressFailed(true);
+    } finally {
+      if (progressReqSeqRef.current === seq) setProgressLoadingMore(false);
+    }
+  }, [goalId, progressCursor, progressLoadingMore]);
+
+  const loadLegacyHistory = useCallback(
+    async (cursor?: string) => {
+      if (legacyLoading) return;
+      setLegacyLoading(true);
+      setLegacyFailed(false);
+      try {
+        const page = await client.progress(goalId, cursor, 20, 'legacy_only');
+        if (page.scopeApplied !== 'legacy_only') throw new Error('Unsupported legacy scope');
+        setLegacyItems((current) =>
+          cursor ? mergeGoalProgressItems(current, page.items) : [...page.items],
+        );
+        setLegacyCursor(page.nextCursor);
+        setLegacyLoadedOnce(true);
+      } catch {
+        setLegacyFailed(true);
+      } finally {
+        setLegacyLoading(false);
+      }
+    },
+    [goalId, legacyLoading],
+  );
+
   const readTasks = useCallback((cursor?: string) => client.tasks(goalId, cursor, 20), [goalId]);
-  const tasks = useGoalPages(readTasks, versions?.tasksVersion, managing);
+  const tasks = useGoalPages(readTasks, versions?.tasksVersion, true);
   const readCounts = useCallback(() => client.taskCounts(goalId), [goalId]);
-  const counts = useGoalPages(readCounts, versions?.tasksVersion, managing);
+  const counts = useGoalPages(readCounts, versions?.tasksVersion, true);
+
+  // Single-task fallback guarantees Page-2 tasks survive tasksVersion reloads and external deletions return cleanly.
+  const taskFromList = activeTaskId
+    ? tasks.items.find((item) => item.taskId === activeTaskId)
+    : undefined;
+  const [singleTaskState, setSingleTaskState] = useState<{
+    taskId: string;
+    task?: Task;
+    loading: boolean;
+    error: string;
+  }>({ taskId: '', loading: false, error: '' });
+  const [singleTaskReloadTick, setSingleTaskReloadTick] = useState(0);
+  const singleTaskSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (!activeTaskId) {
+      setSingleTaskState({ taskId: '', loading: false, error: '' });
+      return;
+    }
+    setDeletedNotice(false);
+    if (taskFromList) {
+      setSingleTaskState({ taskId: activeTaskId, task: taskFromList, loading: false, error: '' });
+      return;
+    }
+    // Wait until initial/reloaded tasks page settles before confirming absence with single-task GET.
+    if (tasks.loading) return;
+    const seq = ++singleTaskSeqRef.current;
+    let live = true;
+    setSingleTaskState((prev) => ({
+      taskId: activeTaskId,
+      ...(prev.taskId === activeTaskId && prev.task
+        ? { task: prev.task }
+        : selectedTaskSnapshot?.taskId === activeTaskId
+          ? { task: selectedTaskSnapshot }
+          : {}),
+      loading: true,
+      error: '',
+    }));
+    void client
+      .task(activeTaskId)
+      .then((loaded) => {
+        if (!live || singleTaskSeqRef.current !== seq) return;
+        if (loaded.goalId !== goalId) {
+          setDeletedNotice(true);
+          onBackToGoal(true);
+          return;
+        }
+        setSingleTaskState({ taskId: activeTaskId, task: loaded, loading: false, error: '' });
+      })
+      .catch((err) => {
+        if (!live || singleTaskSeqRef.current !== seq) return;
+        if (isNotFoundError(err)) {
+          setDeletedNotice(true);
+          onBackToGoal(true);
+          return;
+        }
+        setSingleTaskState((prev) => ({
+          ...prev,
+          taskId: activeTaskId,
+          loading: false,
+          error: t('desktop.task.loadDetailFailed'),
+        }));
+      });
+    return () => {
+      live = false;
+    };
+  }, [
+    activeTaskId,
+    taskFromList,
+    tasks.loading,
+    versions?.tasksVersion,
+    singleTaskReloadTick,
+    goalId,
+    onBackToGoal,
+    selectedTaskSnapshot,
+  ]);
+
+  const activeTask = activeTaskId
+    ? (taskFromList ??
+      (singleTaskState.taskId === activeTaskId ? singleTaskState.task : undefined) ??
+      (selectedTaskSnapshot?.taskId === activeTaskId ? selectedTaskSnapshot : undefined))
+    : undefined;
+
+  useEffect(() => {
+    if (activeTask) onActiveTaskTitleChange(activeTask.title);
+  }, [activeTask?.title, onActiveTaskTitleChange]);
+
+  const taskActions = {
+    create: (input: Parameters<typeof client.createTask>[1]) => client.createTask(goalId, input),
+    update: async (task: Task, patch: Parameters<typeof client.updateTask>[2]) => {
+      try {
+        return await client.updateTask(goalId, task.taskId, patch, task.revision);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'conflict') {
+          const latest = await client.task(task.taskId);
+          tasks.setItems((current) =>
+            current.map((row) =>
+              row.taskId === latest.taskId && row.revision < latest.revision ? latest : row,
+            ),
+          );
+          setSingleTaskState((prev) =>
+            prev.taskId === latest.taskId ? { ...prev, task: latest, error: '' } : prev,
+          );
+        }
+        throw error;
+      }
+    },
+    remove: (task: Task) => client.deleteTask(goalId, task.taskId, task.revision),
+  };
+
+  function handleTaskChanged(result?: import('../pages/goals/goal-task-editor.js').TaskSaveResult) {
+    if (result && 'status' in result && result.status === 'deleted') {
+      tasks.reload();
+      counts.reload();
+      return;
+    }
+    if (result && 'revision' in result) {
+      setSingleTaskState((prev) =>
+        prev.taskId === result.taskId ? { ...prev, task: result, error: '' } : prev,
+      );
+    }
+    if (
+      !result ||
+      !('revision' in result) ||
+      !tasks.items.some((item) => item.taskId === result.taskId)
+    ) {
+      tasks.reload();
+      counts.reload();
+      return;
+    }
+    tasks.setItems((current) =>
+      current.map((item) =>
+        item.taskId === result.taskId && item.revision <= result.revision ? result : item,
+      ),
+    );
+    counts.reload();
+  }
+
+  if (activeTaskId) {
+    if (activeTask) {
+      return (
+        <GoalTaskDetailPanel
+          key={activeTask.taskId}
+          task={activeTask}
+          tasks={tasks.items}
+          goalTitle={goal?.title ?? goalTitle}
+          actions={taskActions}
+          latestDelta={latestDelta}
+          refreshError={
+            singleTaskState.taskId === activeTaskId && singleTaskState.error
+              ? singleTaskState.error
+              : undefined
+          }
+          onRetryRefresh={() => setSingleTaskReloadTick((n) => n + 1)}
+          onChanged={handleTaskChanged}
+          onBack={() => onBackToGoal(false)}
+        />
+      );
+    }
+    return (
+      <div className="evidence">
+        {singleTaskState.error ? (
+          <div className="task-timeline-error-state" role="alert">
+            <p className="update-feed-error">{singleTaskState.error}</p>
+            <button
+              type="button"
+              className="update-load-more-btn"
+              onClick={() => setSingleTaskReloadTick((n) => n + 1)}
+            >
+              {t('desktop.task.timelineRetry')}
+            </button>
+          </div>
+        ) : (
+          <LoadingLabel>{t('desktop.task.loadingDetail')}</LoadingLabel>
+        )}
+      </div>
+    );
+  }
   if (!goal)
     return (
       <div className="evidence">
@@ -321,7 +690,6 @@ function GoalRuntimeDetail({
         )}
       </div>
     );
-  const selectedProgress = progress.find((p) => p.progressId === selectedProgressId);
   const list = (items: readonly string[]) => (
     <ul>
       {items.map((x, i) => (
@@ -329,33 +697,179 @@ function GoalRuntimeDetail({
       ))}
     </ul>
   );
+  const scopeUnsupported =
+    !progressLoading && !progressFailed && progressScopeApplied !== 'goal_only';
+
+  function openGoalProgressDetail(item: GoalProgress) {
+    if (!item.legacy && progressScopeApplied === 'goal_only') {
+      progressOverlays.openUpdate(progressToFeedItem(item, goal?.title ?? goalTitle));
+    } else {
+      setFallbackDetailItem(item);
+    }
+  }
+
   return (
     <>
-      {failed && (
+      {deletedNotice && <FeedbackToast>{t('desktop.task.deletedNotice')}</FeedbackToast>}
+      {(failed || progressFailed) && (
         <FeedbackToast tone="danger">{t('settings.App.couldNotRefreshShowingThe')}</FeedbackToast>
       )}
+      <GoalTaskPreviewList
+        tasks={tasks.items}
+        counts={counts.loading || counts.failed ? undefined : counts.items}
+        loading={tasks.loading}
+        failed={tasks.failed}
+        hasMore={Boolean(tasks.cursor)}
+        onMore={tasks.more}
+        onReload={tasks.reload}
+        onSelectTask={onSelectTask}
+        restoreTask={restoreTask}
+      />
       <div className="goal-timeline-heading">
         <h3>{t('settings.App.activity')}</h3>
         <GoalStatusChip state={state} />
       </div>
-      <ol className="goal-timeline">
-        {[...progress]
-          .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt))
-          .map((item) => (
-            <li key={item.progressId}>
-              <time dateTime={item.recordedAt}>{goalTimelineTime(item.recordedAt)}</time>
-              <button type="button" onClick={() => setSelectedProgressId(item.progressId)}>
-                <strong>{item.summary}</strong>
-                <p>{item.content}</p>
-              </button>
+      {scopeUnsupported && (
+        <p className="goal-scope-notice" role="status">
+          {t('desktop.goal.scopeUnsupportedNotice')}
+        </p>
+      )}
+      {progressFailed && !progressCursor ? (
+        <div className="task-timeline-error-state" role="alert">
+          <button
+            type="button"
+            className="update-load-more-btn"
+            onClick={() => setProgressReloadTick((n) => n + 1)}
+          >
+            {t('desktop.task.timelineRetry')}
+          </button>
+        </div>
+      ) : null}
+      {progressScopeApplied === 'goal_only' && (
+        <ol className="goal-timeline">
+          {progressItems.map((item) => {
+            const preview = ((item as { previewText?: string }).previewText ?? item.content).trim();
+            return (
+              <li key={item.progressId} data-goal-progress-id={item.progressId}>
+                <time dateTime={item.recordedAt}>{goalTimelineTime(item.recordedAt)}</time>
+                <button type="button" onClick={() => openGoalProgressDetail(item)}>
+                  <strong>
+                    {item.summary}
+                    {item.legacy && (
+                      <span className="goal-legacy-badge">
+                        {t('desktop.goal.legacyHistoryBadge')}
+                      </span>
+                    )}
+                  </strong>
+                  {preview && preview !== item.summary.trim() && <p>{preview}</p>}
+                </button>
+              </li>
+            );
+          })}
+          {!progressCursor && (
+            <li>
+              <time dateTime={goal.createdAt}>{goalTimelineTime(goal.createdAt)}</time>
+              <strong>{t('settings.App.goalCreated')}</strong>
+              <p>{goal.description}</p>
             </li>
-          ))}
-        <li>
-          <time dateTime={goal.createdAt}>{goalTimelineTime(goal.createdAt)}</time>
-          <strong>{t('settings.App.goalCreated')}</strong>
-          <p>{goal.description}</p>
-        </li>
-      </ol>
+          )}
+        </ol>
+      )}
+      {progressCursor && (
+        <button
+          type="button"
+          className="pill"
+          disabled={progressLoadingMore}
+          onClick={() => void loadMoreProgress()}
+        >
+          {progressLoadingMore ? (
+            <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
+          ) : progressFailed ? (
+            t('desktop.task.timelineRetry')
+          ) : (
+            t('settings.refinement.loadMore')
+          )}
+        </button>
+      )}
+      {hasLegacy && (
+        <section className="goal-legacy-section" aria-label={t('desktop.goal.legacyHistoryTitle')}>
+          <button
+            type="button"
+            className="pill goal-legacy-toggle"
+            aria-expanded={legacyOpen}
+            onClick={() => {
+              const next = !legacyOpen;
+              setLegacyOpen(next);
+              if (next && !legacyLoadedOnce && !legacyLoading) {
+                void loadLegacyHistory();
+              }
+            }}
+          >
+            {legacyOpen ? t('desktop.goal.legacyHistoryHide') : t('desktop.goal.legacyHistoryShow')}
+          </button>
+          {legacyOpen && (
+            <>
+              <p className="goal-legacy-note">{t('desktop.goal.legacyHistoryNote')}</p>
+              {legacyLoading && legacyItems.length === 0 ? (
+                <p role="status">
+                  <LoadingLabel>{t('desktop.goal.updatesLoading')}</LoadingLabel>
+                </p>
+              ) : legacyFailed && legacyItems.length === 0 ? (
+                <div className="task-timeline-error-state" role="alert">
+                  <p className="update-feed-error">{t('desktop.goal.legacyHistoryLoadFailed')}</p>
+                  <button
+                    type="button"
+                    className="update-load-more-btn"
+                    onClick={() => void loadLegacyHistory()}
+                  >
+                    {t('desktop.task.timelineRetry')}
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <ol className="goal-timeline" data-goal-legacy-timeline="true">
+                    {legacyItems.map((item) => {
+                      const preview = (
+                        (item as { previewText?: string }).previewText ?? item.content
+                      ).trim();
+                      return (
+                        <li key={item.progressId} data-legacy-progress-id={item.progressId}>
+                          <time dateTime={item.recordedAt}>
+                            {goalTimelineTime(item.recordedAt)}
+                          </time>
+                          <button type="button" onClick={() => setFallbackDetailItem(item)}>
+                            <strong>
+                              {item.summary}
+                              <span className="goal-legacy-badge">
+                                {t('desktop.goal.legacyHistoryBadge')}
+                              </span>
+                            </strong>
+                            {preview && preview !== item.summary.trim() && <p>{preview}</p>}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                  {legacyCursor && (
+                    <button
+                      type="button"
+                      className="pill"
+                      disabled={legacyLoading}
+                      onClick={() => void loadLegacyHistory(legacyCursor)}
+                    >
+                      {legacyLoading ? (
+                        <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
+                      ) : (
+                        t('settings.refinement.loadMore')
+                      )}
+                    </button>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </section>
+      )}
       <OverlayPresence>
         {managing && (
           <Drawer
@@ -384,44 +898,8 @@ function GoalRuntimeDetail({
             <GoalTasks
               tasks={tasks.items}
               counts={counts.loading || counts.failed ? undefined : counts.items}
-              actions={{
-                create: (input) => client.createTask(goalId, input),
-                update: async (task, patch) => {
-                  try {
-                    return await client.updateTask(goalId, task.taskId, patch, task.revision);
-                  } catch (error) {
-                    if (error instanceof Error && error.message === 'conflict') {
-                      const latest = await client.task(task.taskId);
-                      tasks.setItems((current) =>
-                        current.map((row) =>
-                          row.taskId === latest.taskId && row.revision < latest.revision
-                            ? latest
-                            : row,
-                        ),
-                      );
-                    }
-                    throw error;
-                  }
-                },
-                remove: (task) => client.deleteTask(goalId, task.taskId, task.revision),
-              }}
-              onChanged={(result) => {
-                if (
-                  !result ||
-                  !('revision' in result) ||
-                  !tasks.items.some((item) => item.taskId === result.taskId)
-                ) {
-                  tasks.reload();
-                  return;
-                }
-                tasks.setItems((current) =>
-                  current.map((item) =>
-                    item.taskId === result.taskId && item.revision <= result.revision
-                      ? result
-                      : item,
-                  ),
-                );
-              }}
+              actions={taskActions}
+              onChanged={handleTaskChanged}
             />
             {tasks.failed && <button onClick={tasks.reload}>{t('desktop.items.reload')}</button>}
             {tasks.cursor && (
@@ -434,18 +912,31 @@ function GoalRuntimeDetail({
           </Drawer>
         )}
       </OverlayPresence>
+      {progressOverlays.overlays}
       <OverlayPresence>
-        {selectedProgress && (
+        {fallbackDetailItem && (
           <Drawer
-            title={t('settings.App.progressDetails')}
+            title={
+              fallbackDetailItem.legacy
+                ? `${t('settings.App.progressDetails')} · ${t('desktop.goal.legacyHistoryBadge')}`
+                : t('settings.App.progressDetails')
+            }
             className="prd-dialog"
-            onClose={() => setSelectedProgressId('')}
+            onClose={() => setFallbackDetailItem(undefined)}
           >
-            <h2>{selectedProgress.summary}</h2>
-            <time className="progress-detail-time" dateTime={selectedProgress.recordedAt}>
-              {fmtTime(selectedProgress.recordedAt)}
+            <h2>{fallbackDetailItem.summary}</h2>
+            <time className="progress-detail-time" dateTime={fallbackDetailItem.recordedAt}>
+              {fmtTime(fallbackDetailItem.recordedAt)}
             </time>
-            <p className="progress-detail-content">{selectedProgress.content}</p>
+            {fallbackDetailItem.content.trim() &&
+              fallbackDetailItem.content.trim() !== fallbackDetailItem.summary.trim() && (
+                <div className="progress-detail-content">
+                  <ProgressMarkdownBody
+                    progressId={fallbackDetailItem.progressId}
+                    content={fallbackDetailItem.content}
+                  />
+                </div>
+              )}
           </Drawer>
         )}
       </OverlayPresence>
@@ -566,7 +1057,13 @@ function PersonalAgentApp({
   const agentName = desktopAgentName(agent);
   const [mainGreeting, setMainGreeting] = useState(0);
   const [mainReplyPreview, setMainReplyPreview] = useState('');
-  const [mainChatColor, setMainChatColor] = useState(() => readMainChatColor(localStorage));
+  const selectedSkin = useSelectedSkin();
+  const mainChatColor = selectedSkin.theme.appearance?.mainChatCardColor ?? 'default';
+  const themeScope = JSON.stringify([session.account.tenantId, session.account.accountId]);
+  useEffect(() => {
+    if (!isWorkbenchPagePreview())
+      return connectThemes({ client, subscribeThemeChanges, runtimeConnection });
+  }, [themeScope]);
   const mainChatPreview = mainReplyPreview || t('chat.greeting', { agent: agentName });
   const mainChatLabel = t('settings.App.chatWithAgent', { agent: agentName });
   const [account, setAccount] = useState(session.account);
@@ -589,6 +1086,7 @@ function PersonalAgentApp({
     agent.agentId,
     desktopIdentity(),
   ]);
+  const pluginUpdates = usePluginUpdates(connectionScope);
   const connectorCli = useConnectorCliStatus(
     hasSetup(account.providerId) ? connectionScope : undefined,
   );
@@ -769,7 +1267,7 @@ function PersonalAgentApp({
         id,
         label: t(label),
         order,
-        replaceable: ['connections', 'activity', 'about'].includes(id),
+        replaceable: ['connections', 'activity', 'about', 'appearance'].includes(id),
       };
     }),
     ui.items,
@@ -789,39 +1287,26 @@ function PersonalAgentApp({
   const [chatsPinned, setChatsPinned] = useState(
     () => localStorage.getItem('hh.sessionListPinned') === 'true',
   );
-  const [compactChats, setCompactChats] = useState(() => matchMedia('(max-width: 900px)').matches);
-  const [chatsOpen, setChatsOpen] = useState(() => chatsPinned && !compactChats);
-  useEffect(() => {
-    const media = matchMedia('(max-width: 900px)');
-    const update = () => {
-      if (sessionDrawerRef.current?.contains(document.activeElement))
-        sessionToggleRef.current?.focus();
-      setChatsOpen(false);
-      setChatsResizing(false);
-      setCompactChats(media.matches);
-    };
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
-  const pinnedSessions = page === 'chat' && chatsPinned && !compactChats;
-  const showChatSessions = page === 'chat' && (chatsOpen || chatsResizing);
+  // A late session load must use the current pin, not the value captured when it started.
+  const [drawerOverride, setDrawerOverride] = useState<boolean>();
+  const showChatSessions = page === 'chat' && ((drawerOverride ?? chatsPinned) || chatsResizing);
   function handleSessionEscape(event: React.KeyboardEvent<HTMLElement>) {
     if (event.key !== 'Escape' || event.defaultPrevented || !showChatSessions) return;
     event.preventDefault();
-    setChatsOpen(false);
+    setDrawerOverride(false);
     sessionToggleRef.current?.focus();
   }
   function setSessionPinned(pinned: boolean) {
     localStorage.setItem('hh.sessionListPinned', String(pinned));
     setChatsPinned(pinned);
+    if (!pinned) setDrawerOverride(showChatSessions);
     if (pinned) {
       show('chat');
       setMainChatOpened(true);
-      setChatsOpen(true);
     }
   }
 
-  const [unread, setUnread] = useState<{ main: boolean; goalIds: string[] }>({
+  const [unread, setUnread] = useState<Unread>({
     main: false,
     goalIds: [],
   });
@@ -840,6 +1325,17 @@ function PersonalAgentApp({
   const [runtimeCountSlot, setRuntimeCountSlot] = useState<HTMLSpanElement | null>(null);
   const [selectedId, setSelectedId] = useState('');
   const [goalManaging, setGoalManaging] = useState(false);
+  const [selectedGoalTask, setSelectedGoalTask] = useState<{
+    taskId: string;
+    title: string;
+    scrollTop: number;
+    snapshot: Task;
+  }>();
+  const [restoreGoalTask, setRestoreGoalTask] = useState<{
+    taskId: string;
+    scrollTop: number;
+    seq: number;
+  }>();
   const [selection, setSelectedIdea] = useState<IdeaView>();
   const [pendingIdeaKey, setPendingIdeaKey] = useState('');
   const [ideaStartError, setIdeaStartError] = useState('');
@@ -883,6 +1379,21 @@ function PersonalAgentApp({
   }, []);
   const [mainChatOpened, setMainChatOpened] = useState(page === 'chat');
   const [chatTarget, setChatTarget] = useState<ChatTarget>({ kind: 'main' });
+  const navigationGuard = useRef(createNavigationIntentGuard());
+  const navigateChatTarget = (target: ChatTarget) => {
+    navigationGuard.current.advance();
+    setChatTarget(target);
+  };
+  useEffect(() => {
+    const onOpenSidechat = (event: Event) => {
+      const snapshot = (event as CustomEvent<ChatSnapshot>).detail;
+      if (!snapshot) return;
+      navigateChatTarget({ kind: 'history', snapshot });
+      setPage('chat');
+    };
+    window.addEventListener('hh-open-sidechat', onOpenSidechat);
+    return () => window.removeEventListener('hh-open-sidechat', onOpenSidechat);
+  }, []);
   const configuringGoalModel = page === 'chat' && chatTarget.kind === 'goal';
   const mainChatRequired =
     mainChatOpened ||
@@ -892,11 +1403,44 @@ function PersonalAgentApp({
   const [itemsOpened, setItemsOpened] = useState(page === 'todo');
   const currentChatTarget = useRef(chatTarget);
   currentChatTarget.current = chatTarget;
+  const [searchPaletteOpen, setSearchPaletteOpen] = useState(false);
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSearchPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, []);
   const [sessionQuery, setSessionQuery] = useState('');
   const scopeKey = dataScopeKey(scope);
+  useEffect(() => {
+    setSelectedGoalTask(undefined);
+    setRestoreGoalTask(undefined);
+  }, [scopeKey, selectedId]);
   const [attention, setAttention] = useState<AttentionNavigation>();
   const [attentionOpenError, setAttentionOpenError] = useState('');
   const attentionVersion = useRef(0);
+  type Delivery = { identity: string; deliveryId: string };
+  const pendingDelivery = useRef<Delivery | undefined>(undefined);
+  const [handledDelivery, setHandledDelivery] = useState<Delivery>();
+  // A navigation can also supersede a pending lookup. Acknowledge only after
+  // React commits the destination (or the terminal error) to this page.
+  function finishNavigation() {
+    attentionVersion.current++;
+    if (pendingDelivery.current) {
+      setHandledDelivery(pendingDelivery.current);
+      pendingDelivery.current = undefined;
+    }
+  }
+  useEffect(() => {
+    if (!handledDelivery || handledDelivery.identity !== desktopIdentity()) return;
+    void desktopBridge()
+      ?.postMessage({ method: 'companionNavigationHandled', ...handledDelivery })
+      .catch(() => {});
+  }, [handledDelivery]);
   const clearAttention = useCallback((target: AttentionNavigation) => {
     setAttention((current) => (current === target ? undefined : current));
   }, []);
@@ -944,13 +1488,21 @@ function PersonalAgentApp({
   const selectedGoal = navigationGoals.find((g) => g.goalId === selectedId);
   const endingGoal = navigationGoals.find((g) => g.goalId === endingGoalId);
   const chatGoal = navigationGoals.find((g) => g.goalId === chatGoalId);
-  const screen = settingsPage ?? (page === 'chat' ? chatPages[chatTarget.kind] : page);
+  const screen =
+    settingsPage ??
+    (page === 'chat'
+      ? chatPages[chatTarget.kind === 'new-sidechat' ? 'history' : chatTarget.kind]
+      : page);
   useScreenView(
     screen.includes(':') ? 'settings_plugin' : screen,
     !settingsPage && page === 'chat' && chatTarget.kind !== 'main'
       ? screen +
           ':' +
-          (chatTarget.kind === 'goal' ? chatTarget.goalId : chatTarget.snapshot.conversationId)
+          (chatTarget.kind === 'goal'
+            ? chatTarget.goalId
+            : chatTarget.kind === 'new-sidechat'
+              ? 'new'
+              : chatTarget.snapshot.conversationId)
       : screen,
   );
   useEffect(() => {
@@ -969,17 +1521,17 @@ function PersonalAgentApp({
   ]);
 
   function show(next: Page) {
-    if (!pinnedSessions && sessionDrawerRef.current?.contains(document.activeElement)) {
+    if (!chatsPinned && sessionDrawerRef.current?.contains(document.activeElement)) {
       sessionToggleRef.current?.focus();
     }
-    attentionVersion.current++;
+    finishNavigation();
     setAttention(undefined);
     setAttentionOpenError('');
     setSettingsPage(null);
     setPage(next);
     if (next === 'todo') setItemsOpened(true);
     history.replaceState(null, '', '#' + next);
-    setChatsOpen(next === 'chat' && chatsPinned && !compactChats);
+    setDrawerOverride(undefined);
     setSelectedId('');
   }
   function navigate(next: Page, message?: string, submit = true, contextText?: string) {
@@ -992,13 +1544,13 @@ function PersonalAgentApp({
       return;
     }
     if (isSettingsPage(next)) {
-      attentionVersion.current++;
+      finishNavigation();
       setAttention(undefined);
       setAttentionOpenError('');
       if (next === 'runtime' || (next === 'models' && !configuringGoalModel))
         setMainChatOpened(true);
       setSettingsPage(next);
-      if (!pinnedSessions) setChatsOpen(false);
+      setDrawerOverride(undefined);
       history.replaceState(null, '', '#' + next);
       return;
     }
@@ -1017,7 +1569,7 @@ function PersonalAgentApp({
           return { text: message, submitId, contextText };
         });
       }
-      setChatTarget({ kind: 'main' });
+      navigateChatTarget({ kind: 'main' });
       setMainChatOpened(true);
     }
     show(next);
@@ -1205,7 +1757,7 @@ function PersonalAgentApp({
     );
   }
   function openGoalChat(goal: Pick<GoalSummary, 'goalId' | 'title'>, request = '') {
-    setChatTarget({ kind: 'goal', goalId: goal.goalId, title: goal.title });
+    navigateChatTarget({ kind: 'goal', goalId: goal.goalId, title: goal.title });
     if (request) setAdditions((pending) => [...pending, { goalId: goal.goalId, text: request }]);
     show('chat');
   }
@@ -1248,13 +1800,14 @@ function PersonalAgentApp({
         !value.goalIds.every((id: unknown) => typeof id === 'string')
       )
         return;
-      setUnread({ main: value.main, goalIds: value.goalIds });
+      setUnread((previous) => updateUnread(previous, value));
     };
     const open = (event: Event) => {
       const target = (
         event as CustomEvent<
           Partial<AttentionNavigation> & {
             identity: string;
+            deliveryId?: string;
             goalId?: string;
             conversationPurpose?: 'history';
             observedConversation?: boolean;
@@ -1262,10 +1815,18 @@ function PersonalAgentApp({
         >
       ).detail;
       if (target?.identity !== desktopIdentity()) return;
+      if (target.deliveryId)
+        pendingDelivery.current = { identity: target.identity, deliveryId: target.deliveryId };
       const version = ++attentionVersion.current;
       setAttentionOpenError('');
       const current = () =>
         version === attentionVersion.current && target.identity === desktopIdentity();
+      const failed = (error: unknown, message: string) => {
+        if (!current()) return;
+        setAttentionOpenError(message);
+        if (error instanceof Error && ['not_found', 'gateway_http_404'].includes(error.message))
+          finishNavigation();
+      };
       const focus = () => {
         if (target.kind && target.conversationId)
           setAttention({ ...target, kind: target.kind, conversationId: target.conversationId });
@@ -1281,7 +1842,7 @@ function PersonalAgentApp({
                 active.kind !== 'history' ||
                 active.snapshot.conversationId !== snapshot.conversationId
               )
-                setChatTarget({ kind: 'history', snapshot });
+                navigateChatTarget({ kind: 'history', snapshot });
               show('chat');
             } else if (snapshot.goalId) {
               if (active.kind === 'goal' && active.goalId === snapshot.goalId) show('chat');
@@ -1307,14 +1868,11 @@ function PersonalAgentApp({
               active.kind !== 'history' ||
               active.snapshot.conversationId !== snapshot.conversationId
             )
-              setChatTarget({ kind: 'history', snapshot });
+              navigateChatTarget({ kind: 'history', snapshot });
             show('chat');
             focus();
           })
-          .catch(() => {
-            if (!current()) return;
-            setAttentionOpenError(t('settings.App.couldNotOpenTheSide'));
-          });
+          .catch((error) => failed(error, t('settings.App.couldNotOpenTheSide')));
       } else if (target.goalId && /^[A-Za-z0-9_-]{1,160}$/.test(target.goalId)) {
         void client
           .goal(target.goalId)
@@ -1325,10 +1883,7 @@ function PersonalAgentApp({
             else openGoalChat(goal);
             focus();
           })
-          .catch(() => {
-            if (!current()) return;
-            setAttentionOpenError(t('settings.App.couldNotOpenTheGoal'));
-          });
+          .catch((error) => failed(error, t('settings.App.couldNotOpenTheGoal')));
       } else {
         navigate('chat');
         focus();
@@ -1409,7 +1964,7 @@ function PersonalAgentApp({
       modelSettingsRevision={modelSettingsRevision}
       hidden={page !== 'chat' || chatTarget.kind !== 'main'}
       onLatestAssistantMessageChange={
-        showChatSessions || settingsPage === 'about' ? setMainReplyPreview : undefined
+        showChatSessions || settingsPage === 'appearance' ? setMainReplyPreview : undefined
       }
       initialDraft={mainDraft}
       draftAddition={additions.find((item) => item.goalId === null)}
@@ -1518,6 +2073,63 @@ function PersonalAgentApp({
           initialChat={chatTarget.snapshot}
         />
       )}
+      <ConversationSearchPalette
+        open={searchPaletteOpen}
+        onClose={() => setSearchPaletteOpen(false)}
+        client={client}
+        agentName={agentName}
+        mainPreview={mainChatPreview}
+        goals={navigationGoals}
+        onOpenMain={() => {
+          navigateChatTarget({ kind: 'main' });
+          show('chat');
+        }}
+        onOpenGoal={(goal) => {
+          navigateChatTarget({ kind: 'goal', goalId: goal.goalId, title: goal.title });
+          show('chat');
+        }}
+        onOpenSidechat={async (conversationId) => {
+          try {
+            await navigationGuard.current.openLatest(
+              () => client.get(conversationId),
+              (snapshot) => {
+                setChatTarget({ kind: 'history', snapshot });
+                show('chat');
+              },
+            );
+          } catch {
+            // ignore open failure
+          }
+        }}
+        onNewSidechat={(sources) => {
+          navigateChatTarget({ kind: 'new-sidechat', projectId: null, sources });
+          show('chat');
+        }}
+      />
+      {page === 'chat' && chatTarget.kind === 'new-sidechat' && (
+        <NewSidechatPage
+          client={client}
+          scopeKey={scopeKey}
+          agentName={agentName}
+          projectId={chatTarget.projectId}
+          projectName={chatTarget.projectName}
+          sources={chatTarget.sources}
+          harnessRevision={harnessRevision}
+          modelSettingsRevision={modelSettingsRevision}
+          onCreated={(snapshot) => {
+            navigateChatTarget({ kind: 'history', snapshot });
+            show('chat');
+          }}
+          onClearProject={() =>
+            setChatTarget((current) =>
+              current.kind === 'new-sidechat'
+                ? { ...current, projectId: null, projectName: undefined }
+                : current,
+            )
+          }
+          onOpenSettings={(settings) => navigate(settings)}
+        />
+      )}
       {page === 'updates' && (
         <section className="page card-tab updates-page" aria-labelledby="updates-title">
           <div className="card-tab-surface">
@@ -1578,6 +2190,21 @@ function PersonalAgentApp({
 
   const settingsContent = (
     <>
+      {settingsPage === 'appearance' && (
+        <section className="page settings-general appearance-page">
+          {isWorkbenchPagePreview() ? (
+            <AppearanceSettings />
+          ) : (
+            <ThemePicker
+              key={themeScope}
+              onCreate={() => composeMainDraft(t('skin.createDraft'))}
+              avatar={<Avatar />}
+              agentName={agentName}
+              message={mainChatPreview}
+            />
+          )}
+        </section>
+      )}
       {settingsPage === 'about' && (
         <section className="page settings-general">
           <GeneralSettingsAccount
@@ -1592,18 +2219,7 @@ function PersonalAgentApp({
             {windowsHost() && !installedWindows() && <WindowsEgoLiteNotice inGeneralSettings />}
             <ComputerUseAccessPanel key={connectionScope} />
           </SettingsFormGroup>
-          <MainChatAppearanceSettings
-            avatar={<Avatar />}
-            agentName={agentName}
-            message={mainChatPreview}
-            color={mainChatColor}
-            onChange={(color) => {
-              localStorage.setItem(mainChatColorKey, color);
-              setMainChatColor(color);
-            }}
-          />
           <SettingsFormGroup className="settings-general-group settings-preferences">
-            <AppearanceSettings />
             <LanguageSettings />
             <AssistantStyleSettings key={connectionScope} />
             <GeneralSettingsFeedback />
@@ -1635,6 +2251,14 @@ function PersonalAgentApp({
         <ModelUsagePanel page={settingsPage} onNavigate={navigate} />
       )}
       {settingsPage === 'output-rules' && <OutputRulesSettings key={connectionScope} />}
+      {settingsPage === 'devices' && (
+        <MultiDeviceAccessSettings
+          key={connectionScope}
+          session={{ account, agent }}
+          onAccountChange={setAccount}
+          onAgentChange={setAgent}
+        />
+      )}
       {settingsPage === 'memory-store' && <MemorySettingsPage />}
       {settingsPage === 'activity' && (
         <IngestionPanel
@@ -1672,7 +2296,13 @@ function PersonalAgentApp({
           {featureOptions('settings.models')}
         </section>
       )}
-      {settingsPage === 'plugins' && <PluginsPanel onConnections={() => navigate('connections')} />}
+      {settingsPage === 'plugins' && (
+        <PluginsPanel
+          key={connectionScope}
+          pluginUpdates={pluginUpdates}
+          onConnections={() => navigate('connections')}
+        />
+      )}
     </>
   );
   const settingsPlugin = pages.items.find((item) => item.id === settingsPage && item.plugin);
@@ -1726,7 +2356,7 @@ function PersonalAgentApp({
                           show('chat');
                           setMainChatOpened(true);
                         }
-                        setChatsOpen(!showChatSessions);
+                        setDrawerOverride(!showChatSessions);
                         if (!showChatSessions && event.detail === 0)
                           requestAnimationFrame(() =>
                             sessionDrawerRef.current
@@ -1738,20 +2368,16 @@ function PersonalAgentApp({
                       <NavigationIcon name="rail-chat" active={page === 'chat'} />
                       {unreadLabel && <span className="unread-dot" aria-hidden="true" />}
                     </button>
-                    {!compactChats && (
-                      <div className="session-pin-menu">
-                        <button
-                          type="button"
-                          aria-pressed={chatsPinned}
-                          onClick={() => setSessionPinned(!chatsPinned)}
-                        >
-                          <Icon name="pin" />
-                          {t(
-                            chatsPinned ? 'settings.App.unpinSessions' : 'settings.App.pinSessions',
-                          )}
-                        </button>
-                      </div>
-                    )}
+                    <div className="session-pin-menu">
+                      <button
+                        type="button"
+                        aria-pressed={chatsPinned}
+                        onClick={() => setSessionPinned(!chatsPinned)}
+                      >
+                        <Icon name="pin" />
+                        {t(chatsPinned ? 'settings.App.unpinSessions' : 'settings.App.pinSessions')}
+                      </button>
+                    </div>
                   </div>
                 );
               }
@@ -1801,17 +2427,22 @@ function PersonalAgentApp({
               visible={showChatSessions}
               query={sessionQuery}
               onQueryChange={setSessionQuery}
+              onOpenSearch={() => setSearchPaletteOpen(true)}
               onConfigureRuntime={() => navigate('runtime')}
               selectedId={
                 chatTarget.kind === 'history' ? chatTarget.snapshot.conversationId : undefined
               }
               onOpen={(snapshot) => {
-                setChatTarget({ kind: 'history', snapshot });
+                navigateChatTarget({ kind: 'history', snapshot });
+                show('chat');
+              }}
+              onNewSidechat={(draft) => {
+                navigateChatTarget({ kind: 'new-sidechat', ...draft });
                 show('chat');
               }}
               onArchived={(id) => {
                 if (chatTarget.kind === 'history' && chatTarget.snapshot.conversationId === id)
-                  setChatTarget({ kind: 'main' });
+                  navigateChatTarget({ kind: 'main' });
               }}
             >
               <button
@@ -2007,29 +2638,80 @@ function PersonalAgentApp({
       <OverlayPresence>
         {selectedGoal && (
           <Drawer
-            title={selectedGoal.title}
+            title={selectedGoalTask ? selectedGoalTask.title : selectedGoal.title}
             className="prd-dialog goal-detail-dialog"
             focusTitleOnOpen
-            onClose={() => setSelectedId('')}
-            actions={goalActions(selectedGoal, true)}
+            onBack={
+              selectedGoalTask
+                ? () => {
+                    const prevTask = selectedGoalTask;
+                    setSelectedGoalTask(undefined);
+                    setRestoreGoalTask((prev) => ({
+                      taskId: prevTask.taskId,
+                      scrollTop: prevTask.scrollTop,
+                      seq: (prev?.seq ?? 0) + 1,
+                    }));
+                  }
+                : undefined
+            }
+            backLabel={t('desktop.task.backToGoal')}
+            onClose={() => {
+              setSelectedGoalTask(undefined);
+              setRestoreGoalTask(undefined);
+              setSelectedId('');
+            }}
+            actions={selectedGoalTask ? undefined : goalActions(selectedGoal, true)}
           >
-            <p className="goal-modal-description">{selectedGoal.description}</p>
-            {goalActionError && <FeedbackToast tone="danger">{goalActionError}</FeedbackToast>}
-            {goalsError && <FeedbackToast tone="danger">{goalsError}</FeedbackToast>}
-            <button
-              type="button"
-              className="pill goal-modal-continue"
-              onClick={() => openGoalChat(selectedGoal)}
-            >
-              {t('settings.App.openSession')}
-            </button>
+            {!selectedGoalTask && (
+              <>
+                <p className="goal-modal-description">{selectedGoal.description}</p>
+                {goalActionError && <FeedbackToast tone="danger">{goalActionError}</FeedbackToast>}
+                {goalsError && <FeedbackToast tone="danger">{goalsError}</FeedbackToast>}
+                <button
+                  type="button"
+                  className="pill goal-modal-continue"
+                  onClick={() => openGoalChat(selectedGoal)}
+                >
+                  {t('settings.App.openSession')}
+                </button>
+              </>
+            )}
             <GoalRuntimeDetail
               key={selectedGoal.goalId}
               goalId={selectedGoal.goalId}
+              goalTitle={selectedGoal.title}
               state={selectedGoal.state}
               versions={versions}
+              latestDelta={goalUpdates.latestDelta}
               managing={goalManaging}
               onCloseManagement={() => setGoalManaging(false)}
+              activeTaskId={selectedGoalTask?.taskId ?? ''}
+              selectedTaskSnapshot={selectedGoalTask?.snapshot}
+              restoreTask={restoreGoalTask}
+              onSelectTask={(task, scrollTop) => {
+                setSelectedGoalTask({
+                  taskId: task.taskId,
+                  title: task.title,
+                  scrollTop,
+                  snapshot: task,
+                });
+              }}
+              onBackToGoal={(deleted) => {
+                const prevTask = selectedGoalTask;
+                setSelectedGoalTask(undefined);
+                if (prevTask && !deleted) {
+                  setRestoreGoalTask((prev) => ({
+                    taskId: prevTask.taskId,
+                    scrollTop: prevTask.scrollTop,
+                    seq: (prev?.seq ?? 0) + 1,
+                  }));
+                }
+              }}
+              onActiveTaskTitleChange={(title) => {
+                setSelectedGoalTask((current) =>
+                  current && current.title !== title ? { ...current, title } : current,
+                );
+              }}
             />
           </Drawer>
         )}

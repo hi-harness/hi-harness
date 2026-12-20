@@ -1,23 +1,30 @@
-import { selectedHarnesses } from '@hh/harness-adapter';
+import { selectedHarnesses } from '@hi-harness/harness-adapter';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { openCodeEnvironment, openCodeLoginStatus } from '../install/opencode-setup.js';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { createServer, type AddressInfo } from 'node:net';
 import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { eventDispatchTools, dataScopeKey, type DataScope } from '@hh/contracts';
+import {
+  ApplicationError,
+  eventDispatchTools,
+  dataScopeKey,
+  type DataScope,
+} from '@hi-harness/contracts';
 import {
   openPrivateAppendFile,
   prepareAgentWorkspace,
   readLocalConfigText,
   writeDirectorySnapshot,
+  updatePrivateTextFile,
   writePrivateTextFile,
-} from '@hh/fs';
-import { createLogger } from '@hh/observability';
+} from '@hi-harness/fs';
+import { createLogger } from '@hi-harness/observability';
 import type { RuntimeServiceDependencies } from '../api.js';
 import { z } from 'zod';
 
-import { createHarnessInstallations } from '../install/harness-tools.js';
+import { createHarnessInstallations, openCodeTransport } from '../install/harness-tools.js';
 import { localHarnessEnvironment } from './environment.js';
 
 const log = createLogger('desktop-harnesses');
@@ -31,7 +38,12 @@ const savedHarness = z.strictObject({
   }),
   port: z.number().int().min(1024).max(65535),
 });
+const savedAcp = savedHarness.pick({ scope: true }).extend({
+  kind: z.literal('opencode'),
+  transport: z.literal('acp'),
+});
 type Harness = z.infer<typeof savedHarness>;
+type Saved = Harness | z.infer<typeof savedAcp>;
 type Control = Parameters<NonNullable<RuntimeServiceDependencies['startLocalRuntimes']>>[0];
 const writeJson = (file: string, value: unknown) =>
   writePrivateTextFile(file, JSON.stringify(value, null, 2) + '\n');
@@ -127,7 +139,7 @@ export function createManagedHarnesses(
   const registered = new Set<string>();
   const closeController = new AbortController();
   let closed = false;
-  let entries: Harness[] = [];
+  let entries: Saved[] = [];
   let entriesLoaded: Promise<void> | undefined;
   const pending = new Set<string>();
   const reservedPorts = new Set<number>();
@@ -137,8 +149,8 @@ export function createManagedHarnesses(
     entriesLoaded ??= (async () => {
       const saved = await readLocalConfigText(file, { optional: true });
       if (!saved) return;
-      entries = z.array(savedHarness).parse(JSON.parse(saved));
-      for (const harness of entries) reservedPorts.add(harness.port);
+      entries = z.array(z.union([savedHarness, savedAcp])).parse(JSON.parse(saved));
+      for (const harness of entries) if ('port' in harness) reservedPorts.add(harness.port);
     })().catch((error) => {
       entriesLoaded = undefined;
       throw error;
@@ -161,7 +173,8 @@ export function createManagedHarnesses(
     return current;
   }
 
-  function save(harness: Harness, control: Control, runtime: Awaited<ReturnType<typeof prepare>>) {
+  type Registration = { id: string; profile: Parameters<Control['register']>[0] };
+  function save(harness: Saved, control: Control, runtime: Registration) {
     // Serialize just the registry write. Downloads and process readiness run independently.
     const commit = saving.then(async () => {
       const next = [...entries, harness];
@@ -205,51 +218,63 @@ export function createManagedHarnesses(
       isStarting: () => pendingStarts.has(id) || starting.has(id),
     };
     const configFile = join(root, 'harness.json');
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      HOME: root,
-      ...(process.platform === 'win32'
-        ? {
-            USERPROFILE: root,
-            APPDATA: join(root, 'AppData/Roaming'),
-            LOCALAPPDATA: join(root, 'AppData/Local'),
-          }
-        : {}),
-      HH_RUNTIME_CONNECTION_FILE: connection,
-    };
+    const env: NodeJS.ProcessEnv =
+      harness.kind === 'opencode'
+        ? openCodeEnvironment((await control.useHostOpenCode?.(harness.scope)) ? undefined : root)
+        : {
+            ...process.env,
+            HOME: root,
+            ...(process.platform === 'win32'
+              ? {
+                  USERPROFILE: root,
+                  APPDATA: join(root, 'AppData/Roaming'),
+                  LOCALAPPDATA: join(root, 'AppData/Local'),
+                }
+              : {}),
+          };
+    env.HH_RUNTIME_CONNECTION_FILE = connection;
     let profile: Parameters<Control['register']>[0];
     let args: string[];
     if (harness.kind === 'opencode') {
+      // Keep the bridge and hi harness providers out of the user's configuration and auth store.
+      // OpenCode also loads opencode.json above the managed workspace when the user
+      // already supplied both a config file and a config directory.
+      const overlay = join(root, 'opencode.json');
+      if (env.OPENCODE_CONFIG) env.OPENCODE_CONFIG_DIR ||= root;
+      else env.OPENCODE_CONFIG = overlay;
+      const bridgeConfig = { plugin: [pathToFileURL(join(plugin, 'entry.mjs')).href] };
+      await writeJson(overlay, bridgeConfig);
       profile = {
         ...common,
+        sidechat: true,
         kind: 'opencode',
         driver: {
           kind: 'opencode',
           options: {
             baseUrl: 'http://' + endpoint,
             directory: workspace,
+            async writeProviders(providers) {
+              await updatePrivateTextFile(overlay, (current) => {
+                const previous = current ? JSON.parse(current).provider : undefined;
+                return JSON.stringify({ ...bridgeConfig, provider: { ...previous, ...providers } });
+              });
+            },
             headers: {
               authorization: 'Basic ' + Buffer.from('opencode:' + token).toString('base64'),
             },
           },
         },
       };
-      await writeJson(configFile, { plugin: [pathToFileURL(join(plugin, 'entry.mjs')).href] });
       // OpenCode installs plugin dependencies here during the first tool catalogue read.
       // Keep npm's advisory request off that startup path, scoped to the managed plugin directory.
-      const npmConfig = join(root, 'config', 'opencode', '.npmrc');
+      const npmConfig = join(
+        env.OPENCODE_CONFIG_DIR === root ? root : join(root, 'config', 'opencode'),
+        '.npmrc',
+      );
       if ((await readLocalConfigText(npmConfig, { optional: true })) === undefined)
         await writePrivateTextFile(npmConfig, 'audit=false\n');
-      Object.assign(env, {
-        XDG_CONFIG_HOME: join(root, 'config'),
-        XDG_DATA_HOME: join(root, 'data'),
-        XDG_STATE_HOME: join(root, 'state'),
-        XDG_CACHE_HOME: join(root, 'cache'),
-        OPENCODE_CONFIG: configFile,
-        OPENCODE_SERVER_PASSWORD: token,
-        OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
-        OPENCODE_DISABLE_MODELS_FETCH: 'true',
-      });
+      env.OPENCODE_SERVER_USERNAME = 'opencode';
+      env.OPENCODE_SERVER_PASSWORD = token;
       args = ['serve', '--hostname', '127.0.0.1', '--port', String(harness.port)];
     } else {
       const identityFile = join(root, 'device.json');
@@ -268,6 +293,7 @@ export function createManagedHarnesses(
       }
       profile = {
         ...common,
+        sidechat: true,
         kind: 'openclaw',
         driver: {
           kind: 'openclaw',
@@ -320,7 +346,33 @@ export function createManagedHarnesses(
     return { id, root, workspace, profile, env, args, token, tools };
   }
 
-  function register(control: Control, runtime: Awaited<ReturnType<typeof prepare>>) {
+  async function acpProfile(scope: DataScope, control: Control): Promise<Registration> {
+    const id = profileId('opencode', scope) + '-acp';
+    const root = join(directory, 'harnesses', id);
+    const workspace = join(root, 'workspace');
+    await prepareAgentWorkspace(workspace);
+    return {
+      id,
+      profile: {
+        sidechat: true,
+        nativeHistory: true,
+        profileId: id,
+        hostId: 'local',
+        kind: 'opencode',
+        scope,
+        driver: {
+          kind: 'opencode',
+          options: {
+            transport: 'acp',
+            directory: workspace,
+            env: openCodeEnvironment((await control.useHostOpenCode?.(scope)) ? undefined : root),
+          },
+        },
+      },
+    };
+  }
+
+  function register(control: Control, runtime: Registration) {
     if (registered.has(runtime.id)) return;
     control.register(runtime.profile);
     registered.add(runtime.id);
@@ -418,11 +470,17 @@ export function createManagedHarnesses(
       entries
         .filter(({ kind }) => selectedHarnesses().includes(kind))
         .map((harness) => {
-          const id = profileId(harness.kind, harness.scope);
+          const id =
+            profileId(harness.kind, harness.scope) + ('transport' in harness ? '-acp' : '');
           return withHarnessLock(id, async () => {
             if (closed || closeController.signal.aborted) return;
             if (children.has(id) && !starting.has(id) && registered.has(id)) return;
             try {
+              if ('transport' in harness) {
+                const runtime = await acpProfile(harness.scope, control);
+                if (!closed) register(control, runtime);
+                return;
+              }
               const runtime = await prepare(harness, control);
               if (closed || closeController.signal.aborted) return;
               if (!pendingStarts.has(id)) {
@@ -441,6 +499,19 @@ export function createManagedHarnesses(
           });
         }),
     );
+  }
+
+  async function requireCli(
+    kind: Harness['kind'],
+    signal: AbortSignal,
+    transport?: 'http' | 'acp',
+  ) {
+    const tool = await installations.discover(kind, false, signal, transport);
+    if (signal.aborted) throw new Error('harness_start_aborted');
+    if (!tool) throw new Error('harness_cli_missing');
+    if (tool.unsupportedOpenCode)
+      throw new ApplicationError('unavailable', 'opencode_version_unsupported');
+    return tool;
   }
 
   async function startSaved(signal?: AbortSignal) {
@@ -470,9 +541,11 @@ export function createManagedHarnesses(
             return;
           }
           try {
-            const tool = await installations.discover(harness.kind, false, abortSignal);
-            if (closed || abortSignal.aborted) throw new Error('harness_start_aborted');
-            if (!tool) throw new Error('harness_cli_missing');
+            const tool = await requireCli(
+              harness.kind,
+              abortSignal,
+              harness.kind === 'opencode' ? 'http' : undefined,
+            );
             await start(harness, runtime, tool, abortSignal);
             if (gate) {
               pendingStarts.delete(id);
@@ -493,6 +566,12 @@ export function createManagedHarnesses(
   }
 
   return {
+    openCodeSetup: (scope: DataScope, useHost = false) =>
+      openCodeLoginStatus(
+        useHost ? undefined : join(directory, 'harnesses', profileId('opencode', scope) + '-acp'),
+        installations,
+        closeController.signal,
+      ),
     beginClose() {
       closed = true;
       closeController.abort();
@@ -520,12 +599,29 @@ export function createManagedHarnesses(
       try {
         await loadEntries();
         return await withHarnessLock(id, async () => {
+          if (kind === 'openclaw' && children.has(id) && !starting.has(id) && registered.has(id))
+            return id;
+          const tool = await requireCli(kind, closeController.signal);
+          if (kind === 'opencode' && openCodeTransport(tool.version) === 'acp') {
+            const runtime = await acpProfile(scope, control);
+            if (closed) throw new Error('harness_start_aborted');
+            if (!registered.has(runtime.id)) {
+              if (
+                entries.some(
+                  (item) => 'transport' in item && dataScopeKey(item.scope) === dataScopeKey(scope),
+                )
+              )
+                register(control, runtime);
+              else await save({ kind, scope, transport: 'acp' }, control, runtime);
+            }
+            return runtime.id;
+          }
           if (children.has(id) && !starting.has(id) && registered.has(id)) return id;
-          const tool = await installations.discover(kind, false, closeController.signal);
-          if (!tool) throw new Error('harness_cli_missing');
           const existing = entries.find(
-            (harness) =>
-              harness.kind === kind && dataScopeKey(harness.scope) === dataScopeKey(scope),
+            (harness): harness is Harness =>
+              'port' in harness &&
+              harness.kind === kind &&
+              dataScopeKey(harness.scope) === dataScopeKey(scope),
           );
           if (!existing) {
             do {

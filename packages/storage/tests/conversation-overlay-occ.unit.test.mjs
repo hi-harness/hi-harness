@@ -3,7 +3,7 @@ import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { ApplicationError } from '@hh/contracts';
+import { ApplicationError } from '@hi-harness/contracts';
 import { createSqliteV2Backend } from '../../../plugins/storage/sqlite/dist/index.js';
 import { StorageManager, TopologyCoordinator } from '../dist/core/index.js';
 
@@ -101,6 +101,52 @@ describe('TransactionRecorder conversation overlay order, joins, latestHumanAt, 
       });
 
       assert.deepEqual(observedIds, ['w-1', 'w-2']);
+    });
+  });
+
+  it('selects unresolved work in turn order before and after commit', async () => {
+    await withManager(async (manager, ctx) => {
+      const conversationId = 'conv-1';
+      const query = { kind: 'work', conversationId, unresolvedOutcome: true };
+      const read = async (tx) => ({
+        all: (await tx.conversationRows(query)).map((row) => row.id),
+        latest: (await tx.conversationRows({ ...query, latest: true, limit: 1 }))[0]?.id,
+      });
+      const original = await manager.transaction(ctx, async (tx) => {
+        const first = await tx.put('conversation-work', {
+          id: 'first',
+          expectedRevision: null,
+          value: { phase: 'submitted', view: { conversationId, runId: 'run-1', state: 'running' } },
+        });
+        await tx.put('conversation-work', {
+          id: 'second',
+          expectedRevision: null,
+          value: { phase: 'blocked', view: { conversationId, state: 'unknown_outcome' } },
+        });
+        return first;
+      });
+      const buffered = await manager.transaction(ctx, async (tx) => {
+        const settled = { phase: 'settled', outcomeUnconfirmed: true };
+        const view = { conversationId, state: 'failed' };
+        await tx.put('conversation-work', {
+          id: original.id,
+          expectedRevision: original.revision,
+          value: { ...settled, view: { ...view, runId: 'run-1' } },
+        });
+        await tx.put('conversation-work', {
+          id: 'no-run',
+          expectedRevision: null,
+          value: { ...settled, view },
+        });
+        await tx.put('conversation-work', {
+          id: 'other',
+          expectedRevision: null,
+          value: { ...settled, view: { ...view, conversationId: 'conv-2', runId: 'run-2' } },
+        });
+        return read(tx);
+      });
+      assert.deepEqual(buffered, { all: ['first', 'second'], latest: 'second' });
+      assert.deepEqual(await manager.transaction(ctx, read), buffered);
     });
   });
 

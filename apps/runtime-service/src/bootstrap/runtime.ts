@@ -1,49 +1,53 @@
-import { withModelUsageSource } from '@hh/model-usage';
-import { dataScopeKey, modelUsageSourceForTrigger } from '@hh/contracts';
-import { createGoalTaskService, type GoalTaskService } from '@hh/goals';
+import { withModelUsageSource } from '@hi-harness/model-usage';
+import { dataScopeKey, modelUsageSourceForTrigger } from '@hi-harness/contracts';
+import { createGoalTaskService, type GoalTaskService } from '@hi-harness/goals';
 import { createDesktopGoals } from './goals/desktop-goals.js';
-import { selectedHarnesses } from '@hh/harness-adapter';
-import { createHarnessRuntime, runHarnessInference } from '@hh/execution';
+import { selectedHarnesses } from '@hi-harness/harness-adapter';
+import { createHarnessRuntime, runHarnessInference } from '@hi-harness/execution';
 import { renderDeviceEnvironment } from './device-environment.js';
-import { observePreparation } from '@hh/observability';
+import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
-import { previewArtifactFile } from './artifacts.js';
-import { createComputerUseAccess } from '@hh/policy';
-import { prepareLocalCodexLogin } from '@hh/credentials';
+import { createChatInlineImages } from './conversations/chat-inline-images.js';
+import { artifactItems, previewArtifactFile, resolveProgressMediaForOrigin } from './artifacts.js';
+import { createComputerUseAccess } from '@hi-harness/policy';
+import { prepareLocalCodexLogin } from '@hi-harness/credentials';
 import { randomBytes, generateKeyPairSync, createHash, randomUUID } from 'node:crypto';
 import { delimiter, join, dirname, resolve } from 'node:path';
+import { openCodePaths } from '../install/opencode-setup.js';
 import { homedir } from 'node:os';
 import { z } from 'zod';
-import { prepareAgentWorkspace, readTextFile, writePrivateTextFile } from '@hh/fs';
-import { cleanLegacySkillCopies, withEnabledSkillSnapshot } from '@hh/skills';
-import { createLogger } from '@hh/observability';
+import { prepareAgentWorkspace, readTextFile, writePrivateTextFile } from '@hi-harness/fs';
+import { cleanLegacySkillCopies, withEnabledSkillSnapshot } from '@hi-harness/skills';
+import { createLogger } from '@hi-harness/observability';
 import { createRuntimeHost, type RuntimeProfileConfiguration } from '../harnesses.js';
 import {
+  createArtifactToolService,
   createOutputToolService,
   createConversationHistoryToolService,
   createGoalToolService,
   combineToolServices,
   type GoalToolServiceOptions,
   type ToolService,
-} from '@hh/tools';
-import { advanceGoal, createGoalWorkspace, goalWorkspaceDirectory } from '@hh/goals';
-import { notifyGoal, createGoalUpdateService } from '@hh/notifications';
-import { createRuntimeConversationService } from '@hh/conversations';
-import { createPromptService } from '@hh/prompts';
-import type { SqliteStorageHandle } from '@hh/storage';
+} from '@hi-harness/tools';
+import { advanceGoal, createGoalWorkspace, goalWorkspaceDirectory } from '@hi-harness/goals';
+import { notifyGoal, createGoalUpdateService } from '@hi-harness/notifications';
+import { createRuntimeConversationService } from '@hi-harness/conversations';
+import { createPromptService } from '@hi-harness/prompts';
+import type { SqliteStorageHandle } from '@hi-harness/storage';
 import type {
   RequestContext,
   RuntimeSessionConfiguration,
   ToolInvocation,
   ToolOrigin,
-} from '@hh/contracts';
-import { ApplicationError, allowsFreshBackgroundTool } from '@hh/contracts';
+} from '@hi-harness/contracts';
+import { ApplicationError, allowsFreshBackgroundTool } from '@hi-harness/contracts';
 import { createUnifiedOutput } from './conversations/unified-output.js';
+import { createSidechatDispatchToolService } from './conversations/sidechat-dispatch-tools.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { bindGoalTools } from './goals/goal-tool-binding.js';
 import { withGoalContext } from './goals/goal-context.js';
 import { withGoalWorkspace } from './goals/goal-workspace.js';
-import { compileConversationContext, readCommunicationLanguage } from '@hh/context';
+import { compileConversationContext, readCommunicationLanguage } from '@hi-harness/context';
 import { resolveConfigPath, resolveCommand } from '../config-paths.js';
 
 /** Where each native Runtime looks for project skills, relative to the session cwd. */
@@ -75,7 +79,7 @@ const schema = z.strictObject({
     })
     .optional(),
   profiles: z.array(
-    z.discriminatedUnion('kind', [
+    z.union([
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('dsh'),
@@ -93,6 +97,15 @@ const schema = z.strictObject({
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('antigravity'),
+        scope: scope.optional(),
+        cwd: filePath,
+        model: z.string().optional(),
+        command: z.string().optional(),
+        commandArgs: z.array(z.string()).optional(),
+      }),
+      z.strictObject({
+        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        kind: z.literal('gemini'),
         scope: scope.optional(),
         cwd: filePath,
         model: z.string().optional(),
@@ -125,13 +138,28 @@ const schema = z.strictObject({
         command: z.string().optional(),
         commandArgs: z.array(z.string()).optional(),
         sandbox: z.enum(['read-only', 'workspace-write']).optional(),
+        permissionsProfile: z
+          .string()
+          .regex(/^[a-zA-Z0-9_-]{1,100}$/)
+          .optional(),
         networkAccess: z.boolean().optional(),
         approvalPolicy: z.enum(['never', 'on-request']).optional(),
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('opencode'),
+        transport: z.literal('acp'),
+        scope,
+        directory: filePath,
+        home: filePath,
+        command: filePath.optional(),
+        commandArgs: z.array(z.string()).optional(),
+      }),
+      z.strictObject({
+        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        kind: z.literal('opencode'),
         scope: scope.optional(),
+        transport: z.literal('http').optional(),
         baseUrl: z.string().url(),
         directory: filePath,
         passwordFile: filePath.optional(),
@@ -169,53 +197,51 @@ export async function assembleRuntime(
   context: RequestContext,
   configurationPath: string,
   integration?: {
-    storage: import('@hh/storage').StorageService;
+    storage: import('@hi-harness/storage').StorageService;
+    workspace?(context: RequestContext): Promise<string>;
     goalTasks?: GoalTaskService;
     deviceEnvironmentFile?: string;
-    modelUsage?: import('@hh/model-usage').ModelUsageService;
-    canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
-    context?: import('@hh/conversations').ConversationContextPort;
-    transformPrompt?: import('@hh/plugin-sdk').PluginHost['transformPrompt'];
+    modelUsage?: import('@hi-harness/model-usage').ModelUsageService;
+    canStartBackground?: import('@hi-harness/contracts').BackgroundAdmissionCheck;
+    context?: import('@hi-harness/conversations').ConversationContextPort;
+    transformPrompt?: import('@hi-harness/plugin-sdk').PluginHost['transformPrompt'];
     authorizeDispatch?(context: RequestContext): Promise<void>;
     onGoalCreated?: NonNullable<GoalToolServiceOptions['onGoalCreated']>;
     onGoalChanged?(context: RequestContext, goalId: string): Promise<void>;
     sidechatBrowserTool?: string;
-    taskReceiptKey?: (
-      context: RequestContext,
-      task: import('@hh/contracts').Task,
-    ) => Promise<string | undefined>;
-    onTaskChanged?: NonNullable<import('@hh/goals').GoalMutationHooks['onTaskChanged']>;
+    onTaskChanged?: NonNullable<import('@hi-harness/goals').GoalMutationHooks['onTaskChanged']>;
     memoryEvidence?: import('./memory/memory-read.js').IssuedMemoryEvidence;
     sharedProfiles?: boolean;
     harnessInstallations?: import('../api.js').RuntimeServiceDependencies['harnessInstallations'];
+    geminiDataRoot?: string;
     backgroundSubagentRecovery?: boolean;
     shellEnvironment?: import('../api.js').RuntimeServiceDependencies['shellEnvironment'];
     localCodexTools?: import('../api.js').RuntimeServiceDependencies['localCodexTools'];
     createConversationIntegration?: import('../api.js').RuntimeServiceDependencies['createConversationIntegration'];
-    onRunEvent?: import('@hh/conversations').RuntimeConversationOptions['onRunEvent'];
-    onRuntimeSelection?: import('@hh/conversations').RuntimeConversationOptions['onRuntimeSelection'];
-    onQuery?: import('@hh/conversations').RuntimeConversationOptions['onQuery'];
-    onRuntimeError?: import('@hh/conversations').RuntimeConversationOptions['onRuntimeError'];
+    onRunEvent?: import('@hi-harness/conversations').RuntimeConversationOptions['onRunEvent'];
+    onRuntimeSelection?: import('@hi-harness/conversations').RuntimeConversationOptions['onRuntimeSelection'];
+    onQuery?: import('@hi-harness/conversations').RuntimeConversationOptions['onQuery'];
+    onRuntimeError?: import('@hi-harness/conversations').RuntimeConversationOptions['onRuntimeError'];
     models?: import('../api.js').RuntimeServiceConfig['models'];
-    defaultInference?: import('@hh/runtime').RuntimeHostOptions['defaultInference'];
+    defaultInference?: import('@hi-harness/runtime').RuntimeHostOptions['defaultInference'];
     reviewModelPriority?: readonly string[];
-    onOutputGate?: import('@hh/contracts').OutputGateObserver;
+    onOutputGate?: import('@hi-harness/contracts').OutputGateObserver;
     prepareProfileMigration?: import('../api.js').RuntimeServiceDependencies['prepareProfileMigration'];
     conversationModelUpgrade?: import('../api.js').RuntimeServiceDependencies['conversationModelUpgrade'];
     defaultAccountModel?: import('../api.js').RuntimeServiceDependencies['defaultAccountModel'];
-    modelSettings?: ReturnType<typeof import('@hh/runtime').createRuntimeModelSettings>;
+    modelSettings?: ReturnType<typeof import('@hi-harness/runtime').createRuntimeModelSettings>;
     tools?(): readonly ToolService[];
-    messageExtension?: import('@hh/conversations').RuntimeConversationOptions['messageExtension'];
+    messageExtension?: import('@hi-harness/conversations').RuntimeConversationOptions['messageExtension'];
     createFollowups?: (
       ports: Omit<
         Parameters<typeof import('./conversations/followups.js').createRuntimeFollowups>[0],
         'scheduler' | 'extensionEnabled' | 'legacy'
       >,
     ) => ReturnType<typeof import('./conversations/followups.js').createRuntimeFollowups>;
-    readOutputReplies?: import('@hh/channel-host').ChannelHost['readOutputReplies'];
-    outputChannels?: import('@hh/plugin-sdk').PluginHost['outputs'];
-    scheduler?(): import('@hh/scheduler').SchedulerService | undefined;
-    registry?: import('@hh/plugin-sdk').PluginRegistry;
+    readOutputReplies?: import('@hi-harness/channel-host').ChannelHost['readOutputReplies'];
+    outputChannels?: import('@hi-harness/plugin-sdk').PluginHost['outputs'];
+    scheduler?(): import('@hi-harness/scheduler').SchedulerService | undefined;
+    registry?: import('@hi-harness/plugin-sdk').PluginRegistry;
   },
 ) {
   let config: z.infer<typeof schema>;
@@ -236,6 +262,7 @@ export async function assembleRuntime(
               kind === 'pi' ||
               kind === 'codex' ||
               kind === 'antigravity' ||
+              kind === 'gemini' ||
               kind === 'claude-code' ||
               kind === 'dsh',
           )
@@ -271,7 +298,7 @@ export async function assembleRuntime(
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'pi') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
-      } else if (profile.kind === 'antigravity') {
+      } else if (profile.kind === 'antigravity' || profile.kind === 'gemini') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'claude-code') {
@@ -279,7 +306,10 @@ export async function assembleRuntime(
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'opencode') {
         profile.directory = resolveConfigPath(profile.directory, base);
-        if (profile.passwordFile)
+        if (profile.transport === 'acp') {
+          profile.home = resolveConfigPath(profile.home, base);
+          if (profile.command) profile.command = resolveCommand(profile.command, base);
+        } else if (profile.passwordFile)
           profile.passwordFile = resolveConfigPath(profile.passwordFile, base);
       } else if (profile.kind === 'openclaw') {
         profile.tokenFile = resolveConfigPath(profile.tokenFile, base);
@@ -323,7 +353,16 @@ export async function assembleRuntime(
   const profiles: RuntimeProfileConfiguration[] = [];
   for (const profile of config.profiles) {
     const common = {
-      historySidechat: profile.kind === 'codex' || profile.kind === 'pi' || profile.kind === 'dsh',
+      sidechat:
+        profile.kind === 'codex' ||
+        profile.kind === 'pi' ||
+        profile.kind === 'dsh' ||
+        profile.kind === 'antigravity' ||
+        profile.kind === 'gemini' ||
+        profile.kind === 'claude-code' ||
+        profile.kind === 'opencode' ||
+        profile.kind === 'openclaw',
+      nativeHistory: profile.kind === 'codex' || profile.kind === 'pi' || profile.kind === 'dsh',
       profileId: profile.profileId,
       kind: profile.kind,
       hostId: 'local',
@@ -356,6 +395,9 @@ export async function assembleRuntime(
             // Product sessions own a writable workspace for notes and artifacts.
             // Explicit read-only profiles still take precedence.
             sandbox: profile.sandbox ?? 'workspace-write',
+            ...(profile.permissionsProfile
+              ? { permissionsProfile: profile.permissionsProfile }
+              : {}),
             networkAccess: profile.networkAccess ?? true,
             ...(profile.approvalPolicy ? { approvalPolicy: profile.approvalPolicy } : {}),
             env: {
@@ -393,11 +435,11 @@ export async function assembleRuntime(
           historyDirectory: join(storage.databasePath, '..', '..', 'native', 'pi'),
         },
       });
-    else if (profile.kind === 'antigravity')
+    else if (profile.kind === 'antigravity' || profile.kind === 'gemini')
       profiles.push({
         ...common,
         driver: {
-          kind: 'antigravity',
+          kind: profile.kind,
           options: {
             cwd: profile.cwd,
             ...(profile.model ? { model: profile.model } : {}),
@@ -419,7 +461,23 @@ export async function assembleRuntime(
           },
         },
       });
-    else if (profile.kind === 'opencode') {
+    else if (profile.kind === 'opencode' && profile.transport === 'acp') {
+      profiles.push({
+        ...common,
+        nativeHistory: true,
+        driver: {
+          kind: 'opencode',
+          options: {
+            transport: 'acp',
+            directory: profile.directory,
+            env: { ...process.env, ...openCodePaths(profile.home) },
+            ...(profile.command && { command: profile.command }),
+            ...(profile.commandArgs && { commandArgs: profile.commandArgs }),
+            customModels,
+          },
+        },
+      });
+    } else if (profile.kind === 'opencode') {
       const password = profile.passwordFile
         ? (await readTextFile(profile.passwordFile)).trim()
         : undefined;
@@ -549,6 +607,10 @@ export async function assembleRuntime(
               ? { goalId: conversation.goalId! }
               : { conversationId: conversation.conversationId };
           },
+          resolveProgressMedia: (request, origin, callId, mediaInput) =>
+            resolveProgressMediaForOrigin(request, origin, callId, mediaInput, {
+              conversations: bundle.conversations,
+            }),
           advance: (request, input, call) =>
             advanceGoal({ storage, conversations: bundle.conversations }, request, {
               ...input,
@@ -583,7 +645,54 @@ export async function assembleRuntime(
     request: (...args) => outputs.request(...args),
     get: (...args) => outputs.get(...args),
   });
-  const updates = createGoalUpdateService({ storage });
+  const artifactTools = createArtifactToolService({
+    present: (ctx, input, call) =>
+      bundle.conversations.presentArtifacts(ctx, { artifacts: artifactItems(input) }, call),
+  });
+  const updates = createGoalUpdateService({
+    storage,
+    conversations: {
+      previewArtifact: (...args) => bundle.conversations.previewArtifact(...args),
+      get: (request, conversationId) => bundle.conversations.get(request, conversationId),
+      getArtifactSource: (request, conversationId, artifactId) =>
+        bundle.conversations.getArtifactSource(request, conversationId, artifactId),
+    },
+    async resolveTrustedSourceRoot(request, entry) {
+      if (entry.meta?.sourceConversationId && entry.meta?.sourceArtifactRoot) {
+        try {
+          await bundle.conversations.get(request, entry.meta.sourceConversationId);
+          return entry.meta.sourceArtifactRoot;
+        } catch {
+          return null;
+        }
+      }
+      if (entry.progress.runId) {
+        const detail = await storage.readRecordValue(
+          request,
+          'conversation-run-details',
+          entry.progress.runId,
+        );
+        if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+          const run = (detail as Record<string, unknown>)['run'];
+          if (run && typeof run === 'object' && !Array.isArray(run)) {
+            const convId = (run as Record<string, unknown>)['conversationId'];
+            const root =
+              (run as Record<string, unknown>)['artifactRoot'] ??
+              (detail as Record<string, unknown>)['artifactRoot'];
+            if (typeof convId === 'string' && typeof root === 'string' && root) {
+              try {
+                await bundle.conversations.get(request, convId);
+                return root;
+              } catch {
+                return null;
+              }
+            }
+          }
+        }
+      }
+      return null;
+    },
+  });
   const followups = integration?.createFollowups?.({
     goalTasks,
     storage,
@@ -591,9 +700,37 @@ export async function assembleRuntime(
     ...(integration.onGoalCreated ? { onGoalCreated } : {}),
     ...(integration.onGoalChanged ? { onGoalChanged: integration.onGoalChanged } : {}),
   });
+  const sidechatDispatchTools = createSidechatDispatchToolService({
+    historySources: (ctx) => bundle.chat.historySources(ctx),
+    createDraft: (ctx, profileId, clientConversationId) =>
+      bundle.chat.createHistoryDraft(ctx, profileId, clientConversationId),
+    rename: (ctx, conversationId, name) =>
+      bundle.chat.manageSidechats(ctx, { action: 'rename', conversationId, name }),
+    mainPermission: async (ctx) => (await bundle.conversations.main(ctx)).runtimePermission,
+    setPermission: (ctx, conversationId, profileId, permission) =>
+      bundle.chat.selectRuntime(ctx, conversationId, { profileId, permission }),
+    getSnapshot: (ctx, conversationId) => bundle.chat.get(ctx, conversationId),
+    notifyMainOnComplete: async (ctx, done) => {
+      const main = await bundle.conversations.main(ctx);
+      const summary = done.replyText
+        ? `旁聊「${done.title}」（${done.harness}，ID: ${done.sidechatId}）已执行完成（状态：${done.status}）。请基于以下结果直接向用户清晰汇报（包含「${done.title}」以便展示下钻索引，如有图片或文件路径请一并附给用户）：\n\n${done.replyText}`
+        : `旁聊「${done.title}」（${done.harness}，ID: ${done.sidechatId}）已结束（状态：${done.status}），请简要向用户同步结果并附上「${done.title}」以便下钻查看。`;
+      await bundle.conversations.deliver(ctx, {
+        conversationId: main.conversationId,
+        clientMessageId: `sidechat-done-${done.sidechatId}-${Date.now()}`,
+        text: summary,
+        displayText: '',
+        wake: 'now',
+      });
+    },
+    append: (ctx, input) => bundle.chat.append(ctx, input, 'receipt'),
+    sidechats: (ctx, page) => bundle.chat.sidechats(ctx, page),
+  });
   const combined = combineToolServices(() => [
     boundTools,
     conversationTools,
+    artifactTools,
+    sidechatDispatchTools,
     createConversationHistoryToolService({
       history: (request, query, startedAt) => {
         const source = integration?.storage ?? storage;
@@ -648,13 +785,13 @@ export async function assembleRuntime(
         .render({ id, version, variables: {}, requestOutputAvailable })
         .then((value) => value.text);
     const [system, main, goal, goals, artifacts] = await Promise.all([
-      render('conversation.system', '1.26.1'),
+      render('conversation.system', '1.28.0'),
       render('conversation.main-rules', '1.23.0'),
       render('conversation.goal-rules', '1.22.0'),
       integration?.registry?.policy('hh-goals')?.enabled === false
         ? ''
         : render('runtime.goals', '1.22.4'),
-      requestOutputAvailable ? render('runtime.artifacts', '1.2.3') : '',
+      requestOutputAvailable ? render('runtime.artifacts', '1.2.4') : '',
     ]);
     return {
       system,
@@ -673,11 +810,14 @@ export async function assembleRuntime(
     ...(integration?.harnessInstallations
       ? { harnessInstallations: integration.harnessInstallations }
       : {}),
+    ...(integration?.geminiDataRoot ? { geminiDataRoot: integration.geminiDataRoot } : {}),
     bindRuntime: createHarnessRuntime,
     completeInference: runHarnessInference,
     get sidechatToolNames() {
       return [
         'manage_config_variable',
+        'runtime_environment_info',
+        'present_artifacts',
         'memory_get',
         'memory_search_local',
         'memory_modify',
@@ -718,7 +858,17 @@ export async function assembleRuntime(
       compile: compileConversationContext,
       supportsIncrementalHistory: true,
     });
+  const localCodex = config.profiles.find(
+    (profile) =>
+      profile.kind === 'codex' && (profile.codexHistoryHome || profile.requireConnection),
+  );
   const bundle = createRuntimeConversationService({
+    ...(localCodex?.kind === 'codex' && {
+      externalCodex: {
+        profileId: localCodex.profileId,
+        home: localCodex.codexHistoryHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
+      },
+    }),
     ...(integration?.canStartBackground
       ? { canStartBackground: integration.canStartBackground }
       : {}),
@@ -845,10 +995,12 @@ export async function assembleRuntime(
           | RuntimeSessionConfiguration
           | undefined;
         const runtime = { ...settings, ...pack.runtime };
-        const excludedTools = profileId
-          ? conversationIntegration?.excludedTools(profile?.kind)
-          : undefined;
-        if (profileId && excludedTools?.length) {
+        const nativeSidechat = input.conversation.purpose === 'history';
+        const excludedTools = [
+          ...(profileId ? (conversationIntegration?.excludedTools(profile?.kind) ?? []) : []),
+          ...(!nativeSidechat ? ['present_artifacts'] : []),
+        ];
+        if (profileId && excludedTools.length) {
           const tools =
             runtime.toolNames ??
             (await runtimes.definition(request, profileId)).tools.map((tool) => tool.name);
@@ -865,7 +1017,6 @@ export async function assembleRuntime(
             ? goal.homeConversationId
             : undefined,
         );
-        const nativeSidechat = input.conversation.purpose === 'history';
         if (nativeSidechat || input.trigger.steering) {
           // Native side chats keep their own system prompt. Send just the applicable language
           // fact, including the English fallback if neither the user nor the device supplies one.
@@ -892,15 +1043,16 @@ export async function assembleRuntime(
         if (input.conversation.purpose === 'goal') {
           const guidance = await createPromptService().render({
             id: 'goal.updates',
-            version: '1.4.0',
+            version: '1.5.0',
             variables: {},
           });
           runtime.systemPrompt = [runtime.systemPrompt, guidance.text].filter(Boolean).join('\n\n');
         }
 
-        // Each conversation gets its own native directory unless hh.json names one.
+        // Each managed conversation gets its own native directory unless hh.json names one.
+        // Native side chats run in their profile's working directory rather than the main chat workspace.
         const workspace = pack.agentDefinition?.workspace;
-        if (workspace && runtime.cwd === undefined) {
+        if (!nativeSidechat && workspace && runtime.cwd === undefined) {
           const cwd = input.conversation.goalId
             ? goalWorkspaceDirectory(goalsRoot, input.conversation.goalId)
             : join(workspace, 'main');
@@ -922,6 +1074,7 @@ export async function assembleRuntime(
           (profile?.driver.kind === 'codex' ||
           profile?.driver.kind === 'pi' ||
           profile?.driver.kind === 'antigravity' ||
+          profile?.driver.kind === 'gemini' ||
           profile?.driver.kind === 'claude-code' ||
           profile?.driver.kind === 'dsh'
             ? profile.driver.options.cwd
@@ -945,7 +1098,11 @@ export async function assembleRuntime(
             support:
               profile?.kind === 'codex'
                 ? 'Codex persists subtask completion results, delivers them back to the owning conversation and wakes that conversation'
-                : 'this runtime does not deliver native subtask results asynchronously, so do not end the parent turn expecting results to arrive automatically',
+                : runtimes
+                      .list(request)
+                      .some((item) => item.profileId === profileId && item.reportsChildSessions)
+                  ? 'OpenCode reports native subtask results to the owning conversation when the CLI advertises child session updates'
+                  : 'this runtime does not deliver native subtask results asynchronously, so do not end the parent turn expecting results to arrive automatically',
           },
         });
         runtime.systemPrompt = [runtime.systemPrompt, delegation.text].filter(Boolean).join('\n');
@@ -961,7 +1118,6 @@ export async function assembleRuntime(
     ...(integration?.authorizeDispatch ? { authorizeDispatch: integration.authorizeDispatch } : {}),
   });
   outputs = createUnifiedOutput({
-    ...(integration?.taskReceiptKey && { taskReceiptKey: integration.taskReceiptKey }),
     ...(integration?.onOutputGate && { onOutputGate: integration.onOutputGate }),
     ...(integration?.reviewModelPriority
       ? { reviewModelPriority: integration.reviewModelPriority }
@@ -1021,30 +1177,67 @@ export async function assembleRuntime(
     modelUpgrades.set(scope, upgrade);
     return upgrade;
   }
-  function previewRuntimeFile(
-    root: string,
-    filename: string,
-    session?: { kind: string; profileId?: string | undefined; nativeSessionId: string },
-  ) {
+  function generatedImages(session?: {
+    kind: string;
+    profileId?: string | undefined;
+    nativeSessionId: string;
+  }) {
     const profile =
       session?.kind === 'codex'
         ? config.profiles.find((item) => item.profileId === session.profileId)
         : undefined;
-    return previewArtifactFile(
-      root,
-      filename,
-      profile?.kind === 'codex' && session
-        ? {
-            codexHome: profile.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
-            ...(profile.codexHistoryHome ? { historyHome: profile.codexHistoryHome } : {}),
-            threadId: session.nativeSessionId,
-          }
-        : undefined,
-    );
+    return profile?.kind === 'codex' && session
+      ? {
+          codexHome: profile.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
+          ...(profile.codexHistoryHome ? { historyHome: profile.codexHistoryHome } : {}),
+          threadId: session.nativeSessionId,
+        }
+      : undefined;
   }
+  function previewRuntimeFile(
+    root: string,
+    filename: string,
+    session?: Parameters<typeof generatedImages>[0],
+  ) {
+    return previewArtifactFile(root, filename, generatedImages(session));
+  }
+  const chatInlineImages = createChatInlineImages(
+    bundle.chatImageSource,
+    async (request, source) => {
+      const { session, conversation } = source;
+      if (
+        !runtimes
+          .list(request)
+          .some((p) => p.profileId === session.profileId && p.kind === session.kind)
+      )
+        throw new ApplicationError('not_found', 'Chat image unavailable');
+      if (conversation.goalId) {
+        const goal = await storage.goals.get(request.scope, conversation.goalId);
+        if (goal?.ownerPrincipalId !== request.principalId)
+          throw new ApplicationError('not_found', 'Chat image unavailable');
+      }
+      const workspace = await integration?.workspace?.(request);
+      const generated = generatedImages(session);
+      // Older ledger rows predate the frozen root. Only use roots the host already
+      // authorizes for this conversation, never a path submitted by an image client.
+      const root =
+        source.root ??
+        (conversation.purpose === 'history'
+          ? conversation.historySession?.cwd
+          : conversation.goalId
+            ? goalWorkspaceDirectory(goalsRoot, conversation.goalId)
+            : workspace && join(workspace, 'main'));
+      return {
+        ...(root && { root }),
+        ...(workspace && { workspace }),
+        ...(generated && { generated }),
+      };
+    },
+  );
   const conversations = bundle.chat;
   return {
     previewRuntimeFile,
+    chatInlineImages,
     desktopGoals: createDesktopGoals(
       storage,
       bundle.conversations,
@@ -1058,6 +1251,7 @@ export async function assembleRuntime(
     outputReviewModels,
     runtimes,
     conversations,
+    referenceProviders: bundle.referenceProviders,
     queue: {
       ...bundle.conversations,
       async resume(context: RequestContext) {

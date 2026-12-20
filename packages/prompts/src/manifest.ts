@@ -115,9 +115,9 @@ export const promptManifest = [
   },
   {
     id: 'memory.organize',
-    version: '1.20.0',
+    version: '1.23.0',
     status: 'draft',
-    templatePath: 'templates/memory/organize.v1.20.md',
+    templatePath: 'templates/memory/organize.v1.23.md',
     variables: [],
   },
   {
@@ -200,9 +200,9 @@ export const promptManifest = [
   },
   {
     id: 'memory.relevance-decision',
-    version: '1.1.0',
+    version: '1.2.0',
     status: 'draft',
-    templatePath: 'templates/memory/relevance-decision.v1.1.md',
+    templatePath: 'templates/memory/relevance-decision.v1.2.md',
     variables: [],
   },
   {
@@ -502,13 +502,6 @@ export const promptManifest = [
     variables: ['event_path', 'rule_path'],
   },
   {
-    id: 'goal.progress-reminder',
-    version: '1.1.0',
-    status: 'draft',
-    templatePath: 'templates/goal/progress-reminder.v1.1.md',
-    variables: [],
-  },
-  {
     id: 'goal.delta',
     version: '1.3.0',
     status: 'draft',
@@ -725,6 +718,20 @@ export const promptManifest = [
     variables: ['cwd'],
   },
   {
+    id: 'conversation.event-checks',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/event-checks.v1.md',
+    variables: [],
+  },
+  {
+    id: 'conversation.event-followups',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/event-followups.v1.1.md',
+    variables: ['checks', 'evidence'],
+  },
+  {
     id: 'conversation.events',
     version: '1.3.0',
     status: 'draft',
@@ -773,6 +780,32 @@ export const promptManifest = [
     status: 'draft',
     templatePath: 'templates/ideas/intro-work.v1.md',
     variables: [],
+  },
+  {
+    id: 'ideas.github-pr-review.en',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/ideas/github-pr-review.en.v1.md',
+    variables: [
+      'repository',
+      'timezoneInstruction',
+      'schedule',
+      'reviewLanguage',
+      'notificationLanguage',
+    ],
+  },
+  {
+    id: 'ideas.github-pr-review',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/ideas/github-pr-review.v1.md',
+    variables: [
+      'repository',
+      'timezoneInstruction',
+      'schedule',
+      'reviewLanguage',
+      'notificationLanguage',
+    ],
   },
   {
     id: 'ideas.projects.en',
@@ -985,6 +1018,20 @@ export const promptManifest = [
     variables: ['criteria'],
   },
   {
+    id: 'decision.main-checks',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/decision/main-checks.v1.md',
+    variables: [],
+  },
+  {
+    id: 'decision.main-followups',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/decision/main-followups.v1.1.md',
+    variables: ['checks'],
+  },
+  {
     id: 'decision.main-routing',
     version: '1.2.0',
     status: 'draft',
@@ -1015,9 +1062,9 @@ export const promptManifest = [
 
   {
     id: 'goal.updates',
-    version: '1.4.0',
+    version: '1.5.0',
     status: 'draft',
-    templatePath: 'templates/goal/updates.v1.4.md',
+    templatePath: 'templates/goal/updates.v1.5.md',
     variables: [],
   },
 
@@ -1079,9 +1126,9 @@ export const promptManifest = [
   },
   {
     id: 'conversation.system',
-    version: '1.26.1',
+    version: '1.28.0',
     status: 'draft',
-    templatePath: 'templates/conversation/system.v1.26.1.md',
+    templatePath: 'templates/conversation/system.v1.28.0.md',
     variables: [],
   },
   {
@@ -1108,9 +1155,9 @@ export const promptManifest = [
   },
   {
     id: 'runtime.artifacts',
-    version: '1.2.3',
+    version: '1.2.4',
     status: 'draft',
-    templatePath: 'templates/runtime/artifacts.v1.2.3.md',
+    templatePath: 'templates/runtime/artifacts.v1.2.4.md',
     variables: [],
   },
   {

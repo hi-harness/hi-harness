@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
-import { ApplicationError } from '@hh/contracts';
+import { ApplicationError } from '@hi-harness/contracts';
 import {
   StorageManager,
   TopologyCoordinator,
@@ -9,7 +9,7 @@ import {
   parseStreamKey,
   sharedStreamKey,
   toPhysicalAgentDomain,
-} from '@hh/storage';
+} from '@hi-harness/storage';
 import {
   PA_EVENTS_INDEXES_SQL,
   PA_EVENTS_SCHEMA_SQL,
@@ -51,7 +51,7 @@ function paKey(scope) {
 }
 
 /**
- * Creates a real in-memory SQLite v2 (`1+3N`) `StorageBackend` using `@hh/sqlite-store-shared`:
+ * Creates a real in-memory SQLite v2 (`1+3N`) `StorageBackend` using `@hi-harness/sqlite-store-shared`:
  * - 1 `shared` DB (`SHARED_SCHEMA_SQL`)
  * - 3 DBs per PA (`pa-main`, `pa-events`, `pa-memory`) created lazily on first write
  */
@@ -203,7 +203,7 @@ function createSqliteV2MemoryBackend(id, options = {}) {
 
 /**
  * Creates a real in-memory SQLite v1 (single unified DB) `StorageBackend`
- * using the exact same `@hh/sqlite-store-shared` readers and writer!
+ * using the exact same `@hi-harness/sqlite-store-shared` readers and writer!
  */
 function createSqliteV1MemoryBackend(id, options = {}) {
   const db = new DatabaseSync(':memory:');
@@ -282,7 +282,7 @@ function createManagerWithBackends(primary, peers = [], extraOptions = {}) {
   return new StorageManager({ topology, ...extraOptions });
 }
 
-describe('@hh/sqlite-store-shared', () => {
+describe('@hi-harness/sqlite-store-shared', () => {
   it('configures PRAGMAs strictly and passes quick_check on all 1+3N and unified schemas', () => {
     for (const [label, ddl] of [
       ['shared', SHARED_SCHEMA_SQL],
@@ -843,6 +843,88 @@ describe('@hh/sqlite-store-shared', () => {
       assert.deepEqual(await store.originalNeighbors(scopeA, 'goal', 1), []);
       assert.deepEqual(await store.originalNeighbors(scopeA, 'wrong-kind', 1), []);
       assert.deepEqual(await store.originalNeighbors(scopeA, 'absent', 1), []);
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it('pushes sourceIds and conversationIds filters down to keyword and vector recall', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const peer = createSqliteV1MemoryBackend('v1-peer');
+    const manager = createManagerWithBackends(primary, [peer]);
+    const store = manager.memory.documents;
+    const put = async (memoryId, sourceId, conversationId, vector) => {
+      await store.upsert(ctxA, {
+        memoryId,
+        operationId: 'op-' + memoryId,
+        expectedRevision: null,
+        document: {
+          source: {
+            kind: 'original',
+            id: sourceId,
+            ...(conversationId ? { conversationId } : {}),
+          },
+        },
+        chunks: [
+          {
+            chunkId: 'c1',
+            content: `coding hours note ${memoryId}`,
+            headingPath: [],
+            sourceSpan: { start: 0, end: 20 },
+            searchText: `coding hours note ${memoryId}`,
+          },
+        ],
+        keywordVersion: 'kw',
+        vectorProfile: 'vec-v1',
+        graphProfile: null,
+        graphNotRequested: true,
+      });
+      const job = await store.claimJob('vector', 'vec-v1');
+      assert.ok(job);
+      await store.completeJob(job, { vectors: [{ chunkId: 'c1', vector }] });
+    };
+    try {
+      await put('orig-a', 'src-a', 'conv-1', [1, 0]);
+      await put('orig-b', 'src-b', 'conv-1', [0.9, 0.1]);
+      await put('orig-c', 'src-c', 'conv-2', [1, 0]);
+
+      const kwByConv = await store.keywordSearch(
+        scopeA,
+        ['coding'],
+        { sourceKinds: ['original'], conversationIds: ['conv-1'] },
+        10,
+      );
+      assert.deepEqual(kwByConv.map((h) => h.memoryId).sort(), ['orig-a', 'orig-b']);
+
+      const kwBySrc = await store.keywordSearch(
+        scopeA,
+        ['coding'],
+        { sourceKinds: ['original'], sourceIds: ['src-c'] },
+        10,
+      );
+      assert.deepEqual(
+        kwBySrc.map((h) => h.memoryId),
+        ['orig-c'],
+      );
+
+      const vecByConv = await store.vectorCandidates(
+        scopeA,
+        'vec-v1',
+        { sourceKinds: ['original'], conversationIds: ['conv-1'] },
+        10,
+      );
+      assert.deepEqual(vecByConv.map((h) => h.memoryId).sort(), ['orig-a', 'orig-b']);
+
+      const vecBySrc = await store.vectorCandidates(
+        scopeA,
+        'vec-v1',
+        { sourceKinds: ['original'], sourceIds: ['src-a'] },
+        10,
+      );
+      assert.deepEqual(
+        vecBySrc.map((h) => h.memoryId),
+        ['orig-a'],
+      );
     } finally {
       await manager.close();
     }
@@ -1831,6 +1913,7 @@ describe('@hh/sqlite-store-shared', () => {
           'account_profiles',
           'account_sessions',
           'accounts',
+          'device_grants',
           'local_guest_spaces',
           'migration_quarantine',
           'records',

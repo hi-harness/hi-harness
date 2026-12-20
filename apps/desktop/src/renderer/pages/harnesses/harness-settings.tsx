@@ -14,7 +14,9 @@ import {
   windowsCodexBridge,
 } from '../../host/desktop-bridge.js';
 import { CodexAccount } from './codex-account.js';
+import { OpenCodeLogin } from './opencode-login.js';
 import { DshSetupCard } from './dsh-setup-card.js';
+import { GeminiSetupCard } from './gemini-setup-card.js';
 import { CliCode } from '../../ui/cli-code.js';
 import { ModelSettingsPanel } from '../models/model-settings.js';
 import { t } from '../../i18n/locale.js';
@@ -44,7 +46,7 @@ import {
   type InstallableHarnessKind,
   type RuntimeKind,
   type RuntimeModelSelection,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { desktopIdentity } from '../../host/account-client.js';
 import { client, runtimeConnection } from '../../host/chat-client.js';
 import { Drawer, Icon } from '../../ui/components.js';
@@ -52,35 +54,20 @@ import { createPortal } from 'react-dom';
 import { RuntimeModelList } from '../models/runtime-models.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 import { SettingsListRow } from '../settings/settings-list-row.js';
-import type { CodexCliAvailability, CodexLoginStatus } from '@hh/contracts';
+import type { CodexCliAvailability, CodexLoginStatus } from '@hi-harness/contracts';
 import { codexReleaseLabel, codexStatusSummary } from './codex-status.js';
 
-export const harnessLabels = {
-  dsh: 'DeepSeek Harness',
-  pi: 'Pi',
-  codex: 'Codex',
-  'claude-code': 'Claude Code',
-  openclaw: 'OpenClaw',
-  opencode: 'OpenCode',
-  antigravity: 'Antigravity',
-};
-
-export const runtimeIcons = {
-  dsh: './source-deepseek.svg',
-  pi: './source-pi.svg',
-  codex: './source-codex.png',
-  'claude-code': './source-claude.svg',
-  openclaw: './source-openclaw.svg',
-  opencode: './source-opencode.png',
-  antigravity: './source-antigravity.svg',
-};
-
+import { harnessLabels, runtimeIcons } from './runtime-labels.js';
+import { checkRuntimeReady } from './runtime-readiness.js';
+import { rememberHarnessInstallations } from '../models/use-runtime-catalogs.js';
+export { harnessLabels, runtimeIcons };
 const descriptions = {
-  pi: 'settings.harnessSettings.hhIncludesThisRuntimeSelect',
+  pi: 'settings.harnessSettings.usesInstalledPi',
   'claude-code': 'settings.harnessSettings.usesYourConfiguredClaudeCode',
   openclaw: 'settings.harnessSettings.startsADedicatedGatewayWith',
   opencode: 'settings.harnessSettings.startsADedicatedServiceWith',
   antigravity: 'settings.harnessSettings.usesYourConfiguredAntigravity',
+  gemini: 'settings.harnessSettings.usesYourConfiguredGemini',
 } as const;
 export type CodexCliStatus = {
   accountManageable?: boolean;
@@ -206,6 +193,45 @@ function RuntimeModelCatalog({ children }: { children: ReactNode }) {
   );
 }
 
+const runtimeGroupLabels = {
+  current: 'settings.harnessSettings.currentRuntime',
+  ready: 'settings.harnessSettings.readyRuntimes',
+  setup: 'settings.harnessSettings.setupRuntimes',
+  checking: 'settings.harnessSettings.checkingRuntimes',
+} as const;
+
+type RuntimeSettingsRow = [
+  kind: RuntimeKind,
+  group: keyof typeof runtimeGroupLabels,
+  row: ReactNode,
+  drawer: ReactNode,
+];
+
+function renderRuntimeGroups(rows: RuntimeSettingsRow[]) {
+  return (
+    <>
+      {(Object.keys(runtimeGroupLabels) as (keyof typeof runtimeGroupLabels)[]).map((group) => {
+        const items = rows.filter(([, rowGroup]) => rowGroup === group);
+        if (!items.length) return null;
+        const label = t(runtimeGroupLabels[group]);
+        return (
+          <section key={group} className="runtime-settings-group" aria-label={label}>
+            <h3>{label}</h3>
+            <div className="settings-group connection-list">
+              {items.map(([kind, , row]) => (
+                <Fragment key={kind}>{row}</Fragment>
+              ))}
+            </div>
+          </section>
+        );
+      })}
+      {rows.map(([kind, , , drawer]) => (
+        <Fragment key={kind}>{drawer}</Fragment>
+      ))}
+    </>
+  );
+}
+
 export function HarnessSettingsPanel({
   scope,
   codexWarning,
@@ -284,6 +310,7 @@ export function HarnessSettingsPanel({
   );
   const [revision, setRevision] = useState(0);
   const [dshRevision, setDshRevision] = useState(0);
+  const [geminiRevision, setGeminiRevision] = useState(0);
   const setup = useHarnessSetup();
   const [feedback, setFeedback] = useState<Partial<Record<InstallableHarnessKind, Feedback>>>({});
   const [localHarnesses, setLocalHarnesses] = useState<
@@ -308,6 +335,15 @@ export function HarnessSettingsPanel({
   const [codexUpdateError, setCodexUpdateError] = useState<{ message: MessageKey }>();
   const reportCodexError = (message: MessageKey) => setCodexUpdateError({ message });
   const [retryingDefault, setRetryingDefault] = useState(false);
+  const [startingOpenCode, setStartingOpenCode] = useState(false);
+  const selectionLocked = selection.selectionLocked || startingOpenCode;
+  const activeScope = useRef(false);
+  useEffect(() => {
+    activeScope.current = true;
+    return () => {
+      activeScope.current = false;
+    };
+  }, []);
   const { tenantId, accountId, agentId } = scope;
   const codexBusy =
     updatingCodex ||
@@ -421,6 +457,7 @@ export function HarnessSettingsPanel({
     void refreshSettingsRead(cache.local, () => client.harnessInstallations()).then(
       (value) => {
         if (!active) return;
+        rememberHarnessInstallations(desktopIdentity(), value);
         startTransition(() => {
           setLocalHarnesses(value);
           setLocalError(false);
@@ -536,34 +573,31 @@ export function HarnessSettingsPanel({
   }
 
   function selectProfile(profile: ChatProfile) {
-    selection.onSelectProfile(profile, async () => {
-      if (selection.desktopMain && profile.desktopDefaultConnection) {
-        if (profile.availability === 'ready') return true;
-        const identity = desktopIdentity();
-        const status = await client.startDesktopDefault(false);
-        if (identity !== desktopIdentity()) return false;
-        setProfiles((current) => ({
-          ...current,
-          codex: current.codex?.map((item) =>
-            item.profileId === status.profileId ? status : item,
-          ) ?? [status],
-        }));
-        return status.availability === 'ready';
-      }
-      if (selection.desktopMain && profile.kind === 'pi') return profile.availability === 'ready';
-      const kind = profile.kind;
-      const items = await refreshSettingsRead((cache.profiles[kind] ??= {}), () =>
-        client.profiles(kind),
-      ).catch((error: unknown) => {
-        setProfileErrors((current) => ({ ...current, [kind]: true }));
-        throw error;
-      });
-      setProfiles((current) => ({ ...current, [kind]: items }));
-      setProfileErrors((current) => ({ ...current, [kind]: false }));
-      return items.some(
-        (item) => item.profileId === profile.profileId && item.availability === 'ready',
-      );
-    });
+    selection.onSelectProfile(profile, () =>
+      checkRuntimeReady(profile, {
+        useReadyPi: Boolean(selection.desktopMain),
+        onDefault(status) {
+          setProfiles((current) => ({
+            ...current,
+            codex: current.codex?.map((item) =>
+              item.profileId === status.profileId ? status : item,
+            ) ?? [status],
+          }));
+        },
+        async probe() {
+          const kind = profile.kind;
+          const items = await refreshSettingsRead((cache.profiles[kind] ??= {}), () =>
+            client.profiles(kind),
+          ).catch((error: unknown) => {
+            setProfileErrors((current) => ({ ...current, [kind]: true }));
+            throw error;
+          });
+          setProfiles((current) => ({ ...current, [kind]: items }));
+          setProfileErrors((current) => ({ ...current, [kind]: false }));
+          return items;
+        },
+      }),
+    );
   }
 
   async function retryDefaultConnection() {
@@ -592,7 +626,7 @@ export function HarnessSettingsPanel({
     setSelectedKind('codex');
   }
 
-  async function recheckCli(kind: 'dsh' | 'antigravity' | 'claude-code') {
+  async function recheckCli(kind: 'opencode' | 'dsh' | 'antigravity' | 'claude-code' | 'gemini') {
     const local = cache.local;
     const profile: SettingsRead<ChatProfile[]> = { value: cache.profiles[kind]?.value };
     cache.profiles[kind] = profile;
@@ -601,6 +635,11 @@ export function HarnessSettingsPanel({
     setProfiles((previous) => ({ ...previous, [kind]: undefined }));
     setProfileErrors((previous) => ({ ...previous, [kind]: false }));
     try {
+      // A background refresh of cached installations must settle before the scoped update.
+      if (local.pending) {
+        await local.pending.catch(() => undefined);
+        if (!current()) return;
+      }
       const discovery = client.harnessInstallation(kind);
       const profiles = refreshSettingsRead(profile, async () => {
         await discovery;
@@ -610,11 +649,20 @@ export function HarnessSettingsPanel({
       if (!current()) return;
       const next = { ...local.value, ...status };
       if (!(kind in status)) delete next[kind];
+      if (kind === 'claude-code' && !status.claudeCodeLoginCommand)
+        delete next.claudeCodeLoginCommand;
+      if (kind === 'opencode') {
+        if (!status.openCodeVersion) delete next.openCodeVersion;
+        if (!status.openCodeAcpVersion) delete next.openCodeAcpVersion;
+        if (!status.unsupportedOpenCode) delete next.unsupportedOpenCode;
+      }
       local.value = next;
+      rememberHarnessInstallations(desktopIdentity(), next);
       setLocalHarnesses(next);
       setLocalError(false);
       setProfiles((previous) => ({ ...previous, [kind]: items }));
       if (kind === 'dsh') setDshRevision((value) => value + 1);
+      if (kind === 'gemini' || kind === 'antigravity') setGeminiRevision((value) => value + 1);
       onProfilesChanged?.();
     } catch {
       if (!current()) return;
@@ -625,38 +673,62 @@ export function HarnessSettingsPanel({
 
   async function connect(kind: InstallableHarnessKind) {
     if (setup.active[kind]) return;
+    const installed = !!localHarnesses?.[kind];
+    const activate = kind === 'opencode' && installed;
+    if (activate) {
+      if (selectionLocked) return;
+      setStartingOpenCode(true);
+    }
+    const current = () =>
+      activeScope.current &&
+      settingsCache === cache &&
+      cache.identity === desktopIdentity() &&
+      cache.connectionRevision === connectionRevision;
     const report = (state: 'success' | 'error', message: MessageKey) =>
       setFeedback((current) => ({ ...current, [kind]: { state, message } }));
     setFeedback((current) => ({ ...current, [kind]: undefined }));
     try {
-      const result = await setupHarness(kind, !!localHarnesses?.[kind]);
+      const result = await setupHarness(kind, installed);
+      if (!current()) return;
       const [items, status] = await Promise.all([
         client.profiles(kind),
-        kind === 'dsh' || kind === 'antigravity' || kind === 'claude-code'
+        kind === 'dsh' || kind === 'antigravity' || kind === 'claude-code' || kind === 'gemini'
           ? client.harnessInstallation(kind).catch(() => undefined)
           : undefined,
       ]);
+      if (!current()) return;
       cache.profiles[kind] = { value: items };
       if (status) {
         const next = { ...cache.local.value, ...status };
         cache.local.value = next;
+        rememberHarnessInstallations(desktopIdentity(), next);
         setLocalHarnesses(next);
       }
       setProfiles((current) => ({ ...current, [kind]: items }));
       onProfilesChanged?.();
-      if (
+      const connected =
         result &&
-        !items.some((item) => item.profileId === result.profileId && item.availability === 'ready')
-      )
-        throw new Error('harness_start_failed');
+        items.find((item) => item.profileId === result.profileId && item.availability === 'ready');
+      if ((result || activate) && !connected) throw new Error('harness_start_failed');
+      if (activate && connected) {
+        setSelectedKind(null);
+        selection.onSelectProfile(connected, async () => current());
+        return;
+      }
       report(
         'success',
-        (kind === 'dsh' || kind === 'antigravity') &&
-          !items.some((item) => item.availability === 'ready')
+        kind === 'opencode' ||
+          ((kind === 'dsh' ||
+            kind === 'antigravity' ||
+            kind === 'gemini' ||
+            kind === 'claude-code') &&
+            !items.some((item) => item.availability === 'ready'))
           ? 'settings.harnessSettings.cliInstalled'
           : 'settings.harnessSettings.connectedYouCanNowSelect',
       );
     } catch (failure) {
+      if (!current()) return;
+      if (activate) setSelectedKind('opencode');
       const code = failure instanceof Error ? failure.message : String(failure);
       report(
         'error',
@@ -669,9 +741,12 @@ export function HarnessSettingsPanel({
               : 'settings.harnessSettings.connectionFailed',
       );
     } finally {
-      cache.profiles[kind] = { value: cache.profiles[kind]?.value };
-      cache.local = { value: cache.local.value };
-      setRevision((value) => value + 1);
+      if (activate) setStartingOpenCode(false);
+      if (current()) {
+        cache.profiles[kind] = { value: cache.profiles[kind]?.value };
+        cache.local = { value: cache.local.value };
+        setRevision((value) => value + 1);
+      }
     }
   }
 
@@ -685,28 +760,32 @@ export function HarnessSettingsPanel({
         runtimeKinds.every((kind) => profiles[kind] != null && !profileErrors[kind]) &&
         createPortal(
           t('settings.harnessSettings.availableCount', {
-            count: runtimeKinds.filter((kind) =>
-              profiles[kind]?.some((profile) => profile.availability === 'ready'),
+            count: runtimeKinds.filter(
+              (kind) =>
+                (kind === 'opencode' && localHarnesses?.opencode) ||
+                profiles[kind]?.some((profile) => profile.availability === 'ready'),
             ).length,
           }),
           countSlot,
         )}
-      <div className="settings-group connection-list">
-        {runtimeKinds.map((kind) => {
+      {renderRuntimeGroups(
+        runtimeKinds.flatMap<RuntimeSettingsRow>((kind) => {
           const result = profiles[kind];
           const configured = result ?? [];
           const readyProfiles = configured.filter((profile) => profile.availability === 'ready');
           const ready = readyProfiles.length > 0;
           const isDsh = kind === 'dsh';
+          const isPi = kind === 'pi';
           const isClaudeCode = kind === 'claude-code';
+          const showCliStatus = isDsh || isClaudeCode;
           if (
-            (isDsh || isClaudeCode) &&
+            showCliStatus &&
             result &&
             !configured.length &&
             localHarnesses &&
             !(kind in localHarnesses)
           )
-            return null;
+            return [];
           const catalog = ready && !isDsh && !profileErrors[kind] && (
             <RuntimeModelCatalog>
               {readyProfiles.map((profile) => {
@@ -738,18 +817,32 @@ export function HarnessSettingsPanel({
               : undefined;
           const local = isInstallableHarnessKind(kind);
           const isAntigravity = kind === 'antigravity';
+          const isGemini = kind === 'gemini';
           const installed = local ? localHarnesses?.[kind] : undefined;
+          const acpVersion = kind === 'opencode' ? localHarnesses?.openCodeAcpVersion : undefined;
+          const openCodeVersion =
+            kind === 'opencode' ? (localHarnesses?.openCodeVersion ?? acpVersion) : undefined;
+          const useInstalledOpenCode = kind === 'opencode' && installed && !recovering && !!result;
+          const incompatible =
+            kind === 'opencode' && installed === false && !ready
+              ? localHarnesses?.unsupportedOpenCode
+              : undefined;
           const activity = local ? feedback[kind] : undefined;
           const progress = setup.active[kind];
+          const checking =
+            result === undefined ||
+            (isClaudeCode && !ready && !recovering && localHarnesses === undefined && !localError);
           const status =
-            result === null ? (
+            result === null || (isClaudeCode && (profileErrors[kind] || (!ready && localError))) ? (
               t('settings.harnessSettings.unknown')
-            ) : result === undefined ? (
+            ) : checking ? (
               <LoadingLabel>{t('settings.harnessSettings.loading')}</LoadingLabel>
             ) : ready ? (
               t('settings.harnessSettings.available')
             ) : recovering ? (
               t('settings.harnessSettings.preparing')
+            ) : isClaudeCode && installed === false ? (
+              t('settings.harnessSettings.needsSetup')
             ) : configured.length ? (
               t('settings.harnessSettings.unavailable')
             ) : (
@@ -769,25 +862,28 @@ export function HarnessSettingsPanel({
               : status;
           const showConnect =
             local &&
-            !isClaudeCode &&
-            (!isDsh || result !== undefined) &&
+            (!showCliStatus || !checking) &&
+            (!isClaudeCode || (!localError && !profileErrors[kind])) &&
             !ready &&
             !recovering &&
             (localHarnesses?.canManage || installed) &&
-            (installed === false ||
-              ((kind === 'openclaw' || kind === 'opencode') && !!result && !ready));
-          const installLabel = t(
-            installed === false
-              ? 'settings.harnessSettings.installCli'
-              : 'settings.harnessSettings.connect',
-          );
+            (installed === false || (kind === 'openclaw' && !!result));
+          const installLabel = incompatible
+            ? t('settings.harnessSettings.installVersion', {
+                version: incompatible.managedVersion,
+              })
+            : t(
+                installed === false
+                  ? 'settings.harnessSettings.installCli'
+                  : 'settings.harnessSettings.connect',
+              );
           const setupUnavailable = reconnecting || !localHarnesses || !(kind in localHarnesses);
           const installCodex =
             kind === 'codex' && codex?.canRepair && codex.currentVersion === null;
           const connectAction = showConnect && (
             <button
               className="channel-connect"
-              aria-label={`${isDsh ? installLabel : t('settings.harnessSettings.connect')} ${harnessLabels[kind]}`}
+              aria-label={`${showCliStatus || isPi || kind === 'opencode' ? installLabel : t('settings.harnessSettings.connect')} ${harnessLabels[kind]}`}
               disabled={!!progress || setupUnavailable}
               onClick={() => {
                 setSelectedKind(kind);
@@ -798,13 +894,48 @@ export function HarnessSettingsPanel({
             </button>
           );
           const selectable = ready && !profileErrors[kind] && !needsAttention && !installCodex;
+          const selected = configured.some(
+            (profile) => profile.profileId === selection.currentProfileId,
+          );
           const current =
             selectable &&
             readyProfiles.some((profile) => profile.profileId === selection.currentProfileId);
-          const switching = selection.pendingProfile?.kind === kind;
+          const readyToUse =
+            !progress &&
+            (selectable || (useInstalledOpenCode && !needsAttention && !profileErrors[kind]));
+          const group = selected
+            ? 'current'
+            : readyToUse
+              ? 'ready'
+              : checking && !profileErrors[kind] && !needsAttention && !progress
+                ? 'checking'
+                : 'setup';
+          const switching =
+            selection.pendingProfile?.kind === kind || (kind === 'opencode' && startingOpenCode);
           function describeRuntime() {
             if (kind === 'codex') return codexDescription;
-            if (kind !== 'dsh') return t(descriptions[kind]);
+            if (incompatible)
+              return t('settings.harnessSettings.opencodeVersionUnsupported', incompatible);
+            if (isPi) {
+              const runtime = harnessLabels.pi;
+              if (progress) return t('settings.harnessSettings.cliInstalling', { runtime });
+              if (!ready) {
+                if (localError || localHarnesses === null)
+                  return t('settings.harnessSettings.couldNotDetectCliTools');
+                if (localHarnesses === undefined)
+                  return t('settings.harnessSettings.lookingForAvailableCliTools');
+                if (installed === false) {
+                  return t(
+                    localHarnesses.canManage
+                      ? 'settings.harnessSettings.cliMissing'
+                      : 'settings.harnessSettings.cliNeedsAdmin',
+                    { runtime },
+                  );
+                }
+              }
+              return t(descriptions.pi);
+            }
+            if (!showCliStatus) return t(descriptions[kind]);
             const runtime = harnessLabels[kind];
             if (reconnecting) return t('desktop.chat.reconnecting');
             if (progress) return t('settings.harnessSettings.cliInstalling', { runtime });
@@ -812,6 +943,7 @@ export function HarnessSettingsPanel({
             if (profileErrors[kind])
               return t('settings.harnessSettings.couldNotLoadConnectionStatus');
             if (current) return t('settings.harnessSettings.cliCurrent', { runtime });
+            if (isClaudeCode && ready) return t(descriptions[kind]);
             if (ready) return t('settings.harnessSettings.cliReady', { runtime });
             if (recovering) return t('settings.harnessSettings.preparing');
             if (localError || result === null)
@@ -839,25 +971,30 @@ export function HarnessSettingsPanel({
           const description = describeRuntime();
           const chooseLabel = t('settings.harnessSettings.setRuntime');
           const currentLabel = t('settings.harnessSettings.currentRuntime');
-          const selectAction = (selectable ||
+          const selectAction = (useInstalledOpenCode ||
+            selectable ||
             (startableDefault && !needsAttention && !installCodex)) &&
             !current && (
               <button
                 className="channel-connect"
-                disabled={reconnecting || selection.selectionLocked}
+                disabled={reconnecting || selectionLocked}
                 onClick={() =>
-                  startableDefault
-                    ? selectProfile(startableDefault)
-                    : readyProfiles.length === 1
-                      ? selectProfile(readyProfiles[0]!)
-                      : setSelectedKind(kind)
+                  useInstalledOpenCode
+                    ? void connect('opencode')
+                    : startableDefault
+                      ? selectProfile(startableDefault)
+                      : readyProfiles.length === 1
+                        ? selectProfile(readyProfiles[0]!)
+                        : setSelectedKind(kind)
                 }
               >
                 {chooseLabel}
               </button>
             );
-          return (
-            <Fragment key={kind}>
+          return [
+            [
+              kind,
+              group,
               <SettingsListRow
                 name={harnessLabels[kind]}
                 logo={runtimeIcons[kind]}
@@ -866,7 +1003,12 @@ export function HarnessSettingsPanel({
                     ? t('settings.codex.statusAndUpdates', { status: description })
                     : description
                 }
-                ready={!current && ready && !needsAttention && !profileErrors[kind]}
+                ready={
+                  !current &&
+                  (ready || !!useInstalledOpenCode) &&
+                  !needsAttention &&
+                  !profileErrors[kind]
+                }
                 current={current}
                 status={
                   current ? (
@@ -923,7 +1065,8 @@ export function HarnessSettingsPanel({
                   ) : undefined)
                 }
                 onOpen={() => setSelectedKind(kind)}
-              />
+              />,
+              // A row can move groups while its drawer is showing a connection check.
               <OverlayPresence>
                 {selectedKind === kind && (
                   <Drawer
@@ -944,7 +1087,8 @@ export function HarnessSettingsPanel({
                           <h2>{harnessLabels[kind]}</h2>
                           <span
                             className={
-                              'settings-list-status' + (ready && !needsAttention ? ' ready' : '')
+                              'settings-list-status' +
+                              (ready && !needsAttention && !profileErrors[kind] ? ' ready' : '')
                             }
                           >
                             {kind === 'codex' && codex
@@ -957,9 +1101,12 @@ export function HarnessSettingsPanel({
                                         ? 'settings.codexAccount.absent'
                                         : 'settings.codexAccount.broken',
                                 )
-                              : isDsh && current
+                              : showCliStatus && current
                                 ? currentLabel
-                                : statusText}
+                                : useInstalledOpenCode && !ready && !progress
+                                  ? t('settings.harnessSettings.available')
+                                  : statusText}
+                            {openCodeVersion && ' · OpenCode ' + openCodeVersion}
                           </span>
                         </div>
                       </div>
@@ -977,14 +1124,18 @@ export function HarnessSettingsPanel({
                         <ul>
                           {configured.map((profile) => (
                             <li key={profile.profileId}>
-                              {profile.profileId} ·{' '}
+                              {profile.profileId}
+                              {kind === 'opencode' &&
+                                profile.capabilities?.version &&
+                                ' · ' + profile.capabilities.version}{' '}
+                              ·{' '}
                               {selectable && profile.availability === 'ready' ? (
                                 profile.profileId === selection.currentProfileId ? (
                                   currentLabel
                                 ) : (
                                   <button
                                     className="runtime-profile-action"
-                                    disabled={reconnecting || selection.selectionLocked}
+                                    disabled={reconnecting || selectionLocked}
                                     onClick={() => {
                                       setSelectedKind(null);
                                       selectProfile(profile);
@@ -1012,7 +1163,7 @@ export function HarnessSettingsPanel({
                                 <CodexAccount
                                   bridge={codexBridge}
                                   status={codex}
-                                  busy={codexBusy || selection.selectionLocked}
+                                  busy={codexBusy || selectionLocked}
                                   checking={readingCodex}
                                   refresh={recheckCodex}
                                   manualRestart={hasWindowsCodex && !codex.canApplyCodex}
@@ -1296,10 +1447,12 @@ export function HarnessSettingsPanel({
                       )}
                       {local &&
                         !isDsh &&
+                        !isPi &&
                         !isAntigravity &&
                         !isClaudeCode &&
                         !activity &&
                         !progress &&
+                        !incompatible &&
                         !cliAvailabilityInHeader && (
                           <p>
                             {localHarnesses === undefined
@@ -1311,34 +1464,34 @@ export function HarnessSettingsPanel({
                                   : t('settings.harnessSettings.installACompatibleCliThen')}
                           </p>
                         )}
-                      {isClaudeCode && !progress && (
-                        <>
-                          {localHarnesses?.[kind] === false ? (
-                            <p>{t('settings.harnessSettings.claudeCodeInstallHint')}</p>
-                          ) : (
+                      {isClaudeCode &&
+                        !progress &&
+                        installed &&
+                        localHarnesses?.canManage &&
+                        !localError && (
+                          <>
                             <p>{t('settings.harnessSettings.claudeCodeSignIn')}</p>
-                          )}
-                          <Button
-                            variant="secondary"
-                            isDisabled={reconnecting || result === undefined}
-                            onPress={() => void recheckCli('claude-code')}
-                          >
-                            {t('settings.connections.checkAgain')}
-                          </Button>
-                        </>
-                      )}
-                      {isAntigravity && (ready || localHarnesses?.[kind]) && !progress && (
-                        <p>{t('settings.harnessSettings.antigravitySignIn')}</p>
-                      )}
-                      {isAntigravity && !progress && (
-                        <Button
-                          variant="secondary"
-                          isDisabled={reconnecting || result === undefined}
-                          onPress={() => void recheckCli('antigravity')}
-                        >
-                          {t('settings.connections.checkAgain')}
-                        </Button>
-                      )}
+                            <CliCode>
+                              {localHarnesses.claudeCodeLoginCommand ?? 'claude auth login'}
+                            </CliCode>
+                          </>
+                        )}
+                      {(isGemini || isAntigravity) &&
+                        (ready || localHarnesses?.[kind]) &&
+                        !progress && (
+                          <GeminiSetupCard
+                            key={kind}
+                            kind={kind}
+                            revision={revision + geminiRevision}
+                            canManage={localHarnesses?.canManage === true}
+                            disabled={reconnecting || switching || result === undefined}
+                            onRefreshed={() => {
+                              void recheckCli(kind);
+                              onModelsChanged();
+                              onProfilesChanged?.();
+                            }}
+                          />
+                        )}
                       {isDsh && (ready || localHarnesses?.[kind]) && !progress && (
                         <DshSetupCard
                           kind={kind}
@@ -1351,15 +1504,22 @@ export function HarnessSettingsPanel({
                           }}
                         />
                       )}
-                      {isDsh && !progress && (
-                        <Button
-                          variant="secondary"
-                          isDisabled={reconnecting || switching || result === undefined}
-                          onPress={() => void recheckCli(kind)}
-                        >
-                          {t('settings.connections.checkAgain')}
-                        </Button>
-                      )}
+                      {kind === 'opencode' &&
+                        acpVersion &&
+                        localHarnesses?.canManage &&
+                        !progress && <OpenCodeLogin revision={revision} />}
+                      {(showCliStatus || isGemini || isAntigravity || kind === 'opencode') &&
+                        !progress && (
+                          <Button
+                            variant="secondary"
+                            isDisabled={
+                              reconnecting || switching || checking || localHarnesses === undefined
+                            }
+                            onPress={() => void recheckCli(kind)}
+                          >
+                            {t('settings.connections.checkAgain')}
+                          </Button>
+                        )}
                       {local &&
                         !isDsh &&
                         !isAntigravity &&
@@ -1405,31 +1565,21 @@ export function HarnessSettingsPanel({
                     {!progress && (
                       <footer className="channel-detail-footer">
                         {connectAction ||
-                          ((isDsh || isAntigravity) &&
-                            configured.length === 1 &&
-                            ready &&
+                          (!switching &&
+                            (useInstalledOpenCode ||
+                              ((showCliStatus || isAntigravity) &&
+                                configured.length === 1 &&
+                                ready)) &&
                             selectAction)}
                       </footer>
                     )}
                   </Drawer>
                 )}
-              </OverlayPresence>
-            </Fragment>
-          );
-        })}
-        {bridge && settingsAvailable && (
-          <button
-            className="runtime-local-configuration"
-            type="button"
-            onClick={openLocalConfiguration}
-            aria-label={t('settings.harnessSettings.configureLocalRuntime')}
-          >
-            <Icon name="sliders" />
-            <span>{t('settings.harnessSettings.localSettings')}</span>
-            <span className="configuration-link">{t('settings.harnessSettings.configure')}</span>
-          </button>
-        )}
-      </div>
+              </OverlayPresence>,
+            ],
+          ];
+        }),
+      )}
       <p className="runtime-help">{t('desktop.chat.runtimeAppliesNext')}</p>
       {!localHarnesses?.canManage && !codexBridge && (
         <p className="runtime-help">

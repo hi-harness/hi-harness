@@ -18,6 +18,8 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
+在 macOS 上，如果主窗口或设置向导的 WebKit 进程退出，桌面应用会自动重新加载页面。若加载失败，或进程在 30 秒内再次退出，请点击**重新加载页面**。Runtime 会继续运行。恢复期间从桌宠打开任务结果时，即使页面在打开旁聊或目标会话的过程中再次退出，应用也会保留最后一次请求。重试后会打开相应会话，不会重新发送消息。
+
 只开发服务端时运行：
 
 ```sh
@@ -25,6 +27,50 @@ pnpm runtime:dev
 ```
 
 **设置 → 记忆**会显示当前 Runtime 提供的设置。自动生成的开发配置未提供图谱抽取和向量模型设置。如果读取设置失败，可在对应区域点击**重新读取设置**。
+
+## 通过 Direct 或 Hub 配对设备
+
+使用桌面应用时，请先看[多端连接指南](../guides/multi-device.md)，其中也有[官方 Relay Hub 的申请入口](../guides/multi-device.md#relay-hub)。
+
+移动端默认跟随系统语言。系统语言为中文时显示简体中文，其他语言显示英文。可在「设置 → 通用 → 语言」选择「简体中文」「English」或「跟随系统」。重启或升级后会保留手动选择。
+
+移动端登录页可离线查看「隐私政策」。连接后，打开「设置 → 通用 → 关于」可查看同一份政策和已安装 App 的版本号与构建号。
+
+在管理此 Runtime 的桌面端登录正式账号，打开「设置 → 多端连接」。可以把服务名称设为「家里 Mac」，留空则使用电脑名称。Direct 和 Hub 可以同时开启，共用这个 Runtime 和当前登录的账号。
+
+- **Direct 自部署**。打开 Direct，选择客户端能访问的局域网地址或公网 HTTPS 地址，再用该地址的配对码连接。使用公网地址时，手机可以通过移动网络直连。默认监听端口为 7443，默认由这个 Runtime 的本地根证书签发服务证书。手机会核对配对码中的服务公钥指纹。需要公网访问时，展开 Direct 设置，填写 `https://runtime.example.com` 这样的 HTTPS 地址。选择「自定义证书」可导入 PEM 证书链和匹配的未加密 PEM 私钥。仍可使用原部署配置中的证书。浏览器需要信任证书链。使用反向代理时，透传 TLS，或让代理和 Direct 使用同一受信证书并通过 HTTPS 和 WSS 回源。不要转发管理端口。
+- **Hub 中继**。在 Hub 设置中填写独立中继的地址，例如 `https://hub.example.com`，以及它提供的 Host Token。保存后打开 Hub 开关，等状态显示「已连接」再扫码。更换地址需重新输入对应的令牌。如果之前误把 Hub 地址保存在 Direct 中，请手动删除对应行并保存 Direct 设置。桌面会从加密直连配对地址中排除冲突项。
+
+请先完成一次配对再生成下一张配对码。新配对码会作废当前账号尚未使用的旧配对码。使用两个独立设备身份分别配对，会生成两份授权。单次配对后，已授权的设备也可在可用的加密路径间切换。在「已授权设备」中可单独撤销授权。
+
+iOS 客户端会在能识别机型时上报硬件型号（例如 `iPhone 16 Pro`）。原来显示为 `iPhone` 的加密登录会在重新连接时补充型号。桌面端设置的别名会与型号一起显示。
+
+桌面通过 Client SDK 设备客户端的 `directAccessStatus()`、`updateDirectAccess()`、`updateHubAccess()` 和 `createPairing()` 操作。Runtime 将主机设置保存在私有文件中，状态和邀请都不包含 Host Token 或私钥。旧客户端仍可使用原有的 TLS 配对方式。
+
+Direct 使用「自动自签」时，选择手机能访问的地址，展开「安装自签根证书」，切换 **iOS** 或 **Android** 查看说明。两端共用同一张**证书二维码**，只下载公开的根证书，不会消耗配对码或授予账号访问权。在 hi harness App 内请扫**配对码**。
+
+每个 Runtime 使用独立的根证书。根证书不变时，新增域名、更换内网地址或续签服务证书都无需重新安装。Hub 无需安装此根证书。域名匹配且证书链已受客户端信任的自定义证书可以直接配对。若自定义证书由其他私有 CA 签发，请联系该 CA 的管理员。
+
+### iPhone 首次信任 Direct 自签证书
+
+iPhone 需要信任这个 Runtime 的根证书时，请完成「安装」和「开启完全信任」两步。
+
+1. 用 iPhone **系统相机**扫描证书二维码，在 Safari 中打开下载地址。首次访问可能出现安全警告。仅在确认是自己的 Runtime 时继续。
+2. 打开「设置 → 通用 → VPN 与设备管理」，选择刚下载的描述文件。也可以在「设置」首页点「已下载描述文件」直达。安装前查看证书详情，逐位核对根证书的 **SHA-256 指纹**和桌面显示是否一致。指纹不同或不能核对时请停止。信任根证书会影响整台设备。
+3. 点击「安装」，再到「设置 → 通用 → 关于本机 → 证书信任设置」，为桌面所示名称的根证书开启完全信任。
+4. 回到 hi harness App，扫描 Direct **配对码**。
+
+停止使用时可在「设置 → 通用 → VPN 与设备管理」移除对应的描述文件。
+
+### Android 使用 Direct
+
+**使用 hi harness App** 时，直接扫 Direct **配对码**。App 会用配对码中的指纹校验服务端公钥，通常无需安装根证书。
+
+**仅当浏览器需要且支持用户安装的根证书时**，按以下步骤操作。
+
+1. 用手机相机扫证书二维码，从自己的 Runtime 下载 `.cer` 文件。
+2. 安装前逐位核对根证书的完整 **SHA-256 指纹**与桌面显示是否一致。指纹不符或无法核对时，请勿安装。
+3. 在系统设置中搜索「安装证书」，选择「CA 证书」，再选择刚下载的文件。不同品牌的菜单名称可能不同。装好后用浏览器重新打开 Direct 地址。其他 App 可能使用不同的信任设置。
 
 ## 验证改动
 
@@ -52,7 +98,7 @@ pnpm runtime:dev
 - `screen_viewed` 在可见页面变化时记录。主聊、目标会话和旁聊分别统计，设置分类使用导航标识。
 - `query_sent` 在用户主动发送且通过校验时记录，包括追加消息和活动记录中的「加以关注」。事件记录发起页面和请求类型，不含消息正文、账号标识、会话标识或网址。聊天接口返回会话快照，无法确定结果数，省略 `result_count`。
 
-桌面端通过 `@hh/contracts` 的 `DesktopAnalytics` 接口发出 `onAppOpened`、`onScreenViewed` 和 `onQuerySent` 三种通知。更换插件时，在发行包的 `hhDesktopAnalytics.entry` 指定导出 `createDesktopAnalytics` 的 TypeScript 模块。hi harness 选择 `@hh/observability-mixpanel`。可选的 `endpoint` 为原生客户端放行指定的 HTTPS 路径，本地适配器可省略该字段。
+桌面端通过 `@hi-harness/contracts` 的 `DesktopAnalytics` 接口发出 `onAppOpened`、`onScreenViewed` 和 `onQuerySent` 三种通知。更换插件时，在发行包的 `hhDesktopAnalytics.entry` 指定导出 `createDesktopAnalytics` 的 TypeScript 模块。hi harness 选择 `@hi-harness/observability-mixpanel`。可选的 `endpoint` 为原生客户端放行指定的 HTTPS 路径，本地适配器可省略该字段。
 
 Vite 开发模式和未配置 `hhDesktopAnalytics` 的发行版跳过统计。构建桌面端后，在已安装 Chrome 的环境里执行 `node --test tests/desktop/desktop-analytics.platform.test.mjs`。测试在本机截获 SDK 请求，阻止对外发送。
 

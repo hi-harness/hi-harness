@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
@@ -57,7 +58,15 @@ internal sealed class WindowsPets : IDisposable
     }
     internal event Action? Changed;
     internal event Action<string>? SelectionChanged;
-    internal event Action<JsonElement?>? DevAttention;
+    internal event Action<JsonElement?>? AttentionChanged;
+    internal event Action? ApprovalChanged;
+    private string? attentionIdentity;
+    private JsonElement? attention;
+    internal JsonElement? Attention => identity != null && attentionIdentity == identity ? attention : null;
+    private readonly Dictionary<PetApproval, string> decisions = new();
+    internal PetApproval? Confirming { get; private set; }
+    internal string? ApprovalStatus(PetApproval approval) =>
+        approval == Confirming ? "pet.approving" : decisions.GetValueOrDefault(approval);
 
     internal WindowsPets(InstalledRuntime? runtime, DesktopWindow owner, string data, string assets)
     {
@@ -80,10 +89,11 @@ internal sealed class WindowsPets : IDisposable
         if (runtime == null && (requested == null || requested != identity)) Reset(false);
     }
 
-    private async Task<byte[]> Read(string path, string? expected, int limit, CancellationToken token)
+    private async Task<byte[]> Read(string path, string? expected, int limit, CancellationToken token, object? body = null)
     {
         var address = new Uri(runtime == null ? owner.PetOrigin : InstalledRuntime.Backend, path);
-        using var request = new HttpRequestMessage(HttpMethod.Get, address);
+        using var request = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post, address);
+        if (body != null) request.Content = JsonContent.Create(body);
         if (expected != null) request.Headers.Add("x-hh-identity", expected);
         if (runtime != null) request.Headers.TryAddWithoutValidation("Cookie", runtime.Cookies.GetCookieHeader(address));
         using var response = runtime != null
@@ -102,9 +112,67 @@ internal sealed class WindowsPets : IDisposable
         return output.ToArray();
     }
 
-    private async Task<JsonElement> Request(string path, string? expected, CancellationToken token) =>
-        runtime != null ? await runtime.Request(path, expected, null, token) :
-            JsonSerializer.Deserialize<JsonElement>(await Read(path, expected, 4 * 1024 * 1024, token));
+    private async Task<JsonElement> Request(string path, string? expected, CancellationToken token, object? body = null) =>
+        runtime != null ? await runtime.Request(path, expected, body, token) :
+            JsonSerializer.Deserialize<JsonElement>(await Read(path, expected, 4 * 1024 * 1024, token, body));
+
+    internal async Task<PetQuota[]> ReadQuotas(string expected, CancellationToken token)
+    {
+        if (disposed || identity != expected) throw new OperationCanceledException();
+        using var read = CancellationTokenSource.CreateLinkedTokenSource(scope.Token, token);
+        read.CancelAfter(TimeSpan.FromSeconds(7));
+        var result = await Request("/hh-api/v1/runtime-profiles/quotas", expected, read.Token);
+        read.Token.ThrowIfCancellationRequested();
+        return result.Deserialize<PetQuota[]>(JsonSerializerOptions.Web) ?? [];
+    }
+
+    internal async Task<JsonElement> ApprovalRequest(PetApproval approval, string expected,
+        CancellationToken token, bool confirm = false)
+    {
+        if (disposed || identity != expected) throw new OperationCanceledException();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(scope.Token, token);
+        request.CancelAfter(TimeSpan.FromSeconds(8));
+        var path = confirm ? approval.Path : approval.Lookup;
+        var body = confirm ? approval.AllowOnce : null;
+        var result = await Request(path, expected, request.Token, body);
+        request.Token.ThrowIfCancellationRequested();
+        return result;
+    }
+
+    // Notifications can bind before pet preferences. Keep that snapshot private until both revisions match.
+    internal void UpdateAttention(string? expected, JsonElement? next)
+    {
+        if (disposed || (expected != null && identity != null && expected != identity)) return;
+        attentionIdentity = expected;
+        attention = next;
+        if (Attention is { } live && decisions.Count > 0) {
+            var pending = live.GetProperty("items").EnumerateArray().Select(PetApproval.FromItem).ToHashSet();
+            foreach (var key in decisions.Keys.Where(key => !pending.Contains(key)).ToArray()) decisions.Remove(key);
+        }
+        AttentionChanged?.Invoke(Attention);
+    }
+
+    // Decisions belong to the signed-in pet, including while its window is hidden or recreated.
+    internal async Task ConfirmOnce(PetApproval approval, string expected)
+    {
+        if (disposed || identity != expected || Confirming != null || decisions.ContainsKey(approval) ||
+            Attention is not { } current ||
+            !current.GetProperty("items").EnumerateArray().Any(item => PetApproval.FromItem(item) == approval)) return;
+        var token = scope.Token;
+        Confirming = approval;
+        ApprovalChanged?.Invoke();
+        var accepted = false;
+        try {
+            var result = await ApprovalRequest(approval, expected, token, confirm: true);
+            accepted = result.TryGetProperty("status", out var status) && status.GetString() == "accepted";
+        } catch (Exception) { /* Never retry an uncertain outcome. */ }
+        if (token.IsCancellationRequested || expected != identity) return;
+        Confirming = null;
+        if (Attention is not { } live || live.GetProperty("items").EnumerateArray().Any(item => PetApproval.FromItem(item) == approval))
+            decisions[approval] = accepted ? "pet.submitted" : "pet.unconfirmed";
+        ApprovalChanged?.Invoke();
+        owner.RefreshPetAttention();
+    }
 
     private void Reset(bool disconnected)
     {
@@ -117,7 +185,9 @@ internal sealed class WindowsPets : IDisposable
         preferences = new();
         revision = Guid.NewGuid().ToString("N");
         Appearance = bundled;
-        DevAttention?.Invoke(null);
+        decisions.Clear();
+        Confirming = null;
+        UpdateAttention(null, null);
         Changed?.Invoke();
         if (!disposed) owner.Dispatcher.BeginInvoke(Refresh);
     }
@@ -150,7 +220,9 @@ internal sealed class WindowsPets : IDisposable
             }
             file = path;
             identity = result.GetProperty("revision").GetString();
+            if (attentionIdentity != identity) attention = null;
             Changed?.Invoke();
+            AttentionChanged?.Invoke(Attention);
         }
         if (requested != null && identity != requested) throw new InvalidOperationException("identity_changed");
         return true;
@@ -216,25 +288,26 @@ internal sealed class WindowsPets : IDisposable
         finally { serial.Release(); }
     }
 
-    private async void RefreshDevAttention()
+    internal async void RefreshDevAttention()
     {
         if (disposed || readingAttention || identity == null || !owner.PetVisible || owner.PetCore == null) return;
         readingAttention = true;
+        var expected = identity;
         var token = scope.Token;
         using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
         request.CancelAfter(TimeSpan.FromSeconds(8));
         try {
-            var snapshot = await Request("/windows-host/attention", identity, request.Token);
+            var snapshot = await Request("/windows-host/attention", expected, request.Token);
             request.Token.ThrowIfCancellationRequested();
-            DevAttention?.Invoke(snapshot);
+            UpdateAttention(expected, snapshot);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception) when (token.IsCancellationRequested) { }
         catch (HttpRequestException error) when (error.StatusCode is System.Net.HttpStatusCode.Unauthorized
             or System.Net.HttpStatusCode.Conflict) { Reset(false); }
-        catch (HttpRequestException) { DevAttention?.Invoke(null); }
-        catch (OperationCanceledException) when (request.IsCancellationRequested) { DevAttention?.Invoke(null); }
+        catch (HttpRequestException) { UpdateAttention(expected, null); }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { UpdateAttention(expected, null); }
         catch (Exception error) when (error is JsonException or InvalidDataException) {
-            DevAttention?.Invoke(null);
+            UpdateAttention(expected, null);
             Console.Error.WriteLine("pet_attention: " + error.GetType().Name);
         }
         finally { readingAttention = false; }

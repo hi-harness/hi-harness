@@ -32,6 +32,17 @@ export interface ChatExtensionProjection {
   hints: { messageId: string; runId: string }[];
   hideSourceRuns: string[];
 }
+/** Summary of a memory injected into a Run's prompt, shown below Main replies. */
+export interface RecalledMemorySummary {
+  source: string;
+  /** Inspectable local wiki memory ID (without storage projection prefix) when available. */
+  memoryId?: string;
+  path?: string;
+  title?: string;
+  /** Local date (YYYY-MM-DD) when the remembered matter happened or was mentioned. */
+  occurredAt?: string;
+  excerpt: string;
+}
 /** 聊天页可展示的消息；由 Run 记录按 trigger 与 origin 规则派生。 */
 export interface ChatMessage {
   extension?: { pluginId: string; data: import('./common.js').JsonValue };
@@ -40,9 +51,11 @@ export interface ChatMessage {
   clientMessageId?: string;
   role: 'user' | 'assistant';
   text: string;
+  attachments?: import('./chat-attachment.js').ChatAttachmentView[];
   references?: import('./session-reference.js').MessageReference[];
   quote?: import('./message-quote.js').MessageQuote;
   eventReference?: import('./event.js').MessageEventReference;
+  recalledMemories?: RecalledMemorySummary[];
   runId?: string;
   createdAt: string;
   steering?: SteeringDelivery;
@@ -70,6 +83,10 @@ export interface ChatHistoryWindow {
   nativeCursor?: string;
   /** Read one history source when the native and durable timelines cannot be aligned. */
   source?: 'conversation' | 'native';
+}
+export interface ChatSendReceipt {
+  messageId: string;
+  steering?: import('./conversation.js').SteeringDelivery;
 }
 export interface ChatSnapshot {
   /** Data attached by installed conversation integrations, keyed by integration ID. */
@@ -104,6 +121,7 @@ export interface ChatSnapshot {
     | 'cancelled'
     | 'unknown_outcome';
   runId?: string;
+  /** Bounded live events for `runId` (latest 100 plus older unresolved prompts); tool traces are previews without structured `result`. Use the run detail API for full history. */
   events: { runId: string; event: RuntimeEvent }[];
   userInputRequests?: (import('./runtime.js').RuntimeUserInputRequest & { runId: string })[];
   failureReason?: import('./runtime.js').RuntimeFailureReason;
@@ -182,6 +200,8 @@ export interface ConversationRun {
   tokenUsage?: import('./runtime.js').RuntimeTokenUsage;
   startedAt: string;
   endedAt?: string;
+  /** Memories injected into this Run's prompt. */
+  recalledMemories?: RecalledMemorySummary[];
   messages: RecordedMessage[];
 }
 export interface ConversationRunSummary {

@@ -1,7 +1,11 @@
 import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import { ApplicationError, assertDataScope, type DataScope } from '@hh/contracts';
-import { getAvailableDiskSpaceBytes, prepareLocalDatabaseFile, writePrivateTextFile } from '@hh/fs';
+import { ApplicationError, assertDataScope, type DataScope } from '@hi-harness/contracts';
+import {
+  getAvailableDiskSpaceBytes,
+  prepareLocalDatabaseFile,
+  writePrivateTextFile,
+} from '@hi-harness/fs';
 import {
   assertSqlIdentifier,
   configureSqliteConnection,
@@ -10,8 +14,8 @@ import {
   runQuickCheck,
   seedOutputIndexSql,
   SQLITE_V2_SCHEMA_VERSION,
-} from '@hh/sqlite-store-shared';
-import { EVENT_COLLECTIONS } from '@hh/storage';
+} from '@hi-harness/sqlite-store-shared';
+import { EVENT_COLLECTIONS } from '@hi-harness/storage';
 import { computeAgentDirName } from '../layout.js';
 import type { SqliteV2MigrationProgress } from './types.js';
 
@@ -24,6 +28,7 @@ export const SORTED_EVENT_COLLECTIONS: readonly string[] = [...EVENT_COLLECTIONS
 /** Authoritative tables stored in `shared.sqlite` in FK-safe insert order. */
 export const SHARED_AUTHORITATIVE_TABLES = [
   'accounts',
+  'device_grants',
   'account_sessions',
   'account_profiles',
   'account_avatars',
@@ -68,6 +73,7 @@ export const PA_MEMORY_AUTHORITATIVE_TABLES = [
 /** All authoritative base tables across the v2 `1 + 3N` layout (deduplicated). */
 export const ALL_AUTHORITATIVE_TABLES: readonly string[] = [
   'accounts',
+  'device_grants',
   'account_sessions',
   'account_profiles',
   'account_avatars',

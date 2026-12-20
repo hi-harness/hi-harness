@@ -1,7 +1,8 @@
+import { assetContentDigest as petContentDigest, canonical } from './asset-packages.js';
 import { createHash } from 'node:crypto';
 import { inflateSync, crc32 } from 'node:zlib';
 import { resolve } from 'node:path';
-import { readPackageAsset } from '@hh/fs';
+import { readPackageAsset } from '@hi-harness/fs';
 import {
   ApplicationError,
   petAssetPathSchema,
@@ -12,9 +13,8 @@ import {
   type PetCatalog,
   type PetCatalogItem,
   type PetDefinition,
-  type PetPluginManifest,
   type RequestContext,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { z } from 'zod';
 import { validatePetGif, validatePetSvg } from './pet-media.js';
 import type { PluginRegistry } from './registry.js';
@@ -63,32 +63,7 @@ export const installedPetSchema = z
     );
   });
 
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
-  if (value && typeof value === 'object')
-    return (
-      '{' +
-      Object.entries(value)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([key, value]) => JSON.stringify(key) + ':' + canonical(value))
-        .join(',') +
-      '}'
-    );
-  return JSON.stringify(value);
-}
-export function petContentDigest(
-  manifest: PetPluginManifest,
-  files: InstalledPetEntry['files'],
-): string {
-  return createHash('sha256')
-    .update(
-      canonical({
-        manifest,
-        files: [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
-      }),
-    )
-    .digest('hex');
-}
+export { assetContentDigest as petContentDigest } from './asset-packages.js';
 /** PNG v1: bounded, non-interlaced 8-bit RGB/RGBA. The native host also decodes before commit. */
 export function validatePetAtlas(
   bytes: Uint8Array,

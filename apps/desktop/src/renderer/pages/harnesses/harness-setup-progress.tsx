@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { RuntimeKind } from '@hh/contracts';
+import type { RuntimeKind } from '@hi-harness/contracts';
 import { desktopIdentity } from '../../host/account-client.js';
 import { client } from '../../host/chat-client.js';
 import { t } from '../../i18n/locale.js';
@@ -32,7 +32,7 @@ export function useHarnessSetup() {
 export async function setupHarness(kind: LocalHarness, installed: boolean) {
   if (snapshot.active[kind]) throw new Error('harness_connecting');
   const identity = desktopIdentity();
-  const needsConnection = kind === 'openclaw' || kind === 'opencode';
+  const needsConnection = kind === 'openclaw' || (kind === 'opencode' && installed);
   const steps: Phase[] = [];
   if (!installed) steps.push('download');
   if (needsConnection) steps.push('connect');

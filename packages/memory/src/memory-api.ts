@@ -6,7 +6,7 @@ import type {
   MemoryFactStatus,
   MemoryPredicate,
   RequestContext,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 
 export type MemoryIndexKind = 'vector' | 'graph';
 export type MemoryIndexState = 'pending' | 'processing' | 'ready' | 'failed' | 'disabled';
@@ -72,6 +72,8 @@ export interface MemorySearchFilter {
   goalId?: string;
   sourceKinds?: readonly string[];
   excludeSourceKinds?: readonly string[];
+  sourceIds?: readonly string[];
+  conversationIds?: readonly string[];
   tags?: readonly string[];
   /** Caller-supplied document classification. Missing types includes unclassified documents. */
   types?: readonly string[];
@@ -126,7 +128,7 @@ export interface StoredMemoryFactHit extends StoredMemoryHit {
 export interface MemoryIndexJob {
   jobId: string;
   kind: MemoryIndexKind;
-  backgroundPauseReason?: import('@hh/contracts').BackgroundPauseReason;
+  backgroundPauseReason?: import('@hi-harness/contracts').BackgroundPauseReason;
   profile: string;
   claimToken: string;
   context: RequestContext;
@@ -235,7 +237,7 @@ export interface MemoryStore {
   graphFailures(
     scope: DataScope,
     profile: string,
-  ): Promise<readonly import('@hh/contracts').MemoryGraphFailure[]>;
+  ): Promise<readonly import('@hi-harness/contracts').MemoryGraphFailure[]>;
   retryFailedGraph(
     scope: DataScope,
     profile: string,

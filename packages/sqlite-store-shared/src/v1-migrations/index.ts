@@ -1,3 +1,4 @@
+import { deviceGrantsMigration } from './0039-device-grants.js';
 import { originalConversationMigration } from './0038-original-conversation.js';
 import { wikiManualObservationsMigration } from './0036-wiki-manual-observations.js';
 import { wikiEvidenceMigration } from './0037-wiki-evidence.js';
@@ -7,7 +8,7 @@ import { accountAvatarsMigration } from './0032-account-avatars.js';
 import { eventQueuesMigration } from './0031-event-queues.js';
 import { modelUsageSourceMigration } from './0030-model-usage-source.js';
 import type { DatabaseSync } from 'node:sqlite';
-import type { SqliteStorageHandle, SqliteStorageOptions } from '@hh/storage';
+import type { SqliteStorageHandle, SqliteStorageOptions } from '@hi-harness/storage';
 import { initialMigration } from './0001-initial.js';
 import { goalsMigration } from './0002-goals.js';
 
@@ -83,6 +84,7 @@ const migrations = [
   wikiManualObservationsMigration,
   wikiEvidenceMigration,
   originalConversationMigration,
+  deviceGrantsMigration,
 ];
 export const SQLITE_V1_LATEST_SCHEMA_VERSION = migrations.length;
 const latestVersion = SQLITE_V1_LATEST_SCHEMA_VERSION;

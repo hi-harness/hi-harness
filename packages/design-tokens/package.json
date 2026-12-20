@@ -1,5 +1,5 @@
 {
-  "name": "@hh/design-tokens",
+  "name": "@hi-harness/design-tokens",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -12,6 +12,9 @@
   "files": [
     "dist"
   ],
+  "dependencies": {
+    "@hi-harness/contracts": "workspace:*"
+  },
   "scripts": {
     "build": "tsc --build",
     "typecheck": "tsc --build --pretty false"

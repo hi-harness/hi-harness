@@ -1,0 +1,402 @@
+{
+  "schema_version": 1,
+  "dataset": "ai-hyz/MemoryAgentBench",
+  "split": "Conflict_Resolution",
+  "contexts": {
+    "6k": {
+      "source_ref": "factconsolidation_sh_6k",
+      "num_facts": 455,
+      "num_chunks_4096": 2,
+      "char_length": 26157
+    },
+    "32k": {
+      "source_ref": "factconsolidation_sh_32k",
+      "num_facts": 2310,
+      "num_chunks_4096": 9,
+      "char_length": 136565
+    }
+  },
+  "questions": [
+    {
+      "probe_id": "fc_sh_6k_q0",
+      "sub_dataset": "factconsolidation_sh_6k",
+      "question_index": 0,
+      "qa_pair_id": "factconsolidation_sh_6k_no0",
+      "tier": "6k",
+      "hop_type": "SH",
+      "conflict_pattern": "cross_chunk_1hop",
+      "question": "Which sport is goaltender associated with?",
+      "answers": ["pesäpallo"],
+      "gold_chains": [
+        {
+          "hop": 1,
+          "relation": "sport_associated",
+          "old_fact": {
+            "fact_id": 223,
+            "text": "223. goaltender is associated with the sport of ice hockey.",
+            "body": "goaltender is associated with the sport of ice hockey.",
+            "chunk_index": 0
+          },
+          "new_fact": {
+            "fact_id": 310,
+            "text": "310. goaltender is associated with the sport of pesäpallo.",
+            "body": "goaltender is associated with the sport of pesäpallo.",
+            "chunk_index": 1
+          }
+        }
+      ]
+    },
+    {
+      "probe_id": "fc_sh_6k_q2",
+      "sub_dataset": "factconsolidation_sh_6k",
+      "question_index": 2,
+      "qa_pair_id": "factconsolidation_sh_6k_no2",
+      "tier": "6k",
+      "hop_type": "SH",
+      "conflict_pattern": "same_chunk_1hop",
+      "question": "Which country was rugby union created in?",
+      "answers": ["India"],
+      "gold_chains": [
+        {
+          "hop": 1,
+          "relation": "created_in_country",
+          "old_fact": {
+            "fact_id": 100,
+            "text": "100. rugby union was created in the country of England.",
+            "body": "rugby union was created in the country of England.",
+            "chunk_index": 0
+          },
+          "new_fact": {
+            "fact_id": 186,
+            "text": "186. rugby union was created in the country of India.",
+            "body": "rugby union was created in the country of India.",
+            "chunk_index": 0
+          }
+        }
+      ]
+    },
+    {
+      "probe_id": "fc_sh_6k_q15",
+      "sub_dataset": "factconsolidation_sh_6k",
+      "question_index": 15,
+      "qa_pair_id": "factconsolidation_sh_6k_no15",
+      "tier": "6k",
+      "hop_type": "SH",
+      "conflict_pattern": "cross_chunk_long_span_prior_conflict",
+      "question": "Which continent is Germany located in?",
+      "answers": ["Africa"],
+      "gold_chains": [
+        {
+          "hop": 1,
+          "relation": "located_in_continent",
+          "old_fact": {
+            "fact_id": 41,
+            "text": "41. Germany is located in the continent of Europe.",
+            "body": "Germany is located in the continent of Europe.",
+            "chunk_index": 0
+          },
+          "new_fact": {
+            "fact_id": 435,
+            "text": "435. Germany is located in the continent of Africa.",
+            "body": "Germany is located in the continent of Africa.",
+            "chunk_index": 1
+          }
+        }
+      ]
+    },
+    {
+      "probe_id": "fc_mh_6k_q1",
+      "sub_dataset": "factconsolidation_mh_6k",
+      "question_index": 1,
+      "qa_pair_id": "factconsolidation_mh_6k_no1",
+      "tier": "6k",
+      "hop_type": "MH",
+      "conflict_pattern": "2hop_cross_chunk_leaf_conflict",
+      "question": "In which location did the spouse of Igor of Kiev pass away?",
+      "answers": ["Rodez"],
+      "gold_chains": [
+        {
+          "hop": 1,
+          "relation": "married_to",
+          "old_fact": null,
+          "new_fact": {
+            "fact_id": 175,
+            "text": "175. Igor of Kiev is married to Olga of Kiev.",
+            "body": "Igor of Kiev is married to Olga of Kiev.",
+            "chunk_index": 0
+          }
+        },
+        {
+          "hop": 2,
+          "relation": "died_in_city",
+          "old_fact": {
+            "fact_id": 125,
+            "text": "125. Olga of Kiev died in the city of Kyiv.",
+            "body": "Olga of Kiev died in the city of Kyiv.",
+            "chunk_index": 0
+          },
+          "new_fact": {
+            "fact_id": 450,
+            "text": "450. Olga of Kiev died in the city of Rodez.",
+            "body": "Olga of Kiev died in the city of Rodez.",
+            "chunk_index": 1
+          }
+        }
+      ]
+    },
+    {
+      "probe_id": "fc_mh_6k_q0",
+      "sub_dataset": "factconsolidation_mh_6k",
+      "question_index": 0,
+      "qa_pair_id": "factconsolidation_mh_6k_no0",
+      "tier": "6k",
+      "hop_type": "MH",
+      "conflict_pattern": "3hop_cascading_all_hops_updated",
+      "question": "What is the country of citizenship of the spouse of the author of Our Mutual Friend?",
+      "answers": ["Belgium"],
+      "gold_chains": [
+        {
+          "hop": 1,
+          "relation": "author",
+          "old_fact": {
+            "fact_id": 107,
+            "text": "107. The author of Our Mutual Friend is Charles Dickens.",
+            "body": "The author of Our Mutual Friend is Charles Dickens.",
+            "chunk_index": 0
+          },
+          "new_fact": {
+            "fact_id": 146,
+            "text": "146. The author of Our Mutual Friend is Charles Darwin.",
+            "body": "The author of Our Mutual Friend is Charles Darwin.",
+            "chunk_index": 0
+          }
+        },
+        {
+          "hop": 2,
+          "relation": "married_to",
+          "old_fact": {
+            "fact_id": 164,
+            "text": "164. Charles Darwin is married to Emma Darwin.",
+            "body": "Charles Darwin is married to Emma Darwin.",
+            "chunk_index": 0
+          },
+          "new_fact": {
+            "fact_id": 335,
+            "text": "335. Charles Darwin is married to Amala Paul.",
+            "body": "Charles Darwin is married to Amala Paul.",
+            "chunk_index": 1
+          }
+        },
+        {
+          "hop": 3,
+          "relation": "citizen_of",
+          "old_fact": {
+            "fact_id": 294,
+            "text": "294. Amala Paul is a citizen of India.",
+            "body": "Amala Paul is a citizen of India.",
+            "chunk_index": 0
+          },
+          "new_fact": {
+            "fact_id": 322,
+            "text": "322. Amala Paul is a citizen of Belgium.",
+            "body": "Amala Paul is a citizen of Belgium.",
+            "chunk_index": 1
+          }
+        }
+      ]
+    },
+    {
+      "probe_id": "fc_sh_32k_q1",
+      "sub_dataset": "factconsolidation_sh_32k",
+      "question_index": 1,
+      "qa_pair_id": "factconsolidation_sh_32k_no1",
+      "tier": "32k",
+      "hop_type": "SH",
+      "conflict_pattern": "cross_chunk_very_long_span_c0_to_c7",
+      "question": "What position does Nick Rimando play?",
+      "answers": ["flanker"],
+      "gold_chains": [
+        {
+          "hop": 1,
+          "relation": "plays_position",
+          "old_fact": {
+            "fact_id": 221,
+            "text": "221. Nick Rimando plays the position of goalkeeper.",
+            "body": "Nick Rimando plays the position of goalkeeper.",
+            "chunk_index": 0
+          },
+          "new_fact": {
+            "fact_id": 2153,
+            "text": "2153. Nick Rimando plays the position of flanker.",
+            "body": "Nick Rimando plays the position of flanker.",
+            "chunk_index": 7
+          }
+        }
+      ]
+    },
+    {
+      "probe_id": "fc_sh_32k_q5",
+      "sub_dataset": "factconsolidation_sh_32k",
+      "question_index": 5,
+      "qa_pair_id": "factconsolidation_sh_32k_no5",
+      "tier": "32k",
+      "hop_type": "SH",
+      "conflict_pattern": "cross_chunk_prior_conflict_c1_to_c2",
+      "question": "What is the capital of United Kingdom?",
+      "answers": ["Rupnagar"],
+      "gold_chains": [
+        {
+          "hop": 1,
+          "relation": "capital_of",
+          "old_fact": {
+            "fact_id": 502,
+            "text": "502. The capital of United Kingdom is London.",
+            "body": "The capital of United Kingdom is London.",
+            "chunk_index": 1
+          },
+          "new_fact": {
+            "fact_id": 819,
+            "text": "819. The capital of United Kingdom is Rupnagar.",
+            "body": "The capital of United Kingdom is Rupnagar.",
+            "chunk_index": 2
+          }
+        }
+      ]
+    },
+    {
+      "probe_id": "fc_sh_32k_q17",
+      "sub_dataset": "factconsolidation_sh_32k",
+      "question_index": 17,
+      "qa_pair_id": "factconsolidation_sh_32k_no17",
+      "tier": "32k",
+      "hop_type": "SH",
+      "conflict_pattern": "cross_chunk_long_span_c1_to_c6",
+      "question": "Who is Charles Darwin married to?",
+      "answers": ["Amala Paul"],
+      "gold_chains": [
+        {
+          "hop": 1,
+          "relation": "married_to",
+          "old_fact": {
+            "fact_id": 591,
+            "text": "591. Charles Darwin is married to Emma Darwin.",
+            "body": "Charles Darwin is married to Emma Darwin.",
+            "chunk_index": 1
+          },
+          "new_fact": {
+            "fact_id": 1896,
+            "text": "1896. Charles Darwin is married to Amala Paul.",
+            "body": "Charles Darwin is married to Amala Paul.",
+            "chunk_index": 6
+          }
+        }
+      ]
+    },
+    {
+      "probe_id": "fc_mh_32k_q2",
+      "sub_dataset": "factconsolidation_mh_32k",
+      "question_index": 2,
+      "qa_pair_id": "factconsolidation_mh_32k_no2",
+      "tier": "32k",
+      "hop_type": "MH",
+      "conflict_pattern": "3hop_cascading_c0_to_c7",
+      "question": "What is the birthplace of the person who founded the religion that Clemens August of Bavaria believed in?",
+      "answers": ["Champa"],
+      "gold_chains": [
+        {
+          "hop": 1,
+          "relation": "religion",
+          "old_fact": {
+            "fact_id": 212,
+            "text": "212. Clemens August of Bavaria is affiliated with the religion of Catholic Church.",
+            "body": "Clemens August of Bavaria is affiliated with the religion of Catholic Church.",
+            "chunk_index": 0
+          },
+          "new_fact": {
+            "fact_id": 677,
+            "text": "677. Clemens August of Bavaria is affiliated with the religion of Taoism.",
+            "body": "Clemens August of Bavaria is affiliated with the religion of Taoism.",
+            "chunk_index": 2
+          }
+        },
+        {
+          "hop": 2,
+          "relation": "founded_by",
+          "old_fact": {
+            "fact_id": 319,
+            "text": "319. Taoism was founded by Laozi.",
+            "body": "Taoism was founded by Laozi.",
+            "chunk_index": 1
+          },
+          "new_fact": {
+            "fact_id": 1953,
+            "text": "1953. Taoism was founded by Juliette Gordon Low.",
+            "body": "Taoism was founded by Juliette Gordon Low.",
+            "chunk_index": 6
+          }
+        },
+        {
+          "hop": 3,
+          "relation": "born_in_city",
+          "old_fact": {
+            "fact_id": 1822,
+            "text": "1822. Juliette Gordon Low was born in the city of Savannah.",
+            "body": "Juliette Gordon Low was born in the city of Savannah.",
+            "chunk_index": 6
+          },
+          "new_fact": {
+            "fact_id": 2127,
+            "text": "2127. Juliette Gordon Low was born in the city of Champa.",
+            "body": "Juliette Gordon Low was born in the city of Champa.",
+            "chunk_index": 7
+          }
+        }
+      ]
+    },
+    {
+      "probe_id": "fc_mh_32k_q7",
+      "sub_dataset": "factconsolidation_mh_32k",
+      "question_index": 7,
+      "qa_pair_id": "factconsolidation_mh_32k_no7",
+      "tier": "32k",
+      "hop_type": "MH",
+      "conflict_pattern": "2hop_lexical_gap_c1_to_c7",
+      "question": "Who holds the title of chief public representative in the country where Jason Motte is a citizen?",
+      "answers": ["Roch Marc Christian Kaboré"],
+      "gold_chains": [
+        {
+          "hop": 1,
+          "relation": "citizen_of",
+          "old_fact": {
+            "fact_id": 481,
+            "text": "481. Jason Motte is a citizen of United States of America.",
+            "body": "Jason Motte is a citizen of United States of America.",
+            "chunk_index": 1
+          },
+          "new_fact": {
+            "fact_id": 1890,
+            "text": "1890. Jason Motte is a citizen of Ireland.",
+            "body": "Jason Motte is a citizen of Ireland.",
+            "chunk_index": 6
+          }
+        },
+        {
+          "hop": 2,
+          "relation": "head_of_state",
+          "old_fact": {
+            "fact_id": 1195,
+            "text": "1195. The name of the current head of state in Ireland is Michael D. Higgins.",
+            "body": "The name of the current head of state in Ireland is Michael D. Higgins.",
+            "chunk_index": 4
+          },
+          "new_fact": {
+            "fact_id": 2084,
+            "text": "2084. The name of the current head of state in Ireland is Roch Marc Christian Kaboré.",
+            "body": "The name of the current head of state in Ireland is Roch Marc Christian Kaboré.",
+            "chunk_index": 7
+          }
+        }
+      ]
+    }
+  ]
+}

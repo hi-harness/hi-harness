@@ -42,6 +42,8 @@ export interface MessageView {
   text: string;
   /** Optional UI label; text remains the complete model input. */
   displayText?: string;
+  /** Host-handled command or receipt, visible in chat but excluded from model context. */
+  transcriptOnly?: true;
   references?: import('./session-reference.js').MessageReference[];
   quote?: import('./message-quote.js').MessageQuote;
   eventReference?: import('./event.js').MessageEventReference;
@@ -138,6 +140,7 @@ export type SyncClientMessage =
   | { type: 'auth'; token: string; agentId?: string; cursor?: string; mode?: 'invalidate' }
   | { type: 'ping' };
 export type SyncServerMessage =
+  | import('./theme.js').ThemeCatalogEvent
   | { type: 'ready'; protocolVersion: 1; accountId: string; agentId: string }
   | { type: 'snapshot'; snapshot: ConversationSnapshot }
   | { type: 'change'; change: ConversationChange }

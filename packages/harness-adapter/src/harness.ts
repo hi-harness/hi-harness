@@ -9,7 +9,7 @@ import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { Execution } from './execution.js';
 import { Observer } from './observation.js';
-import { modelSelectionSchema } from './models.js';
+import { ModelSwitchBusyError, modelSelectionSchema } from './models.js';
 import type { ValidateFunction } from 'ajv';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -39,7 +39,9 @@ import type {
   Session,
   SessionOptions,
   Snapshot,
+  SteerOptions,
   HarnessModel,
+  HarnessRateLimit,
   Tool,
   AtomicCapability,
   CapabilityContext,
@@ -107,10 +109,20 @@ export class Harness {
   private pending = 0;
   private readonly validators = new WeakMap<Tool, ValidateFunction>();
   private readonly ajv = createSchemaValidator();
+  /** An explicit answer concerns this session's catalog. A failed update must still surface. */
+  readonly canSetSessionModel?: (id: string, model?: ModelSelection) => boolean;
   constructor(
     private readonly driver: DriverPort,
     observation?: Observation,
   ) {
+    if (driver.canSetModel && driver.setModel) {
+      this.canSetSessionModel = (id, model) => {
+        const { session, busy, pendingTools } = this.binding(id);
+        if (busy || pendingTools) throw new ModelSwitchBusyError();
+        if (session.closed) return false;
+        return driver.canSetModel!(session.nativeId, model);
+      };
+    }
     this.observer = new Observer(observation, {
       'hh.harness': driver.name,
       'hh.origin': 'control',
@@ -336,8 +348,7 @@ export class Harness {
     options: SessionOptions = {},
   ): Promise<ConversationTransfer> {
     await this.requireAction('transferConversation', { nativeSessionId: nativeId }, target);
-    const messages: { role: 'user' | 'assistant'; text: string }[] = [];
-    let pages = 0;
+    const pages: { role: 'user' | 'assistant'; text: string }[][] = [];
     let cursor: string | undefined;
     do {
       const page = await this.driver.readHistorySession!(nativeId, cursor);
@@ -346,10 +357,11 @@ export class Harness {
         page.session.nativeSessionVersion !== options.expectedNativeSessionVersion
       )
         throw new Error('Native session identity mismatch');
-      messages.push(...page.messages.map(({ role, text }) => ({ role, text })));
-      pages++;
+      pages.push(page.messages.map(({ role, text }) => ({ role, text })));
       cursor = page.nextCursor;
     } while (cursor);
+    // History cursors go backwards, but each page is already chronological.
+    const messages = pages.reverse().flat();
     const source = { harness: this.driver.name, nativeSessionId: nativeId };
     const transcript = JSON.stringify({ source, messages });
     const { expectedNativeSessionVersion: _sourceVersion, ...targetOptions } = options;
@@ -368,7 +380,7 @@ export class Harness {
       session,
       resumeOptions: structuredClone(resumeOptions),
       source,
-      copied: { messages: messages.length, pages },
+      copied: { messages: messages.length, pages: pages.length },
       losses: [
         'tool state',
         'hidden context',
@@ -406,6 +418,11 @@ export class Harness {
       if (!this.driver.listModels) throw new Error('Model discovery unsupported');
       return structuredClone(await this.driver.listModels());
     });
+  }
+
+  async readRateLimits(): Promise<readonly HarnessRateLimit[]> {
+    this.active();
+    return (await this.driver.readRateLimits?.()) ?? [];
   }
 
   async reconnect(): Promise<HarnessInfo> {
@@ -492,11 +509,11 @@ export class Harness {
 
   private async readConversationReference(nativeId: string) {
     const page = await this.readConversation(nativeId);
-    const messages = [...page.messages];
+    const pages = [page.messages];
     let cursor = page.nextCursor;
     while (cursor) {
       const next = await this.readConversation(nativeId, cursor);
-      messages.push(...next.messages);
+      pages.push(next.messages);
       cursor = next.nextCursor;
     }
     return {
@@ -508,7 +525,7 @@ export class Harness {
         : {}),
       ...optional('metadata', page.session.metadata),
       ...(page.session.metadata?.projectId ? { projectId: page.session.metadata.projectId } : {}),
-      messages,
+      messages: pages.reverse().flat(),
     };
   }
 
@@ -570,7 +587,7 @@ export class Harness {
         ? undefined
         : (modelSelectionSchema.parse(model) as import('./api.js').ModelSelection);
     if (!this.driver.setModel) throw new Error('In-session model change unsupported');
-    if (binding.busy || binding.pendingTools) throw new Error('Session busy');
+    if (binding.busy || binding.pendingTools) throw new ModelSwitchBusyError();
     if (binding.session.outcomeUnknown) throw new Error('Native execution reconciliation required');
     if (binding.session.closed) throw new Error('Session closed');
     binding.busy = true;
@@ -707,6 +724,7 @@ export class Harness {
       options.userInputDeniedReason,
       options.diagnosticActivity,
       options.diagnosticConversation,
+      options.historyUserText,
     );
     this.executions.set(execution.id, execution);
     const abort = () => {
@@ -753,6 +771,7 @@ export class Harness {
     return this.observer.sync('api.run.release', { 'hh.run.id': id }, () => {
       const execution = this.execution(id);
       if (!execution.ended) throw new Error('Run still observed');
+      execution.releaseSteers();
       this.executions.delete(id);
     });
   }
@@ -784,29 +803,58 @@ export class Harness {
     execution.controller.abort();
     return { status: 'accepted' }; // Native cancellation terminal is a separate event.
   }
-  steer(id: string, input: string): Promise<ControlReceipt> {
+  steer(id: string, input: string, options?: SteerOptions): Promise<ControlReceipt> {
+    const identity = options && { ...options };
     return this.observer.async(
       'api.run.steer',
       { 'hh.run.id': id },
-      () => this.steerInternal(id, input),
+      () => this.steerInternal(id, input, identity),
       (receipt) => (receipt.status === 'unknown' ? 'unknown' : 'completed'),
       undefined,
       (receipt) => ({ 'hh.control.status': receipt.status }),
     );
   }
-  private async steerInternal(id: string, input: string): Promise<ControlReceipt> {
+  private async steerInternal(
+    id: string,
+    input: string,
+    options?: SteerOptions,
+  ): Promise<ControlReceipt> {
     if (typeof input !== 'string' || !input.trim()) throw new Error('Steering input required');
     const execution = this.execution(id);
-    if (execution.ended) throw new RunNotActiveError();
+    const { inputId, attemptId } = options ?? {};
+    if (!execution.ended && this.driver.steer) await execution.accepted;
+    if (execution.ended) {
+      // A duplicate can race the terminal event. Preserve its original delivery
+      // evidence before Runtime interprets an inactive run as safe to retry.
+      const receipt = inputId !== undefined && execution.steerReceipt(inputId, attemptId);
+      if (receipt) return receipt;
+      throw new RunNotActiveError();
+    }
     if (!this.driver.steer) return { status: 'not_supported', disposition: 'next-turn' };
-    await execution.accepted;
     if (!execution.nativeRunId) return { status: 'unknown' };
-    if (execution.ended) throw new RunNotActiveError();
-    return (
-      (await this.driver.steer(execution.nativeSessionId, execution.nativeRunId, input)) ?? {
-        status: 'accepted',
+    if (inputId !== undefined) {
+      const existing = execution.beginSteer(inputId, attemptId);
+      if (existing) return existing;
+    }
+    try {
+      const raw = await this.driver.steer(
+        execution.nativeSessionId,
+        execution.nativeRunId,
+        input,
+        options,
+      );
+      const receipt: ControlReceipt =
+        raw ?? (inputId !== undefined ? { status: 'unknown' } : { status: 'accepted' });
+      return inputId !== undefined ? execution.completeSteer(inputId, attemptId, receipt) : receipt;
+    } catch (error) {
+      if (inputId !== undefined) {
+        const confirmed = execution.completeSteer(inputId, attemptId, {
+          status: 'unknown',
+        });
+        if (confirmed.status !== 'unknown') return confirmed;
       }
-    );
+      throw error;
+    }
   }
   /** Caller is the trusted Policy boundary. Replies are once-only, never a new dispatch. */
   respondApproval(
@@ -1037,7 +1085,14 @@ export class Harness {
       await this.observer.async(
         'native.session.resume',
         { 'hh.session.id': receipt.id, 'hh.native.session.id': receipt.nativeId },
-        () => this.driver.resume(receipt.nativeId, structuredClone(snapshot)),
+        () =>
+          this.driver.resume(receipt.nativeId, structuredClone(snapshot), (model) => {
+            const { model: _selected, ...configuration } = snapshot;
+            return sessionFingerprint(
+              { ...configuration, ...optional('model', model) },
+              extensions,
+            );
+          }),
       );
       const session = { ...receipt, closed: false };
       this.bindings.set(session.id, {
@@ -1301,6 +1356,7 @@ export class Harness {
     if ([...this.bindings.values()].some((b) => b.busy || b.pendingTools))
       throw new Error('Session busy');
     await this.observer.async('native.dispose', {}, () => this.driver.dispose());
+    for (const execution of this.executions.values()) execution.releaseSteers();
     this.executions.clear();
     this.disposed = true;
   }

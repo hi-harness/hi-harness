@@ -1,8 +1,13 @@
-import { redactDiagnostics } from '@hh/diagnostics';
-import { ApplicationError, RuntimeRecoveringError } from '@hh/contracts';
+import { redactDiagnostics } from '@hi-harness/diagnostics';
+import { ApplicationError, RuntimeRecoveringError } from '@hi-harness/contracts';
 import { rememberCodexModelFork } from './model-fork.js';
 import { preparePromptInput } from './prompt-input.js';
-import { RunNotActiveError, type RunHandle, type RunResult } from '@hh/harness-adapter';
+import {
+  ModelSwitchBusyError,
+  RunNotActiveError,
+  type RunHandle,
+  type RunResult,
+} from '@hi-harness/harness-adapter';
 import {
   dataScopeKey,
   runtimeSessionConfigurationKey,
@@ -16,8 +21,18 @@ import {
   type RuntimeSession,
   type RuntimeApproval,
   type ToolOrigin,
-} from '@hh/contracts';
-import { runtimeCapabilities, type RuntimeBindingInput, type RuntimeBinding } from '@hh/runtime';
+} from '@hi-harness/contracts';
+import {
+  runtimeCapabilities,
+  type RuntimeBindingInput,
+  type RuntimeBinding,
+} from '@hi-harness/runtime';
+
+function modelUpdateError(error: unknown) {
+  return error instanceof ModelSwitchBusyError
+    ? new ApplicationError('model_switch_busy', error.message)
+    : error;
+}
 
 const state = (status: string) =>
   status === 'completed'
@@ -49,6 +64,7 @@ export async function createHarnessRuntime(
       owner: string;
       namespace: 'direct' | 'side' | 'goal';
       configuration: string;
+      customModel: boolean;
       configurationWithoutModel: string;
       configurationWithoutSystemPrompt: string;
     }
@@ -70,7 +86,7 @@ export async function createHarnessRuntime(
     {
       receipt: RuntimeRunHandle;
       state: 'cancelled' | 'failed';
-      failureReason: import('@hh/contracts').RuntimeFailureReason;
+      failureReason: import('@hi-harness/contracts').RuntimeFailureReason;
     }
   >();
   const stopSubagents = sdk.subscribeSubagents((activity) => {
@@ -273,6 +289,9 @@ export async function createHarnessRuntime(
                 ? 'goal'
                 : 'direct',
           configuration: runtimeSessionConfigurationKey(configuration),
+          customModel: Boolean(
+            configuration?.model?.configurationId || configuration?.model?.accountProviderId,
+          ),
           configurationWithoutModel: runtimeSessionConfigurationKey(configuration, false),
           configurationWithoutSystemPrompt: runtimeSessionConfigurationKey(
             configuration,
@@ -288,6 +307,27 @@ export async function createHarnessRuntime(
     },
     ...(declared.capabilities['session.updateModel'].status === 'supported'
       ? {
+          ...(sdk.canSetSessionModel && {
+            canUpdateSessionModel(
+              session: RuntimeSession,
+              model?: import('@hi-harness/contracts').RuntimeModelSelection,
+            ) {
+              const binding = sessions.get(session.runtimeSessionId);
+              if (!binding || binding.session.nativeSessionId !== session.nativeSessionId)
+                throw new Error('runtime_session_not_owned');
+              try {
+                // A busy session must reject the switch even if the target needs another connection.
+                return (
+                  sdk.canSetSessionModel!(session.runtimeSessionId, model) &&
+                  !binding.customModel &&
+                  !model?.configurationId &&
+                  !model?.accountProviderId
+                );
+              } catch (error) {
+                throw modelUpdateError(error);
+              }
+            },
+          }),
           async updateSessionModel(session: RuntimeSession, context: ContextPack) {
             validateContext(context);
             const binding = sessions.get(session.runtimeSessionId);
@@ -302,7 +342,11 @@ export async function createHarnessRuntime(
               runtimeSessionConfigurationKey(context.runtime, false)
             )
               throw new Error('runtime_session_configuration_changed');
-            await sdk.setSessionModel(session.runtimeSessionId, context.runtime?.model);
+            try {
+              await sdk.setSessionModel(session.runtimeSessionId, context.runtime?.model);
+            } catch (error) {
+              throw modelUpdateError(error);
+            }
             binding.configuration = runtimeSessionConfigurationKey(context.runtime);
             binding.configurationWithoutSystemPrompt = runtimeSessionConfigurationKey(
               context.runtime,
@@ -366,11 +410,7 @@ export async function createHarnessRuntime(
         return { ...receipt };
       }
       const info = await sdk.describe();
-      const preparedInput = await preparePromptInput(
-        input.context.instruction,
-        input.context.agentDefinition?.workspace,
-        info,
-      );
+      const preparedInput = await preparePromptInput(input.context, info);
       if (preparedInput.kind === 'rejected') {
         const receipt: RuntimeRunHandle = {
           runId: input.runId,
@@ -435,9 +475,18 @@ export async function createHarnessRuntime(
                 ? 'proactive'
                 : 'other';
         const goal = input.context.goalContextSnapshot;
+        const range = input.context.historyUserRange;
+        const historyText =
+          range && input.context.instruction.slice(range.start, range.start + range.length);
         handle = sdk.startRun(input.runtimeSessionId, input.context.instruction, {
           ...(denial ? { userInputDeniedReason: denial } : {}),
           diagnosticActivity,
+          ...(historyText !== undefined && {
+            historyUserText:
+              preparedInput.kind === 'blocks'
+                ? (preparedInput.historyUserText ?? historyText)
+                : historyText,
+          }),
           ...(origin
             ? {
                 diagnosticConversation: {
@@ -574,6 +623,15 @@ export async function createHarnessRuntime(
               decision: event.decision === 'allow-session' ? 'allow' : event.decision,
             };
             break;
+          case 'steer.updated':
+            mapped = {
+              ...base,
+              type: 'steer_updated',
+              inputId: event.inputId,
+              ...(event.attemptId !== undefined ? { attemptId: event.attemptId } : {}),
+              receipt: event.receipt,
+            };
+            break;
           case 'run.finished':
           case 'run.unknown':
             runs.get(handle.runId)!.approvals.clear();
@@ -604,9 +662,9 @@ export async function createHarnessRuntime(
         if (mapped) yield mapped;
       }
     },
-    async steer(handle, instruction) {
+    async steer(handle, instruction, options) {
       try {
-        return await sdk.steer(native(handle).id, instruction);
+        return await sdk.steer(native(handle).id, instruction, options);
       } catch (error) {
         if (error instanceof RunNotActiveError)
           return { status: 'not_supported', reason: 'run_not_active' };
@@ -739,7 +797,7 @@ export async function createHarnessRuntime(
         }
     },
   };
-  function validateContext(pack: import('@hh/contracts').ContextPack) {
+  function validateContext(pack: import('@hi-harness/contracts').ContextPack) {
     if (dataScopeKey(pack.scope) !== dataScopeKey(trusted.scope))
       throw new Error('runtime_scope_mismatch');
     if (

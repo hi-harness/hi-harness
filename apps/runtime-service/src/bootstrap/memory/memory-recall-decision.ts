@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { DecisionProviderError, type DecisionProvider, type RequestContext } from '@hh/contracts';
-import { parseMemoryGenerationOutput } from '@hh/memory/generation';
-import { createPromptService } from '@hh/prompts';
-import type { ConfiguredRuntimeHost } from '@hh/runtime';
+import {
+  DecisionProviderError,
+  type DecisionProvider,
+  type RequestContext,
+} from '@hi-harness/contracts';
+import { parseMemoryGenerationOutput } from '@hi-harness/memory/generation';
+import { createPromptService } from '@hi-harness/prompts';
+import type { ConfiguredRuntimeHost } from '@hi-harness/runtime';
 import { z } from 'zod';
 import type { MemoryContextAssessor } from './memory-context.js';
 
@@ -93,7 +97,7 @@ export async function assessRecallWithDecision(
 ): ReturnType<AssessRecall> {
   const prompt = await createPromptService().render({
     id: 'memory.relevance-decision',
-    version: '1.1.0',
+    version: '1.2.0',
     variables: {},
   });
   const { instructions, criteria } = JSON.parse(prompt.text) as {
@@ -108,11 +112,15 @@ export async function assessRecallWithDecision(
   const state = JSON.stringify({
     query: input.query,
     conversation: input.context,
+    ...(input.now === undefined ? {} : { now: input.now }),
+    ...(input.timeWindow === undefined ? {} : { timeWindow: input.timeWindow }),
     candidates: input.candidates.map(({ snippets }, index) => ({
       id: memoryQuestions[index]!.id,
-      snippets: snippets.map(({ title, headingPath, content }) => ({
+      snippets: snippets.map(({ title, headingPath, occurredAt, factOccurredAt, content }) => ({
         title,
         headingPath,
+        ...(occurredAt ? { occurredAt } : {}),
+        ...(factOccurredAt ? { factOccurredAt } : {}),
         content,
       })),
     })),

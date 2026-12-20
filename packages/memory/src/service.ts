@@ -1,6 +1,6 @@
-import { withModelUsageSource } from '@hh/model-usage';
+import { withModelUsageSource } from '@hi-harness/model-usage';
 import { createHash } from 'node:crypto';
-import { createLogger } from '@hh/observability';
+import { createLogger } from '@hi-harness/observability';
 import {
   ApplicationError,
   assertDataScope,
@@ -12,7 +12,7 @@ import {
   type MemoryRecallResult,
   type MemoryServiceStatus,
   type RequestContext,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { z } from 'zod';
 import type {
   MemoryIndexJob,
@@ -27,6 +27,7 @@ import type {
   GraphExtractor,
   KnownMemoryEntity,
   MemoryConfiguration,
+  MemoryRecallC4cTrace,
   MemoryReranker,
 } from './ports.js';
 import { chunkMemory } from './chunking.js';
@@ -57,7 +58,7 @@ const automaticMaintenanceIntervalMs = 24 * 60 * 60 * 1000;
 
 export interface CreateMemoryServiceOptions {
   storage: MemoryStore;
-  canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
+  canStartBackground?: import('@hi-harness/contracts').BackgroundAdmissionCheck;
   config: MemoryConfiguration;
   embedding?: EmbeddingProvider;
   graph?: GraphExtractor;
@@ -69,6 +70,7 @@ export interface CreateMemoryServiceOptions {
   authorizeGoal?: (context: RequestContext, goalId: string) => Promise<void>;
   recentMemory?: Pick<RecentMemoryService, 'recall'>;
   onError?: (error: unknown) => void;
+  onRecallTrace?: (trace: MemoryRecallC4cTrace) => void;
 }
 export interface ManagedMemoryService extends MemoryService {
   replaceEmbedding(selection: MemoryEmbeddingSelection): Promise<void>;
@@ -589,6 +591,8 @@ export async function createMemoryService(
         ...(input.filter?.excludeSourceKinds
           ? { excludeSourceKinds: input.filter.excludeSourceKinds }
           : {}),
+        ...(input.filter?.sourceIds ? { sourceIds: input.filter.sourceIds } : {}),
+        ...(input.filter?.conversationIds ? { conversationIds: input.filter.conversationIds } : {}),
         ...(input.filter?.tags ? { tags: input.filter.tags } : {}),
         ...(input.goalId ? { goalId: input.goalId } : {}),
       };
@@ -608,7 +612,7 @@ export async function createMemoryService(
             revision: row.revision,
             type: document.type ?? null,
             ...(document.title === undefined ? {} : { title: document.title }),
-            source: document.source as import('@hh/contracts').MemorySource,
+            source: document.source as import('@hi-harness/contracts').MemorySource,
             preview: [...document.content].slice(0, 240).join(''),
             updatedAt: row.updatedAt,
             index: row.index,
@@ -630,6 +634,8 @@ export async function createMemoryService(
         ...(input.filter?.excludeSourceKinds
           ? { excludeSourceKinds: input.filter.excludeSourceKinds }
           : {}),
+        ...(input.filter?.sourceIds ? { sourceIds: input.filter.sourceIds } : {}),
+        ...(input.filter?.conversationIds ? { conversationIds: input.filter.conversationIds } : {}),
         ...(input.filter?.tags ? { tags: input.filter.tags } : {}),
         ...(input.goalId ? { goalId: input.goalId } : {}),
       };
@@ -726,6 +732,7 @@ export async function createMemoryService(
               rerankEnabled,
               rerankUnavailableReason: rerankReason,
               ...(options.authorizeGoal ? { authorizeGoal: options.authorizeGoal } : {}),
+              ...(options.onRecallTrace ? { onRecallTrace: options.onRecallTrace } : {}),
             },
             context,
             input,

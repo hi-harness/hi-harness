@@ -3,8 +3,8 @@ import {
   dataScopeKey,
   type RequestContext,
   type SourceConversation,
-} from '@hh/contracts';
-import type { StorageService, StorageTransaction } from '@hh/storage';
+} from '@hi-harness/contracts';
+import type { StorageService, StorageTransaction } from '@hi-harness/storage';
 import type { MemoryService } from './api.js';
 import { isMemoryRecallEligible, type MemoryDocument, type MemoryType } from './generation-api.js';
 
@@ -16,7 +16,21 @@ type GenerationState = {
   superseded: Record<string, string>;
   removed: Record<string, string>;
   promotedIds?: string[];
+  residentIds?: string[];
+  managedText?: string;
+  pending?: unknown;
 };
+
+function residentUserProfileIds(state: GenerationState | undefined): Set<string> {
+  if (!state || state.pending) return new Set();
+  const ids =
+    state.residentIds !== undefined
+      ? state.residentIds
+      : state.managedText
+        ? (state.promotedIds ?? [])
+        : [];
+  return new Set(ids.filter((id) => !state.removed[id] && !state.superseded[id]));
+}
 
 function canRecall(document: MemoryDocument, state: GenerationState | undefined) {
   if (!isMemoryRecallEligible(document)) return false;
@@ -230,13 +244,28 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
   return {
     enqueue,
     flush,
+    async residentMemorySnapshot(context: RequestContext) {
+      return storage.transaction(context, async (tx) => {
+        const state = (await tx.get<GenerationState>('memory-state', 'current'))?.value;
+        if (!state?.managedText) return undefined;
+        const ids = [...residentUserProfileIds(state)].map((id) => generatedMemoryIdPrefix + id);
+        return ids.length ? { ids, managedBlock: state.managedText } : undefined;
+      });
+    },
     async filterForConversation(
       context: RequestContext,
-      items: readonly import('@hh/contracts').MemoryRecallItem[],
-      conversation: Pick<import('@hh/contracts').ConversationView, 'conversationId' | 'goalId'>,
+      items: readonly import('@hi-harness/contracts').MemoryRecallItem[],
+      conversation: Pick<
+        import('@hi-harness/contracts').ConversationView,
+        'conversationId' | 'goalId'
+      >,
+      options?: { excludeResidentUserProfile?: boolean },
     ) {
       return storage.transaction(context, async (tx) => {
         const state = (await tx.get<GenerationState>('memory-state', 'current'))?.value;
+        const resident = options?.excludeResidentUserProfile
+          ? residentUserProfileIds(state)
+          : undefined;
         const visible: (typeof items)[number][] = [];
         for (const item of items) {
           if (!item.memoryId.startsWith(generatedMemoryIdPrefix)) {
@@ -244,6 +273,7 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
             continue;
           }
           const id = item.memoryId.slice(generatedMemoryIdPrefix.length);
+          if (resident?.has(id)) continue;
           const stored = await tx.get<MemoryDocument>('memory-documents', id);
           if (
             !stored ||
@@ -295,6 +325,10 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
       const result = await store.recall(context, {
         query: Array.from(query.trim()).slice(0, 4096).join(''),
         mode,
+        ...(mode === 'hybrid' ? { includeGraph: 'stored' as const } : {}),
+        rerank: false,
+        minVectorScore: 0,
+        minKeywordCoverage: 0,
         ...(goalId ? { goalId } : {}),
         topK: Math.max(1, Math.min(50, limit * 3)),
         filter: { sourceKinds: [generatedMemorySourceKind], ...(type ? { types: [type] } : {}) },

@@ -1,5 +1,11 @@
 export type * from './api.js';
-export { startGateway } from './server.js';
+export {
+  directRootPath,
+  isDirectAccessRouteAllowed,
+  startHubLoopbackGateway,
+  startGateway,
+} from './server.js';
+export { redactDevicePayload, type DeviceRedactionOptions } from './device-redaction.js';
 export type * from './ports.js';
 export { loopbackHost, validateGatewayAddress } from './address.js';
 export {

@@ -2,6 +2,40 @@
 
 以周五发布为例，跟踪一次请求怎样经过客户端、网关和执行器。产品服务维护目标和进展，运行时驱动连接实际执行工作的智能体。
 
+## 远程请求怎样进入同一个网关
+
+客户端 SDK 的目标、对话和附件接口可通过直连或 Hub 访问同一个 Runtime。两条加密路径共用受限 Gateway。Runtime 校验设备密钥、设备授权和账号会话。Hub 只转发加密数据。
+
+在有主机管理权限的客户端上，使用正式账号和 `createDeviceClient(transport)` 生成邀请。开启 HTTPS 直连后，调用 `createPairing({ transport: 'direct-e2ee' })`。已配置 Hub 时可调用 `createPairing({ transport: 'hub' })`。原有的 `createPairing()` 保留 TLS 直连行为。同一账号新签发的邀请使上一份失效。
+
+设备建立加密连接后，通过 `session()` 读取 Runtime、账号和可用加密路径。保存连接时按 Runtime 和账号区分。切换路径继续校验同一主机密钥。撤销设备后，两条路径都无法继续访问。
+
+## 管理 Runtime 主机上的 Gemini API Key
+
+以下密钥管理接口适用于从 `main` 分支构建的开发版。v1.2.0 的 Antigravity 沿用 CLI 登录，尚未包含 Gemini CLI。
+
+对 `antigravity` 和 `gemini`，客户端 SDK 通过 `GET /v1/harness-installations/{kind}/setup` 读取设置，通过 `POST /v1/harness-installations/{kind}/configure` 保存或清除密钥。两项操作都需要主机管理权限。桌面端管理本机 Runtime 时，代理会先验证登录账号，再使用设备凭证。OpenCode 和 OpenClaw 的 `/connect` 请求继续使用账号凭证。
+
+当 `savedCredentialUnreadable` 为 `true` 时，CLI 仍可沿用原有登录方式。替换密钥前，需要管理员通过 `{ "clear": true }` 重置已保存的密钥。
+
+## 发送聊天图片
+
+网关在 Runtime 主机上解析已上传的附件 ID。会话队列只选取本次用户消息以及首次随本轮发送的暂存用户消息中的附件。恢复历史、引用消息和补发回复时会保留文字，不会重新打开旧附件。例如，重启后即使之前的截图已删除，仍可追问上次的回答。如需模型重新查看图片内容，请再次添加图片。
+
+对于接收图片数据或图片链接的执行器，每轮最多发送 8 张不同的图片，每张不超过 20 MiB。内嵌图片在 Base64 编码前合计不超过 40 MiB。若新图片在准备阶段被拒绝，请修正附件后重新发送。若无法确认请求是否已送达，使用相同的消息 ID 重试时，服务会核对原执行结果，避免重复执行。
+
+## 读取助手回复中的本地图片
+
+助手可以在两段正文之间插入 `![架构图](<architecture diagram.png>)`。Runtime 保存原始 Markdown，移动端和 Web 收到形如 `/v1/chat/conversations/c1/messages/m1/inline-images/0` 的引用。桌面端保留现有的本地图片展示方式。正文插图不会自动创建附件或产物。
+
+使用 Client SDK 的 `splitChatInlineImages` 解析正文，传入会话和消息 ID。图片进入可见区域后，把解析得到的路径和已认证的二进制传输方法交给 `readChatInlineImage`。Gateway 每次读取时根据原始回复和从零开始的图片序号定位文件，检查账号、会话和文件访问范围。客户端不能指定文件系统路径。支持不超过 10 MiB 的 PNG、JPEG、GIF 和 WebP。原文件移动或删除后，重新打开对话时图片可能无法显示。
+
+## 跟踪主聊派发的旁聊任务
+
+主聊可调用 `sidechat_dispatch`，例如传入 `{"harness":"codex","title":"检查构建","prompt":"运行发布检查。"}`。Runtime 保存标题并将指令入队后，返回 `conversationId`、`title`、`harness` 和 `status`。如果未配置指定的执行器，Runtime 会选用第一个支持旁聊的配置。对比 `requestedHarness` 和 `harness` 即可确认实际使用的执行器。
+
+在 `GET /v1/chat/sidechats` 中按 `conversationId` 查找该任务。由 hi harness 创建的旁聊带有 `sidechatOrigin: "hh"`、执行器类型 `runtimeKind` 和显示名称 `sourceLabel`。从入队到执行中，状态为 `running`。等待审批、失败或结果未知时为 `attention`。成功后 24 小时内为 `review`，之后为 `done`。取消的任务和空闲草稿也显示为 `done`。打开回到列表顶部的旁聊会清除侧栏提示，Runtime 状态保持不变。
+
 ## 创建并标识目标
 
 客户端 SDK 的 `followGoal` 调用 `POST /v1/goals`。发送用户定义的目标。网关根据已认证的请求确定账户和助手。
@@ -31,3 +65,25 @@
 3. 读取 `GET /v1/goals/{goalId}/progress`，确认 `subject.id` 指向当前目标。Updates 面板将这些记录展示为条目，并在可用时带上目标名称。
 
 后两步的可执行示例在 `tests/goals/goal-execution-progress.e2e.test.mjs`，它使用受控的模型响应。记录定义见 `packages/contracts/src/goal.ts` 和同目录的 `task.ts`，客户端调用见 `packages/client-sdk/src/chat.ts`。
+
+### 按范围读取进展
+
+- 用 `GET /v1/goals/{goalId}/progress?scope=goal_only&limit=20` 读取目标整体进展。只有响应中的 `scopeApplied` 为 `goal_only` 时才展示为目标整体进展。旧服务端可能忽略筛选条件。省略范围会返回混合历史。若 `hasLegacy` 为真，另用 `scope=legacy_only` 读取迁移前的只读归档。
+- 用 `GET /v1/tasks/{taskId}/progress?goalId={goalId}&limit=20` 读取单个任务的进展。翻页时保持筛选条件不变，把 `nextCursor` 原样作为 `cursor` 传回。正式进展按记录时间倒序，同一时间按序号倒序。
+- 全局进展从 `GET /v1/goal-updates/v2/feed?tz=Asia%2FShanghai&days=2&limit=30` 开始。用上次处理完的 `latestSeq` 作为 `afterSeq` 获取新增和补录记录。即使后续请求失败，也要将成功批次交给已打开的时间线。历史翻页不能推进这个序号。
+
+### 发布与查看进展
+
+目标 Agent 调用 `goals_publish_progress` 时，填写当前 `goalId`、可独立阅读的 `summary`、分类 `kind`（`update`、`insight` 或 `risk`）和单个贴切的 `emoji`。只在进展属于该目标下的某个具体任务时填写 `taskId`。可选的 Markdown 正文 `content` 最长为 800 个 UTF-16 代码单元。更长的材料通过 Markdown 或静态 HTML 附件交付。历史长文仍可读取。
+
+```json
+{
+  "goalId": "example-goal",
+  "kind": "update",
+  "emoji": "📊",
+  "summary": "本周用量报告已完成。",
+  "attachments": [{ "path": "reports/weekly.md", "title": "每周用量" }]
+}
+```
+
+请使用授权工作区内的文件并保留原件。通过 `GET /v1/goal-updates/v2/items/{progressId}` 取得详情，再用返回的附件引用请求 `GET /v1/goal-updates/v2/items/{progressId}/attachments/{ref}/preview`。回执中的当日发布量仅供参考。例行检查没有产生有价值的新变化时，可以不发进展。

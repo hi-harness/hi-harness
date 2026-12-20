@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { Harness } from '@hh/harness-adapter';
-import { CodexDriver } from '@hh/harness-driver-codex';
+import { join } from 'node:path';
+import { Harness } from '@hi-harness/harness-adapter';
+import { CodexDriver } from '@hi-harness/harness-driver-codex';
 
-async function fixture(t, computerUseAllowed) {
+async function fixture(t, computerUseAllowed, unsubscribeDelayMs) {
   const root = await mkdtemp(tmpdir() + '/hh-cua-approval-');
   const command = root + '/codex.mjs';
+  const cleanup = join(root, 'turn-ended');
   await writeFile(
     command,
     `import {createInterface} from 'node:readline';
+import {writeFileSync} from 'node:fs';
 const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
 let turn=0, call=0, answers=[];
 const notify=(method,params)=>send({method,params:{threadId:'thread',turnId:'turn-'+turn,...params}});
@@ -30,12 +33,20 @@ createInterface({input:process.stdin}).on('line',line=>{
   if(m.error)throw Error('Elicitation was dropped');
   answers.push(m.result.action);
   if(call++<2)ask();else{
+   notify('item/completed',{item:{id:'click',type:'mcpToolCall',server:'cua_repl',tool:'js',status:'completed'}});
    notify('item/completed',{item:{id:'answer',type:'agentMessage',text:JSON.stringify(answers)}});
    notify('turn/completed',{turn:{id:'turn-'+turn,status:'completed'}});
   }
  }else if(m.method==='turn/interrupt'){
   reply({});notify('turn/completed',{turn:{id:'turn-'+turn,status:'interrupted'}});
- }else if(m.method==='thread/unsubscribe')reply({});
+ }else if(m.method==='thread/unsubscribe'){
+  const unsubscribeDelay = ${JSON.stringify(unsubscribeDelayMs ?? null)};
+  if (unsubscribeDelay === null) reply({});
+  else setTimeout(() => {
+   reply({});
+   setTimeout(() => writeFileSync(${JSON.stringify(cleanup)},'turn-ended'), 200);
+  }, unsubscribeDelay);
+ }
 });
 `,
   );
@@ -54,7 +65,7 @@ createInterface({input:process.stdin}).on('line',line=>{
     await harness.dispose();
     await rm(root, { recursive: true, force: true });
   });
-  return { harness, session: await harness.createConversation() };
+  return { harness, session: await harness.createConversation(), cleanup };
 }
 
 test('Codex Computer Use reuses a host-owned application grant but still requests another app', async (t) => {
@@ -74,3 +85,21 @@ test('Codex Computer Use reuses a host-owned application grant but still request
   assert.deepEqual(checks, ['test.app', 'test.other']);
   assert.deepEqual(JSON.parse((await run.result).text), ['accept', 'accept', 'decline']);
 });
+
+for (const [label, unsubscribeDelayMs] of [
+  ['an immediate unsubscribe', 0],
+  ['a slow unsubscribe', 650],
+]) {
+  test(
+    `disposing a macOS connection after ${label} allows Computer Use cleanup to finish`,
+    { skip: process.platform !== 'darwin' },
+    async (t) => {
+      const { harness, session, cleanup } = await fixture(t, async () => true, unsubscribeDelayMs);
+      const run = harness.startRun(session.id, 'Click the test button');
+      assert.deepEqual(JSON.parse((await run.result).text), ['accept', 'accept', 'accept']);
+      await harness.closeSession(session.id);
+      await harness.dispose();
+      assert.equal(await readFile(cleanup, 'utf8'), 'turn-ended');
+    },
+  );
+}

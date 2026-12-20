@@ -1,10 +1,12 @@
-# @hh/storage
+# @hi-harness/storage
 
 统一 SQLite 存储与迁移。`openSqliteStorage({dataRoot, databasePath?, legacyScope?, legacyWorkspaceId?, exclusive?})` 默认打开 `<dataRoot>/db/pa.sqlite`；字符串文件路径入口兼容 Gateway，并启用独占调度连接。返回 handle 包含 StorageService、goals、tasks、goalProgress 和生命周期元数据。
 
 业务 transaction 采用 `tenantId/accountId/agentId` 三层隔离，records 主键为 `(tenant,account,agent,collection,id)`。get/list/delete/put、revision CAS 与 appendOutbox 共用事务；accountTransaction 单独用于账号目录，保留内部空 Agent 分区，不能作为业务默认分区。principalId 用于授权和审计，不替代数据归属。
 
 Wiki 管理列表按账号与 Agent 的创建时间、类型索引读取。读取页与计数共享事务，排除旧版未评分事实和已替代条目。对记忆文档启用读取拦截器时保留拦截后的查询语义。
+
+`channelGroupIds` 仅供渠道清理当前身份和连接的 `channel_checkpoints` 与 `channel_sync` 分组。它在当前事务内按键前缀分页，只返回记录 ID，不经过 `afterRead`。记录的读取和删除仍分别经过原有的读写策略。
 
 `canReuse(collection, id, revision)` 在当前事务中只读取记录版本，不读取或解析 value；仅记录存在且版本一致时返回 true。它用于判断先前读取的结果是否仍可复用，不缓存权限，也不承诺事务结束后没有新写入。记录必须沿既有 revision 规则更新；会话状态不通过删除再重建来重置版本。
 
@@ -46,7 +48,7 @@ Task 列表入口校验外部游标的结构与排序字段，非法值抛出 Ap
 
 ## Memory 装配边界
 
-0016–0020 随全局迁移顺序执行，为已有 Memory、短期消息和 JSONL 保留原表及版本。0021 增加账号和 Agent 作用域的图谱开关表。领域查询与持久任务读写由 [@hh/memory](../memory/README.md) 的 SQLite 适配器负责。适配器通过 `runSqlite` 接入同一连接和串行队列，通用 StorageService 不交付数据库连接。
+0016–0020 随全局迁移顺序执行，为已有 Memory、短期消息和 JSONL 保留原表及版本。0021 增加账号和 Agent 作用域的图谱开关表。领域查询与持久任务读写由 [@hi-harness/memory](../memory/README.md) 的 SQLite 适配器负责。适配器通过 `runSqlite` 接入同一连接和串行队列，通用 StorageService 不交付数据库连接。
 
 ## Task 确认与生命周期
 
@@ -56,7 +58,7 @@ Task 列表入口校验外部游标的结构与排序字段，非法值抛出 Ap
 
 确认材料含 inputPrompt 时，空白答复在原事务中拒绝，任务保持待确认且不产生接续意图；填写答复后沿原幂等回执接续，不新增任务。
 
-0022 增加模型用量专用账本与按主体/时间查询的索引；仅保存模型身份、场景、会话标识和计数。领域读写由 `@hh/model-usage/sqlite` 接入同一串行队列。升级不估算或回填旧用量。
+0022 增加模型用量专用账本与按主体/时间查询的索引；仅保存模型身份、场景、会话标识和计数。领域读写由 `@hi-harness/model-usage/sqlite` 接入同一串行队列。升级不估算或回填旧用量。
 
 早期 Task 协同预览使用 0022/0023，正式发布线的 0022 已用于模型用量。升级时按迁移名称识别预览，在同一事务将 Task 登记移至 0023/0024 并补建 0022 模型用量账本；不重建已完成的 Task 迁移，不改任务、负责人、确认材料及回执。失败时连同登记调整一起回滚。
 

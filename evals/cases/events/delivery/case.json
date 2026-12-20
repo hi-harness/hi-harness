@@ -1,0 +1,22 @@
+{
+  "id": "events.delivery",
+  "revision": 1,
+  "suites": ["events", "routing", "offline"],
+  "scope": "stage",
+  "adapter": "event-route",
+  "environment": "./environment.json",
+  "dataset": {
+    "id": "events.delivery",
+    "revision": 1,
+    "inputs": "./inputs.jsonl",
+    "labels": "./labels.jsonl"
+  },
+  "grader": {
+    "ref": "event-route",
+    "revision": 1
+  },
+  "window": {
+    "deadlineMs": 15000,
+    "observeUntilMs": 15000
+  }
+}

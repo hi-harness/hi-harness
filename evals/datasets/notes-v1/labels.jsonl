@@ -1,0 +1,2 @@
+{"id":"hit","checks":[{"stage":"memory-recall","unitId":"release","predicate":"top1","expected":true},{"stage":"memory-recall","unitId":"budget","predicate":"top1","expected":false}]}
+{"id":"empty","checks":[{"stage":"memory-recall","unitId":"release","predicate":"top1","expected":false},{"stage":"memory-recall","unitId":"budget","predicate":"top1","expected":false}]}

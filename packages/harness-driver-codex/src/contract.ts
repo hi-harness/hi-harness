@@ -6,8 +6,8 @@ import type {
   Observation,
   NativeSessionBindings,
   Snapshot,
-} from '@hh/harness-adapter/driver';
-import type { HistoryMetadata } from '@hh/harness-adapter/driver';
+} from '@hi-harness/harness-adapter/driver';
+import type { HistoryMetadata } from '@hi-harness/harness-adapter/driver';
 export interface CodexHistoryIdentity extends HistoryMetadata {
   id: string;
   name?: string | null | undefined;
@@ -84,6 +84,8 @@ export interface CodexOptions {
   /** Defaults to on-request so the host can handle native approval prompts. */
   approvalPolicy?: 'never' | 'on-request' | 'on-failure' | 'untrusted';
   sandbox?: 'read-only' | 'workspace-write' | 'danger-full-access';
+  /** Fixed app-server permission profile for host-managed sessions. */
+  permissionsProfile?: string;
   /** Permit command networking while preserving the selected filesystem sandbox. Default true. */
   networkAccess?: boolean;
   /** Host-owned, scoped app grants. The driver never persists or creates a grant. */

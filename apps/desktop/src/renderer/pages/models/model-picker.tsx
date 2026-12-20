@@ -1,374 +1,603 @@
+import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import * as Popover from '@radix-ui/react-popover';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import type { RuntimeKind, RuntimeModel } from '@hh/contracts';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { type ChatProfile, type RuntimeModelSelection } from '@hi-harness/contracts';
 import { Icon } from '../../ui/components.js';
-import { harnessLabels, runtimeIcons } from '../harnesses/harness-settings.js';
-import { t } from '../../i18n/locale.js';
-import { modelKey } from './model-catalog.js';
-import { pickerSourceId, pickerSources, type PickerGroup } from './model-picker-groups.js';
+import { LoadingSpinner } from '../../ui/loading.js';
+import { UiSearchField } from '../../ui/ui-search-field.js';
+import { UiEmptyState } from '../../ui/ui-empty-state.js';
+import { t, useDesktopLanguage } from '../../i18n/locale.js';
+import {
+  groupAntigravityModels,
+  modelBaseKey,
+  resolveEffectiveEffort,
+  formatEffortLabel,
+} from './model-catalog.js';
+import { isFavorite, type useModelFavorites } from './model-favorites.js';
+import {
+  pickerSections,
+  sectionLimits,
+  visibleGroups,
+  resolvePickerLevels,
+  groupModel,
+} from './model-picker-groups.js';
+import { useModelPreview } from './use-model-preview.js';
+import { ModelIcon, PickerStar, ModelPickerRail, runtimeLabel } from './model-picker-rail.js';
+import { ModelPickerLevels } from './model-picker-levels.js';
+import { UNCONNECTED_OPENCODE_PROFILE_ID, type Catalog } from './use-runtime-catalogs.js';
 import './model-picker.css';
 
-function knownRuntime(kind: RuntimeKind | undefined): kind is keyof typeof harnessLabels {
-  return !!kind && Object.hasOwn(harnessLabels, kind);
+export interface ExecutionSelectionPatch {
+  profileId: string;
+  model?: RuntimeModelSelection | null;
 }
-
-function ModelIcon({
-  model,
-  kind,
-}: {
-  model?: RuntimeModel | undefined;
-  kind?: RuntimeKind | undefined;
-}) {
-  const image =
-    model?.iconUrl ??
-    (model?.source === 'native' && knownRuntime(kind) ? runtimeIcons[kind] : undefined);
-  const [failed, setFailed] = useState<string>();
-  return image && failed !== image ? (
-    <img
-      className="model-picker-icon"
-      src={image}
-      alt=""
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(image)}
-    />
-  ) : (
-    <Icon name="chip" />
-  );
-}
-
-function moveFocus(event: KeyboardEvent<HTMLElement>) {
-  // Nested Radix portals bubble through React parents.
-  if (!event.currentTarget.contains(event.target as Node)) return;
-  const horizontal = (event.target as HTMLElement).closest('.model-picker-sources');
-  const keys = horizontal ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
-  if (!keys.includes(event.key) && !['Home', 'End'].includes(event.key)) return;
-  const buttons = Array.from(
-    (horizontal ?? event.currentTarget).querySelectorAll<HTMLButtonElement>(
-      'button:not(:disabled)',
-    ),
-  );
-  if (!buttons.length) return;
-  event.preventDefault();
-  const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-  const next =
-    event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-        ? buttons.length - 1
-        : (index + (event.key === keys[0] ? -1 : 1) + buttons.length) % buttons.length;
-  buttons[next]?.focus();
-  if (horizontal) buttons[next]?.click();
-}
-
-type RowProps = {
-  selected: string;
-  kind: RuntimeKind | undefined;
-  choose(model: RuntimeModel): void;
-};
-
-function ModelRow({ group, selected, kind, choose }: RowProps & { group: PickerGroup }) {
-  const current = group.models.find((model) => modelKey(model) === selected);
-  const model =
-    current ??
-    group.models.find(
-      (m) =>
-        m.available !== false &&
-        m.reasoningEffort &&
-        m.reasoningEffort === m.defaultReasoningEffort,
-    ) ??
-    group.models.find((m) => m.available !== false) ??
-    group.models[0]!;
-  const multiple = group.models.length > 1;
-  const label = multiple ? group.models[0]!.groupLabel || group.models[0]!.name : model.name;
-  const detail =
-    model.available === false
-      ? model.unavailableReason || t('desktop.chat.unavailable')
-      : model.consumptionLabel || model.levelLabel || model.budgetLabel;
-  return (
-    <div className="model-picker-row" data-selected={!!current}>
-      <button
-        type="button"
-        className="model-picker-choice"
-        aria-pressed={!!current}
-        disabled={model.available === false}
-        data-ui-tooltip={[model.name, model.unavailableReason, model.budgetLabel]
-          .filter(Boolean)
-          .join(' · ')}
-        onClick={() => choose(model)}
-      >
-        <ModelIcon model={model} kind={kind} />
-        <span>{label}</span>
-        {detail && <small>{detail}</small>}
-      </button>
-      {multiple && (
-        <Popover.Root>
-          <Popover.Trigger
-            className="model-picker-adjust"
-            aria-label={t('desktop.modelPicker.adjust', { name: label })}
-            data-ui-tooltip={t('desktop.modelPicker.levels')}
-          >
-            <Icon name="sliders" />
-          </Popover.Trigger>
-          <Popover.Portal>
-            <Popover.Content
-              className="model-picker-panel model-picker-sub"
-              side="right"
-              align="start"
-              sideOffset={3}
-              collisionPadding={8}
-              aria-label={t('desktop.modelPicker.levels')}
-              onKeyDown={moveFocus}
-            >
-              <div className="model-picker-heading">{t('desktop.modelPicker.levels')}</div>
-              {group.models.map((m) => (
-                <button
-                  type="button"
-                  className="model-picker-level"
-                  key={modelKey(m)}
-                  aria-pressed={modelKey(m) === selected}
-                  disabled={m.available === false}
-                  data-ui-tooltip={m.unavailableReason ?? m.name}
-                  onClick={() => choose(m)}
-                >
-                  {m.levelLabel || m.levelKey || m.name}
-                  {modelKey(m) === selected && <Icon name="check" />}
-                </button>
-              ))}
-            </Popover.Content>
-          </Popover.Portal>
-        </Popover.Root>
-      )}
-    </div>
-  );
-}
-
-function MoreModels({ groups, ...rows }: RowProps & { groups: PickerGroup[] }) {
-  const [open, setOpen] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const byHover = useRef(false);
-  const cancelClose = () => clearTimeout(timer.current);
-  useEffect(() => cancelClose, []);
-  function leave() {
-    if (byHover.current) timer.current = setTimeout(() => setOpen(false), 250);
-  }
-  return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger
-        className="model-picker-more"
-        onPointerEnter={(event) => {
-          if (event.pointerType === 'mouse') {
-            cancelClose();
-            if (!open) {
-              byHover.current = true;
-              setOpen(true);
-            }
-          }
-        }}
-        onPointerLeave={leave}
-        onClick={(event) => {
-          if (byHover.current && open) event.preventDefault();
-          byHover.current = false;
-          cancelClose();
-        }}
-      >
-        {t('desktop.modelPicker.more')}
-        <Icon name="chevron" />
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          className="model-picker-panel model-picker-sub"
-          side="right"
-          align="start"
-          sideOffset={3}
-          collisionPadding={8}
-          aria-label={t('desktop.modelPicker.more')}
-          onOpenAutoFocus={(event) => {
-            if (byHover.current) event.preventDefault();
-          }}
-          onCloseAutoFocus={(event) => {
-            if (byHover.current) event.preventDefault();
-          }}
-          onPointerEnter={cancelClose}
-          onPointerLeave={leave}
-          onKeyDown={moveFocus}
-          onClick={() => {
-            byHover.current = false;
-            cancelClose();
-          }}
-        >
-          {groups.map((group) => (
-            <ModelRow key={group.id} group={group} {...rows} />
-          ))}
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
-  );
-}
-
-export function ModelPicker({
-  models,
-  kind,
-  selected,
-  placeholder,
-  unlisted,
-  label,
-  disabled,
-  onSelect,
-  onSettings,
-}: {
-  models: readonly RuntimeModel[];
-  kind: RuntimeKind | undefined;
-  selected: string;
-  placeholder: string;
-  unlisted: string | undefined;
+interface PickerProps {
+  profileId: string;
+  kind: string;
+  profiles: ChatProfile[];
+  catalogs: ReadonlyMap<string, Catalog>;
+  directoryLoading?: boolean | undefined;
+  directoryError?: boolean | undefined;
+  selected: RuntimeModelSelection | undefined;
+  scope: 'goal' | 'history' | 'main';
   label: string;
+  placeholder: string;
   disabled: boolean;
-  onSelect(key: string): void;
-  onSettings(): void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [sourceId, setSourceId] = useState('');
-  const panel = useRef<HTMLDivElement>(null);
-  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const openedByHover = useRef(false);
-  useEffect(() => {
-    if (disabled) setOpen(false);
-    return () => clearTimeout(hoverTimer.current);
-  }, [disabled]);
+  busy: boolean;
+  favorites: ReturnType<typeof useModelFavorites>;
+  loadProfiles(retry?: boolean): void;
+  loadCatalog(profileId: string, retry?: boolean): void;
+  onSelectExecution(patch: ExecutionSelectionPatch): void;
+  onSettings(page: 'runtime' | 'models'): void;
+}
 
-  const sources = useMemo(
-    () =>
-      pickerSources(
-        models,
-        knownRuntime(kind) ? harnessLabels[kind] : kind || t('desktop.chat.nativeRuntimeModel'),
-      ),
-    [models, kind],
-  );
-  const selectedModel = models.find((m) => modelKey(m) === selected);
-  const modelName = selectedModel?.name || unlisted || placeholder;
-  const selectedSourceId = selectedModel && pickerSourceId(selectedModel);
-  const source = sources.find((s) => s.id === (sourceId || selectedSourceId)) ?? sources[0];
-  const groups = [...(source?.groups.values() ?? [])];
-
-  function cancelHoverTimer() {
-    clearTimeout(hoverTimer.current);
+function navigate(event: KeyboardEvent<HTMLElement>, search: HTMLInputElement | null) {
+  const root = event.currentTarget;
+  const target = event.target as HTMLElement;
+  if (!root.contains(target) || event.nativeEvent.isComposing) return;
+  const column = target.closest<HTMLElement>('[data-column]');
+  if (!column) return;
+  const { key } = event;
+  if (!key.startsWith('Arrow') && key !== 'Enter') return;
+  const choices = (element: HTMLElement) => [
+    ...element.querySelectorAll<HTMLButtonElement>(
+      element.dataset.column === 'models' ? '.model-picker-choice:enabled' : 'button:enabled',
+    ),
+  ];
+  const buttons = choices(column);
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    const left = key === 'ArrowLeft';
+    if (
+      target === search &&
+      (left ? search.selectionStart !== 0 : search.selectionEnd !== search.value.length)
+    )
+      return;
+    const columns = [...root.querySelectorAll<HTMLElement>('[data-column]')].filter(
+      (c) => c === column || c.dataset.column === 'models' || choices(c).length,
+    );
+    const next =
+      columns[(columns.indexOf(column) + (left ? -1 : 1) + columns.length) % columns.length]!;
+    const focus =
+      next.dataset.column === 'models'
+        ? search
+        : (next.querySelector<HTMLButtonElement>('button[aria-pressed="true"]:enabled') ??
+          choices(next)[0]);
+    event.preventDefault();
+    focus?.focus();
+  } else if (key === 'ArrowUp' || key === 'ArrowDown' || (target === search && key === 'Enter')) {
+    event.preventDefault();
+    const current = buttons.findIndex((button) => button === target);
+    if (key === 'Enter') {
+      buttons[0]?.click();
+      return;
+    }
+    const next = key === 'ArrowDown' ? current + 1 : current < 0 ? buttons.length - 1 : current - 1;
+    if (next === -1 && column.dataset.column === 'models') search?.focus();
+    else buttons[(next + buttons.length) % buttons.length]?.focus();
   }
+}
 
-  function openPicker(byHover: boolean) {
-    openedByHover.current = byHover;
-    setSourceId(selectedSourceId ?? '');
-    setOpen(true);
-  }
-
-  function leaveHover(event: PointerEvent<HTMLElement>) {
-    if (event.pointerType !== 'mouse') return;
-    cancelHoverTimer();
-    if (open && openedByHover.current) hoverTimer.current = setTimeout(() => setOpen(false), 320);
-  }
-
-  // 主动操作后交回 Radix 的点击、外点关闭和键盘流程。
-  function engagePicker() {
-    cancelHoverTimer();
-    openedByHover.current = false;
-  }
-
-  const rows = {
+export function ModelPicker(props: PickerProps) {
+  const {
+    profileId,
     kind,
+    catalogs,
     selected,
-    choose(model: RuntimeModel) {
-      cancelHoverTimer();
-      setOpen(false);
-      onSelect(modelKey(model));
-    },
-  };
+    profiles,
+    favorites,
+    scope,
+    loadCatalog,
+    loadProfiles,
+    busy,
+  } = props;
+  const language = useDesktopLanguage();
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<string | null>(profileId);
+  const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState(() => new Set<string>());
+  const preview = useModelPreview();
+  const search = useRef<HTMLInputElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [sideOffset, setSideOffset] = useState(14);
+  const history = scope === 'history';
+  const activeModel = useMemo(
+    () =>
+      groupAntigravityModels(catalogs.get(profileId)?.items ?? [], kind).find(
+        (m) => selected && modelBaseKey(m) === modelBaseKey(selected),
+      ),
+    [catalogs, profileId, kind, selected],
+  );
+  const name = activeModel?.groupLabel || activeModel?.name || selected?.id || props.placeholder;
+  const effort = activeModel
+    ? resolveEffectiveEffort(activeModel, selected)
+    : selected?.reasoningEffort;
+  const levelLabel = effort
+    ? formatEffortLabel(effort)
+    : (activeModel?.levelLabel ??
+      (activeModel?.levelKey ? formatEffortLabel(activeModel.levelKey) : undefined));
+  const availableProfiles = useMemo(
+    () => profiles.filter((p) => !history || p.profileId === profileId),
+    [profiles, history, profileId],
+  );
+  const resolvedTab =
+    tab === UNCONNECTED_OPENCODE_PROFILE_ID
+      ? (availableProfiles.find((p) => p.kind === 'opencode')?.profileId ?? tab)
+      : tab;
+  const ids = useMemo(
+    () =>
+      resolvedTab === null
+        ? availableProfiles
+            .filter((p) => favorites.entries.some((f) => f.profileId === p.profileId))
+            .map((p) => p.profileId)
+        : [resolvedTab],
+    [resolvedTab, availableProfiles, favorites.entries],
+  );
+  useEffect(() => {
+    if (!open) return;
+    loadProfiles();
+  }, [open, loadProfiles]);
+  useEffect(() => {
+    if (open) for (const id of ids) loadCatalog(id);
+  }, [open, ids, loadCatalog]);
+  function browse(id: string | null) {
+    search.current?.focus();
+    setTab(id);
+    setQuery('');
+    setExpanded(new Set());
+    preview.show();
+  }
+  function settings(page: 'runtime' | 'models') {
+    setOpen(false);
+    props.onSettings(page);
+  }
+  const sections = useMemo(
+    () =>
+      !open
+        ? []
+        : ids.flatMap((id) => {
+            const runtime = availableProfiles.find((p) => p.profileId === id)?.kind ?? kind;
+            const sources = pickerSections(
+              groupAntigravityModels(catalogs.get(id)?.items ?? [], runtime),
+              runtimeLabel(runtime),
+            );
+            const limits = sectionLimits(sources);
+            const current = id === profileId ? selected : undefined;
+            return sources.flatMap((section) => {
+              const key = JSON.stringify([id, section.id]);
+              const visible = visibleGroups(
+                section.groups,
+                query,
+                expanded.has(key) || resolvedTab === null,
+                current,
+                limits.get(section.id),
+              );
+              const items = visible.items.flatMap((group) => {
+                const model = groupModel(group, current);
+                const favorite = { profileId: id, modelKey: modelBaseKey(group.models[0]!) };
+                const starred = isFavorite(favorites.entries, favorite);
+                if (resolvedTab === null && !starred) return [];
+                return [
+                  {
+                    ...group,
+                    key: JSON.stringify([id, section.id, group.id]),
+                    profileId: id,
+                    kind: runtime,
+                    model,
+                    label: model.groupLabel || model.name,
+                    favorite,
+                    starred,
+                    current: !!current && modelBaseKey(current) === modelBaseKey(model),
+                  },
+                ];
+              });
+              if (!items.length) return [];
+              const native = items[0]!.model.source === 'native' && !items[0]!.model.catalogSource;
+              const label =
+                native && section.label === runtimeLabel(runtime)
+                  ? t('desktop.modelPicker.nativeSource', { name: section.label })
+                  : section.label;
+              return [
+                {
+                  key,
+                  label:
+                    resolvedTab === null && !native ? runtimeLabel(runtime) + ' · ' + label : label,
+                  items,
+                  more: resolvedTab === null ? 0 : visible.more,
+                },
+              ];
+            });
+          }),
+    [
+      open,
+      ids,
+      availableProfiles,
+      kind,
+      catalogs,
+      profileId,
+      selected,
+      favorites.entries,
+      resolvedTab,
+      expanded,
+      query,
+      language,
+    ],
+  );
+  const selectedKey = selected ? modelBaseKey(selected) : '';
+  const previousSelected = useRef({ profileId, selectedKey });
+  useEffect(() => {
+    const prev = previousSelected.current;
+    previousSelected.current = { profileId, selectedKey };
+    if (prev.profileId === profileId && prev.selectedKey === selectedKey) return;
+    if (!preview.key) return;
+    const previewed = sections
+      .flatMap((section) => section.items)
+      .find((row) => row.key === preview.key);
+    if (
+      previewed &&
+      (previewed.profileId !== profileId || modelBaseKey(previewed.model) !== selectedKey)
+    )
+      preview.show();
+  }, [profileId, selectedKey, sections, preview]);
+  const searching = Boolean(query.trim());
+  const items = sections.flatMap((section) => section.items);
+  const target =
+    items.find((row) => row.key === preview.key) ??
+    items.find((row) => row.current) ??
+    items.find((row) => row.model.available !== false) ??
+    items[0];
+  // When previewing another model replaces a focused Thinking Level button, keep keyboard focus inside the popover.
+  useLayoutEffect(() => {
+    if (!open) return;
+    if (document.activeElement === document.body) {
+      search.current?.focus({ preventScroll: true });
+    }
+  }, [open, target?.key, resolvedTab]);
+  const levels = target
+    ? resolvePickerLevels(target, target.profileId === profileId ? selected : undefined)
+    : [];
+  const loading = ids.some((id) => !catalogs.has(id) || catalogs.get(id)?.loading);
+  const failed = ids.filter((id) => catalogs.get(id)?.error);
+  const unavailable =
+    !loading && !searching && !items.length
+      ? availableProfiles.find(
+          (p) =>
+            p.profileId === resolvedTab &&
+            p.availability === 'unavailable' &&
+            (!p.desktopDefaultConnection || p.connectionFailure),
+        )
+      : undefined;
+  const error = failed.length > 0 || props.directoryError || unavailable;
+  const enabled = items.filter((row) => row.model.available !== false).slice(0, 9);
+  function choose(row: (typeof items)[number], model?: RuntimeModelSelection) {
+    if (busy || (!model && row.model.available === false)) return;
+    preview.show(row.key);
+    const reasoningEffort = resolveEffectiveEffort(row.model, selected);
+    props.onSelectExecution({
+      profileId: row.profileId,
+      model: model ?? selectRuntimeModel({ ...row.model, reasoningEffort }),
+    });
+  }
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.nativeEvent.isComposing || !event.currentTarget.contains(event.target as Node))
+      return;
+    if ((event.metaKey || event.ctrlKey) && /^[1-9]$/.test(event.key)) {
+      event.preventDefault();
+      const row = enabled[Number(event.key) - 1];
+      if (row) {
+        if ((event.target as HTMLElement).closest('.model-picker-levels')) search.current?.focus();
+        choose(row);
+      }
+    } else navigate(event, search.current);
+  }
+  const canSwitchToPi =
+    resolvedTab &&
+    resolvedTab !== profileId &&
+    availableProfiles.some((p) => p.profileId === resolvedTab && p.kind === 'pi') &&
+    !items.length &&
+    !loading &&
+    !searching;
   return (
     <Popover.Root
-      open={open && !disabled}
+      open={open}
       onOpenChange={(next) => {
-        cancelHoverTimer();
-        if (next) openPicker(false);
-        else setOpen(false);
+        if (next) {
+          // Keep the entire editor clickable, including when a draft spans several lines.
+          const button = trigger.current;
+          const composer = button?.closest('.composer');
+          if (button && composer)
+            setSideOffset(
+              button.getBoundingClientRect().top - composer.getBoundingClientRect().top + 14,
+            );
+          browse(profileId);
+        } else preview.show();
+        setOpen(next);
       }}
     >
       <Popover.Trigger
+        ref={trigger}
         className="ui-select model-picker-trigger"
-        disabled={disabled}
-        aria-label={label}
-        aria-description={modelName}
-        onPointerEnter={(event) => {
-          if (event.pointerType !== 'mouse' || disabled) return;
-          cancelHoverTimer();
-          if (!open) openPicker(true);
-        }}
-        onPointerLeave={leaveHover}
-        onClick={(event) => {
-          if (!open || !openedByHover.current) return;
-          event.preventDefault();
-          engagePicker();
-          if (event.detail === 0)
-            panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
-        }}
+        disabled={props.disabled}
+        aria-label={props.label}
+        aria-description={[name, levelLabel].filter(Boolean).join(' · ')}
+        aria-busy={busy}
+        onPointerEnter={() => loadProfiles()}
+        onFocus={() => loadProfiles()}
       >
-        <ModelIcon model={selectedModel} kind={kind} />
-        <span className="ui-select-value">{modelName}</span>
+        {busy ? <LoadingSpinner /> : <ModelIcon kind={kind} model={activeModel} />}
+        <span className="ui-select-value">
+          {name}
+          {activeModel?.source === 'custom' && activeModel.vendor && ' · ' + activeModel.vendor}
+        </span>
+        {levelLabel && <span className="model-picker-effort">· {levelLabel}</span>}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
-          ref={panel}
           className="model-picker-panel"
-          aria-label={label}
           side="top"
           align="end"
-          sideOffset={6}
+          sideOffset={sideOffset}
           collisionPadding={8}
+          aria-label={props.label}
           onOpenAutoFocus={(event) => {
-            if (openedByHover.current) event.preventDefault();
+            event.preventDefault();
+            search.current?.focus();
           }}
-          onCloseAutoFocus={(event) => {
-            if (openedByHover.current) event.preventDefault();
+          onEscapeKeyDown={(event) => {
+            if (query) {
+              event.preventDefault();
+              preview.show();
+              setQuery('');
+              search.current?.focus();
+            }
           }}
-          onPointerEnter={cancelHoverTimer}
-          onPointerLeave={leaveHover}
-          onPointerDown={engagePicker}
-          onFocusCapture={engagePicker}
-          onKeyDown={moveFocus}
+          onKeyDownCapture={onKeyDown}
         >
-          {source && sources.length > 1 && (
-            <div
-              className="model-picker-sources"
-              role="group"
-              aria-label={t('desktop.modelPicker.sources')}
-            >
-              {sources.map((s) => (
-                <button
-                  type="button"
-                  key={s.id}
-                  aria-pressed={s.id === source.id}
-                  onClick={() => setSourceId(s.id)}
-                >
-                  {s.label}
-                </button>
-              ))}
+          <div
+            className="model-picker-body"
+            onPointerLeave={(event) => {
+              if (
+                !event.currentTarget
+                  .querySelector('.model-picker-levels')
+                  ?.contains(document.activeElement)
+              )
+                preview.show();
+            }}
+            onPointerOver={(event) => {
+              if ((event.target as Element).closest('.model-picker-rail, .search-field'))
+                preview.show();
+            }}
+          >
+            <ModelPickerRail
+              profiles={profiles}
+              active={profileId}
+              tab={resolvedTab}
+              history={history}
+              loading={Boolean(props.directoryLoading)}
+              browse={browse}
+              preload={(id) => {
+                if (id !== UNCONNECTED_OPENCODE_PROFILE_ID) loadCatalog(id);
+              }}
+              settings={() => settings('runtime')}
+            />
+            <div className="model-picker-center" data-column="models">
+              <UiSearchField
+                ref={search}
+                ariaLabel={t('desktop.modelPicker.search')}
+                placeholder={t('desktop.modelPicker.search')}
+                value={query}
+                onChange={(value) => {
+                  setQuery(value);
+                  preview.show();
+                }}
+              />
+              <div className="model-picker-list" key={resolvedTab} onPointerLeave={preview.cancel}>
+                {error && (
+                  <UiEmptyState
+                    size="sm"
+                    title={
+                      props.directoryError || unavailable
+                        ? unavailable?.unavailableReason ||
+                          t('desktop.chat.selectedAssistantUnavailable')
+                        : t('desktop.chat.modelListUnavailable')
+                    }
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (props.directoryError || unavailable) loadProfiles(true);
+                        if (unavailable && !failed.includes(unavailable.profileId))
+                          loadCatalog(unavailable.profileId, true);
+                        for (const id of failed) loadCatalog(id, true);
+                      }}
+                    >
+                      {t('desktop.modelPicker.retry')}
+                    </button>
+                    <button type="button" onClick={() => settings('runtime')}>
+                      {t('desktop.modelPicker.runtimeSettings')}
+                    </button>
+                  </UiEmptyState>
+                )}
+                {loading && (
+                  <div
+                    className="model-picker-loading"
+                    role="status"
+                    aria-label={t('desktop.chat.loading')}
+                  >
+                    <i />
+                    <i />
+                    <i />
+                  </div>
+                )}
+                {!loading && !error && !items.length && (
+                  <UiEmptyState
+                    size="sm"
+                    title={
+                      searching
+                        ? t('desktop.modelPicker.noMatch')
+                        : resolvedTab === null
+                          ? t('desktop.modelPicker.emptyFavorites')
+                          : t('desktop.chat.noModels')
+                    }
+                  >
+                    {searching && (
+                      <button type="button" onClick={() => setQuery('')}>
+                        {t('desktop.memory.clearSearch')}
+                      </button>
+                    )}
+                  </UiEmptyState>
+                )}
+                {canSwitchToPi && (
+                  <button
+                    type="button"
+                    className="model-picker-more"
+                    disabled={busy}
+                    onClick={() => {
+                      props.onSelectExecution({ profileId: resolvedTab });
+                      search.current?.focus();
+                    }}
+                  >
+                    {t('desktop.modelPicker.switchRuntime', { name: 'Pi' })}
+                  </button>
+                )}
+                {sections.map((section) => (
+                  <section key={section.key}>
+                    <div className="model-picker-heading">
+                      <span>{section.label}</span>
+                      {section.more > 0 && (
+                        <button
+                          type="button"
+                          className="model-picker-more"
+                          aria-expanded={expanded.has(section.key)}
+                          onClick={() => {
+                            preview.show();
+                            const next = new Set(expanded);
+                            if (!next.delete(section.key)) next.add(section.key);
+                            setExpanded(next);
+                          }}
+                        >
+                          {expanded.has(section.key)
+                            ? t('desktop.modelPicker.less')
+                            : t('desktop.modelPicker.more', { count: section.more })}
+                          <Icon name="chevron" />
+                        </button>
+                      )}
+                    </div>
+                    {section.items.map((row) => {
+                      const { model, label } = row;
+                      const shortcut = enabled.indexOf(row) + 1;
+                      const unavailable = model.available === false;
+                      const detail = unavailable
+                        ? model.unavailableReason || t('desktop.chat.unavailable')
+                        : model.consumptionLabel ||
+                          model.budgetLabel ||
+                          (model.source === 'custom' && model.vendor);
+                      return (
+                        <div
+                          className="model-picker-row"
+                          key={row.key}
+                          data-selected={row.current}
+                          data-preview={!row.current && row.key === preview.key}
+                          onPointerOver={(event) => {
+                            if (
+                              row.key !== target?.key &&
+                              document.activeElement?.closest('.model-picker-levels')
+                            )
+                              search.current?.focus({ preventScroll: true });
+                            preview.point(event, row.key);
+                          }}
+                          onPointerMove={(event) => preview.point(event, row.key)}
+                          onFocus={() => preview.show(row.key)}
+                        >
+                          <button
+                            type="button"
+                            className="model-picker-choice"
+                            aria-pressed={row.current}
+                            disabled={unavailable}
+                            aria-disabled={busy || unavailable}
+                            data-ui-tooltip={
+                              unavailable && model.unavailableReason
+                                ? model.unavailableReason
+                                : undefined
+                            }
+                            onClick={() => choose(row)}
+                          >
+                            <ModelIcon model={model} kind={row.kind} />
+                            <span>{label}</span>
+                            {row.current && <Icon name="check" />}
+                            {detail && (
+                              <small data-consumption={!!model.consumptionLabel}>{detail}</small>
+                            )}
+                          </button>
+                          {!unavailable && (
+                            <button
+                              type="button"
+                              className="model-picker-star"
+                              aria-label={t(
+                                row.starred
+                                  ? 'desktop.modelPicker.unfavorite'
+                                  : 'desktop.modelPicker.favorite',
+                                { name: label },
+                              )}
+                              aria-pressed={row.starred}
+                              onClick={() =>
+                                favorites.toggle({
+                                  ...row.favorite,
+                                  kind: row.kind,
+                                  name: label,
+                                  addedAt: Date.now(),
+                                })
+                              }
+                            >
+                              <PickerStar />
+                            </button>
+                          )}
+                          {shortcut > 0 && (
+                            <kbd>
+                              {(navigator.platform.includes('Mac') ? '⌘' : 'Ctrl+') + shortcut}
+                            </kbd>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </section>
+                ))}
+              </div>
             </div>
-          )}
-          <div className="model-picker-list" key={source?.id}>
-            {unlisted && (
-              <button className="model-picker-level" type="button" disabled>
-                {unlisted}
-                <small>{t('desktop.chat.currentSelection')}</small>
-              </button>
-            )}
-            {groups.slice(0, 3).map((group) => (
-              <ModelRow key={group.id} group={group} {...rows} />
-            ))}
-            {groups.length > 3 && <MoreModels groups={groups.slice(3)} {...rows} />}
-            {!source && <div className="model-picker-heading">{placeholder}</div>}
+            <ModelPickerLevels
+              name={target?.label ?? ''}
+              levels={levels}
+              busy={busy}
+              choose={(model) => target && choose(target, model)}
+            />
           </div>
           <div className="model-picker-footer">
-            <Popover.Close onClick={onSettings}>
+            <button type="button" onClick={() => settings('models')}>
               <Icon name="sliders" />
               {t('desktop.chat.modelSettingsMenu')}
-            </Popover.Close>
+            </button>
+            {scope === 'goal' && !!resolvedTab && resolvedTab !== profileId && (
+              <span className="model-picker-scope">{t('desktop.modelPicker.goalHint')}</span>
+            )}
           </div>
         </Popover.Content>
       </Popover.Portal>
