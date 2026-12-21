@@ -18,6 +18,7 @@ import { OpenCodeLogin } from './opencode-login.js';
 import { DshSetupCard } from './dsh-setup-card.js';
 import { GeminiSetupCard } from './gemini-setup-card.js';
 import { CliCode } from '../../ui/cli-code.js';
+import { HarnessSignInHint } from './harness-sign-in-hint.js';
 import { ModelSettingsPanel } from '../models/model-settings.js';
 import { t } from '../../i18n/locale.js';
 import type { MessageKey } from '../../i18n/locale-messages.js';
@@ -1486,16 +1487,16 @@ export function HarnessSettingsPanel({
                             </CliCode>
                           </>
                         )}
-                      {isQwenCode &&
-                        installed &&
-                        localHarnesses?.canManage &&
-                        !localError &&
-                        !progress && (
-                          <>
-                            <p>{t('settings.harnessSettings.qwenCodeSignIn')}</p>
-                            <CliCode>{localHarnesses.qwenCodeSignInCommand ?? 'qwen'}</CliCode>
-                          </>
-                        )}
+                      {isQwenCode && (
+                        <HarnessSignInHint
+                          visible={Boolean(
+                            installed && localHarnesses?.canManage && !localError && !progress,
+                          )}
+                          message="settings.harnessSettings.qwenCodeSignIn"
+                          command={localHarnesses?.qwenCodeSignInCommand}
+                          fallback="qwen"
+                        />
+                      )}
                       {(isGemini || isAntigravity) &&
                         (ready || localHarnesses?.[kind]) &&
                         !progress && (
