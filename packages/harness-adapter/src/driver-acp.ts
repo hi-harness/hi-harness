@@ -83,22 +83,29 @@ function windowsShellCommand(command: string) {
   return { command: `"${command}"`, shell: true };
 }
 
-/** cmd.exe does not exit its children when terminated; kill the whole tree on Windows. */
+/** cmd.exe does not exit its children when terminated; kill the whole tree and await taskkill. */
 function killWindowsProcessTree(child: ChildProcess) {
   const pid = child.pid;
   const systemRoot = process.env.SystemRoot;
   if (process.platform !== 'win32' || !pid || !systemRoot) {
     child.kill();
-    return;
+    return Promise.resolve();
   }
-  const killer = spawn(
-    join(systemRoot, 'System32', 'taskkill.exe'),
-    ['/pid', String(pid), '/t', '/f'],
-    { stdio: 'ignore', windowsHide: true },
-  );
-  killer.once('error', () => child.kill());
-  killer.once('exit', (code) => {
-    if (code !== 0) child.kill();
+  return new Promise<void>((resolve) => {
+    const killer = spawn(
+      join(systemRoot, 'System32', 'taskkill.exe'),
+      ['/pid', String(pid), '/t', '/f'],
+      { stdio: 'ignore', windowsHide: true },
+    );
+    const done = () => resolve();
+    killer.once('error', () => {
+      child.kill();
+      done();
+    });
+    killer.once('exit', (code) => {
+      if (code !== 0) child.kill();
+      done();
+    });
   });
 }
 
@@ -318,13 +325,18 @@ export class AcpDriver implements DriverPort {
     const stop = () => {
       if (!stopping) {
         connection.close();
-        if (shim.shell) killWindowsProcessTree(child);
-        else child.kill();
+        let killed: Promise<void>;
+        if (shim.shell) {
+          killed = killWindowsProcessTree(child);
+        } else {
+          child.kill();
+          killed = Promise.resolve();
+        }
         const force = setTimeout(() => {
-          if (shim.shell) killWindowsProcessTree(child);
+          if (shim.shell) void killWindowsProcessTree(child);
           else child.kill('SIGKILL');
         }, 1000);
-        stopping = exited.finally(() => clearTimeout(force));
+        stopping = Promise.all([exited, killed]).then(() => clearTimeout(force));
       }
       return stopping;
     };

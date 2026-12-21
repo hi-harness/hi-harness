@@ -19,22 +19,30 @@ export function windowsShimCommand(command: string) {
 /**
  * Kill a Windows shell-wrapped command and its descendants. cmd.exe does not exit its
  * children when it is terminated, so a bare child.kill() would leave the real CLI running.
+ * Resolves after taskkill exits so callers can wait for the tree to be gone before cleanup.
  */
 export function killWindowsProcessTree(child: ChildProcess) {
   const pid = child.pid;
   const systemRoot = process.env.SystemRoot;
   if (process.platform !== 'win32' || !pid || !systemRoot) {
     child.kill();
-    return;
+    return Promise.resolve();
   }
-  const killer = spawn(
-    join(systemRoot, 'System32', 'taskkill.exe'),
-    ['/pid', String(pid), '/t', '/f'],
-    { stdio: 'ignore', windowsHide: true },
-  );
-  killer.once('error', () => child.kill());
-  killer.once('exit', (code) => {
-    if (code !== 0) child.kill();
+  return new Promise<void>((resolve) => {
+    const killer = spawn(
+      join(systemRoot, 'System32', 'taskkill.exe'),
+      ['/pid', String(pid), '/t', '/f'],
+      { stdio: 'ignore', windowsHide: true },
+    );
+    const done = () => resolve();
+    killer.once('error', () => {
+      child.kill();
+      done();
+    });
+    killer.once('exit', (code) => {
+      if (code !== 0) child.kill();
+      done();
+    });
   });
 }
 

@@ -88,21 +88,22 @@ async function hasDshModels(entry: DiscoveredEntry, env: NodeJS.ProcessEnv): Pro
 
 function terminateChild(child: ChildProcess, shell = false): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    const done = () => {
-      clearTimeout(force);
-      resolve();
-    };
-    const terminate = (signal?: NodeJS.Signals) => {
-      if (shell) killWindowsProcessTree(child);
-      else child.kill(signal);
-    };
-    child.once('close', done);
-    terminate();
-    const force = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) terminate('SIGKILL');
-    }, 1000);
-    force.unref();
+  const closed = new Promise<void>((resolve) => child.once('close', () => resolve()));
+  let killed: Promise<void>;
+  if (shell) {
+    killed = killWindowsProcessTree(child);
+  } else {
+    child.kill();
+    killed = Promise.resolve();
+  }
+  const force = setTimeout(() => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (shell) void killWindowsProcessTree(child);
+    else child.kill('SIGKILL');
+  }, 1000);
+  force.unref();
+  return Promise.all([closed, killed]).then(() => {
+    clearTimeout(force);
   });
 }
 
