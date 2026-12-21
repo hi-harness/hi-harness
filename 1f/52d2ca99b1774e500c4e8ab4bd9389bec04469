@@ -1,0 +1,179 @@
+.github/pull_request_template.md
+  s_d06f181913ff0c::t_23393b5c1a4759 1-10
+AGENTS.md
+  s_d06f181913ff0c::t_865e99ce09a323 85
+AGENTS.zh-CN.md
+  s_d06f181913ff0c::t_2bd73e0db29d8f 85
+CONTRIBUTING.md
+  s_d06f181913ff0c::t_3d05f686627b08 11-27,30,47-55
+README.md
+  s_d06f181913ff0c::t_f6f6556d8f0c6a 167-170,179
+README.zh-CN.md
+  s_d06f181913ff0c::t_6d255c6f3c0e55 171-174,183
+apps/desktop/dev/accounts.mjs
+  s_d06f181913ff0c::t_62435f27d1cc43 780
+apps/desktop/dev/voice-call-settings-acceptance.jsx
+  s_d06f181913ff0c::t_9ded72f75d8e57 1-378
+apps/desktop/native/DesktopWindow.swift
+  s_d06f181913ff0c::t_4e5496dfd2fe52 1565
+apps/desktop/package.json
+  s_d06f181913ff0c::t_846d98e6a2fd2e 52
+apps/desktop/src/renderer/app/App.tsx
+  s_d06f181913ff0c::t_1417a84f8514f9 43,1060
+apps/desktop/src/renderer/app/styles.css
+  s_d06f181913ff0c::t_bec4339163bfac 1118-1125,1128-1130,1135,1139-1216
+apps/desktop/src/renderer/app/themes/archive.ts
+  s_d06f181913ff0c::t_06196260c1a193 4,114-118,121-125
+apps/desktop/src/renderer/app/themes/catalog.ts
+  s_d06f181913ff0c::t_e671f8a7705f82 14-18,86,111-115,117-129,142,167,169-172
+apps/desktop/src/renderer/app/themes/desktop-theme.ts
+  s_d06f181913ff0c::t_2083c7efdaa260 6,35-40,45,49-54,57,61-62,64-69,77,91-92,96-111,113-114,117,131,136,141-151,157,205,237-241,255
+apps/desktop/src/renderer/app/themes/theme-picker.tsx
+  s_d06f181913ff0c::t_fac0f3b4a1992a 1-2,7,17,19-20,79,88-92,110-111,127,185,288-298,331-375
+apps/desktop/src/renderer/app/themes/theme.ts
+  s_d06f181913ff0c::t_ac61a5ca54048a 19-21,25-29
+apps/desktop/src/renderer/app/themes/theme.unit.test.ts
+  s_d06f181913ff0c::t_b3e452d69a9aac 241-305
+apps/desktop/src/renderer/i18n/locale-messages.ts
+  s_d06f181913ff0c::t_24c2384712dd1b 629-700,939-941,3652-3654,4566-4652,4864-4866,7870-7872
+apps/desktop/src/renderer/pages/chat/messages/message-markdown.tsx
+  s_d06f181913ff0c::t_a433466f5caf79 6,9-22,261-329,426,479-481
+apps/desktop/src/renderer/pages/chat/messages/message-markdown.unit.test.tsx
+  s_d06f181913ff0c::t_a4cd8ae91ab164 45-48,69-79,221-223
+apps/desktop/src/renderer/pages/connections/channel-settings.tsx
+  s_d06f181913ff0c::t_5c904ac126b525 136-138
+apps/desktop/src/renderer/pages/connections/connections.tsx
+  s_d06f181913ff0c::t_af77287e055d6c 951-952
+apps/desktop/src/renderer/pages/settings/main-chat-appearance.tsx
+  s_d06f181913ff0c::t_59641c62918f9d 1,77-78,118,164,166-170,181
+apps/desktop/src/renderer/pages/settings/output-rules-settings.tsx
+  s_d06f181913ff0c::t_dff7071f2f3ae8 20,89-97,102,104-108,142,157-195,197-210,213-250,252-264,266-280,282-283,285-301,304-319,321,323
+apps/desktop/src/renderer/pages/settings/voice-call-drafts.ts
+  s_d06f181913ff0c::t_1752178dbde9c1 1-45
+apps/desktop/src/renderer/pages/settings/voice-call-drafts.unit.test.ts
+  s_d06f181913ff0c::t_64da811e6cd87b 1-16,18-26,28-40,42-46,48-92,94-102,104-134
+apps/desktop/src/renderer/pages/settings/voice-call-settings.css
+  s_d06f181913ff0c::t_f8ca230320c605 1-114
+apps/desktop/src/renderer/pages/settings/voice-call-settings.tsx
+  s_d06f181913ff0c::t_e2d026277e1652 1-893
+apps/desktop/src/renderer/ui/commit-input.ts
+  s_d06f181913ff0c::t_fb7bdfbdec9398 1-10
+apps/runtime-service/src/bootstrap/application.ts
+  s_d06f181913ff0c::t_8ef6402d09a72a 19,1289-1292,1318,1586,2999-3007,3022,3492
+apps/runtime-service/src/bootstrap/conversations/theme-tools.ts
+  s_d06f181913ff0c::t_38c831d9439383 34,94
+apps/runtime-service/src/bootstrap/conversations/voice-calls.ts
+  s_d06f181913ff0c::t_02dc024ddab3ef 1-269
+apps/runtime-service/src/bootstrap/runtime.ts
+  s_d06f181913ff0c::t_06730cb47a3b4e 13,27,49-53,55,256,654,665-693,778,928-933,1178-1187,1306,1324,1339,1347
+docs/developers/contribute.md
+  s_d06f181913ff0c::t_4d1e0c08a01dd2 5-17
+docs/developers/plugin.md
+  s_d06f181913ff0c::t_accefd2cceb9d6 71,229-250,253
+docs/guides/approvals.md
+  s_d06f181913ff0c::t_879caabff688ae 24-39
+docs/zh/developers/contribute.md
+  s_d06f181913ff0c::t_c714c2004754d6 5-17
+docs/zh/developers/plugin.md
+  s_d06f181913ff0c::t_f89778f1cee469 71,231-252,255,277
+docs/zh/guides/approvals.md
+  s_d06f181913ff0c::t_9e0a3b081328b4 24-39
+packages/channel-host/src/host.ts
+  s_d06f181913ff0c::t_57f8eb40f38235 806
+packages/client-sdk/src/chat.ts
+  s_d06f181913ff0c::t_578cc0604bc714 377-425,777-780
+packages/contracts/src/channel.ts
+  s_d06f181913ff0c::t_831e17bba008b3 112-113,289-290,292-298
+packages/contracts/src/index.ts
+  s_d06f181913ff0c::t_648eb53de85ec1 80
+packages/contracts/src/tool.ts
+  s_d06f181913ff0c::t_cafa19f0c97a6d 63-65
+packages/contracts/src/voice-call.ts
+  s_d06f181913ff0c::t_ad8677dbda5649 1-244
+packages/gateway/src/api.ts
+  s_d06f181913ff0c::t_5da8d100176256 52
+packages/gateway/src/http.ts
+  s_d06f181913ff0c::t_30f4dcf24b6223 9-13,15-16,718-835,1482-1485
+packages/gateway/src/server.ts
+  s_d06f181913ff0c::t_f7a16dbb9ce69a 46,51
+packages/notifications/README.md
+  s_d06f181913ff0c::t_777ca606d58466 26-27
+packages/notifications/src/index.ts
+  s_d06f181913ff0c::t_984764b19ff6ed 31-52
+packages/notifications/src/voice-call/index.ts
+  s_d06f181913ff0c::t_1467835b7acc50 1-28
+packages/notifications/src/voice-call/providers.ts
+  s_d06f181913ff0c::t_346b63bbc8830b 1-566
+packages/notifications/src/voice-call/service.ts
+  s_d06f181913ff0c::t_69a0b7fd41997a 1-2112
+packages/notifications/src/voice-call/templates.ts
+  s_d06f181913ff0c::t_fe342a445809b8 1-99
+packages/notifications/tests/voice-call.unit.test.mjs
+  s_d06f181913ff0c::t_cac04bb027ac9e 1-346
+packages/plugin-sdk/README.md
+  s_d06f181913ff0c::t_505dd99eb5de72 144-146
+packages/plugin-sdk/npm/README.md
+  s_d06f181913ff0c::t_dd3084d04554b9 30-31
+packages/plugin-sdk/npm/build.mjs
+  s_d06f181913ff0c::t_0e426ce5bea744 23-31
+packages/plugin-sdk/npm/package.json
+  s_d06f181913ff0c::t_65bf70363169ed 3
+packages/plugin-sdk/src/api.ts
+  s_d06f181913ff0c::t_4bcfbab50dca03 281,283-289,300
+packages/plugin-sdk/src/author-boundary.ts
+  s_d06f181913ff0c::t_0b9613a9f8cae5 4
+packages/plugin-sdk/src/author.ts
+  s_d06f181913ff0c::t_6d4971a17bc0d0 1,5-6,13-23,32-34
+packages/plugin-sdk/src/host.ts
+  s_d06f181913ff0c::t_a0cdb4eef9701f 298-303,337,548-553
+packages/plugin-sdk/src/index.ts
+  s_d06f181913ff0c::t_bf2c77dec18c45 1-10
+packages/plugin-sdk/src/loader.ts
+  s_d06f181913ff0c::t_4dd22a2efe36c6 23-24,621-625,627,698,702-711,716-722,728-729,731-732,770-772,828-840,854-860,863,867,908,933-939,960
+packages/plugin-sdk/src/runtime-compatibility.ts
+  s_d06f181913ff0c::t_ce73a7c5b7b8ea 5
+packages/plugin-sdk/src/static-entry.ts
+  s_d06f181913ff0c::t_24cac305a554ad 126,235-237
+packages/plugin-sdk/src/themes.ts
+  s_d06f181913ff0c::t_1ad55c98817d0c 114-115,118-119,127-141,180,186,233-250,286,288,293-301,304-307,310,317,346-348,351-353,355-395,400-413,424,436-441
+packages/plugin-sdk/src/validate.ts
+  s_d06f181913ff0c::t_f65c6ee63b14c2 152,157
+packages/skills/builtin/hh-theme-builder/SKILL.md
+  s_d06f181913ff0c::t_6f9ddf5a29b3e9 13-16
+packages/tools/src/index.ts
+  s_d06f181913ff0c::t_c96508b42f86df 20
+packages/tools/src/voice-call-tools.ts
+  s_d06f181913ff0c::t_0d9c248ca2dbce 1-193
+pnpm-lock.yaml
+  s_d06f181913ff0c::t_fda75514ad7027 186-188,5297-5301,5691-5693,6688-6690,7505-7517
+scripts/dev/local-plugins.mjs
+  s_d06f181913ff0c::t_d1544f5581732d 87-88
+tests/desktop/desktop-voice-call-settings.platform.test.mjs
+  s_d06f181913ff0c::t_6e3456f6893e7e 1-63
+tests/execution/voice-call-escalation.integration.test.mjs
+  s_d06f181913ff0c::t_9baf32c758478e 1-1302
+tests/execution/voice-call-gateway.e2e.test.mjs
+  s_d06f181913ff0c::t_4f4c9220e92fc7 1-128
+tests/plugins/npm-lifecycle.integration.test.mjs
+  s_d06f181913ff0c::t_7d928f3944d8fb 126-201,440,456
+tests/plugins/plugin-validate.unit.test.mjs
+  s_d06f181913ff0c::t_5573f058b0e773 67,225,240-261
+tests/plugins/themes.integration.test.mjs
+  s_d06f181913ff0c::t_83057b5da50c7a 11-12,20,28-29,87,175,180,195,200-201,216,227-228,230-236,238,242,247,323-350,415-424,531,587,590,592,619-620,628,636,671-1039
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "1f52d2ca99b1774e500c4e8ab4bd9389bec04469",
+  "prompts": {},
+  "sessions": {
+    "s_d06f181913ff0c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2980e-7573-7b42-858a-3e9726a91590",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
