@@ -3658,14 +3658,18 @@ export function ChatView({
               )}
             </div>
           )}
-        {purpose !== 'main' && failedTools > 0 && chat?.runId && chat.status !== 'failed' && (
-          <div className="runtime-progress" role="status">
-            <span>{t('desktop.chat.toolCallFailuresSummary', { count: failedTools })}</span>
-            <button className="pill" onClick={() => openRun(chat.runId!)}>
-              {t('desktop.chat.viewRunDetails')}
-            </button>
-          </div>
-        )}
+        {purpose !== 'main' &&
+          failedTools > 0 &&
+          chat?.runId &&
+          !sidechatRunRows.has(chat.runId) &&
+          chat.status !== 'failed' && (
+            <div className="runtime-progress" role="status">
+              <span>{t('desktop.chat.toolCallFailuresSummary', { count: failedTools })}</span>
+              <button className="pill" onClick={() => openRun(chat.runId!)}>
+                {t('desktop.chat.viewRunDetails')}
+              </button>
+            </div>
+          )}
         <div hidden={runsOpen}>{recommendations}</div>
       </ChatMessages>
       <div className="composer-area composer-dock" ref={chatFooter}>
