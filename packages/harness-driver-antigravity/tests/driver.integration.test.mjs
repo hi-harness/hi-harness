@@ -411,6 +411,19 @@ test('Antigravity driver strictly maps allow_once, denial, unmatched approval ca
   await harness.closeSession(session.id);
 });
 
+test('Antigravity driver reports tool parameter schema errors as invalid tool schema', async (t) => {
+  const harness = createScriptedHarness();
+  t.after(() => harness.dispose());
+
+  const session = await harness.createConversation();
+  const result = await harness.run(session.id, 'TOOL_SCHEMA_INVALID');
+  assert.equal(result.status, 'failed');
+  assert.equal(result.failureReason, 'model_tool_schema_invalid');
+  assert.match(result.failureDetails, /invalid parameter schema/);
+
+  await harness.closeSession(session.id);
+});
+
 test('Antigravity driver applies setSystemPrompt across turns while preserving native session ID', async (t) => {
   const harness = createScriptedHarness();
   t.after(() => harness.dispose());

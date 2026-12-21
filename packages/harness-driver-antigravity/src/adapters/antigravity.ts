@@ -1,6 +1,7 @@
 import {
   AcpRpcError,
   AcpSessionDriver,
+  AcpTransportError,
   extractAcpModels,
   fetchGeminiApiModels,
   findAcpModelConfig,
@@ -10,7 +11,7 @@ import {
   type AcpSessionResult,
   type AcpStartOptions,
 } from '@hi-harness/harness-adapter/driver-acp';
-import type { Snapshot, TokenUsage } from '@hi-harness/harness-adapter/driver';
+import type { RunFailureReason, Snapshot, TokenUsage } from '@hi-harness/harness-adapter/driver';
 import type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
 import { AntigravityKeySettings } from './antigravity-settings.js';
 export type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
@@ -72,6 +73,18 @@ export class AntigravityDriver extends AcpSessionDriver {
     capabilities: AcpInitializeResult['agentCapabilities'] | undefined,
   ): boolean {
     return supportsAntigravitySteer(version, capabilities);
+  }
+
+  protected override mapFailureReason(error: unknown): RunFailureReason {
+    // agy validates tool parameter schemas with Go RE2 before a prompt starts.
+    if (
+      !(error instanceof AcpTransportError) &&
+      /invalid parameter schema|not valid regex/i.test(
+        error instanceof Error ? error.message : String(error),
+      )
+    )
+      return 'model_tool_schema_invalid';
+    return super.mapFailureReason(error);
   }
 
   protected override mapUsage(raw: unknown): TokenUsage | undefined {

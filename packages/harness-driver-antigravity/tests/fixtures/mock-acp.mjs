@@ -661,6 +661,21 @@ rl.on('line', async (line) => {
           return;
         }
 
+        if (text === 'TOOL_SCHEMA_INVALID') {
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: {
+              code: -32603,
+              message:
+                "agent executor error: building toolbox: tool \"mcp_hh_feishu_chat_list\" advertises an invalid parameter schema: \"schema://tool-parameters.json#\" is not valid against metaschema: jsonschema validation failed with 'http://json-schema.org/draft-07/schema#'\n\nat '/properties/cursor/pattern': '^[^\\u0000-\\u001f\\u007f]+$' is not valid regex: error parsing regexp: invalid escape sequence: \\u",
+            },
+          });
+          activePromptId = null;
+          activePromptSessionId = null;
+          return;
+        }
+
         if (text === 'STOP_REFUSAL' || text === 'STOP_MAX_TOKENS') {
           send({
             jsonrpc: '2.0',
