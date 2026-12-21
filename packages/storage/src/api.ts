@@ -383,6 +383,8 @@ export interface CreateStoredGoalInput {
 export type { StringListEdit } from '@hi-harness/contracts';
 
 export interface UpdateStoredGoalInput {
+  /** Set by the agent tool, never by a model argument. */
+  requireCompletionEvidence?: true;
   goalId: string;
   expectedRevision: number;
   patch: GoalPatch;
@@ -393,7 +395,10 @@ export type GoalUpdateResult =
   | { status: 'not_found' }
   | { status: 'conflict' }
   /** 状态流转不允许，例如从终态改回 active。 */
-  | { status: 'invalid_transition' }
+  | {
+      status: 'invalid_transition';
+      reason?: 'unfinished_tasks' | 'update_required' | 'definition_changed';
+    }
   | InvalidItemNumber;
 
 export interface ListStoredGoalsQuery {
