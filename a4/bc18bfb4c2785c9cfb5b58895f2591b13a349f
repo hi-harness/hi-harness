@@ -1,0 +1,77 @@
+packages/plugin-sdk/src/author-boundary.ts
+  s_d06f181913ff0c::t_26d252ead7677c 4
+packages/plugin-sdk/src/static-entry.ts
+  s_d06f181913ff0c::t_26d252ead7677c 236-237
+  s_d06f181913ff0c::t_c9db7a8ac0b749 126,235
+packages/plugin-sdk/src/api.ts
+  s_d06f181913ff0c::t_26d252ead7677c 283-289,300
+  s_d06f181913ff0c::t_1023c9d5a742f1 281
+packages/plugin-sdk/src/host.ts
+  s_d06f181913ff0c::t_26d252ead7677c 299,548-553
+  s_d06f181913ff0c::t_9991544cb0d059 300-303
+  s_d06f181913ff0c::t_b78eb88e775b1c 298,337
+tests/plugins/plugin-validate.unit.test.mjs
+  s_d06f181913ff0c::t_9991544cb0d059 247-253
+  s_d06f181913ff0c::t_26d252ead7677c 67
+  s_d06f181913ff0c::t_3c9498d82c4cb2 225,240-246,254-261
+packages/plugin-sdk/src/author.ts
+  s_d06f181913ff0c::t_9991544cb0d059 15-23,32-34
+  s_d06f181913ff0c::t_26d252ead7677c 1,5-6,13-14
+apps/desktop/src/renderer/pages/settings/settings-form-dialog.tsx
+  s_d06f181913ff0c::t_69d6333eea6176 54,101-104,106
+apps/desktop/src/renderer/pages/connections/channel-settings.tsx
+  s_d06f181913ff0c::t_26d252ead7677c 420-422
+docs/developers/plugin.md
+  s_d06f181913ff0c::t_8ee5e2ce394d90 71,229-250,253
+docs/zh/developers/plugin.md
+  s_d06f181913ff0c::t_8ee5e2ce394d90 71,231-252,255
+apps/desktop/src/renderer/pages/connections/connections.tsx
+  s_d06f181913ff0c::t_26d252ead7677c 905-906
+packages/plugin-sdk/src/index.ts
+  s_d06f181913ff0c::t_26d252ead7677c 1
+  s_d06f181913ff0c::t_9991544cb0d059 2-10
+packages/plugin-sdk/npm/package.json
+  s_d06f181913ff0c::t_26d252ead7677c 3
+tests/plugins/npm-lifecycle.integration.test.mjs
+  s_d06f181913ff0c::t_26d252ead7677c 440,456
+  s_d06f181913ff0c::t_9991544cb0d059 129-199
+  s_d06f181913ff0c::t_59d6b67e8d02dd 126-128,200-201
+packages/contracts/src/channel.ts
+  s_d06f181913ff0c::t_26d252ead7677c 108-109,285-286,288-289,293-294
+  s_d06f181913ff0c::t_d8d6bbe0f4c84e 290-292
+packages/plugin-sdk/src/loader.ts
+  s_d06f181913ff0c::t_9991544cb0d059 621-622,624-625,703-709,717-720,731-732,829-835,855-860,863
+  s_d06f181913ff0c::t_0e4032d8664db9 23-24,623,627,698,702,710-711,716,721-722,728-729,770-772,828,836-838,933-934,936-939
+  s_d06f181913ff0c::t_27b8aafb1e4716 839-840,854,867,908,935,960
+packages/plugin-sdk/src/validate.ts
+  s_d06f181913ff0c::t_0e4032d8664db9 157
+  s_d06f181913ff0c::t_6aa6e4fcbc6d7d 152
+packages/plugin-sdk/README.md
+  s_d06f181913ff0c::t_8ee5e2ce394d90 144-146
+packages/plugin-sdk/npm/README.md
+  s_d06f181913ff0c::t_8ee5e2ce394d90 30-31
+packages/plugin-sdk/npm/build.mjs
+  s_d06f181913ff0c::t_9991544cb0d059 23-31
+scripts/dev/local-plugins.mjs
+  s_d06f181913ff0c::t_9991544cb0d059 87-88
+packages/plugin-sdk/src/runtime-compatibility.ts
+  s_d06f181913ff0c::t_26d252ead7677c 5
+packages/channel-host/src/host.ts
+  s_d06f181913ff0c::t_1546f9b6b89723 796
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "a4bc18bfb4c2785c9cfb5b58895f2591b13a349f",
+  "prompts": {},
+  "sessions": {
+    "s_d06f181913ff0c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2980e-7573-7b42-858a-3e9726a91590",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
