@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process';
-import { isAbsolute } from 'node:path';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { isAbsolute, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import {
   ClientApp,
@@ -81,6 +81,25 @@ function windowsShellCommand(command: string) {
   if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(command))
     return { command, shell: false };
   return { command: `"${command}"`, shell: true };
+}
+
+/** cmd.exe does not exit its children when terminated; kill the whole tree on Windows. */
+function killWindowsProcessTree(child: ChildProcess) {
+  const pid = child.pid;
+  const systemRoot = process.env.SystemRoot;
+  if (process.platform !== 'win32' || !pid || !systemRoot) {
+    child.kill();
+    return;
+  }
+  const killer = spawn(
+    join(systemRoot, 'System32', 'taskkill.exe'),
+    ['/pid', String(pid), '/t', '/f'],
+    { stdio: 'ignore', windowsHide: true },
+  );
+  killer.once('error', () => child.kill());
+  killer.once('exit', (code) => {
+    if (code !== 0) child.kill();
+  });
 }
 
 export interface AcpDriverOptions {
@@ -299,8 +318,12 @@ export class AcpDriver implements DriverPort {
     const stop = () => {
       if (!stopping) {
         connection.close();
-        child.kill();
-        const force = setTimeout(() => child.kill('SIGKILL'), 1000);
+        if (shim.shell) killWindowsProcessTree(child);
+        else child.kill();
+        const force = setTimeout(() => {
+          if (shim.shell) killWindowsProcessTree(child);
+          else child.kill('SIGKILL');
+        }, 1000);
         stopping = exited.finally(() => clearTimeout(force));
       }
       return stopping;

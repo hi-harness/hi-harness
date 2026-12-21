@@ -1,3 +1,6 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { join } from 'node:path';
+
 /** Format arguments for the service host's POSIX shell or PowerShell. */
 export function shellArgument(value: string) {
   return "'" + value.replaceAll("'", process.platform === 'win32' ? "''" : "'\\''") + "'";
@@ -11,6 +14,28 @@ export function windowsShimCommand(command: string) {
   if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(command))
     return { command, shell: false };
   return { command: `"${command}"`, shell: true };
+}
+
+/**
+ * Kill a Windows shell-wrapped command and its descendants. cmd.exe does not exit its
+ * children when it is terminated, so a bare child.kill() would leave the real CLI running.
+ */
+export function killWindowsProcessTree(child: ChildProcess) {
+  const pid = child.pid;
+  const systemRoot = process.env.SystemRoot;
+  if (process.platform !== 'win32' || !pid || !systemRoot) {
+    child.kill();
+    return;
+  }
+  const killer = spawn(
+    join(systemRoot, 'System32', 'taskkill.exe'),
+    ['/pid', String(pid), '/t', '/f'],
+    { stdio: 'ignore', windowsHide: true },
+  );
+  killer.once('error', () => child.kill());
+  killer.once('exit', (code) => {
+    if (code !== 0) child.kill();
+  });
 }
 
 // Installer lifecycle scripts get the OS, network and certificate settings they need.

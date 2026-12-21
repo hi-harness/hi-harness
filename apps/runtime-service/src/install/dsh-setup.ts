@@ -10,7 +10,7 @@ import {
 } from '@hi-harness/fs';
 import { createHarness } from '@hi-harness/harness-adapter';
 import { localHarnessEnvironment } from '../launch/environment.js';
-import { windowsShimCommand } from './environment.js';
+import { killWindowsProcessTree, windowsShimCommand } from './environment.js';
 
 type DiscoveredEntry = { command: string; args: string[]; version: string };
 
@@ -86,17 +86,21 @@ async function hasDshModels(entry: DiscoveredEntry, env: NodeJS.ProcessEnv): Pro
   });
 }
 
-function terminateChild(child: ChildProcess): Promise<void> {
+function terminateChild(child: ChildProcess, shell = false): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise<void>((resolve) => {
     const done = () => {
       clearTimeout(force);
       resolve();
     };
+    const terminate = (signal?: NodeJS.Signals) => {
+      if (shell) killWindowsProcessTree(child);
+      else child.kill(signal);
+    };
     child.once('close', done);
-    child.kill();
+    terminate();
     const force = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      if (child.exitCode === null && child.signalCode === null) terminate('SIGKILL');
     }, 1000);
     force.unref();
   });
@@ -106,7 +110,7 @@ export function createDshSetupManager(options: {
   discover(kind: 'dsh'): Promise<DiscoveredEntry | undefined>;
   localRuntime: boolean;
 }) {
-  let activeDshConfig: { child: ChildProcess } | undefined;
+  let activeDshConfig: { child: ChildProcess; shell: boolean } | undefined;
 
   async function status(kind: 'dsh', canManage: boolean): Promise<NativeCliSetupStatus> {
     const host = hostname();
@@ -158,7 +162,7 @@ export function createDshSetupManager(options: {
       windowsHide: true,
       ...(shim.shell ? { shell: true } : {}),
     });
-    const record = { child };
+    const record = { child, shell: shim.shell };
     activeDshConfig = record;
     const clear = () => {
       if (activeDshConfig === record) activeDshConfig = undefined;
@@ -184,14 +188,14 @@ export function createDshSetupManager(options: {
   async function cancelDshConfigure(canManage: boolean): Promise<NativeCliActionResult> {
     const current = activeDshConfig;
     activeDshConfig = undefined;
-    if (current) await terminateChild(current.child);
+    if (current) await terminateChild(current.child, current.shell);
     return { status: 'cancelled', setup: await status('dsh', canManage) };
   }
 
   async function dispose(): Promise<void> {
     const tasks: Promise<void>[] = [];
     if (activeDshConfig) {
-      tasks.push(terminateChild(activeDshConfig.child));
+      tasks.push(terminateChild(activeDshConfig.child, activeDshConfig.shell));
       activeDshConfig = undefined;
     }
     await Promise.all(tasks);
