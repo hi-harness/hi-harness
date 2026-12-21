@@ -3,6 +3,16 @@ export function shellArgument(value: string) {
   return "'" + value.replaceAll("'", process.platform === 'win32' ? "''" : "'\\''") + "'";
 }
 
+/**
+ * Windows batch launchers (.cmd/.bat) only run through cmd.exe. Quote the path as well,
+ * so install locations with spaces such as "DeepSeek Harness" stay intact.
+ */
+export function windowsShimCommand(command: string) {
+  if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(command))
+    return { command, shell: false };
+  return { command: `"${command}"`, shell: true };
+}
+
 // Installer lifecycle scripts get the OS, network and certificate settings they need.
 export function installEnvironment(home: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};

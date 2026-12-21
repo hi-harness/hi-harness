@@ -10,6 +10,7 @@ import {
 } from '@hi-harness/fs';
 import { createHarness } from '@hi-harness/harness-adapter';
 import { localHarnessEnvironment } from '../launch/environment.js';
+import { windowsShimCommand } from './environment.js';
 
 type DiscoveredEntry = { command: string; args: string[]; version: string };
 
@@ -149,11 +150,13 @@ export function createDshSetupManager(options: {
     const entry = await options.discover('dsh');
     if (!entry) throw new Error('harness_cli_missing');
     const env = await localHarnessEnvironment(process.env);
-    const child = spawn(entry.command, [...entry.args, '--profile', 'web'], {
+    const shim = windowsShimCommand(entry.command);
+    const child = spawn(shim.command, [...entry.args, '--profile', 'web'], {
       cwd: homedir(),
       env: { ...env, DSH_TELEMETRY_DISABLED: '1' },
       stdio: ['ignore', 'ignore', 'ignore'],
       windowsHide: true,
+      ...(shim.shell ? { shell: true } : {}),
     });
     const record = { child };
     activeDshConfig = record;

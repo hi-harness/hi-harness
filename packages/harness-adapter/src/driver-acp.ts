@@ -76,6 +76,13 @@ export type {
   ClientApp as AcpClientApp,
 } from '@agentclientprotocol/sdk/unstable';
 
+/** Windows batch launchers (.cmd/.bat) only run through cmd.exe; quote paths with spaces. */
+function windowsShellCommand(command: string) {
+  if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(command))
+    return { command, shell: false };
+  return { command: `"${command}"`, shell: true };
+}
+
 export interface AcpDriverOptions {
   cwd: string;
   command?: string;
@@ -255,16 +262,14 @@ export class AcpDriver implements DriverPort {
 
   private startProcess() {
     if (this.disposed) throw new Error('Driver disposed');
-    const child = spawn(
-      this.options.command ?? this.name,
-      [...(this.options.commandArgs ?? []), ...this.launchArgs],
-      {
-        cwd: this.options.cwd,
-        env: this.options.env ?? process.env,
-        stdio: ['pipe', 'pipe', 'ignore'],
-        windowsHide: true,
-      },
-    );
+    const shim = windowsShellCommand(this.options.command ?? this.name);
+    const child = spawn(shim.command, [...(this.options.commandArgs ?? []), ...this.launchArgs], {
+      cwd: this.options.cwd,
+      env: this.options.env ?? process.env,
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true,
+      ...(shim.shell ? { shell: true } : {}),
+    });
     const exited = new Promise<void>((resolve) => child.once('close', () => resolve()));
     const activeTurn = (id: string): AcpTurn | undefined => {
       const session = this.sessions.get(id);
