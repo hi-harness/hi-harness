@@ -1,0 +1,20 @@
+packages/harness-adapter/src/acp-session-driver.ts
+  h_294d6cfcde7f02 827-840,1451,1584,1608
+packages/harness-driver-antigravity/src/adapters/antigravity.ts
+  h_294d6cfcde7f02 13,77-89
+packages/harness-driver-antigravity/tests/driver.integration.test.mjs
+  h_294d6cfcde7f02 828-863
+packages/harness-driver-antigravity/tests/fixtures/mock-acp.mjs
+  h_294d6cfcde7f02 786-833
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "867e5919f4a3d4c90f6678128c0d8665282001f2",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
