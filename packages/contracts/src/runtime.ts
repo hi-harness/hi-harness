@@ -22,6 +22,24 @@ export const installableHarnessKinds = [
   'dsh',
 ] as const;
 export type InstallableHarnessKind = (typeof installableHarnessKinds)[number];
+export type HarnessInstallStage = 'downloading' | 'installing' | 'initializing';
+export type HarnessInstallState =
+  | 'idle'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled'
+  | 'timed_out';
+export interface HarnessInstallProgress {
+  kind: InstallableHarnessKind;
+  state: HarnessInstallState;
+  stage?: HarnessInstallStage;
+  receivedBytes?: number;
+  totalBytes?: number;
+  percent?: number;
+  /** True while cancellation is terminating active subprocesses and cleaning staged files. */
+  cancelling?: boolean;
+}
 export interface OpenCodeSetupStatus {
   hasCredentials: boolean;
   /** Run on the Runtime host in the same OpenCode environment as the managed CLI. */

@@ -12,6 +12,7 @@ import {
 import { localizeChannelPresentation } from '@hi-harness/plugin-sdk/browser';
 import { desktopAgentName, desktopLanguage, t } from '../../i18n/locale.js';
 import {
+  cancelHarnessSetup,
   HarnessSetupProgress,
   setupHarness,
   setupLabel,
@@ -691,11 +692,15 @@ function AgentSelection({
         });
       }
     } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      if (code === 'harness_install_cancelled') return;
       setError(
         t(
-          error instanceof Error && error.message === 'harness_install_failed'
-            ? 'settings.harnessSettings.installFailed'
-            : 'settings.onboarding.setupIsUnconfirmedCheckThe',
+          code === 'harness_install_timed_out'
+            ? 'settings.harnessSettings.installTimedOut'
+            : code === 'harness_install_failed'
+              ? 'settings.harnessSettings.installFailed'
+              : 'settings.onboarding.setupIsUnconfirmedCheckThe',
         ),
       );
     } finally {
@@ -1096,7 +1101,14 @@ function AgentSelection({
                   </div>
                   {progress && (
                     <div className="harness-pick-drawer">
-                      <HarnessSetupProgress progress={progress} />
+                      <HarnessSetupProgress
+                        progress={progress}
+                        onCancel={
+                          isInstallableHarnessKind(kind)
+                            ? () => void cancelHarnessSetup(kind)
+                            : undefined
+                        }
+                      />
                     </div>
                   )}
                   {claudeExpanded && (

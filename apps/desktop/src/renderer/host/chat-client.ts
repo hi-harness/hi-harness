@@ -178,7 +178,7 @@ const transport: ChatTransport = {
       path === '/v1/plugins/uninstall'
         ? 1_900_000
         : path.startsWith('/v1/harness-installations')
-          ? method === 'GET'
+          ? method === 'GET' || path.endsWith('/install/cancel')
             ? 60_000
             : path === '/v1/harness-installations/dsh/install'
               ? 50 * 60_000

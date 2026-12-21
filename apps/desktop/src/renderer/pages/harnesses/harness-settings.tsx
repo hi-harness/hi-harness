@@ -22,6 +22,7 @@ import { ModelSettingsPanel } from '../models/model-settings.js';
 import { t } from '../../i18n/locale.js';
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import {
+  cancelHarnessSetup,
   HarnessSetupProgress,
   setupHarness,
   setupLabel,
@@ -730,15 +731,18 @@ export function HarnessSettingsPanel({
       if (!current()) return;
       if (activate) setSelectedKind('opencode');
       const code = failure instanceof Error ? failure.message : String(failure);
+      if (code === 'harness_install_cancelled') return;
       report(
         'error',
-        code === 'harness_install_failed'
-          ? 'settings.harnessSettings.installFailed'
-          : code.includes('harness_cli_missing')
-            ? 'settings.harnessSettings.cliUnavailable'
-            : code.includes('harness_connect_timeout')
-              ? 'settings.harnessSettings.setupIsStillInProgress'
-              : 'settings.harnessSettings.connectionFailed',
+        code === 'harness_install_timed_out'
+          ? 'settings.harnessSettings.installTimedOut'
+          : code === 'harness_install_failed'
+            ? 'settings.harnessSettings.installFailed'
+            : code.includes('harness_cli_missing')
+              ? 'settings.harnessSettings.cliUnavailable'
+              : code.includes('harness_connect_timeout')
+                ? 'settings.harnessSettings.setupIsStillInProgress'
+                : 'settings.harnessSettings.connectionFailed',
       );
     } finally {
       if (activate) setStartingOpenCode(false);
@@ -1111,7 +1115,10 @@ export function HarnessSettingsPanel({
                         </div>
                       </div>
                       {progress ? (
-                        <HarnessSetupProgress progress={progress} />
+                        <HarnessSetupProgress
+                          progress={progress}
+                          onCancel={() => void cancelHarnessSetup(kind)}
+                        />
                       ) : (
                         kind !== 'codex' && <p>{description}</p>
                       )}

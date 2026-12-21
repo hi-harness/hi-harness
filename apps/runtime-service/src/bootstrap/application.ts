@@ -2883,6 +2883,9 @@ async function startWithProvider(
           );
           return status;
         },
+        installProgress: (kind) => installs.installProgress?.(kind) ?? { kind, state: 'idle' },
+        cancelInstall: async (kind) =>
+          installs.cancelInstall ? installs.cancelInstall(kind) : { kind, state: 'idle' },
         async install(kind) {
           const before = kind === 'codex' ? await installs.discover(kind) : undefined;
           const entry = await installs.install(kind);

@@ -92,3 +92,94 @@ test('GET /v1/harness-installations/gemini/setup requires canManage permission',
   assert.equal(res.statusCode, 200);
   assert.equal(JSON.parse(res.body).canManage, true);
 });
+
+test('GET and POST cancel harness install progress routes require canManage and forward to Runtime', async () => {
+  let allowManage = false;
+  let progressCalls = 0;
+  let cancelCalls = 0;
+  const services = {
+    harnessInstallations: {
+      canManage: async () => allowManage,
+      status: async () => ({}),
+      codexStatus: async () => ({}),
+      configureCodex: async () => {},
+      install: async () => ({ version: '0.2.2-rc.5' }),
+      installProgress: (kind) => {
+        progressCalls += 1;
+        return { kind, state: 'running', stage: 'installing' };
+      },
+      cancelInstall: async (kind) => {
+        cancelCalls += 1;
+        return { kind, state: 'cancelled', stage: 'installing' };
+      },
+      connect: async () => ({ profileId: 'openclaw' }),
+    },
+  };
+  const context = {
+    principalId: 'user-1',
+    scope: { tenantId: 'default', accountId: 'user-1', agentId: 'default' },
+  };
+  const progressUrl = new URL('http://127.0.0.1:4317/v1/harness-installations/dsh/install');
+  const cancelUrl = new URL('http://127.0.0.1:4317/v1/harness-installations/dsh/install/cancel');
+
+  for (const [method, url] of [
+    ['GET', progressUrl],
+    ['POST', cancelUrl],
+  ]) {
+    await assert.rejects(
+      () =>
+        routeRuntime(
+          services,
+          context,
+          url,
+          createReq(method, url.pathname),
+          createRes(),
+          async () => ({}),
+        ),
+      (err) => err instanceof ApplicationError && err.code === 'forbidden',
+    );
+  }
+  assert.equal(progressCalls, 0);
+  assert.equal(cancelCalls, 0);
+
+  allowManage = true;
+  const progressRes = createRes();
+  assert.equal(
+    await routeRuntime(
+      services,
+      context,
+      progressUrl,
+      createReq('GET', progressUrl.pathname),
+      progressRes,
+      async () => ({}),
+    ),
+    true,
+  );
+  assert.equal(progressRes.statusCode, 200);
+  assert.deepEqual(JSON.parse(progressRes.body), {
+    kind: 'dsh',
+    state: 'running',
+    stage: 'installing',
+  });
+
+  const cancelRes = createRes();
+  assert.equal(
+    await routeRuntime(
+      services,
+      context,
+      cancelUrl,
+      createReq('POST', cancelUrl.pathname),
+      cancelRes,
+      async () => ({}),
+    ),
+    true,
+  );
+  assert.equal(cancelRes.statusCode, 200);
+  assert.deepEqual(JSON.parse(cancelRes.body), {
+    kind: 'dsh',
+    state: 'cancelled',
+    stage: 'installing',
+  });
+  assert.equal(progressCalls, 1);
+  assert.equal(cancelCalls, 1);
+});
