@@ -510,6 +510,7 @@ function AgentSelection({
       !checkingKind(item.kind) &&
       (item.kind === 'antigravity' ||
         item.kind === 'gemini' ||
+        item.kind === 'qwen-code' ||
         needsProfileProbe(item.kind) ||
         !isInstallableHarnessKind(item.kind) ||
         (item.kind === 'opencode' && installed.unsupportedOpenCode) ||
@@ -616,6 +617,7 @@ function AgentSelection({
             'gemini',
             'claude-code',
             'dsh',
+            'qwen-code',
           ]);
         } finally {
           if (current()) setDetectionPending(false);

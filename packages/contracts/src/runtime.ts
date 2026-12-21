@@ -10,6 +10,7 @@ export const runtimeKinds = [
   'antigravity',
   'gemini',
   'dsh',
+  'qwen-code',
 ] as const;
 export const installableHarnessKinds = [
   'codex',
@@ -20,6 +21,7 @@ export const installableHarnessKinds = [
   'antigravity',
   'gemini',
   'dsh',
+  'qwen-code',
 ] as const;
 export type InstallableHarnessKind = (typeof installableHarnessKinds)[number];
 export interface OpenCodeSetupStatus {

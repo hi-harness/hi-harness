@@ -1359,6 +1359,10 @@ export const zhCN = {
     '使用服务主机上的 Antigravity CLI（agy），可用已有登录或 Gemini API Key。',
   'settings.harnessSettings.usesYourConfiguredGemini':
     '使用本机已安装的 Gemini CLI（gemini）及其账号或 API Key 模型。',
+  'settings.harnessSettings.usesYourConfiguredQwenCode':
+    '使用本机已安装的 Qwen Code（qwen）及其账号、服务商配置和模型。',
+  'settings.harnessSettings.qwenCodeSignIn':
+    '如需登录，请在服务主机终端运行 qwen 并输入 /auth 完成配置，然后点击「重新检测」。',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
   'settings.harnessSettings.antigravitySignIn':
     '可沿用已有登录。如需登录，在服务主机运行 agy acp --login，然后重新检查。',
@@ -5145,6 +5149,10 @@ export const en = {
     'Uses Antigravity CLI (agy) on the Runtime host with your existing sign-in or a Gemini API key.',
   'settings.harnessSettings.usesYourConfiguredGemini':
     'Uses your installed Gemini CLI (gemini) and account or API key models.',
+  'settings.harnessSettings.usesYourConfiguredQwenCode':
+    'Uses your installed Qwen Code CLI (qwen), account or provider configuration, and models.',
+  'settings.harnessSettings.qwenCodeSignIn':
+    'To sign in, run qwen on the service host and complete /auth, then select Check again.',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
   'settings.harnessSettings.antigravitySignIn':
     'You can use your existing sign-in. To sign in, run agy acp --login on the Runtime host, then click Check again.',

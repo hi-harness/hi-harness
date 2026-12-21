@@ -2868,7 +2868,10 @@ async function startWithProvider(
               const entry = await installs.discover(kind, true);
               if (
                 requestedKind &&
-                (kind === 'dsh' || kind === 'claude-code' || kind === 'opencode')
+                (kind === 'dsh' ||
+                  kind === 'claude-code' ||
+                  kind === 'opencode' ||
+                  kind === 'qwen-code')
               )
                 await nativeRuntime?.runtimes.invalidateManagedEntry(
                   kind,
@@ -2902,6 +2905,7 @@ async function startWithProvider(
             kind === 'antigravity' ||
             kind === 'gemini' ||
             kind === 'dsh' ||
+            kind === 'qwen-code' ||
             (kind === 'codex' && before?.command !== entry.command)
           )
             await nativeRuntime?.runtimes.invalidateManagedEntry(kind);

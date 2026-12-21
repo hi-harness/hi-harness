@@ -59,7 +59,8 @@ async function main(
         kind === 'openclaw' ||
         kind === 'opencode' ||
         kind === 'dsh' ||
-        kind === 'claude-code',
+        kind === 'claude-code' ||
+        kind === 'qwen-code',
     );
     const status: HarnessInstallationStatus = {};
     await Promise.all(

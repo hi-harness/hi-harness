@@ -68,6 +68,7 @@ const descriptions = {
   opencode: 'settings.harnessSettings.startsADedicatedServiceWith',
   antigravity: 'settings.harnessSettings.usesYourConfiguredAntigravity',
   gemini: 'settings.harnessSettings.usesYourConfiguredGemini',
+  'qwen-code': 'settings.harnessSettings.usesYourConfiguredQwenCode',
 } as const;
 export type CodexCliStatus = {
   accountManageable?: boolean;
@@ -626,7 +627,9 @@ export function HarnessSettingsPanel({
     setSelectedKind('codex');
   }
 
-  async function recheckCli(kind: 'opencode' | 'dsh' | 'antigravity' | 'claude-code' | 'gemini') {
+  async function recheckCli(
+    kind: 'opencode' | 'dsh' | 'antigravity' | 'claude-code' | 'gemini' | 'qwen-code',
+  ) {
     const local = cache.local;
     const profile: SettingsRead<ChatProfile[]> = { value: cache.profiles[kind]?.value };
     cache.profiles[kind] = profile;
@@ -692,7 +695,11 @@ export function HarnessSettingsPanel({
       if (!current()) return;
       const [items, status] = await Promise.all([
         client.profiles(kind),
-        kind === 'dsh' || kind === 'antigravity' || kind === 'claude-code' || kind === 'gemini'
+        kind === 'dsh' ||
+        kind === 'antigravity' ||
+        kind === 'claude-code' ||
+        kind === 'gemini' ||
+        kind === 'qwen-code'
           ? client.harnessInstallation(kind).catch(() => undefined)
           : undefined,
       ]);
@@ -721,6 +728,7 @@ export function HarnessSettingsPanel({
           ((kind === 'dsh' ||
             kind === 'antigravity' ||
             kind === 'gemini' ||
+            kind === 'qwen-code' ||
             kind === 'claude-code') &&
             !items.some((item) => item.availability === 'ready'))
           ? 'settings.harnessSettings.cliInstalled'
@@ -777,7 +785,8 @@ export function HarnessSettingsPanel({
           const isDsh = kind === 'dsh';
           const isPi = kind === 'pi';
           const isClaudeCode = kind === 'claude-code';
-          const showCliStatus = isDsh || isClaudeCode;
+          const isQwenCode = kind === 'qwen-code';
+          const showCliStatus = isDsh || isClaudeCode || isQwenCode;
           if (
             showCliStatus &&
             result &&
@@ -1476,6 +1485,9 @@ export function HarnessSettingsPanel({
                             </CliCode>
                           </>
                         )}
+                      {isQwenCode && installed && !progress && (
+                        <p>{t('settings.harnessSettings.qwenCodeSignIn')}</p>
+                      )}
                       {(isGemini || isAntigravity) &&
                         (ready || localHarnesses?.[kind]) &&
                         !progress && (
