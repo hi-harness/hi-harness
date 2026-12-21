@@ -53,6 +53,14 @@ test('show descriptions or compact commands while preserving quoted arguments', 
   assert.equal(displayCommand('a'.repeat(100)), 'a'.repeat(79) + '…');
 });
 
+test('preview truncated wrappers and preserve shell arguments and redirections', () => {
+  assert.equal(displayCommand('/bin/zsh -lc "cd /tmp/app && pnpm test …'), 'pnpm test …');
+  assert.equal(displayCommand('pnpm test 2>&1 && echo done'), 'pnpm test 2>&1');
+  assert.equal(displayCommand('echo a\\&b'), 'echo a\\&b');
+  assert.equal(displayCommand('echo "a\\"; b" && done'), 'echo "a\\"; b"');
+  assert.equal(displayCommand("echo 'a&b' &>log; done"), "echo 'a&b' &>log");
+});
+
 test('group aliases by first appearance and include unseen or unclassified calls in the remainder', () => {
   const steps = [
     'CommandExecution',
@@ -70,5 +78,5 @@ test('group aliases by first appearance and include unseen or unclassified calls
   assert.equal(summarizeSteps(steps, 9), '运行 2 条命令、读取 1 个文件、其他 6 项');
   assert.equal(summarizeSteps([]), '');
   assert.equal(runToolLabel('CommandExecution'), '执行命令');
-  assert.equal(runToolLabel('custom', '', true), '执行操作');
+  assert.equal(runToolLabel('custom'), '执行操作');
 });

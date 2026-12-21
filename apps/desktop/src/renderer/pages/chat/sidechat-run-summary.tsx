@@ -110,15 +110,23 @@ function RunStepRow({ step }: { step: ReturnType<typeof buildRunSteps>[number] }
         onClick={() => setOpen(!open)}
       >
         <Icon name={stepIcons[kind]} />
-        <span className="sidechat-t3-worked-step-name">{runToolLabel(name, input, true)}</span>
+        <span className="sidechat-t3-worked-step-name">{runToolLabel(name, input)}</span>
         {input && (
           <span className="sidechat-t3-worked-step-arg">
             {kind === 'command' ? displayCommand(input) : input}
           </span>
         )}
       </button>
-      {open && input && <pre aria-label={t('desktop.developerTools.input')}>{input}</pre>}
-      {open && output && <pre aria-label={t('desktop.developerTools.output')}>{output}</pre>}
+      {open && input && (
+        <pre tabIndex={0} aria-label={t('desktop.developerTools.input')}>
+          {input}
+        </pre>
+      )}
+      {open && output && (
+        <pre tabIndex={0} aria-label={t('desktop.developerTools.output')}>
+          {output}
+        </pre>
+      )}
     </>
   );
 }

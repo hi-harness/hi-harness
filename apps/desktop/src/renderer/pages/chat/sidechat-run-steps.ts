@@ -70,13 +70,39 @@ export function displayCommand(input: string) {
       // A snapshot may contain truncated JSON.
     }
   }
-  command = command
-    .replace(/^(?:\/\S*\/)?(?:ba|z|da)?sh\s+-(?:l?c|cl)\s+(['"])([\s\S]*)\1$/, '$2')
-    .trim();
-  // Split shell statements only outside quoted arguments.
-  const statements = command.match(/(?:[^'"&;\n]|"[^"]*"|'[^']*')+/g);
-  const first = statements?.map((s) => s.trim()).find((s) => s && !/^(cd|export)\s/.test(s));
-  return compact(first || command);
+  const wrapper = /^(?:\/\S*\/)?(?:ba|z|da)?sh\s+-(?:l?c|cl)\s+(['"])/.exec(command);
+  if (wrapper) {
+    // A bounded snapshot can end before the wrapper's closing quote.
+    command = command.slice(wrapper[0].length);
+    if (command.endsWith(wrapper[1]!)) command = command.slice(0, -1);
+    if (wrapper[1] === '"') command = command.replace(/\\(["\\])/g, '$1');
+  }
+  let quote = '';
+  let start = 0;
+  for (let i = 0; i <= command.length; i++) {
+    const char = command[i];
+    if (char !== undefined) {
+      if (char === '\\' && quote !== "'") {
+        if (i + 1 < command.length) i++;
+        continue;
+      }
+      if (quote) {
+        if (char === quote) quote = '';
+        continue;
+      }
+      if (char === '"' || char === "'") {
+        quote = char;
+        continue;
+      }
+      if (char === '&') {
+        if (/[<>]/.test(command[i - 1] ?? '') || command[i + 1] === '>') continue;
+      } else if (char !== ';' && char !== '\n') continue;
+    }
+    const statement = command.slice(start, i).trim();
+    if (statement && !/^(cd|export)\s/.test(statement)) return compact(statement);
+    start = i + 1;
+  }
+  return compact(command);
 }
 
 export function summarizeSteps(steps: readonly Pick<RunStep, 'kind'>[], total = steps.length) {

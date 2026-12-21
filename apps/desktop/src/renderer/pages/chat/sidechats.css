@@ -710,6 +710,9 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.sidechat-t3-worked-steps pre:focus-visible {
+  box-shadow: var(--hh-focus-ring);
+}
 .sidechat-t3-worked-more {
   align-self: flex-start;
   margin-top: 2px;

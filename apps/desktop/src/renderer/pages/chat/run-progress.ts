@@ -48,15 +48,12 @@ const toolLabels = new Map<string, MessageKey>([
   ['web_fetch', 'desktop.chat.readWebPage'],
 ]);
 
-export function runToolLabel(name: string, input?: string, hideUnknownName = false) {
+export function runToolLabel(name: string, input?: string) {
   const skill = skillName(name, input);
   if (skill) return t('desktop.chat.readNamedSkill', { skill });
   const key = toolLabels.get(name);
   if (key) return t(key);
-  const kind = stepKind(name);
-  return kind === 'other' && !hideUnknownName
-    ? t('desktop.chat.runNamedAction', { action: name })
-    : t(kindLabels[kind]);
+  return t(kindLabels[stepKind(name)]);
 }
 
 type ToolStart = Extract<RuntimeEvent, { type: 'tool_started' }>;
