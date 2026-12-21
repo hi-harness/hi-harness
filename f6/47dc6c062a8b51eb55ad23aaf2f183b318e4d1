@@ -1,0 +1,25 @@
+packages/harness-driver-pi/src/adapters/pi-rpc.ts
+  s_d06f181913ff0c::t_104a107ac82db7 23-26,59,191,194
+packages/harness-driver-pi/src/adapters/pi.ts
+  s_d06f181913ff0c::t_e2d0d7a62cb6ad 6,32,35-65,368,576,715-724,732
+packages/harness-driver-pi/src/pi-extension.ts
+  s_d06f181913ff0c::t_92d5f1cc4de1dc 181
+packages/harness-driver-pi/tests/conversation.integration.test.mjs
+  s_d06f181913ff0c::t_ef10c1267b08a1 444-626
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "f647dc6c062a8b51eb55ad23aaf2f183b318e4d1",
+  "prompts": {},
+  "sessions": {
+    "s_d06f181913ff0c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2980e-7573-7b42-858a-3e9726a91590",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
