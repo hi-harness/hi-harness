@@ -1,0 +1,14 @@
+packages/harness-driver-antigravity/tests/driver.integration.test.mjs
+  h_294d6cfcde7f02 837
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "e42912a1bfba94bd82148516e35896075963d6ac",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
