@@ -5,6 +5,7 @@ import {
   acpEntryIdentity,
   claudeCodeLoginCommand,
   openCodeTransport,
+  qwenCodeSignInCommand,
   harnessKinds,
   installPluginPackage,
   latestPluginRelease,
@@ -2882,6 +2883,8 @@ async function startWithProvider(
               status[kind] = Boolean(entry && !entry.unsupportedOpenCode);
               if (kind === 'claude-code' && entry && canManage)
                 status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
+              if (kind === 'qwen-code' && entry && canManage)
+                status.qwenCodeSignInCommand = qwenCodeSignInCommand(entry);
               if (kind === 'opencode' && entry?.version && !entry.unsupportedOpenCode) {
                 status.openCodeVersion = entry.version;
                 if (openCodeTransport(entry.version) === 'acp')

@@ -79,6 +79,11 @@ export function claudeCodeLoginCommand(entry: Entry) {
   const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
   return (windows ? '& ' : '') + command + ' auth login';
 }
+export function qwenCodeSignInCommand(entry: Entry) {
+  if (!entry.args.length) return 'qwen';
+  const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
+  return (windows ? '& ' : '') + command;
+}
 
 const direct = (command: string): Entry => ({ command, args: [] });
 const executableNames = (kind: InstallKind): readonly string[] =>

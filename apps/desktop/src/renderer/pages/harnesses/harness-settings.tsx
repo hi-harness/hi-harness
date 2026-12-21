@@ -654,6 +654,7 @@ export function HarnessSettingsPanel({
       if (!(kind in status)) delete next[kind];
       if (kind === 'claude-code' && !status.claudeCodeLoginCommand)
         delete next.claudeCodeLoginCommand;
+      if (kind === 'qwen-code' && !status.qwenCodeSignInCommand) delete next.qwenCodeSignInCommand;
       if (kind === 'opencode') {
         if (!status.openCodeVersion) delete next.openCodeVersion;
         if (!status.openCodeAcpVersion) delete next.openCodeAcpVersion;
@@ -1485,9 +1486,16 @@ export function HarnessSettingsPanel({
                             </CliCode>
                           </>
                         )}
-                      {isQwenCode && installed && !progress && (
-                        <p>{t('settings.harnessSettings.qwenCodeSignIn')}</p>
-                      )}
+                      {isQwenCode &&
+                        installed &&
+                        localHarnesses?.canManage &&
+                        !localError &&
+                        !progress && (
+                          <>
+                            <p>{t('settings.harnessSettings.qwenCodeSignIn')}</p>
+                            <CliCode>{localHarnesses.qwenCodeSignInCommand ?? 'qwen'}</CliCode>
+                          </>
+                        )}
                       {(isGemini || isAntigravity) &&
                         (ready || localHarnesses?.[kind]) &&
                         !progress && (
