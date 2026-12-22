@@ -210,3 +210,46 @@ test('Qwen Code refuses a resume when the original provider is gone but another 
     /model_provider_unavailable/,
   );
 });
+
+test('Qwen Code resumes a saved legacy model ID against a route-ID catalog and keeps the original provider', async (t) => {
+  const configPath = await providerConfigFile(t, {
+    active: 'A',
+    providers: [provider('A', 'Shared A'), provider('B', 'Shared B')],
+  });
+  const env = { ...process.env, MOCK_ACP_PROVIDER_CONFIG: configPath };
+  const harness = createScriptedHarness({ env });
+  t.after(() => harness.dispose());
+  const modelA = (await harness.listModels()).find((model) => model.name === 'Shared A');
+  assert.equal(modelA?.id, 'qwen-route:v1:a');
+  assert.ok(modelA?.provider);
+  const legacySelection = { id: 'shared-model(openai)', provider: modelA.provider };
+  const session = await harness.createConversation({
+    model: legacySelection,
+    permission: 'ask',
+  });
+  const first = await harness.run(session.id, 'FIRST');
+  assert.equal(first.status, 'completed');
+  assert.match(first.text, /provider=A /);
+  assert.match(first.text, /model=qwen-route:v1:a /);
+  await harness.closeSession(session.id);
+
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      active: 'B',
+      providers: [provider('A', 'Shared A'), provider('B', 'Shared B')],
+    }),
+  );
+  const harness2 = createScriptedHarness({ env });
+  t.after(() => harness2.dispose());
+  const resumed = await harness2.resumeSession(session, {
+    model: legacySelection,
+    permission: 'ask',
+  });
+  const second = await harness2.run(resumed.id, 'SECOND');
+  assert.equal(second.status, 'completed');
+  assert.match(second.text, /provider=A /);
+  assert.match(second.text, /model=qwen-route:v1:a /);
+  assert.match(second.text, /echo=SECOND/);
+  await harness2.closeSession(resumed.id);
+});
