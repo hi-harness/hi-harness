@@ -53,7 +53,11 @@ async function fixture(t, maxConcurrentRuns, runTimeoutMs) {
     storage,
     runtimes: { list: () => [{ profileId: 'local' }], acquire: async () => adapter },
     onEvent: async (_, owner, id, event) =>
-      events.push([owner.conversationId, event.state, event.failureReason]),
+      events.push(
+        event.type === 'text'
+          ? [owner.conversationId, 'text', event.text]
+          : [owner.conversationId, event.state, event.failureReason],
+      ),
   };
   const execution = createExecutionService(options);
   t.after(async () => {
@@ -351,11 +355,25 @@ async function lateSend(t) {
     return handle;
   };
   f.adapter.observe = async function* (handle) {
-    if (handle.nativeRunId === 'sending') {
-      observing.resolve();
-      yield { type: 'started', sequence: 1, nativeRunId: handle.nativeRunId };
-    }
-    yield* observe(handle);
+    if (handle.nativeRunId !== 'sending') return yield* observe(handle);
+    observing.resolve();
+    const { nativeRunId } = handle;
+    let sequence = 0;
+    const text = (itemId, mode, text) => ({
+      nativeRunId,
+      sequence: ++sequence,
+      type: 'text',
+      itemId,
+      mode,
+      text,
+    });
+    yield { type: 'started', sequence: ++sequence, nativeRunId };
+    yield text('progress', 'replace', 'Checking');
+    yield text('answer', 'append', 'Draft');
+    yield text('answer', 'replace', 'Saved');
+    yield text('answer', 'append', ' once');
+    yield text('progress', 'replace', 'Done');
+    for await (const event of observe(handle)) yield { ...event, sequence: ++sequence };
   };
   f.adapter.interrupt = async ({ nativeRunId }) => {
     await observing.promise;
@@ -389,6 +407,24 @@ test('a late send starts observation and releases the slot on confirmation witho
   assert.deepEqual(f.events, [
     ['sending', 'unknown_outcome', 'runtime_timeout'],
     ['sending', 'cancelled', undefined],
+    ['waiting', 'succeeded', undefined],
+  ]);
+  assert.equal(f.peak(), 1);
+});
+
+test('a late send that succeeds despite interruption saves the final reply once and starts the queued run', async (t) => {
+  const f = await lateSend(t);
+  f.finish('sending', 'succeeded');
+  await waitFor(() => f.starts.length === 2);
+  f.finish('waiting');
+  await waitFor(() => f.execution.isIdle());
+  assert.equal((await f.completion).state, 'succeeded');
+  assert.equal((await f.execution.reconcile(ctx, f.first.runId)).state, 'succeeded');
+  assert.deepEqual(f.starts, ['sending', 'waiting']);
+  assert.deepEqual(f.events, [
+    ['sending', 'unknown_outcome', 'runtime_timeout'],
+    ['sending', 'text', 'Saved once'],
+    ['sending', 'succeeded', undefined],
     ['waiting', 'succeeded', undefined],
   ]);
   assert.equal(f.peak(), 1);

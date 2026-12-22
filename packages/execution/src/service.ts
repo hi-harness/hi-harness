@@ -204,15 +204,29 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
         const iterator = job.adapter!.observe(handle)[Symbol.asyncIterator]();
         recovery.iterator = iterator;
         try {
-          // The original budget has expired. Ignore progress and approval requests:
-          // only a terminal receipt can change an unconfirmed outcome.
+          // As in the conversation record, only the last new text item is the
+          // answer. Keep it private until success, without replaying approvals.
+          const seen = new Set<string>();
+          let reply: { itemId: string; text: string } | undefined;
           while (!closed && recovery.iterator) {
             const { done, value: event } = await iterator.next();
             if (done || closed || !recovery.iterator) return;
+            if (event.type === 'text') {
+              if (!seen.has(event.itemId)) {
+                seen.add(event.itemId);
+                reply = { itemId: event.itemId, text: '' };
+              }
+              if (reply?.itemId === event.itemId)
+                reply.text = event.mode === 'append' ? reply.text + event.text : event.text;
+              continue;
+            }
             if (event.type !== 'terminal') continue;
             delete recovery.iterator;
             void finishObservation(iterator, true);
-            if (event.state !== 'unknown_outcome') await settle(context, run, handle, event, job);
+            if (event.state === 'unknown_outcome') return;
+            const result =
+              event.state === 'succeeded' && reply ? { ...event, text: reply.text } : event;
+            await settle(context, run, handle, result, job);
             return;
           }
         } finally {
