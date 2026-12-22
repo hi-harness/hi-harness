@@ -23,6 +23,8 @@ interface Job {
   work: Promise<void>;
 }
 const collection = 'conversation-executions';
+const eventYieldInterval = 30;
+const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
 const active = (run: Run) =>
   ['queued', 'starting', 'running', 'awaiting_approval', 'cancelling'].includes(run.state);
 export function createExecutionService(options: ExecutionServiceOptions): ExecutionService {
@@ -128,6 +130,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
               r.native = job.handle!;
             });
             const pendingApprovals = new Set<string>();
+            let observed = 0;
             for await (const event of job.adapter.observe(job.handle)) {
               if (event.type === 'approval_required') pendingApprovals.add(event.approvalRef);
               if (event.type === 'approval_resolved') pendingApprovals.delete(event.approvalRef);
@@ -143,6 +146,9 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
                 else if (event.type === 'approval_resolved')
                   r.run.state = pendingApprovals.size ? 'awaiting_approval' : 'running';
               });
+              // Buffered producers can otherwise keep the microtask queue busy until the
+              // whole backlog is persisted, starving preparation and timers.
+              if (++observed % eventYieldInterval === 0) await yieldToEventLoop();
             }
             if (!observedTerminal) throw new Error('execution_stream_ended_without_result');
           } catch {
