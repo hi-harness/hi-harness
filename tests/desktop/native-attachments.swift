@@ -55,6 +55,34 @@ struct BridgeError: Error { let code: String }
         let link = root.appendingPathComponent("link.gif")
         try manager.createSymbolicLink(at: link, withDestinationURL: secret)
         rejects { _ = try DesktopAttachmentFile.read(link, root: root) }
+        let report = URL(fileURLWithPath: document["path"]!)
+        let id = report.deletingLastPathComponent().lastPathComponent
+        precondition(DesktopAttachmentFile.resolveAttachment(report, id: id, workspace: root)?.resolvingSymlinksInPath() == report.resolvingSymlinksInPath())
+        precondition(DesktopAttachmentFile.resolveAttachment(report, id: UUID().uuidString, workspace: root) == nil)
+        precondition(DesktopAttachmentFile.resolveAttachment(report, id: id, workspace: outside) == nil)
+        precondition(DesktopAttachmentFile.resolveAttachment(secret, id: id, workspace: root) == nil)
+        let alias = report.deletingLastPathComponent().appendingPathComponent("alias")
+        try manager.createSymbolicLink(at: alias, withDestinationURL: secret)
+        precondition(DesktopAttachmentFile.resolveAttachment(alias, id: id, workspace: root) == nil)
+        precondition(DesktopAttachmentFile.resolve(report, within: [root])?.resolvingSymlinksInPath() == report.resolvingSymlinksInPath())
+        precondition(DesktopAttachmentFile.resolve(report, within: []) == nil)
+        precondition(DesktopAttachmentFile.resolve(secret, within: [root]) == nil)
+        precondition(DesktopAttachmentFile.resolve(link, within: [root]) == nil)
+        let resolved = DesktopAttachmentFile.resolve(report, within: [root])!
+        let original = try DesktopAttachmentFile.readResolved(resolved)
+        precondition(original == Data("hello".utf8))
+        rejects { _ = try DesktopAttachmentFile.readResolved(resolved.deletingLastPathComponent()) }
+        try manager.removeItem(at: report)
+        try manager.createSymbolicLink(at: report, withDestinationURL: secret)
+        rejects { _ = try DesktopAttachmentFile.readResolved(resolved) }
+        let folder = root.appendingPathComponent("folder")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let nested = folder.appendingPathComponent(secret.lastPathComponent)
+        try original.write(to: nested)
+        let canonical = DesktopAttachmentFile.resolve(nested, within: [root])!
+        try manager.removeItem(at: folder)
+        try manager.createSymbolicLink(at: folder, withDestinationURL: outside)
+        rejects { _ = try DesktopAttachmentFile.readResolved(canonical) }
         try manager.removeItem(at: root.appendingPathComponent(".hh-attachments"))
         try manager.createSymbolicLink(at: root.appendingPathComponent(".hh-attachments"), withDestinationURL: outside)
         rejects { _ = try DesktopAttachmentFile.save(gif, name: "escape.gif", root: root) }

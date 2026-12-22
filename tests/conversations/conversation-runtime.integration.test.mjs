@@ -289,6 +289,7 @@ test('inline images are bound to the visible assistant message and its original 
     await mkdir(join(file, '..'), { recursive: true });
     await writeFile(file, png);
   }
+  await writeFile(join(workspace, '周报 A.md'), '# Summary');
   const original = [
     '![diagram](diagram.png)',
     '![generated](<' + generated.replaceAll('\\', '/') + '>)',
@@ -300,6 +301,13 @@ test('inline images are bound to the visible assistant message and its original 
     '`![example](diagram.png)`',
     '![File](' + localURL + ')',
     '[Location](' + localURL + ')',
+    '[周报](周报%20A.md#summary)',
+    '[详情][report]',
+    '[report]: <周报 A.md>',
+    '[Outside](../outside.png)',
+    '[Symlink](linked/outside.png)',
+    '[Website](https://example.com/)',
+    '`[Example](diagram.png)`',
     '![outside](' + pathToFileURL(join(dataRoot, 'outside.png')).href + ')',
     '![network](file://other/share.png)',
     '![invalid](file:///work/%xx.png)',
@@ -327,7 +335,12 @@ test('inline images are bound to the visible assistant message and its original 
     await assert.rejects(read(index), { code: 'not_found' });
   const gateway = await startGateway(
     { host: '127.0.0.1', port: 0 },
-    { conversations: bundle.chat, chatInlineImages: images, authenticate: async () => owner },
+    {
+      conversations: bundle.chat,
+      chatInlineImages: images,
+      previewMessageFile: images.previewMessageFile,
+      authenticate: async () => owner,
+    },
   );
   t.after(() => gateway.close());
   const get = (path) => fetch(gateway.url + path, { headers: { authorization: 'Bearer test' } });
@@ -346,6 +359,28 @@ test('inline images are bound to the visible assistant message and its original 
     messages.find((message) => message.id === user.messageId).inlineFileImages,
     undefined,
   );
+  const filePreview = (label, fields = {}) =>
+    fetch(gateway.url + '/v1/chat/conversations/' + conversationId + '/preview-file', {
+      method: 'POST',
+      headers: { authorization: 'Bearer test', 'content-type': 'application/json' },
+      body: JSON.stringify({ messageId, offset: original.indexOf('[' + label + ']'), ...fields }),
+    });
+  for (const label of ['周报', '详情']) {
+    const response = await filePreview(label);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await response.json(), { kind: 'markdown', content: '# Summary' });
+  }
+  assert.equal((await (await filePreview('Location')).json()).kind, 'image');
+  for (const label of ['diagram', 'Outside', 'Symlink', 'Website', 'Example']) {
+    assert.equal((await (await filePreview(label)).json()).kind, 'unavailable', label);
+  }
+  assert.equal(
+    (await (await filePreview('周报', { messageId: user.messageId })).json()).kind,
+    'unavailable',
+  );
+  assert.equal((await filePreview('周报', { path: 'diagram.png' })).status, 400);
+  assert.equal((await filePreview('周报', { offset: -1 })).status, 400);
   const preview = await get(
     chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[2].index),
   );
@@ -1593,6 +1628,59 @@ test('inherited inline images stay bound to the original reply across forks and 
     requestId: randomUUID(),
   });
   await side.restart();
+  const gateway = await startGateway(
+    { host: '127.0.0.1', port: 0 },
+    { conversations: side.chat, authenticate: async () => owner },
+  );
+  t.after(() => gateway.close());
+  const roots = (conversationId, query) =>
+    fetch(
+      gateway.url +
+        '/v1/chat/conversations/' +
+        conversationId +
+        '/file-roots?' +
+        new URLSearchParams(query),
+      {
+        headers: { authorization: 'Bearer test' },
+      },
+    );
+  const runId = source.messages.at(-1).runId;
+  assert.ok(runId);
+  assert.deepEqual(await (await roots(source.conversationId, { runId })).json(), {
+    roots: [workspace],
+  });
+  assert.deepEqual(await (await roots(copy.conversationId, { runId })).json(), { roots: [] });
+  assert.equal((await roots(source.conversationId, { runId, artifactId: 'other' })).status, 400);
+  for (const branch of [source, copy, nested]) {
+    const messageId = branch.messages.at(-1).id;
+    const response = await roots(branch.conversationId, { messageId });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { roots: [workspace] });
+    assert.deepEqual(
+      await (await roots(branch.conversationId, { messageId: branch.messages[0].id })).json(),
+      { roots: [] },
+    );
+  }
+  assert.equal(
+    (await roots(copy.conversationId, { messageId: copy.messages.at(-1).id, path: workspace }))
+      .status,
+    400,
+  );
+  assert.equal((await roots(copy.conversationId, { messageId: 'a', artifactId: 'b' })).status, 400);
+  const [artifact] = await side.conversations.presentArtifacts(
+    owner,
+    { artifacts: [{ type: 'doc', title: 'Report', path: join(workspace, 'report.md') }] },
+    {
+      callId: 'preview',
+      origin: { runId, conversationId: source.conversationId, artifactRoot: workspace },
+    },
+  );
+  assert.deepEqual(await (await roots(source.conversationId, { artifactId: artifact.id })).json(), {
+    roots: [workspace],
+  });
+  assert.deepEqual(await (await roots(copy.conversationId, { artifactId: artifact.id })).json(), {
+    roots: [],
+  });
   for (const branch of [copy, nested]) {
     const { conversationId, messages } = branch;
     const replyId = messages.at(-1).id;
@@ -2138,7 +2226,7 @@ test('the live session decides which target models can switch before saving the 
   ]);
 });
 
-async function transcriptFixture(t, runtimes, readReference) {
+async function transcriptFixture(t, runtimes, readReference, workspace) {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const profileId = 'opencode';
   runtimes.list = () => [
@@ -2159,13 +2247,133 @@ async function transcriptFixture(t, runtimes, readReference) {
       { readTranscript: (nativeId) => read(profileId, nativeId) },
     ),
   ];
-  const bundle = createRuntimeConversationService({ storage, runtimes, pollIntervalMs: 10 });
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    pollIntervalMs: 10,
+    ...(workspace && {
+      context: {
+        async compile(context, input) {
+          return { ...(await compileConversationContext(context, input)), artifactRoot: workspace };
+        },
+      },
+    }),
+  });
   t.after(async () => {
     await bundle.close();
     await storage.close();
   });
   return { bundle, profileId };
 }
+
+test('locally saved OpenCode sidechat files require the same delegation for message, artifact and run', async (t) => {
+  const workspace = await directory(t);
+  const runtimes = fakeRuntimes({ answer: '[Report](report.md)' });
+  const session = {
+    nativeSessionId: 'imported',
+    nativeSessionVersion: 'imported',
+    title: 'Imported',
+  };
+  runtimes.readHistorySession = async () => ({ session, messages: [] });
+  const { bundle, profileId } = await transcriptFixture(
+    t,
+    runtimes,
+    () => assert.fail(),
+    workspace,
+  );
+  const { conversationId } = await bundle.chat.resumeHistorySession(owner, profileId, session);
+  await bundle.chat.append(owner, { conversationId, clientMessageId: randomUUID(), text: 'ask' });
+  const snap = await eventually(async () => {
+    const view = await bundle.chat.get(owner, conversationId);
+    return view.status === 'succeeded' && view;
+  });
+  const { runId } = snap;
+  const messageId = snap.messages.at(-1).id;
+  assert.ok(!messageId.startsWith('native:'));
+  const [artifact] = await bundle.conversations.presentArtifacts(
+    owner,
+    { artifacts: [{ type: 'doc', title: 'Report', path: join(workspace, 'report.md') }] },
+    { callId: 'report', origin: { conversationId, runId, artifactRoot: workspace } },
+  );
+  const delegated = { ...owner, delegationRef: 'other' };
+  for (const source of [{ messageId }, { artifactId: artifact.id }, { runId }]) {
+    assert.equal(await bundle.chat.fileRoot(owner, conversationId, source), workspace);
+    await assert.rejects(bundle.chat.fileRoot(delegated, conversationId, source), {
+      code: 'forbidden',
+    });
+  }
+  await assert.rejects(
+    bundle.conversations.previewArtifact(delegated, conversationId, artifact.id),
+    { code: 'forbidden' },
+  );
+  const files = createChatInlineImages(bundle.chatImageSource, async () =>
+    assert.fail('File resolution must not start'),
+  );
+  await assert.rejects(files.previewMessageFile(delegated, conversationId, messageId, 0), {
+    code: 'forbidden',
+  });
+});
+
+test('OpenCode previews from Main re-read the saved transcript and original run', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.readHistorySession = async () =>
+    assert.fail('A local transcript cursor must stay local');
+  const { bundle, profileId } = await transcriptFixture(t, runtimes, () => assert.fail());
+  const main = await bundle.chat.main(owner, profileId);
+  await bundle.chat.append(owner, {
+    conversationId: main.conversationId,
+    clientMessageId: randomUUID(),
+    text: 'test',
+  });
+  const snap = await eventually(async () => {
+    const m = await bundle.chat.get(owner, main.conversationId);
+    return m.status === 'succeeded' && m;
+  });
+  const workspace = await directory(t);
+  const files = createChatInlineImages(bundle.chatImageSource, async () => ({ root: workspace }));
+  const prefix = '<system-reminder/>\n\n';
+  const ids = [];
+  for (const key of ['first', 'second']) {
+    await writeFile(join(workspace, key + '.md'), '# Verified');
+    const { messageId } = await bundle.conversations.appendExternalMessage(owner, {
+      conversationId: main.conversationId,
+      messageKey: key,
+      sourceRef: 'speak:' + main.conversationId + ':' + snap.runId,
+      text: prefix + '[Report](' + key + '.md)',
+    });
+    ids.push(messageId);
+  }
+  const side = await bundle.chat.resumeHistorySession(owner, profileId, {
+    nativeSessionId: snap.nativeSessionId,
+    title: 'Main',
+  });
+  const page = await bundle.chat.get(owner, side.conversationId, 1, {
+    paged: true,
+    source: 'native',
+  });
+  assert.ok(page.nativeWindow.next);
+  await bundle.chat.get(owner, side.conversationId, 1, {
+    paged: true,
+    source: 'native',
+    nativeCursor: page.nativeWindow.next,
+  });
+  for (const id of ids) {
+    const link = side.messages.find((m) => m.id === 'native:' + id);
+    assert.ok(link);
+    const source = await bundle.chatImageSource(owner, side.conversationId, link.id);
+    assert.deepEqual(source, await bundle.chatImageSource(owner, main.conversationId, id));
+    assert.equal(source.text, link.text);
+    const expected = { kind: 'markdown', content: '# Verified' };
+    assert.deepEqual(
+      await files.previewMessageFile(owner, side.conversationId, link.id, 0),
+      expected,
+    );
+    assert.deepEqual(
+      await files.previewMessageFile(owner, main.conversationId, id, prefix.length),
+      expected,
+    );
+  }
+});
 
 test('a reference interleaves Main and sidechat messages in the same native session', async (t) => {
   const runtimes = fakeRuntimes();
@@ -2276,6 +2484,14 @@ test('an imported session keeps its external history and pages through the saved
   );
   assert.ok(!expanded.hasEarlier);
 
+  messages[1].text = '[Report](report.md)';
+  const visible = await bundle.chat.get(owner, conversationId, 4);
+  assert.ok(visible.messages.some((m) => m.id === 'native:a'));
+  assert.equal(await bundle.chatImageSource(delegated, conversationId, 'native:a'), null);
+  messages[1].nativeRunId = nativeRunId;
+  assert.equal(await bundle.chatImageSource(owner, conversationId, 'native:a'), null);
+  delete messages[1].nativeRunId;
+  messages[1].text = 'Original reply';
   const texts = [];
   let window = { paged: true };
   for (let i = 0; ; i++) {
@@ -2349,7 +2565,7 @@ test('rejects a model switch on an OpenClaw side chat bound by its first turn', 
   );
 });
 
-test('picker probes only the target through the Gateway and gets HTTP 409 for a History switch', async (t) => {
+test('picker probes only the target through the Gateway and switches a managed draft in place', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes();
   const probes = [];
@@ -2421,9 +2637,242 @@ test('picker probes only the target through the Gateway and gets HTTP 409 for a 
   assert.equal(switched.permission, 'ask');
   assert.deepEqual(switched.model, { id: 'model' });
   const history = await bundle.chat.createHistoryDraft(owner, 'codex', randomUUID());
-  const conflict = await fetch(
-    gateway.url + '/v1/chat/conversations/' + history.conversationId + '/runtime',
-    { method: 'POST', headers, body: JSON.stringify({ profileId: 'pi' }) },
+  assert.deepEqual(history.sidechatRuntimeIds, ['codex', 'pi']);
+  const updated = await desktop.selectRuntime(history.conversationId, {
+    profileId: 'pi',
+    model: { id: 'model' },
+  });
+  assert.equal(updated.profileId, 'pi');
+  assert.equal(updated.conversationId, history.conversationId);
+  assert.equal(updated.nativeSessionId, '');
+});
+
+test('sidechat resumes only the latest profile and hands off once per switch across restarts', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.list = () => [profile, { ...profile, profileId: 'second', kind: 'pi' }];
+  const adapter = await runtimes.acquire();
+  runtimes.acquire = async (_context, target) => ({
+    ...adapter,
+    async createSession(input) {
+      const result = await adapter.createSession(input);
+      return {
+        ...result,
+        kind: target.kind,
+        nativeSessionId: input.nativeSessionId ?? result.nativeSessionId,
+      };
+    },
+  });
+  const side = await titleFixture(t, {
+    runtimes,
+    context: {
+      async compile(context, input) {
+        const pack = await compileConversationContext(context, input);
+        return {
+          ...pack,
+          nativeInstruction: 'memory\n\n' + input.trigger.text,
+          promptMemoryPrefix: { initial: 6, continuation: 6 },
+        };
+      },
+    },
+  });
+  const id = side.conversationId;
+  await side.finishTurn('first prompt');
+  for (const actor of [
+    { ...owner, delegationRef: 'other' },
+    { ...owner, principalId: 'other' },
+  ])
+    await assert.rejects(side.chat.selectRuntime(actor, id, { profileId: 'second' }), {
+      code: 'forbidden',
+    });
+  await assert.rejects(side.chat.selectRuntime(owner, id, { profileId: 'unknown' }), {
+    code: 'forbidden',
+  });
+  const next = await side.chat.selectRuntime(owner, id, { profileId: 'second' });
+  assert.equal(next.conversationId, id);
+  assert.equal(next.nativeSessionId, '');
+  await side.restart();
+  await side.finishTurn('second prompt');
+  const second = await side.chat.get(owner, id);
+  assert.equal(second.profileId, 'second');
+  assert.equal(runtimes.sessions[1].nativeSessionId, undefined);
+  assert.equal(runtimes.sessions[1].nativeHistoryRootId, undefined);
+  const instruction = runtimes.calls[1].context.instruction;
+  assert.match(
+    instruction,
+    /^memory\n\nThe saved chat history.*Original runtime: codex\/codex.*User: first prompt.*Assistant: answer.*second prompt$/s,
   );
-  assert.equal(conflict.status, 409);
+  assert.equal(instruction.split('second prompt').length, 2);
+  await side.finishTurn('third prompt');
+  assert.equal(runtimes.sessions[2].nativeSessionId, second.nativeSessionId);
+  assert.equal(runtimes.calls[2].context.instruction, 'memory\n\nthird prompt');
+  await side.chat.selectRuntime(owner, id, { profileId: 'codex' });
+  await side.finishTurn('last prompt');
+  assert.equal(runtimes.sessions[3].nativeSessionId, undefined);
+  assert.equal(runtimes.sessions[3].nativeHistoryRootId, undefined);
+  assert.match(
+    runtimes.calls[3].context.instruction,
+    /Original runtime: second\/pi.*User: third prompt.*last prompt$/s,
+  );
+  assert.deepEqual(
+    (await side.chat.get(owner, id)).messages.filter((m) => m.role === 'user').map((m) => m.text),
+    ['first prompt', 'second prompt', 'third prompt', 'last prompt'],
+  );
+});
+
+test('a running sidechat cannot change profiles', async (t) => {
+  const runtimes = fakeRuntimes({ approvals: true });
+  runtimes.list = () => [profile, { ...profile, profileId: 'second' }];
+  const side = await titleFixture(t, { runtimes });
+  await side.send('wait');
+  await eventually(() => runtimes.calls.length);
+  try {
+    await assert.rejects(
+      side.chat.selectRuntime(owner, side.conversationId, { profileId: 'second' }),
+      { code: 'conflict' },
+    );
+  } finally {
+    runtimes.approval.resolve();
+  }
+});
+
+test('forked sidechat verifies inherited ownership and never resumes a stale Codex root', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.list = () => [profile, { ...profile, profileId: 'other' }];
+  runtimes.sidechatForkCapabilities = () => ({ whole: true, throughTurn: true });
+  let duringFork;
+  runtimes.forkSidechat = async (_ctx, _session, _turn, reserve) => {
+    await reserve();
+    await duringFork?.();
+    return 'fork-root';
+  };
+  const side = await titleFixture(t, { runtimes });
+  await side.finishTurn('inherited');
+  const fork = () =>
+    side.chat.forkSidechat(owner, {
+      action: 'fork',
+      conversationId: side.conversationId,
+      requestId: randomUUID(),
+    });
+  const { conversationId } = await fork();
+  const select = (profileId) => side.chat.selectRuntime(owner, conversationId, { profileId });
+  await select('other');
+  const input = { conversationId, clientMessageId: randomUUID(), text: 'next' };
+  await assert.rejects(side.chat.append({ ...owner, principalId: 'other' }, input), {
+    code: 'forbidden',
+  });
+  await assert.rejects(side.conversations.send({ ...owner, delegationRef: 'other' }, input), {
+    code: 'forbidden',
+  });
+  for (const text of ['next', 'back', 'again']) {
+    if (text === 'back') await select('codex');
+    const { turn } = await side.conversations.send(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text,
+    });
+    await eventually(async () =>
+      (await side.conversations.snapshot(owner, conversationId)).turns.some(
+        (t) => t.turnId === turn.turnId && t.state === 'succeeded',
+      ),
+    );
+    assert.equal(runtimes.sessions.at(-1).nativeHistoryRootId, undefined);
+  }
+  assert.match(runtimes.calls[1].context.instruction, /User: inherited/);
+  assert.equal(runtimes.sessions[2].nativeSessionId, undefined);
+  assert.equal(runtimes.calls[3].context.instruction, 'again');
+  assert.ok((await side.chat.get(owner, conversationId)).messages.every((m) => !m.canFork));
+  assert.equal(
+    (await side.chat.sidechats(owner)).sessions.find((s) => s.conversationId === conversationId)
+      .canCopy,
+    undefined,
+  );
+  await assert.rejects(
+    side.chat.forkSidechat(owner, { action: 'fork', conversationId, requestId: randomUUID() }),
+    /Native fork unavailable/,
+  );
+  duringFork = () => side.chat.selectRuntime(owner, side.conversationId, { profileId: 'other' });
+  await assert.rejects(fork(), /Runtime changed during fork/);
+});
+
+test('replaying Pi draft creation preserves the profile chosen through the runtime route', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.list = () => [profile, { ...profile, kind: 'pi', profileId: 'pi' }];
+  const started = Promise.withResolvers();
+  const result = Promise.withResolvers();
+  const side = await titleFixture(t, {
+    runtimes,
+    defaultModel: async (_ctx, id) => {
+      if (id !== 'pi') return;
+      started.resolve();
+      return result.promise;
+    },
+  });
+  const key = randomUUID();
+  const create = () => side.chat.createHistoryDraft(owner, 'pi', key);
+  const { conversationId } = await side.conversations.create(owner, {
+    clientConversationId: key,
+    historyProfileId: 'pi',
+    title: '',
+  });
+  const delayed = create();
+  await started.promise;
+  const handle = createApplicationHandler(
+    { conversations: side.chat, authenticate: async () => owner },
+    () => 'http://localhost',
+  );
+  let updated;
+  await handle(
+    {
+      method: 'POST',
+      url: '/v1/chat/conversations/' + conversationId + '/runtime',
+      headers: {
+        host: 'localhost',
+        authorization: 'Bearer test',
+        'content-type': 'application/json',
+      },
+      async *iterator() {
+        yield Buffer.from(JSON.stringify({ profileId: 'codex' }));
+      },
+    },
+    {
+      writeHead: (code) => assert.equal(code, 200),
+      end: (body) => {
+        updated = JSON.parse(body);
+      },
+    },
+  );
+  assert.equal(updated.conversationId, conversationId);
+  assert.equal(updated.profileId, 'codex');
+  result.resolve({ id: 'pi-default' });
+  assert.equal((await delayed).profileId, 'codex');
+  assert.equal((await create()).profileId, 'codex');
+});
+
+test('a failed idle session close leaves the handoff available to the next turn', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.list = () => [
+    { ...profile, kind: 'opencode' },
+    { ...profile, profileId: 'second' },
+  ];
+  const adapter = await runtimes.acquire();
+  let attempts = 0;
+  runtimes.acquire = async (_ctx, target) => ({
+    ...adapter,
+    async createSession(input) {
+      return { ...(await adapter.createSession(input)), kind: target.kind };
+    },
+    async closeSession() {
+      if (++attempts === 1) throw new Error('close failed');
+    },
+  });
+  const side = await titleFixture(t, { runtimes });
+  await side.finishTurn('source prompt');
+  await side.chat.selectRuntime(owner, side.conversationId, { profileId: 'second' });
+  await side.waitForTurn(await side.send('failed attempt'), 'failed');
+  await side.finishTurn('retry');
+  assert.match(
+    runtimes.calls.at(-1).context.instruction,
+    /Original runtime: codex\/opencode.*User: source prompt.*retry$/s,
+  );
+  assert.equal(runtimes.sessions.at(-1).nativeSessionId, undefined);
 });

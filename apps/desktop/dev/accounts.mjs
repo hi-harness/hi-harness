@@ -76,9 +76,9 @@ function isGoalUpdatesV2Route(method, target) {
   if (pathname === '/v1/goal-updates/v2/feed') {
     if (query === undefined) return true;
     const pairs = query.split('&');
-    if (pairs.length > 5) return false;
+    if (pairs.length > 6) return false;
     return pairs.every((pair) =>
-      /^(?:cursor=[a-zA-Z0-9_-]{1,512}|tz=[a-zA-Z0-9%_.+-]{1,128}|days=(?:[1-9]|1[0-4])|limit=(?:[1-9][0-9]?|100)|afterSeq=\d{1,18})$/.test(
+      /^(?:cursor=[a-zA-Z0-9_-]{1,512}|tz=[a-zA-Z0-9%_.+-]{1,128}|days=(?:[1-9]|1[0-4])|limit=(?:[1-9][0-9]?|100)|afterSeq=\d{1,18}|goalId=[a-zA-Z0-9_-]{1,128})$/.test(
         pair,
       ),
     );
@@ -506,11 +506,23 @@ export function desktopAccounts(
           let roots = [workspace];
           if (conversation !== null) {
             if (!/^[A-Za-z0-9_-]{1,200}$/.test(conversation)) throw error('invalid_request');
+            const source = new URLSearchParams();
+            for (const key of ['messageId', 'artifactId', 'runId']) {
+              const id = url.searchParams.get(key);
+              if (id) source.set(key, id);
+            }
+            if (source.size !== 1 || url.searchParams.has('attachmentId'))
+              throw error('invalid_request');
             const scoped = await upstream(
               identity,
-              '/v1/chat/conversations/' + conversation + '/file-roots',
+              '/v1/chat/conversations/' + conversation + '/file-roots?' + source,
             );
-            roots = [workspace, ...scoped.roots];
+            roots = scoped.roots;
+          } else if (
+            url.pathname === '/hh-attachments/add' &&
+            !url.searchParams.has('attachmentId')
+          ) {
+            throw error('invalid_request');
           }
           checkIdentity();
           const value = await windowsAttachment(request, url, workspace, checkIdentity, roots);
@@ -713,10 +725,10 @@ export function desktopAccounts(
               /^\/v1\/events\/[a-f0-9]{64}\/(?:retry|deliver)$/.test(target));
           const skillsRoute = isSkillRoute(request.method, target);
           const goalUpdatesV2Route = isGoalUpdatesV2Route(request.method, target);
-          const goalDraftRoute =
+          const goalActionRoute =
             request.method === 'GET'
               ? /^\/v1\/goals\/[a-zA-Z0-9_-]+\/edit-draft$/.test(target)
-              : /^\/v1\/goals\/[a-zA-Z0-9_-]+\/attention$/.test(target);
+              : /^\/v1\/goals\/[a-zA-Z0-9_-]+\/(?:attention|edit)$/.test(target);
           const tasksRoute =
             request.method === 'GET'
               ? /^\/v1\/tasks(?:\/[a-zA-Z0-9_-]+|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)$/.test(
@@ -782,9 +794,13 @@ export function desktopAccounts(
             !chatImageRequest(request.method, target) &&
             !browserRoute &&
             !(request.method === 'POST' && target === '/v1/chat/references/projects') &&
+            !(
+              request.method === 'POST' &&
+              /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/preview-file$/.test(target)
+            ) &&
             !receiptRoute &&
             !approvalLookup &&
-            !goalDraftRoute &&
+            !goalActionRoute &&
             !tasksRoute &&
             !skillsRoute &&
             !goalUpdatesV2Route &&
@@ -794,7 +810,7 @@ export function desktopAccounts(
             !runtimeProfileRoute &&
             !applicationLogoRoute &&
             !deviceManagementRoute &&
-            !/^\/v1\/(outputs\/(?:settings|review-models)|notifications\/voice-call\/(?:providers|settings|verify\/(?:start|confirm)|test|records(?:\/[a-zA-Z0-9_-]+(?:\/cancel)?|\?(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)(?:&(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)){0,3})?|watches(?:\/[a-zA-Z0-9_-]+\/cancel)?)|debug\/traces|themes(?:\/current|\/apply|\/[a-z][a-z0-9-]{0,63}\/delete)?|pets(?:\?petApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/delete)|diagnostics\/(?:export|upload)|plugins(?:\/catalog|\/ui\?platform=desktop&uiApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/(?:config|enable|disable|ideas\/[a-z][a-z0-9-]{0,63}\/(?:start|status)|http(?:\/[a-zA-Z0-9_-]+)+))?|agents(?:\/[a-zA-Z0-9_-]+\/name)?|me(?:\/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:\/catalog|\/[a-zA-Z0-9_-]+\/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization\/[a-zA-Z0-9_-]+|tasks\/counts|goals-tasks\/version|goal-updates(?:\?cursor=[a-zA-Z0-9_-]+)?|decision-settings(?:\/(providers|test|ollama-models))?|background-budget|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:\/(?:discover-gpt|import-gpt|[a-f0-9-]{36}\/delete))?|model-providers(?:\/[a-z][a-z0-9-]{0,63}\/models)?|computer-use\/apps(?:\/[a-f0-9]{64}\/revoke)?|conversations\/[a-zA-Z0-9_-]+\/artifacts(?:\/[a-f0-9-]{36}\/preview)?|chat\/(?:sidechats)|chat\/history-sources|chat\/history-sessions(?:\/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat\/references(?:\/(list|prepare|[a-f0-9]{64}))?|chat\/memory\/(agent|user)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|goals(?:\/[a-zA-Z0-9_-]+(?:\/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|events\/batches\/[a-zA-Z0-9_-]+|chat\/conversations(?:\/[a-zA-Z0-9_-]+(?:\/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|runs\/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$/.test(
+            !/^\/v1\/(outputs\/(?:settings|review-models)|notifications\/voice-call\/(?:providers|settings|verify\/(?:start|confirm)|test|records(?:\/[a-zA-Z0-9_-]+(?:\/cancel)?|\?(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)(?:&(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)){0,3})?|watches(?:\/[a-zA-Z0-9_-]+\/cancel)?)|debug\/traces|themes(?:\/current|\/apply|\/[a-z][a-z0-9-]{0,63}\/delete)?|pets(?:\?petApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/delete)|diagnostics\/(?:export|upload)|plugins(?:\/catalog|\/ui\?platform=desktop&uiApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/(?:config|enable|disable|ideas\/[a-z][a-z0-9-]{0,63}\/(?:start|status)|http(?:\/[a-zA-Z0-9_-]+)+))?|agents(?:\/[a-zA-Z0-9_-]+\/name)?|me(?:\/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:\/catalog|\/[a-zA-Z0-9_-]+\/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization\/[a-zA-Z0-9_-]+|tasks\/counts|goals-tasks\/version|goal-updates(?:\?cursor=[a-zA-Z0-9_-]+)?|decision-settings(?:\/(providers|test|ollama-models))?|background-budget|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:\/(?:discover-gpt|import-gpt|[a-f0-9-]{36}\/delete))?|model-providers(?:\/[a-z][a-z0-9-]{0,63}\/models)?|computer-use\/apps(?:\/[a-f0-9]{64}\/revoke)?|conversations\/[a-zA-Z0-9_-]+\/artifacts(?:\/[a-f0-9-]{36}\/preview)?|chat\/(?:sidechats)|chat\/history-sources|chat\/history-sessions(?:\/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat\/references(?:\/(list|prepare|[a-f0-9]{64}))?|chat\/memory\/(agent|user)|schedules\/[a-zA-Z0-9_-]+\/runs(?:\?cursor=[a-zA-Z0-9%_.~-]+)?|schedules\/[a-zA-Z0-9_-]+\/edit|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|goals(?:\/[a-zA-Z0-9_-]+(?:\/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|events\/batches\/[a-zA-Z0-9_-]+|chat\/conversations(?:\/[a-zA-Z0-9_-]+(?:\/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|runs\/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$/.test(
               target,
             )
           )

@@ -8,7 +8,11 @@ For example, in **Friday release**, ask: “This Friday at 4 pm London time, rev
 
 ## Inspect the saved schedule
 
-Open the goal details and choose **View rules, tasks, and schedules**. The list shows active one-time schedules first, then recurring schedules, then paused schedules. Each group shows the most recently created schedule first. Expand **History** to see completed and canceled schedules in the same order. Open an entry to check its frequency, next run, timezone, and delivery destination.
+Open the goal’s details and find **Schedules**. The list shows active one-time schedules first, then recurring schedules, then paused schedules. Each group shows the most recently created schedule first. Expand **History** to see completed and canceled schedules in the same order. Open an entry to check its frequency, next run, timezone, and delivery destination.
+
+Open a schedule assigned to a goal to see runs from its current target conversation. Running entries refresh automatically. When editing a built-in schedule, the text field contains the full instructions. Changing the time zone updates an unchanged check-in template and preserves custom instructions. A trigger with no recorded result has an unconfirmed outcome. Choose **Edit** to open **Edit schedule** and change the instructions or timing. Use the switch beside the title to pause or enable the schedule, then save the change. Saving keeps previous runs and does not trigger a new one.
+
+Choose once, daily, Monday to Friday, weekly, monthly, a fixed interval, or a custom cron expression. For weekly and monthly schedules, select one or more days. Choose **Add time** to run the same task at several times. For example, 11:30 and 18:15 on a daily schedule produce exactly two runs each day. Months without a selected date skip that date. Check the time zone and upcoming runs before saving. Fixed intervals measure elapsed time from saving a new interval or resuming the schedule.
 
 If you try to move a check-in to a completed or canceled goal, or to a conversation the assistant cannot find or access, the schedule keeps its current destination. You can move a check-in to a paused goal. Delivery waits until the goal resumes.
 

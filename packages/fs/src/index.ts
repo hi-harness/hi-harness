@@ -45,6 +45,7 @@ export {
   retainPrivateSnapshot,
   expirePrivateSnapshot,
   ensurePrivateDirectory,
+  writeReadOnlySnapshot,
   writePrivateExecutable,
   archivePrivateFiles,
   assertExistingPrivateFile,

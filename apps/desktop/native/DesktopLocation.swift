@@ -135,10 +135,10 @@ struct DesktopLocation {
         if pathname == "/v1/goal-updates/v2/feed" {
             guard let query else { return true }
             let pairs = query.split(separator: "&", omittingEmptySubsequences: false)
-            guard pairs.count <= 5 else { return false }
+            guard pairs.count <= 6 else { return false }
             return pairs.allSatisfy {
                 String($0).range(
-                    of: #"^(?:cursor=[a-zA-Z0-9_-]{1,512}|tz=[a-zA-Z0-9%_.+-]{1,128}|days=(?:[1-9]|1[0-4])|limit=(?:[1-9][0-9]?|100)|afterSeq=\d{1,18})$"#,
+                    of: #"^(?:cursor=[a-zA-Z0-9_-]{1,512}|tz=[a-zA-Z0-9%_.+-]{1,128}|days=(?:[1-9]|1[0-4])|limit=(?:[1-9][0-9]?|100)|afterSeq=\d{1,18}|goalId=[a-zA-Z0-9_-]{1,128})$"#,
                     options: .regularExpression
                 ) != nil
             }
@@ -212,7 +212,7 @@ struct DesktopLocation {
             let iconSource = (Bundle.main.object(forInfoDictionaryKey: "HHModelIconSource") as? String).map { " " + $0 } ?? ""
             let analyticsSource = (Bundle.main.object(forInfoDictionaryKey: "HHDesktopAnalyticsEndpoint") as? String).map { " " + $0 } ?? ""
             let launch = "<meta name=\"hh-launch-id\" content=\"\(Self.launchID)\">"
-            let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; media-src data: blob:; script-src hh:; style-src hh: 'unsafe-inline'; img-src hh: data: blob:\(iconSource); frame-src 'self'; font-src hh:; connect-src hh://app/hh-pets/ hh://app/hh-default-pet/ hh://app/hh-pet-archive/ hh://app/hh-theme-archive/ blob:\(analyticsSource); base-uri 'none'; form-action 'none'\">"
+            let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; media-src data: blob:; script-src hh:; style-src hh: 'unsafe-inline'; img-src hh: data: blob:\(iconSource); frame-src 'self' https: http:; font-src hh:; connect-src hh://app/hh-pets/ hh://app/hh-default-pet/ hh://app/hh-pet-archive/ hh://app/hh-theme-archive/ blob:\(analyticsSource); base-uri 'none'; form-action 'none'\">"
             data = Data(html.replacingOccurrences(of: "<head>", with: "<head>" + policy + launch).utf8)
         }
         let mime = ["html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "gif": "image/gif", "png": "image/png"][file.pathExtension] ?? "application/octet-stream"

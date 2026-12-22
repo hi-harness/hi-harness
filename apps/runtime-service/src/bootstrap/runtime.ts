@@ -926,6 +926,7 @@ export async function assembleRuntime(
       supportsIncrementalHistory: true,
     });
   const bundle = createRuntimeConversationService({
+    handoffDirectory: join(storage.databasePath, '..', '..', 'sidechat-handoffs'),
     ...(integration?.canStartBackground
       ? { canStartBackground: integration.canStartBackground }
       : {}),
@@ -1294,12 +1295,12 @@ export async function assembleRuntime(
       }
       const workspace = await integration?.workspace?.(request);
       const generated = generatedImages(session);
-      // Older ledger rows predate the frozen root. Only use roots the host already
-      // authorizes for this conversation, never a path submitted by an image client.
+      // Only managed workspaces can reconstruct roots for older runs. The saved
+      // historySession.cwd may have come from a client resuming a conversation.
       const root =
         source.root ??
         (conversation.purpose === 'history'
-          ? conversation.historySession?.cwd
+          ? undefined
           : conversation.goalId
             ? goalWorkspaceDirectory(goalsRoot, conversation.goalId)
             : workspace && join(workspace, 'main'));
