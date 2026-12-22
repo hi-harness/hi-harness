@@ -214,6 +214,8 @@ export interface RuntimeConversationOptions {
     event: import('@hi-harness/contracts').RuntimeEvent,
   ): void;
   storage: import('@hi-harness/storage').StorageService;
+  /** Absolute private data directory for long sidechat transcripts. */
+  handoffDirectory?: string;
   runtimes: import('@hi-harness/runtime').ConfiguredRuntimeHost;
   context?: import('./ports.js').ConversationContextPort;
   authorizeDispatch?(context: RequestContext): Promise<void>;

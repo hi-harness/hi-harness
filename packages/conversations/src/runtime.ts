@@ -1,4 +1,5 @@
 import { forkOnce, requireSidechatOwner, verifyForkHistory } from './sidechat-fork.js';
+import { sidechatHandoff } from './sidechat-handoff.js';
 import { sidechatTitleGenerator } from './sidechat-title.js';
 import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import { observePreparation } from '@hi-harness/observability';
@@ -107,6 +108,7 @@ interface LiveSession {
   configuration: string;
   configurationWithoutModel: string;
   configurationWithoutSystemPrompt: string;
+  pendingHandoff?: true;
   hasSuccessfulRun?: true;
   promptUpdateUnconfirmed?: true;
   unconfirmedRunId?: string;
@@ -551,6 +553,18 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       return run;
     });
   }
+  async function saveSession(tx: StorageTransaction, id: string, view: ConversationSession) {
+    const previous = await tx.get<ConversationSession[]>(sessionsCollection, id);
+    const history = previous?.value ?? [];
+    const last = history.at(-1);
+    if (last && !last.endedAt) last.endedAt = view.createdAt;
+    history.push(view);
+    await tx.put(sessionsCollection, {
+      id,
+      expectedRevision: previous?.revision ?? null,
+      value: history,
+    });
+  }
   async function sessionHistory(
     context: RequestContext,
     id: string,
@@ -578,6 +592,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       !openings.has(key) &&
       entry.view.sessionId === bindingId &&
       entry.view.profileId === profileId &&
+      entry.view.kind === profile(context, profileId).kind &&
       entry.principalId === context.principalId &&
       !entry.unconfirmedRunId &&
       !entry.promptUpdateUnconfirmed
@@ -600,13 +615,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     profileId: string,
     pack: ConversationRunRequest['context'],
     freshRunId?: string,
+    triggerId?: string,
   ): Promise<ConversationSession> {
     const key = freshRunId ? backgroundKey(context, freshRunId) : identity(context, id);
     const opening = openings.get(key);
     if (opening) {
       await opening;
-      return open(context, id, profileId, pack, freshRunId);
+      return open(context, id, profileId, pack, freshRunId, triggerId);
     }
+    const selectedProfile = profile(context, profileId);
     const initial = live.get(key);
     if (
       initial?.transcript &&
@@ -617,7 +634,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const configuration = runtimeSessionConfigurationKey(pack.runtime);
     if (
       initial?.view.profileId === profileId &&
+      initial.view.kind === selectedProfile.kind &&
       initial.adapter.isCurrent?.() !== false &&
+      !initial.pendingHandoff &&
       !initial.unconfirmedRunId &&
       !initial.promptUpdateUnconfirmed &&
       initial.principalId === context.principalId &&
@@ -647,7 +666,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const current = live.get(key);
       const canReuse =
         current?.view.profileId === profileId &&
+        current.view.kind === selectedProfile.kind &&
         current.adapter.isCurrent?.() !== false &&
+        !current.pendingHandoff &&
         !current.unconfirmedRunId &&
         !current.promptUpdateUnconfirmed &&
         current.principalId === context.principalId;
@@ -721,16 +742,41 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         current.configurationWithoutModel = runtimeSessionConfigurationKey(pack.runtime, false);
         return current.view;
       }
-      const selectedProfile = profile(context, profileId);
+      const history =
+        !freshRunId && conversation.purpose === 'history' ? await sessionHistory(context, id) : [];
+      const last = history.at(-1);
+      const root = freshRunId ? undefined : conversation.historySession;
+      const latest = last ?? root;
+      const switched =
+        latest && (latest.profileId !== profileId || (last && last.kind !== selectedProfile.kind));
+      const binding = switched ? undefined : latest;
       const historyRoot =
-        selectedProfile.kind === 'codex' ? conversation.historySession : undefined;
-      const lastHistoryBinding =
-        !freshRunId &&
-        conversation.purpose === 'history' &&
-        (historyRoot || !conversation.historySession)
-          ? (await sessionHistory(context, id)).at(-1)
+        selectedProfile.kind === 'codex' &&
+        !switched &&
+        root?.profileId === profileId &&
+        history.every((item) => item.profileId === profileId && item.kind === selectedProfile.kind)
+          ? root
           : undefined;
-      const binding = freshRunId ? undefined : (lastHistoryBinding ?? conversation.historySession);
+      if (switched && triggerId) {
+        const source = last ?? {
+          profileId: latest.profileId,
+          kind: options.runtimes.list(context).find((p) => p.profileId === latest.profileId)?.kind,
+        };
+        const handoff = await sidechatHandoff(
+          options.storage,
+          context,
+          conversation,
+          triggerId,
+          source,
+          options.handoffDirectory,
+        );
+        const prefix = pack.promptMemoryPrefix?.initial ?? 0;
+        const rest = pack.instruction.slice(prefix);
+        pack.instruction =
+          (prefix ? pack.instruction.slice(0, prefix) + '\n\n' : '') +
+          handoff +
+          (prefix && rest.startsWith('\n\n') ? rest : '\n\n' + rest);
+      }
       const route = await historyRoute(context, conversation, profileId, binding?.nativeSessionId);
       const adapter = await options.runtimes.acquire(context, selectedProfile, {
         conversationId: id,
@@ -746,8 +792,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       if (
         current &&
         !current.unconfirmedRunId &&
-        binding?.nativeSessionId &&
-        current.session.nativeSessionId === binding.nativeSessionId
+        (switched ||
+          (binding?.nativeSessionId && current.session.nativeSessionId === binding.nativeSessionId))
       ) {
         await current.adapter.closeSession(current.session);
         live.delete(key);
@@ -798,22 +844,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             if (selectedProfile.useConversationTranscript)
               transcript = await bindTranscript(tx, context, view, id, Boolean(binding));
             if (freshRunId) return;
-            const previous = await tx.get<ConversationSession[]>(sessionsCollection, id);
-            const history = previous?.value ?? [];
-            const last = history.at(-1);
-            if (last && !last.endedAt) last.endedAt = view.createdAt;
-            history.push(view);
-            await tx.put(sessionsCollection, {
-              id,
-              expectedRevision: previous?.revision ?? null,
-              value: history,
-            });
+            if (!switched) await saveSession(tx, id, view);
           });
       } catch (error) {
         await adapter.closeSession(session);
         throw error;
       }
       live.set(key, {
+        ...(switched && { pendingHandoff: true as const }),
         ...(transcript && { transcript }),
         adapter,
         session,
@@ -1201,14 +1239,17 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const retained = incremental ? matchingContinuation(true) : undefined;
       // An incremental compilation omitted history. Only rebuild before creating a dispatch ledger.
       if (incremental && !retained) throw new ContinuationUnavailable();
+      // Keep the frozen request and its idempotency hash independent of the native handoff.
+      const dispatchContext = { ...request.context };
       const session =
         retained?.view ??
         (await open(
           context,
           request.owner.conversationId,
           request.runtimeProfileId,
-          request.context,
+          dispatchContext,
           fresh ? id : undefined,
+          request.triggerMessageId,
         ).catch((error: unknown) => {
           throw new ConversationPreparationError(error);
         }));
@@ -1362,7 +1403,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         initialRecalledMemories: _initialRecalledMemories,
         memoryContextWindow: _memoryContextWindow,
         ...compiled
-      } = request.context;
+      } = dispatchContext;
       // The queue owns the Run's provenance; a compiler cannot turn a background Run into human input.
       const pack = {
         ...compiled,
@@ -1422,6 +1463,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           },
         },
       });
+      // A failed or interrupted first dispatch must leave the previous binding as the source.
+      if (entry?.pendingHandoff && entry.view === session) {
+        await options.storage.transaction(context, (tx) =>
+          saveSession(tx, request.owner.conversationId, session),
+        );
+        delete entry.pendingHandoff;
+      }
       const memoryPrefix =
         pack.promptMemoryPrefix?.[
           continued && continuation !== undefined ? 'continuation' : 'initial'
@@ -1649,12 +1697,26 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       },
     },
     {
+      sidechatRuntimeIds,
       permissionModes: (context, profileId) =>
         permissionModes(
           options.runtimes.list(context).find((item) => item.profileId === profileId),
         ),
     },
   );
+
+  function sidechatRuntimeIds(context: RequestContext, view: ConversationView) {
+    if (view.purpose !== 'history') return;
+    if (
+      view.sidechatOrigin !== 'hh' &&
+      !view.historySession?.localTranscript &&
+      !options.runtimes
+        .list(context)
+        .some((p) => p.profileId === view.runtimeProfileId && p.useConversationTranscript)
+    )
+      return;
+    return sidechatSources(context).map((p) => p.profileId);
+  }
 
   async function historyRoute(
     context: RequestContext,
@@ -1663,7 +1725,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     nativeSessionId: string | undefined,
   ) {
     if (conversation.purpose !== 'history') return undefined;
-    if (conversation.historySession) return 'native';
+    if (conversation.historySession?.profileId === profileId && nativeSessionId) return 'native';
     return (await options.runtimes.historyRoute?.(context, profileId, nativeSessionId)) ?? 'native';
   }
   const nativeImagePages = createNativeImagePages(options.runtimes);
@@ -1696,7 +1758,11 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   }
   // An imported chat may only contain a suffix of its native transcript.
   function sidechatForks(context: RequestContext, view: ConversationView, profileId: string) {
-    if (view.historySession && !view.historySession.localTranscript) return undefined;
+    if (
+      view.historySession &&
+      (!view.historySession.localTranscript || view.historySession.profileId !== profileId)
+    )
+      return undefined;
     return options.runtimes.sidechatForkCapabilities?.(context, profileId);
   }
 
@@ -1750,8 +1816,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ? (conversation.runtimePermission ??
         (codexSidechat ? undefined : configuredProfile?.defaultPermission))
       : undefined;
+    const latestBinding = session ?? conversation.historySession;
     const nativeSessionId =
-      conversation.historySession?.nativeSessionId ?? session?.nativeSessionId ?? '';
+      latestBinding?.profileId === profileId && (!session || session.kind === kind)
+        ? latestBinding.nativeSessionId
+        : '';
+    const destinations = sidechatRuntimeIds(context, conversation);
     const fileRoots = conversation.historySession?.cwd
       ? [conversation.historySession.cwd]
       : undefined;
@@ -1767,7 +1837,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       conversation.sidechatOrigin === 'hh' &&
       configuredProfile &&
       options.runtimes.forkSidechat &&
-      sidechatForks(context, conversation, profileId)?.throughTurn;
+      sidechatForks(context, conversation, profileId)?.throughTurn &&
+      sessions.every((item) => item.profileId === profileId && item.kind === kind);
     const forkableRuns = new Set<string>();
     if (canFork) {
       // Inherited replies reference runs in another chat. Check ownership in
@@ -1990,8 +2061,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     // For continued transcripts the local suffix has its own sequence cursor. Only read the
     // older source once the local window is exhausted, including pages made of hidden rows.
     const continuedTranscript =
-      configuredProfile?.useConversationTranscript &&
-      !conversation.historySession?.localTranscript &&
+      conversation.historySession &&
+      options.runtimes
+        .list(context)
+        .some(
+          (p) =>
+            p.profileId === conversation.historySession?.profileId && p.useConversationTranscript,
+        ) &&
+      !conversation.historySession.localTranscript &&
       !conversation.historySession?.summaryOnly
         ? conversation.historySession
         : undefined;
@@ -2170,7 +2247,11 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         : {}),
       ...(permission ? { permission } : {}),
       nativeSessionId,
-      ...(conversation.historySession?.summaryOnly ? { historySummaryOnly: true as const } : {}),
+      ...(destinations && { sidechatRuntimeIds: destinations }),
+      ...(conversation.historySession?.summaryOnly &&
+      conversation.historySession.profileId === profileId
+        ? { historySummaryOnly: true as const }
+        : {}),
       ...(fileRoots ? { fileRoots } : {}),
       messages,
       artifacts: await conversations.listArtifacts(context, id),
@@ -2218,8 +2299,18 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   async function initialHistoryModel(context: RequestContext, conversation: ConversationView) {
     const profileId = conversation.runtimeProfileId!;
     const last = (await sessionHistory(context, conversation.conversationId)).at(-1);
+    if (
+      (conversation.historySession &&
+        !last &&
+        conversation.historySession.profileId !== profileId) ||
+      (last && (last.profileId !== profileId || last.kind !== profile(context, profileId).kind))
+    )
+      return options.defaultModel?.(context, profileId);
     let original = last?.model;
-    if (conversation.historySession && !conversation.historySession.summaryOnly) {
+    if (
+      conversation.historySession?.profileId === profileId &&
+      !conversation.historySession.summaryOnly
+    ) {
       const { nativeSessionId, nativeSessionVersion } = last ?? conversation.historySession;
       const page = await readHistory(
         context,
@@ -2268,8 +2359,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     permission?: import('@hi-harness/contracts').RuntimePermission | null,
   ) {
     const previous = await conversations.get(context, id);
-    if (previous.purpose === 'history' && previous.runtimeProfileId !== profileId)
-      throw new ApplicationError('conflict', 'History session Runtime cannot be changed');
+    const switching = previous.runtimeProfileId !== profileId;
+    if (
+      previous.purpose === 'history' &&
+      switching &&
+      !sidechatRuntimeIds(context, previous)?.includes(profileId)
+    )
+      throw new ApplicationError('forbidden', 'Runtime unavailable for this side chat');
     const selectedProfile = profile(context, profileId);
     const modes = permissionModes(selectedProfile);
     if (previous.runtimeProfileId === profileId) {
@@ -2291,15 +2387,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     // imported history binding or the runtime session persisted after the first turn, which is
     // the same record the resume path reads.
     const openclawModelSwitch =
+      !switching &&
       selectedProfile.kind === 'openclaw' &&
       previous.purpose === 'history' &&
       model !== undefined &&
       !sameModelSelection(model, previous.runtimeModel);
     if (openclawModelSwitch) {
-      const bound =
-        previous.historySession?.nativeSessionId ??
-        (await sessionHistory(context, id)).at(-1)?.nativeSessionId;
-      if (bound)
+      const bound = (await sessionHistory(context, id)).at(-1) ?? previous.historySession;
+      if (bound?.profileId === profileId)
         throw new ApplicationError(
           'invalid_request',
           'OpenClaw side chats cannot switch models after the first turn',
@@ -2308,16 +2403,16 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     let resolvedModel = model;
     const sidechatDefault =
       previous.purpose === 'history' &&
+      !switching &&
       !previous.runtimeModel &&
       model === undefined &&
       permission === undefined
         ? await initialHistoryModel(context, previous)
         : undefined;
     if (
-      previous.purpose !== 'history' &&
       model === undefined &&
-      (previous.runtimeProfileId !== profileId ||
-        (!previous.runtimeModel && permission === undefined))
+      (switching ||
+        (previous.purpose !== 'history' && !previous.runtimeModel && permission === undefined))
     ) {
       try {
         resolvedModel = await options.defaultModel?.(context, profileId);
@@ -2733,6 +2828,11 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         !runId
       )
         throw new ApplicationError('invalid_request', 'Side chat fork point is unavailable');
+      // A fresh session after a switch cannot verify a native fork of the entire saved prefix.
+      const sessions = await sessionHistory(context, input.conversationId);
+      const kind = profile(context, view.runtimeProfileId).kind;
+      if (sessions.some((item) => item.profileId !== view.runtimeProfileId || item.kind !== kind))
+        throw new ApplicationError('conflict', 'Native fork unavailable across Runtimes');
       const { detail } = await loadSidechatRun(context, runId);
       const lastTurnId = whole
         ? undefined
@@ -2740,7 +2840,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       if (
         (!whole && !lastTurnId) ||
         detail.run.status !== 'succeeded' ||
-        detail.session.kind !== profile(context, view.runtimeProfileId).kind ||
+        detail.session.kind !== kind ||
         detail.session.profileId !== view.runtimeProfileId ||
         (!end.forkSourceRunId && detail.run.conversationId !== input.conversationId)
       )
@@ -2809,7 +2909,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const nextCursor =
         page && views.length > page.limit ? views[page.limit - 1]!.conversationId : undefined;
       for (const view of page ? views.slice(0, page.limit) : views) {
-        const profileId = view.historySession?.profileId ?? view.runtimeProfileId;
+        const profileId = view.runtimeProfileId ?? view.historySession?.profileId;
         const source = sources.find((item) => item.profileId === profileId);
         if (!source || !profileId || view.sidechatOrigin === 'external') continue;
         let origin: 'hh' | 'external' | undefined = view.sidechatOrigin;
@@ -2849,8 +2949,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           external: false,
         };
         if (options.runtimes.forkSidechat && sidechatForks(context, view, profileId)?.whole) {
-          if (view.historySession) item.canCopy = true;
-          else needsBinding.set(view.conversationId, item);
+          if (view.historySession?.profileId === profileId) item.canCopy = true;
+          needsBinding.set(view.conversationId, item);
         }
         sessions.push(item);
       }
@@ -2861,9 +2961,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         );
         for (const { id, value } of bindings) {
           const item = needsBinding.get(id);
-          const last = value.at(-1);
-          if (item && last?.nativeSessionId && last.profileId === item.profileId)
-            item.canCopy = true;
+          if (!item) continue;
+          if (
+            value.some(
+              (session) =>
+                session.profileId !== item.profileId || session.kind !== item.runtimeKind,
+            )
+          )
+            delete item.canCopy;
+          else if (value.at(-1)?.nativeSessionId) item.canCopy = true;
         }
       }
       if (sessions.length) {
@@ -2967,7 +3073,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             }
           : {}),
       });
-      if (source.kind === 'pi' && !draft.runtimeModel) {
+      if (source.kind === 'pi' && draft.runtimeProfileId === profileId && !draft.runtimeModel) {
         // Model backfill is optional for a draft already saved by an older version.
         try {
           const model = await findPiModel();

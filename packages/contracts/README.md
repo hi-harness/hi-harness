@@ -156,3 +156,5 @@ Schedule.pauseReason 可标记 background_budget_exhausted；这是自动交付�
 `pluginPackageSpec` 校验 npm 包名及可选精确版本，`pluginInstallCommand` 识别整条主聊安装指令。`PluginInstallation` 返回实际包名、版本、插件 ID 和已启用状态。
 
 `pluginUpdateCommand` 与 CLI 共用 `pluginUpdateOptions`，支持可选包名和 `--check`。`pluginInstallOptions` 和指定包的更新命令支持 `--allow=权限1,权限2`。`pluginPermissionsSchema` 拒绝通配符、重复权限和插件注册表访问。清单最多声明 32 项权限。命令用 `pluginGrantsSchema` 校验完整授权集合，可另含仅在 JavaScript 清单中声明的 5 种基础能力。`PluginUpdateResult` 按包返回操作前版本、查询到的最新版本及处理状态。
+
+`ChatSnapshot.sidechatRuntimeIds` 列出当前身份可在原旁聊中选择的 Runtime 配置。缺省时仅允许调整当前配置的模型与推理强度。跨配置选择保留 conversationId，下一轮使用新的原生会话。

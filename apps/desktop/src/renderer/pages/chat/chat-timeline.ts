@@ -205,20 +205,112 @@ export function sidechatRunPresentation(
   rows: ReturnType<typeof chatTimeline>['rows'],
   runs: readonly ConversationRunSummary[] | undefined,
   currentRun: ConversationRunSummary | undefined,
+  pending?: {
+    submittedId?: string | undefined;
+    status?: ChatSnapshot['status'];
+    turnMessageId?: string | undefined;
+  },
 ) {
-  const sidechatRunRows = new Map<string, ChatMessage>();
+  const sidechatRunRows = new Map<ChatMessage, ConversationRunSummary>();
+  const anchors = new Map<string, ChatMessage>();
+  const replies = new Map<string, string[]>();
   if (runs) {
-    const runIds = new Set(runs.map((run) => run.runId));
+    const questions = new Map<string, string>();
+    for (const run of runs)
+      if (run.trigger.kind === 'human') questions.set(run.trigger.messageId, run.runId);
     for (const { message, showSource } of rows) {
-      const id = message.runId;
-      if (!id || !runIds.has(id) || message.origin === 'event' || message.card || showSource)
-        continue;
-      const current = sidechatRunRows.get(id);
-      if (!current || (current.role === 'user' && message.role === 'assistant'))
-        sidechatRunRows.set(id, message);
+      const id =
+        questions.get(message.id) ??
+        (message.clientMessageId && questions.get(message.clientMessageId)) ??
+        message.runId;
+      if (!id || message.origin === 'event' || message.card || showSource) continue;
+      if (message.role === 'assistant') {
+        const texts = replies.get(id) ?? [];
+        texts.push(message.text);
+        replies.set(id, texts);
+      }
+      // Keep the same anchor when a reply arrives. Older pages may only contain the reply.
+      if (!anchors.has(id) || questions.has(message.id)) anchors.set(id, message);
+    }
+    for (const run of runs) {
+      const anchor = anchors.get(run.runId);
+      if (anchor) sidechatRunRows.set(anchor, run);
     }
   }
-  const failedTools =
-    currentRun && !sidechatRunRows.has(currentRun.runId) ? currentRun.failedToolCalls : 0;
-  return { sidechatRunRows, failedTools };
+  // The snapshot may still describe the previous turn while send() is in flight.
+  let candidate: ChatMessage | undefined;
+  if (pending?.submittedId) {
+    candidate = rows.find(
+      ({ message }) => message.clientMessageId === pending.submittedId,
+    )?.message;
+  } else if (
+    pending?.status === 'queued' ||
+    pending?.status === 'starting' ||
+    pending?.status === 'running'
+  ) {
+    candidate = pending.turnMessageId
+      ? rows.find(({ message }) => message.id === pending.turnMessageId)?.message
+      : rows.at(-1)?.message;
+  }
+  const pendingMessage =
+    candidate?.role === 'user' &&
+    !candidate.steering &&
+    !candidate.card &&
+    candidate.origin !== 'event' &&
+    !sidechatRunRows.has(candidate) &&
+    (!candidate.runId || !anchors.has(candidate.runId))
+      ? candidate
+      : undefined;
+  const hasCurrentFeed = Boolean(pendingMessage || (currentRun && anchors.has(currentRun.runId)));
+  const failedTools = currentRun && !hasCurrentFeed ? currentRun.failedToolCalls : 0;
+  return { sidechatRunRows, pendingMessage, replies, hasCurrentFeed, failedTools };
+}
+
+export type SeenMessage = Pick<ChatMessage, 'id' | 'role' | 'runId'>;
+
+// null requests an older window. undefined means there is no reliable question to target.
+export function unreadQuestion(
+  chat: Pick<ChatSnapshot, 'messages' | 'runs' | 'turnMessageId' | 'hasEarlier' | 'runId'>,
+  lastSeen: SeenMessage | undefined,
+): string | null | undefined {
+  const missing = chat.hasEarlier ? null : undefined;
+  const turns = chatNavigationTurns(
+    sidechatDisplayMessages(chat.messages),
+    chat.runs ?? [],
+    'history',
+  );
+  if (!lastSeen) {
+    // On first observation the review badge describes only the current turn.
+    const trigger = chat.runs?.find((run) => run.runId === chat.runId)?.trigger;
+    const id = chat.turnMessageId ?? (trigger?.kind === 'human' ? trigger.messageId : undefined);
+    if (turns.some((turn) => turn.id === id)) return id;
+    const question =
+      chat.runId && chat.messages.find((m) => m.role === 'user' && m.runId === chat.runId);
+    if (question && turns.some((turn) => turn.id === question.id)) return question.id;
+    return id && !chat.messages.some((m) => m.id === id) ? missing : undefined;
+  }
+  let boundary = chat.messages.findIndex((m) => m.id === lastSeen.id);
+  // A native echo and its locally verified question can have different IDs.
+  if (boundary < 0 && lastSeen.runId && lastSeen.role === 'user')
+    boundary = chat.messages.findIndex((m) => m.role === 'user' && m.runId === lastSeen.runId);
+  if (boundary < 0) return missing;
+  const unread = new Set(chat.messages.slice(boundary + 1).map((m) => m.id));
+  const turn = turns.find((t) => unread.has(t.id) || (t.reply && unread.has(t.reply.id)));
+  if (turn) return turn.id;
+  return unread.size && !turns.length ? missing : undefined;
+}
+
+// Keep the opening window stable when a live snapshot replaces just its newest page.
+export function retainOpeningPage(opening: ChatSnapshot, next: ChatSnapshot): ChatSnapshot {
+  if (!next.hasEarlier || opening.conversationId !== next.conversationId) return next;
+  const first = next.messages[0]?.id;
+  const start = opening.messages.findIndex((m) => m.id === first);
+  if (start <= 0) return next;
+  const runs = new Set(next.runs?.map((run) => run.runId));
+  return {
+    ...next,
+    messages: [...opening.messages.slice(0, start), ...next.messages],
+    runs: [...(opening.runs ?? []).filter((run) => !runs.has(run.runId)), ...(next.runs ?? [])],
+    hasEarlier: !!opening.hasEarlier,
+  };
 }
