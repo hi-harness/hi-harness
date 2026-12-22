@@ -712,6 +712,7 @@ export const zhCN = {
   'settings.voiceCall.testUncertain': '测试电话结果未确认，请检查最近呼叫记录后再决定是否重试。',
   'settings.voiceCall.testFailed': '测试电话呼出失败。',
   'settings.voiceCall.callCancelled': '已取消等待中的电话呼叫。',
+  'settings.voiceCall.callCancelTooLate': '呼叫已进入“{state}”状态，无法取消。',
 
   'settings.nav.connections': '连接器',
   'settings.nav.devices': '多端连接',
@@ -4665,6 +4666,7 @@ export const en = {
     'Test call outcome could not be confirmed. Check Recent phone calls before retrying.',
   'settings.voiceCall.testFailed': 'Could not place the test call.',
   'settings.voiceCall.callCancelled': 'Scheduled phone call cancelled.',
+  'settings.voiceCall.callCancelTooLate': 'This call can no longer be cancelled (status: {state}).',
 
   'settings.nav.connections': 'Connections',
   'settings.nav.devices': 'Multi-device',
