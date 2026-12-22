@@ -40,6 +40,16 @@ Main Chat can call `sidechat_dispatch` with a task such as `{"harness":"codex","
 
 Find the same `conversationId` in `GET /v1/chat/sidechats`. The managed row has `sidechatOrigin: "hh"`, a `runtimeKind` and a display `sourceLabel`. Its status is `running` from queue acceptance through execution, `attention` for a pending approval, failure or unknown outcome, and `review` for 24 hours after success. Older successes, cancelled turns and idle drafts show `done`. Opening a returned thread clears its sidebar badge without changing the Runtime status.
 
+For a dispatched sidechat, `handoff` tracks the turn that Main Chat requested. Later questions in the same sidechat do not replace that result.
+
+| `handoff.status` | What is recorded                                                           |
+| ---------------- | -------------------------------------------------------------------------- |
+| `pending`        | No result from this sidechat is saved in Main Chat.                        |
+| `received`       | The result of `turnId` is saved in Main Chat. No report of it is recorded. |
+| `reported`       | Main Chat also wrote an output that reports the result of `turnId`.        |
+
+For a received result, `sidechat_list` returns the exact citation as `resultRef`. Main Chat reports a result by citing `sidechat-result:<turnId>` in the `evidenceRefs` of `request_output`. Without that reference the status remains `received`, even if the output mentions the title or comes from the turn that received the result. The sidechat settles automatically once its latest turn is reported. `sidechat_list` returns the same `handoff`, and later turns in the sidechat receive its status without Main Chat content. None of these states shows that a desktop notification was delivered or that the user read the report.
+
 The sidechat list excludes native Codex sessions outside hi harness. Opening the list does not scan the Codex history directory.
 
 ## Create and identify a goal

@@ -40,6 +40,16 @@
 
 在 `GET /v1/chat/sidechats` 中按 `conversationId` 查找该任务。由 hi harness 创建的旁聊带有 `sidechatOrigin: "hh"`、执行器类型 `runtimeKind` 和显示名称 `sourceLabel`。从入队到执行中，状态为 `running`。等待审批、失败或结果未知时为 `attention`。成功后 24 小时内为 `review`，之后为 `done`。取消的任务和空闲草稿也显示为 `done`。打开回到列表顶部的旁聊会清除侧栏提示，Runtime 状态保持不变。
 
+由主聊派发的旁聊还带有 `handoff`，记录任务结果送到了哪一步：
+
+| `handoff.status` | 已有记录                                    |
+| ---------------- | ------------------------------------------- |
+| `pending`        | 主聊中没有保存来自该旁聊的结果。            |
+| `received`       | `turnId` 的结果已保存到主聊，尚无汇报记录。 |
+| `reported`       | 主聊还写入了一条汇报 `turnId` 结果的输出。  |
+
+当状态为 `received` 时，`sidechat_list` 会在 `resultRef` 中给出引用标识。主聊汇报结果时，在 `request_output` 的 `evidenceRefs` 中引用 `sidechat-result:<turnId>`。没有引用时，即使主聊在接收结果的同一轮回复或提到旁聊标题，状态也保持为 `received`。交接只跟踪派发时的任务，之后的追问不会替换它的结果。旁聊最新一轮的结果得到汇报后，会自动归入已处理。`sidechat_list` 返回相同的 `handoff`，旁聊的后续轮次也会收到该状态，但看不到主聊内容。这些状态都不表示桌面通知已送达，也不表示用户已读。
+
 旁聊列表不展示 hi harness 之外的原生 Codex 会话。打开列表时不会扫描 Codex 历史目录。
 
 ## 创建并标识目标

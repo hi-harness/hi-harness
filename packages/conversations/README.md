@@ -42,6 +42,8 @@ After a restart, an unfinished user turn first checks the original run. If the r
 
 准备超时保留 `Conversation preparation timed out` 原因，通过 Error cause 提供超时瞬间的步骤、总预算/总耗时/步骤耗时、会话/Turn/消息/已关联 Run 标识、已解析的运行配置及请求追踪标识。预算覆盖整个准备过程，不能将总耗时都归因于当前步骤；该错误发生在本次执行提交或核对前，不据此推断模型响应超时。诊断不包含消息正文，也不改变原有超时、取消和迟到结果处理。
 
+可信宿主通过 `deliver` 的 `sidechatDispatch` 在入队时记下派发轮次。轮询只取该轮自己的回复，之后的追问不会替换原结果。`sidechatResult` 在主聊保存消息的同一事务中记录接收状态，clientMessageId 固定为 `sidechatResultRef(turnId)`。只有写入主聊的输出在 `evidenceRefs` 中明确引用了该轮，才标记已汇报。`sidechatHandoff` 与旁聊列表读取同一条记录，只表示主聊已接收或已写入汇报，不表示桌面送达或用户已读。升级前派发的旁聊没有该记录，不再按标题推断。
+
 事件交付保留完整材料，不应用普通文本消息的 32K 输入上限；来源权限及 Event 入站校验仍由事件链路负责。交付不改变原 Run 的身份、工具或配置；追加要求需通过原主体、scope 和委托校验，消息保留人类、事件或会话来源。原生已接纳不等于模型已经消费。原生调用在事务和执行 lane 外完成，避免跨会话工具汇报持锁等待。历史 Work / steering / external 记录保持原语义；相同旧命令重投返回原回执，不因升级重新交付。新增交付字段可缺省，不增加 SQLite 表结构或批量重写历史；降级至旧程序的执行语义不作保证。
 
 `chat.steer(context, { conversationId, runId, clientMessageId, text })` 校验原会话、执行及主体，经 Execution 公共入口追加要求。消息先持久保存 unknown，再按真实回执更新；重复键只返回原记录，内容或 Run 不一致拒绝。返回 ChatSnapshot，消息的 steering 保留原 Run 与 receipt；不创建 Turn、不排队或重新派发，执行已结束返回 conflict。message.updated 沿现有游标同步；重启后的未确认追加保持 unknown。相关回归见[steering-idempotency.integration.test.mjs](../../tests/conversations/steering-idempotency.integration.test.mjs)。
