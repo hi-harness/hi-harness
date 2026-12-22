@@ -840,6 +840,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     }
   }
   const execution = createExecutionService({
+    ...(options.maxConcurrentRuns !== undefined && {
+      maxConcurrentRuns: options.maxConcurrentRuns,
+    }),
     storage: options.storage,
     runtimes: options.runtimes,
     async onEvent(context, owner, runId, event) {
@@ -1400,6 +1403,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ].join('\n\n');
       const submittedAt = new Date().toISOString();
       await execution.submit(context, {
+        priority: !request.background && runTrigger.kind === 'human' ? 'interactive' : 'background',
         owner: request.owner,
         idempotencyKey: request.requestKey,
         runtimeProfileId: request.runtimeProfileId,
