@@ -127,7 +127,7 @@ function eventMaterial({ event, ...received }: DecisionInput['events'][number], 
 export async function compileEventDispatch(input: DecisionInput, path: string, count: number) {
   const prompt = await createPromptService().render({
     id: 'decision.dispatch',
-    version: '1.0.0',
+    version: '1.2.0',
     variables: {
       materials: [
         section('user_profile', input.user_profile),

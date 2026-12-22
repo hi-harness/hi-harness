@@ -17,9 +17,9 @@ export const promptManifest = [
   },
   {
     id: 'decision.dispatch',
-    version: '1.0.0',
+    version: '1.2.0',
     status: 'draft',
-    templatePath: 'templates/decision/dispatch.v1.md',
+    templatePath: 'templates/decision/dispatch.v1.2.md',
     variables: ['materials'],
   },
   {
