@@ -24,6 +24,10 @@ The Gateway resolves uploaded attachment IDs on the Runtime host. The conversati
 
 For runtimes that accept image blocks or image links, a turn can include up to eight distinct images of up to 20 MiB each. Inline images have a combined limit of 40 MiB before Base64 encoding. If preparation rejects a new image, correct the attachment and send again. When delivery is uncertain, retrying the same message ID checks the original execution without replaying it.
 
+## When a run times out
+
+By default, a run has one hour from execution admission, including time spent waiting for approval. Progress updates do not reset the clock. Before dispatch the host can report failure. After dispatch it requests cancellation and marks the outcome unconfirmed until the executor confirms what happened. Reuse the same message ID to check the original request. A new ID could repeat an action that already took effect.
+
 ## Read a local image in an assistant reply
 
 An assistant can place `![Diagram](<architecture diagram.png>)` between two paragraphs. The Runtime stores the original Markdown. Mobile and Web receive a reference such as `/v1/chat/conversations/c1/messages/m1/inline-images/0`. An inline illustration does not create an attachment or an artifact.

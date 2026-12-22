@@ -20,7 +20,7 @@ async function waitFor(check) {
   assert.fail('Timed out waiting for execution');
 }
 
-async function fixture(t, maxConcurrentRuns) {
+async function fixture(t, maxConcurrentRuns, runTimeoutMs) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'hh-admission-'));
   const storage = await openSqliteStorage({ dataRoot });
   const starts = [],
@@ -49,6 +49,7 @@ async function fixture(t, maxConcurrentRuns) {
   };
   const options = {
     maxConcurrentRuns,
+    runTimeoutMs,
     storage,
     runtimes: { list: () => [{ profileId: 'local' }], acquire: async () => adapter },
     onEvent: async (_, owner, id, event) =>
@@ -314,3 +315,26 @@ for (const status of ['accepted', 'not_supported']) {
     );
   });
 }
+
+test('expiry does not return the only slot until the original cancellation is confirmed', async (t) => {
+  const f = await fixture(t, 1, 150);
+  const interrupts = [];
+  f.adapter.interrupt = async ({ nativeRunId }) => {
+    interrupts.push(nativeRunId);
+    return { status: 'accepted' };
+  };
+  const first = await f.submit('scheduled');
+  const next = await f.submit('human', 'interactive');
+  await waitFor(async () => (await f.execution.get(ctx, first.runId)).state === 'unknown_outcome');
+  f.adapter.reconcile = async () => ({ state: 'running' });
+  assert.equal((await f.execution.reconcile(ctx, first.runId)).state, 'unknown_outcome');
+  assert.equal((await f.execution.get(ctx, next.runId)).state, 'queued');
+  assert.deepEqual(f.starts, ['scheduled']);
+  assert.deepEqual(interrupts, ['scheduled']);
+  f.adapter.reconcile = async () => ({ state: 'cancelled' });
+  assert.equal((await f.execution.reconcile(ctx, first.runId)).state, 'cancelled');
+  await waitFor(() => f.starts.length === 2);
+  f.finish('human');
+  await waitFor(() => f.execution.isIdle());
+  assert.deepEqual(f.starts, ['scheduled', 'human']);
+});

@@ -840,6 +840,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     }
   }
   const execution = createExecutionService({
+    ...(options.runTimeoutMs !== undefined && { runTimeoutMs: options.runTimeoutMs }),
     ...(options.maxConcurrentRuns !== undefined && {
       maxConcurrentRuns: options.maxConcurrentRuns,
     }),

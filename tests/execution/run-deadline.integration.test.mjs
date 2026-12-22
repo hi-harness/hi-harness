@@ -1,0 +1,261 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { createExecutionService } from '../../packages/execution/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import { testDirectory } from '../support/test-directory.mjs';
+
+const context = {
+  scope: { tenantId: 'fixture', accountId: 'test', agentId: 'pa' },
+  principalId: 'alice',
+  requestId: 'request',
+  traceId: 'trace',
+};
+const owner = { kind: 'conversation', conversationId: 'main' };
+const input = {
+  owner,
+  idempotencyKey: 'one',
+  runtimeProfileId: 'local',
+  runtimeSessionId: 'session',
+  context: {
+    scope: context.scope,
+    owner,
+    contextId: 'ctx',
+    checkpointVersion: 0,
+    promptRef: { id: 'chat', version: '1.0.0' },
+    instruction: 'Save the chart',
+    sourceRefs: [],
+    inputVersions: {},
+    tokenBudget: 1000,
+  },
+};
+
+async function fixture(t, overrides = {}) {
+  const dataRoot = await testDirectory('deadline-');
+  const storage = await openSqliteStorage({ dataRoot });
+  const release = Promise.withResolvers();
+  const events = [],
+    calls = [],
+    interrupts = [];
+  const adapter = {
+    async send({ runId, attemptId }) {
+      const handle = {
+        runId,
+        attemptId,
+        nativeSessionId: 'native-session',
+        nativeRunId: 'native-run',
+      };
+      calls.push(handle);
+      return handle;
+    },
+    async *observe(handle) {
+      yield { type: 'started', sequence: 1, nativeRunId: handle.nativeRunId };
+      await release.promise;
+      yield { type: 'terminal', state: 'succeeded', sequence: 2, nativeRunId: handle.nativeRunId };
+    },
+    async interrupt(handle) {
+      interrupts.push(handle);
+      return { status: 'accepted' };
+    },
+    reconcile: async () => ({ state: 'unknown_outcome' }),
+    ...overrides,
+  };
+  const options = {
+    runTimeoutMs: 80,
+    storage,
+    runtimes: { list: () => [{ profileId: 'local' }], acquire: async () => adapter },
+    onEvent: async (_context, _owner, _id, event) => {
+      events.push(event);
+    },
+  };
+  const service = createExecutionService(options);
+  t.after(async () => {
+    release.resolve();
+    await service.close();
+    await storage.close();
+  });
+  return { dataRoot, options, adapter, service, events, calls, interrupts, release };
+}
+
+async function until(read) {
+  const end = Date.now() + 2000;
+  while (Date.now() < end) {
+    const found = await read();
+    if (found) return found;
+    await sleep(5);
+  }
+  assert.fail('timed out waiting for run transition');
+}
+
+test('a late acquisition cannot dispatch after a preparation timeout', async (t) => {
+  const { options, adapter, service, calls, events, release } = await fixture(t);
+  options.runtimes.acquire = async () => {
+    await release.promise;
+    return adapter;
+  };
+  const { runId } = await service.submit(context, input);
+  await until(async () => (await service.get(context, runId)).state === 'failed');
+  release.resolve();
+  await service.close();
+  assert.equal(events.at(-1).failureReason, 'runtime_timeout');
+  assert.equal(calls.length, 0);
+  assert.equal(service.isIdle(), true);
+});
+
+test('an accepted interrupt is not a terminal receipt; concurrent readers reconcile one original run', async (t) => {
+  const { adapter, service, calls, events, interrupts, release } = await fixture(t);
+  const { runId } = await service.submit(context, input);
+  await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+  assert.deepEqual(interrupts, calls);
+  assert.equal(events.at(-1).failureReason, 'runtime_timeout');
+  assert.equal(service.isIdle(), false);
+  assert.equal((await service.submit(context, input)).runId, runId);
+  await assert.rejects(service.reconcile({ ...context, principalId: 'bob' }, runId), /forbidden/);
+  const inspections = [];
+  adapter.reconcile = async (handle) => {
+    inspections.push(handle);
+    await sleep(10);
+    return { state: 'succeeded', text: 'Saved once' };
+  };
+  const results = await Promise.all([
+    service.reconcile(context, runId),
+    service.reconcile(context, runId),
+  ]);
+  assert.deepEqual(
+    results.map((r) => r.state),
+    ['succeeded', 'succeeded'],
+  );
+  release.resolve();
+  await service.close();
+  assert.deepEqual(inspections, calls);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(
+    events.filter((e) => e.type === 'terminal').map((e) => e.state),
+    ['unknown_outcome', 'succeeded'],
+  );
+  assert.deepEqual(
+    events.filter((e) => e.type === 'text').map((e) => e.text),
+    ['Saved once'],
+  );
+});
+
+test('a late send receipt is cancelled and remains inspectable after reopening SQLite', async (t) => {
+  const { dataRoot, options, adapter, service, calls, interrupts, release } = await fixture(t);
+  const send = adapter.send;
+  adapter.send = async (req) => {
+    await release.promise;
+    return send(req);
+  };
+  const { runId } = await service.submit(context, input);
+  await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+  assert.equal(interrupts.length, 0);
+  release.resolve();
+  await until(() => interrupts.length);
+  assert.deepEqual(interrupts, calls);
+  await service.close();
+  await options.storage.close();
+  const storage = await openSqliteStorage({ dataRoot });
+  const checked = [];
+  adapter.reconcilePersisted = async (handle) => {
+    checked.push(handle);
+    return { state: 'cancelled' };
+  };
+  const reopened = createExecutionService({ ...options, storage });
+  try {
+    assert.equal((await reopened.reconcile(context, runId)).state, 'cancelled');
+    assert.deepEqual(checked, calls);
+    assert.equal((await reopened.submit(context, input)).state, 'cancelled');
+    assert.equal(calls.length, 1);
+  } finally {
+    await reopened.close();
+    await storage.close();
+  }
+});
+
+test(
+  'progress and approvals do not renew the budget; a stuck control request cannot freeze inspection',
+  { timeout: 3000 },
+  async (t) => {
+    const { adapter, service, release, events, calls } = await fixture(t);
+    adapter.observe = async function* ({ nativeRunId }) {
+      yield { type: 'approval_required', sequence: 1, approvalRef: 'a', nativeRunId };
+      for (let sequence = 2; sequence <= 200; sequence++) {
+        await sleep(5);
+        yield {
+          type: 'text',
+          text: 'pending',
+          itemId: 'step',
+          mode: 'replace',
+          sequence,
+          nativeRunId,
+        };
+      }
+    };
+    adapter.interrupt = async () => release.promise;
+    adapter.reconcile = async () => release.promise;
+    const { runId } = await service.submit(context, input);
+    await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+    assert.equal(events.at(-1).failureReason, 'runtime_timeout');
+    assert.ok(events.length < 201);
+    assert.equal((await service.reconcile(context, runId)).state, 'unknown_outcome');
+    assert.equal(calls.length, 1);
+    await service.close();
+    release.resolve({ state: 'cancelled' });
+  },
+);
+
+test('a slow inspection is shared across timeouts and its late result can still be consumed', async (t) => {
+  const { adapter, service, release, events, interrupts } = await fixture(t);
+  let reads = 0;
+  adapter.reconcile = async () => {
+    reads++;
+    return release.promise;
+  };
+  const { runId } = await service.submit(context, input);
+  await until(() => interrupts.length);
+  await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+  for (let i = 0; i < 3; i++)
+    assert.equal((await service.reconcile(context, runId)).state, 'unknown_outcome');
+  assert.equal(reads, 1);
+  release.resolve({ state: 'succeeded', text: 'confirmed once' });
+  assert.equal((await service.reconcile(context, runId)).state, 'succeeded');
+  assert.equal(reads, 1);
+  assert.equal(events.filter((e) => e.type === 'text').length, 1);
+  assert.equal(service.isIdle(), true);
+});
+
+test('closing during acquisition cannot dispatch when the adapter becomes ready', async (t) => {
+  const { options, adapter, service, calls, release } = await fixture(t);
+  options.runtimes.acquire = async () => {
+    await release.promise;
+    return adapter;
+  };
+  await service.submit(context, input);
+  const closing = service.close();
+  release.resolve();
+  await closing;
+  assert.equal(calls.length, 0);
+});
+
+test(
+  'terminal bookkeeping runs without blocking the host or changing the confirmed result',
+  { timeout: 3000 },
+  async (t) => {
+    const { adapter, service, release, interrupts, events } = await fixture(t);
+    const cleaning = Promise.withResolvers();
+    adapter.observe = async function* ({ nativeRunId }) {
+      yield { type: 'terminal', state: 'succeeded', sequence: 1, nativeRunId };
+      cleaning.resolve();
+      await release.promise;
+      throw new Error('cleanup failed');
+    };
+    const { runId } = await service.submit(context, input);
+    await cleaning.promise;
+    assert.equal((await service.get(context, runId)).state, 'succeeded');
+    assert.equal(service.isIdle(), true);
+    await service.close();
+    release.resolve();
+    assert.deepEqual(interrupts, []);
+    assert.equal(events.length, 1);
+  },
+);

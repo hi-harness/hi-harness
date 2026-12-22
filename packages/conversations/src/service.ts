@@ -934,13 +934,23 @@ export function createManagedConversationService(
         !work.cancelRequested &&
         !spoken &&
         !outputAttempted;
+      // A deadline can land between the last queue poll and shutdown. Even
+      // after restart, an unanswered interrupt is not permission to run again.
+      const deadlineElapsed =
+        (recoverUserReply || result.reason === 'runtime_wake_interrupted') &&
+        result.detail?.events.some(
+          (e) => e.type === 'terminal' && e.sequence === 0 && e.failureReason === 'runtime_timeout',
+        );
       const restartInterrupted =
         recoverUserReply &&
+        !deadlineElapsed &&
         (result.state === 'unknown_outcome' ||
           result.state === 'cancelled' ||
           (result.state === 'succeeded' && !resultText(result).trim()));
       const wakeInterrupted =
-        result.state === 'failed' && result.reason === 'runtime_wake_interrupted';
+        !deadlineElapsed &&
+        result.state === 'failed' &&
+        result.reason === 'runtime_wake_interrupted';
       if (
         restartInterrupted ||
         (wakeInterrupted &&

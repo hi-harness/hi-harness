@@ -232,5 +232,7 @@ export interface RuntimeConversationOptions {
   ): Promise<import('@hi-harness/contracts').RuntimeModelSelection | undefined>;
   pollIntervalMs?: number;
   preparationTimeoutMs?: number;
+  /** Absolute budget from execution admission through the terminal receipt, including approvals. */
+  runTimeoutMs?: number;
   onPreparationAborted?(context: RequestContext, conversationId: string): void | Promise<void>;
 }

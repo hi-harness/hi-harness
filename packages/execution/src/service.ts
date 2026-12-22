@@ -7,8 +7,10 @@ import type {
   RuntimeAdapter,
   RuntimeControlReceipt,
   RuntimeFailureReason,
+  RuntimeEvent,
   RuntimeRunHandle,
 } from '@hi-harness/contracts';
+import { bounded, Deadline, expired as runExpired } from './deadline.js';
 import { createAdmission } from './admission.js';
 import type { ExecutionService, ExecutionServiceOptions } from './api.js';
 
@@ -22,6 +24,7 @@ interface RecordValue {
 }
 interface Job {
   release?: () => void;
+  budget?: Deadline;
   beforeSend?: AbortController;
   cancelOnSend?: boolean;
   interruption?: Promise<RuntimeControlReceipt>;
@@ -55,14 +58,51 @@ function interrupt(job: Job) {
   return job.interruption;
 }
 
+async function finishObservation(iterator: AsyncIterator<RuntimeEvent>, terminal: boolean) {
+  try {
+    if (terminal && (await iterator.next()).done) return;
+    await iterator.return?.();
+  } catch {
+    // Cleanup cannot change a recorded result or authorize a new dispatch.
+  }
+}
+
 const collection = 'conversation-executions';
 const active = (run: Run) =>
   ['queued', 'starting', 'running', 'awaiting_approval', 'cancelling'].includes(run.state);
 export function createExecutionService(options: ExecutionServiceOptions): ExecutionService {
   const admission = createAdmission(options.maxConcurrentRuns ?? 4);
+  const runTimeoutMs = options.runTimeoutMs ?? 60 * 60_000;
+  if (!Number.isSafeInteger(runTimeoutMs) || runTimeoutMs <= 0 || runTimeoutMs > 2_147_483_647)
+    throw new RangeError('invalid_run_timeout');
+  const controlTimeoutMs = Math.min(runTimeoutMs, 5_000);
   const jobs = new Map<string, Job>();
   const unresolved = new Map<string, Job>();
   const reconciling = new Map<string, Promise<Run>>();
+  type Inspection = Awaited<ReturnType<RuntimeAdapter['reconcile']>>;
+  // An adapter may still be waiting for the native result after our poll
+  // returns. Share that read and consume its late receipt on the next poll.
+  const inspections = new Map<string, { result?: Inspection }>();
+  async function inspectOnce(k: string, inspect: () => Promise<Inspection>) {
+    const previous = inspections.get(k);
+    if (previous) {
+      if (previous.result) inspections.delete(k);
+      return previous.result;
+    }
+    const entry: { result?: Inspection } = {};
+    const result = await bounded(controlTimeoutMs, async () => {
+      inspections.set(k, entry);
+      try {
+        entry.result = await inspect();
+        return entry.result;
+      } catch (error) {
+        inspections.delete(k);
+        throw error;
+      }
+    });
+    if (result) inspections.delete(k);
+    return result;
+  }
   let closed = false;
   const key = (context: RequestContext, id: string) =>
     JSON.stringify([dataScopeKey(context.scope), context.principalId, id]);
@@ -140,7 +180,17 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
         job.work = (async () => {
           let knownTerminal = false;
           let observedTerminal = false;
+          let timedOut = false;
           let dispatchStarted = false;
+          let sending: Promise<RuntimeRunHandle> | undefined;
+          let iterator: AsyncIterator<RuntimeEvent> | undefined;
+          const remember = async (handle: RuntimeRunHandle) => {
+            job.handle = handle;
+            await update(context, id, (r) => {
+              r.native = handle;
+            });
+          };
+
           const deadline = input.context.latestStartAt;
           const expired = () => deadline !== undefined && Date.now() >= deadline;
           const delay = deadline === undefined ? Infinity : deadline - Date.now();
@@ -160,6 +210,8 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             await update(context, id, (r) => {
               r.run.state = 'starting';
             });
+            const budget = new Deadline(runTimeoutMs);
+            job.budget = budget;
             const profile = options.runtimes
               .list(context)
               .find((p) => p.profileId === input.runtimeProfileId);
@@ -169,23 +221,28 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
                 context,
                 profile.profileId,
                 input.runtimeSessionId,
-              ) ?? (await options.runtimes.acquire(context, profile));
-            checkStart();
-            clearTimeout(timeout);
-            delete job.beforeSend;
-            dispatchStarted = true;
-            job.handle = await job.adapter.send({
-              runId: id,
-              attemptId: run.attemptId!,
-              runtimeSessionId: input.runtimeSessionId,
-              context: input.context,
+              ) ?? (await budget.wait(() => options.runtimes.acquire(context, profile)));
+            const adapter = job.adapter;
+            const handle = await budget.wait(() => {
+              checkStart();
+              clearTimeout(timeout);
+              delete job.beforeSend;
+              dispatchStarted = true;
+              sending = adapter.send({
+                runId: id,
+                attemptId: run.attemptId!,
+                runtimeSessionId: input.runtimeSessionId,
+                context: input.context,
+              });
+              return sending;
             });
-            await update(context, id, (r) => {
-              r.native = job.handle!;
-            });
+            await remember(handle);
             if (closed || job.cancelOnSend) void interrupt(job);
             const pendingApprovals = new Set<string>();
-            for await (const event of job.adapter.observe(job.handle)) {
+            iterator = adapter.observe(handle)[Symbol.asyncIterator]();
+            while (!observedTerminal) {
+              const { done, value: event } = await budget.wait(() => iterator!.next());
+              if (done) throw new Error('execution_stream_ended_without_result');
               if (event.type === 'approval_required') pendingApprovals.add(event.approvalRef);
               if (event.type === 'approval_resolved') pendingApprovals.delete(event.approvalRef);
               await options.onEvent(context, input.owner, id, event);
@@ -201,16 +258,33 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
                   r.run.state = pendingApprovals.size ? 'awaiting_approval' : 'running';
               });
             }
-            if (!observedTerminal) throw new Error('execution_stream_ended_without_result');
-          } catch {
+          } catch (error) {
             if (!observedTerminal) {
+              timedOut = error === runExpired;
+              if (timedOut && sending) {
+                if (job.handle) void interrupt(job);
+                else {
+                  // send may resolve after the caller has stopped waiting. Never
+                  // dispatch again. Keep the original receipt for reconciliation.
+                  void sending
+                    .then(async (handle) => {
+                      job.handle = handle;
+                      void interrupt(job);
+                      if (!closed) await remember(handle);
+                    })
+                    .catch(() => {
+                      // A missing receipt cannot prove that the request was rejected.
+                    });
+                }
+              }
               const state = dispatchStarted
                 ? 'unknown_outcome'
                 : controller.signal.aborted
                   ? 'cancelled'
                   : 'failed';
               let failureReason: RuntimeFailureReason | undefined;
-              if (dispatchStarted) failureReason = 'runtime_connection_lost';
+              if (timedOut) failureReason = 'runtime_timeout';
+              else if (dispatchStarted) failureReason = 'runtime_connection_lost';
               else if (state === 'failed') failureReason = 'runtime_preparation_failed';
               else if (expired()) failureReason = 'background_start_expired';
               await options.onEvent(context, input.owner, id, {
@@ -227,11 +301,17 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             }
           } finally {
             clearTimeout(timeout);
+            job.budget?.close();
             // A disconnected adapter may still be running. Reconciliation owns
             // this slot until the original handle has a confirmed terminal state.
-            if (!knownTerminal && job.handle && job.release) unresolved.set(key(context, id), job);
+            if (!knownTerminal && (job.handle || (timedOut && sending)) && job.release)
+              unresolved.set(key(context, id), job);
             else release(job);
             jobs.delete(key(context, id));
+            // Let the producer finish its post-terminal bookkeeping. Calling
+            // return() directly skips code after the last yield. Neither this
+            // cleanup nor a stalled next() may hold up the execution queue.
+            if (iterator) void finishObservation(iterator, observedTerminal);
           }
         })().catch(() => {
           /* Persisted native state is retained; never redispatch a failed delivery. */
@@ -283,8 +363,8 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
         });
         return structuredClone(record.run);
       }
-      const receipt = await interrupt(job);
-      if (receipt.status !== 'accepted') throw new Error('execution_control_unconfirmed');
+      const receipt = await bounded(controlTimeoutMs, () => interrupt(job));
+      if (receipt?.status !== 'accepted') throw new Error('execution_control_unconfirmed');
       return service.reconcile(context, id);
     },
     async reconcile(context, id, profileId) {
@@ -297,7 +377,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
         if (!pending) {
           pending = (async () => {
             let handle = job?.handle;
-            let inspect: () => ReturnType<RuntimeAdapter['reconcile']>;
+            let inspect: () => Promise<Inspection>;
             if (job?.adapter && handle) {
               inspect = () => job.adapter!.reconcile(handle!);
             } else {
@@ -308,13 +388,15 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
               if (!record.native?.nativeRunId || !selected) return run;
               const profile = options.runtimes.list(context).find((p) => p.profileId === selected);
               if (!profile) throw new Error('runtime_profile_forbidden');
-              const adapter = await options.runtimes.acquire(context, profile);
-              if (!adapter.reconcilePersisted) return run;
               handle = record.native;
-              inspect = () => adapter.reconcilePersisted!(handle!);
+              inspect = async () => {
+                const adapter = await options.runtimes.acquire(context, profile);
+                if (!adapter.reconcilePersisted) return { state: 'unknown_outcome' };
+                return adapter.reconcilePersisted(handle!);
+              };
             }
-            const result = await inspect();
-            if (!['succeeded', 'failed', 'cancelled'].includes(result.state)) return run;
+            const result = await inspectOnce(k, inspect);
+            if (!result || !['succeeded', 'failed', 'cancelled'].includes(result.state)) return run;
             if (result.state === 'succeeded' && result.text !== undefined)
               await options.onEvent(context, run.owner, id, {
                 sequence: 0,
@@ -363,10 +445,14 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     },
     async close() {
       closed = true;
-      for (const job of jobs.values()) job.beforeSend?.abort();
-      for (const job of jobs.values()) if (job.handle) await interrupt(job);
+      for (const job of jobs.values()) {
+        job.beforeSend?.abort();
+        job.budget?.shorten(controlTimeoutMs);
+        if (job.adapter && job.handle) void interrupt(job);
+      }
       await Promise.allSettled([...jobs.values()].map((j) => j.work));
       await Promise.allSettled(reconciling.values());
+      inspections.clear();
       unresolved.clear();
     },
   };

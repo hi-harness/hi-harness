@@ -2309,3 +2309,140 @@ test('a human turn passes an older background turn waiting on another account', 
     ['active', 'user', 'waiting'],
   );
 });
+
+test(
+  'restart between a run deadline and the next poll does not replay an uncertain action',
+  { timeout: 6000 },
+  async (t) => {
+    const dataRoot = await directory(t);
+    const storage = await openSqliteStorage({ dataRoot });
+    const before = fakeRuntimes({ shutdown: 'unknown_outcome' });
+    const expired = Promise.withResolvers();
+    const original = createRuntimeConversationService({
+      storage,
+      runtimes: before,
+      runtimeProfileId: 'codex',
+      pollIntervalMs: 750,
+      runTimeoutMs: 100,
+      onRunEvent(_ctx, _id, event) {
+        if (event.type === 'terminal' && event.failureReason === 'runtime_timeout')
+          expired.resolve();
+      },
+    });
+    const { conversationId } = await original.chat.main(owner, 'codex');
+    const input = {
+      conversationId,
+      clientMessageId: 'one-action',
+      text: 'Submit the request once',
+    };
+    try {
+      await original.conversations.send(owner, input);
+      await expired.promise;
+    } finally {
+      await original.close();
+      await storage.close();
+    }
+    const after = fakeRuntimes({ persisted: { state: 'unknown_outcome' } });
+    const db = await openSqliteStorage({ dataRoot });
+    const restored = createRuntimeConversationService({
+      storage: db,
+      runtimes: after,
+      runtimeProfileId: 'codex',
+      pollIntervalMs: 10,
+    });
+    t.after(async () => {
+      await restored.close();
+      await db.close();
+    });
+    await restored.conversations.resume(owner);
+    await eventually(
+      async () =>
+        (await restored.conversations.snapshot(owner, conversationId)).turns[0]?.outcomeUnconfirmed,
+    );
+    const duplicate = await restored.conversations.send(owner, input);
+    assert.equal(duplicate.turn.outcomeUnconfirmed, true);
+    const snapshot = await restored.conversations.snapshot(owner, conversationId);
+    assert.equal(snapshot.turns.length, 1);
+    assert.equal(before.calls.length, 1);
+    assert.equal(after.calls.length, 0);
+  },
+);
+
+test(
+  'a timed-out scheduled check leaves the next human request free to run without replaying the check',
+  { timeout: 6000 },
+  async (t) => {
+    const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+    const runtimes = fakeRuntimes({ answer: 'Here is the independent answer' });
+    const adapter = await runtimes.acquire();
+    const observe = adapter.observe;
+    const started = Promise.withResolvers(),
+      stop = Promise.withResolvers();
+    const interrupted = [];
+    adapter.observe = async function* (handle) {
+      if (handle.runId !== runtimes.calls[0].runId) {
+        yield* observe(handle);
+        return;
+      }
+      yield { type: 'started', nativeRunId: handle.nativeRunId, sequence: 1 };
+      started.resolve();
+      await stop.promise;
+      yield {
+        type: 'text',
+        nativeRunId: handle.nativeRunId,
+        sequence: 2,
+        itemId: 'late',
+        mode: 'replace',
+        text: 'stale background result',
+      };
+    };
+    adapter.interrupt = async (h) => {
+      interrupted.push(h.runId);
+      return { status: 'accepted' };
+    };
+    adapter.reconcile = async () => ({ state: 'unknown_outcome' });
+    const bundle = createRuntimeConversationService({
+      storage,
+      runtimes,
+      runtimeProfileId: 'codex',
+      pollIntervalMs: 10,
+      runTimeoutMs: 200,
+    });
+    t.after(async () => {
+      stop.resolve();
+      await bundle.close();
+      await storage.close();
+    });
+    const { conversationId } = await bundle.conversations.main(owner);
+    const { turn: background } = await bundle.conversations.enqueueBackground(owner, {
+      conversationId,
+      clientMessageId: 'check',
+      text: 'Check the train status',
+      trigger: { kind: 'event', sourceId: 'schedule', summary: 'check' },
+      policy: { sessionPolicy: 'fresh' },
+    });
+    await started.promise;
+    const { turn: human } = await bundle.conversations.send(owner, {
+      conversationId,
+      clientMessageId: 'new',
+      text: 'Read the itinerary',
+    });
+    await eventually(async () =>
+      (await bundle.conversations.snapshot(owner, conversationId)).turns.some(
+        (turn) => turn.turnId === human.turnId && turn.state === 'succeeded',
+      ),
+    );
+    stop.resolve();
+    const snapshot = await bundle.conversations.snapshot(owner, conversationId);
+    const first = snapshot.turns.find((turn) => turn.turnId === background.turnId);
+    assert.equal(first.outcomeUnconfirmed, true);
+    assert.equal(first.reason, 'runtime_timeout');
+    assert.deepEqual(interrupted, [first.runId]);
+    assert.equal(runtimes.calls.length, 2);
+    assert.notEqual(runtimes.calls[0].runtimeSessionId, runtimes.calls[1].runtimeSessionId);
+    assert.equal(
+      snapshot.messages.some((m) => m.text === 'stale background result'),
+      false,
+    );
+  },
+);

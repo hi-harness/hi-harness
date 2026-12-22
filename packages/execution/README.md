@@ -46,3 +46,11 @@ Run 与 ContextPack 必须同 scope；同幂等键不同冻结请求拒绝。工
 `canSteerCurrent(context, runId)` 和 `steer` 使用同一个在途 Run 句柄，Runtime Host 据此找到执行该 Run 的连接。即使其他会话触发了空闲连接回收，仍向原连接查询当前轮追加能力。没有在途句柄或缺少能力字段时视为不支持。若检查后 Run 已结束或在途句柄已释放，`steer` 返回 `not_supported/run_not_active`，表示本次追加尚未交给执行器。
 
 网关接纳事件只保存关联，不提前把 Run 记为 running；收到 started 才推进。结果未知的执行可通过只读操作核对，未确认时保持 unknown_outcome。
+
+## Run deadlines
+
+The host starts one absolute clock when a run enters execution. Set `runTimeoutMs` on `createExecutionService` or `createRuntimeConversationService` to override the one-hour default. The budget includes adapter acquisition, dispatch, progress and approval waits. It does not cover conversation preparation, storage transactions or a blocked event sink.
+
+Before dispatch, expiry ends the run as `failed`. After dispatch, the host requests interruption and records `unknown_outcome` with `runtime_timeout`. An accepted interrupt alone cannot establish cancellation. If the handle arrives late while the service is open, the host saves it and requests interruption for that same attempt. Use `reconcile` to check the original run. Each control wait is capped at five seconds or the run budget, whichever is shorter. Further polls share an unfinished lookup. Without a receipt, the outcome can remain unknown indefinitely.
+
+An adapter can continue native work after the host stops waiting. The host requests iterator cleanup without waiting for a blocked read, and never treats a late stream event as a new run. On restart the host can only look up a persisted native identity when its adapter supports that operation.

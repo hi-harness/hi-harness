@@ -47,6 +47,8 @@ export interface ExecutionService {
   close(): Promise<void>;
 }
 export interface ExecutionServiceOptions {
+  /** Absolute budget from execution admission through the terminal receipt, including approvals. */
+  runTimeoutMs?: number;
   /** Defaults to four across the service. Above one, reserve one place for interactive runs. */
   maxConcurrentRuns?: number;
   storage: import('@hi-harness/storage').StorageService;
