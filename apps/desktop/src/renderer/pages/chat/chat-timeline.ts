@@ -1,6 +1,44 @@
+import { stripSidechatSystemText } from '@hi-harness/contracts';
+import type { MessageKey } from '../../i18n/locale-messages.js';
 import { t } from '../../i18n/locale.js';
 import { referenceDraftText } from './references/reference-draft.js';
 import type { ChatMessage, ChatSnapshot, ConversationRunSummary } from '@hi-harness/contracts';
+
+export type SubmittedMessage = {
+  conversationId: string;
+  clientMessageId: string;
+  message: ChatMessage;
+  afterId?: string | undefined;
+  pendingTurn?: boolean;
+  status?: MessageKey | { pluginProgress: MessageKey } | { pluginError: MessageKey } | undefined;
+};
+
+export function mergeSubmissions(
+  messages: readonly ChatMessage[],
+  conversationId: string | undefined,
+  submitted: SubmittedMessage[],
+) {
+  if (!submitted.length) return { messages, remaining: submitted };
+  const confirmed = new Set(messages.map((message) => message.clientMessageId));
+  const positions = new Map(messages.map((message, index) => [message.id, index + 1]));
+  const displayed: ChatMessage[] = [];
+  let cursor = 0;
+  const remaining = submitted.filter((item) => {
+    if (item.conversationId !== conversationId) return true;
+    // Plugin progress and errors can outlive the acknowledgement of its command.
+    if (confirmed.has(item.clientMessageId)) return typeof item.status === 'object';
+    // Keep the service order even when clocks differ. A paged-out anchor
+    // precedes the newest page, as does a submission to an empty chat.
+    const position = item.afterId ? (positions.get(item.afterId) ?? 0) : 0;
+    while (cursor < position) displayed.push(messages[cursor++]!);
+    displayed.push(item.message);
+    return true;
+  });
+  return {
+    messages: displayed.length ? displayed.concat(messages.slice(cursor)) : messages,
+    remaining: remaining.length === submitted.length ? submitted : remaining,
+  };
+}
 
 export interface ChatNavigationTurn {
   id: string;
@@ -87,22 +125,6 @@ export function chatNavigationTurns(
       turn.reply = { id: message.id, text: message.text.trim() };
   }
   return result;
-}
-
-export function stripSidechatSystemText(text: string) {
-  const visible = text
-    .replace(
-      /^# AGENTS\.md instructions for [^\r\n]+\r?\n\s*<INSTRUCTIONS>[\s\S]*?<\/INSTRUCTIONS>/gm,
-      '',
-    )
-    .replace(/<!--\s*serverRequestId\s*=[\s\S]*?(?:-->|$)/g, '')
-    .replace(/<system-reminder\s*\/>/g, '')
-    .replace(/<system-reminder\s*>[\s\S]*?(?:<\/system-reminder\s*>|$)/g, '')
-    .replace(
-      /<(environment_context|resource_context|guardian_tool_descriptions|in-app-browser-context|external_browser_tabs|external_codex_apps_open_page|external_codex_apps_selected_page_part_\d+_of_\d+)\s*>[\s\S]*?<\/\1\s*>/g,
-      '',
-    );
-  return visible === text ? text : visible.trim();
 }
 
 export function sidechatDisplayMessages(messages: readonly ChatMessage[]): ChatMessage[] {

@@ -500,11 +500,23 @@ export function desktopAccounts(
           let roots = [workspace];
           if (conversation !== null) {
             if (!/^[A-Za-z0-9_-]{1,200}$/.test(conversation)) throw error('invalid_request');
+            const source = new URLSearchParams();
+            for (const key of ['messageId', 'artifactId', 'runId']) {
+              const id = url.searchParams.get(key);
+              if (id) source.set(key, id);
+            }
+            if (source.size !== 1 || url.searchParams.has('attachmentId'))
+              throw error('invalid_request');
             const scoped = await upstream(
               identity,
-              '/v1/chat/conversations/' + conversation + '/file-roots',
+              '/v1/chat/conversations/' + conversation + '/file-roots?' + source,
             );
-            roots = [workspace, ...scoped.roots];
+            roots = scoped.roots;
+          } else if (
+            url.pathname === '/hh-attachments/add' &&
+            !url.searchParams.has('attachmentId')
+          ) {
+            throw error('invalid_request');
           }
           checkIdentity();
           const value = await windowsAttachment(request, url, workspace, checkIdentity, roots);
@@ -776,6 +788,10 @@ export function desktopAccounts(
             !chatImageRequest(request.method, target) &&
             !browserRoute &&
             !(request.method === 'POST' && target === '/v1/chat/references/projects') &&
+            !(
+              request.method === 'POST' &&
+              /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/preview-file$/.test(target)
+            ) &&
             !receiptRoute &&
             !approvalLookup &&
             !goalDraftRoute &&

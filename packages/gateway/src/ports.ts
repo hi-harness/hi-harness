@@ -103,6 +103,12 @@ export interface GatewayServices {
   taskConfirmations?: import('@hi-harness/contracts').TaskConfirmationService;
   sessionReferences?: import('@hi-harness/contracts').SessionReferenceService;
   chatAttachments?: GatewayChatAttachments;
+  previewMessageFile?(
+    context: RequestContext,
+    conversationId: string,
+    messageId: string,
+    offset: number,
+  ): Promise<import('@hi-harness/contracts').ArtifactPreview>;
   chatInlineImages?: {
     read(
       context: RequestContext,

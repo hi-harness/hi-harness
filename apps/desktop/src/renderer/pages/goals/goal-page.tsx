@@ -1,5 +1,6 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
-import { t } from '../../i18n/locale.js';
+import { desktopAgentName, t } from '../../i18n/locale.js';
+import { GoalRuleFields, type RuleRow } from './goal-rule-fields.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { GoalSummary } from '@hi-harness/contracts';
@@ -288,61 +289,84 @@ export function CreateGoalDialog({
   onClose,
   preparing,
   error,
+  direct,
+  agentName = desktopAgentName(),
   onCompose,
 }: {
   onClose(): void;
   preparing: boolean;
   error: string;
-  onCompose(title: string, description: string): void;
+  direct: boolean;
+  agentName?: string | undefined;
+  onCompose(title: string, description: string, rules: string[]): void;
 }) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [rules, setRules] = useState<RuleRow[]>([]);
+  const nameField = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    nameField.current?.focus();
+  }, []);
+  const valid = !preparing && !!title.trim() && !!description.trim();
   return (
     <Drawer
-      title={t('desktop.goal.create')}
-      className="prd-dialog goal-form-dialog"
-      focusTitleOnOpen
+      title={t('desktop.goal.new')}
+      className="prd-dialog goal-edit-dialog goal-new-dialog"
+      focusTitleOnOpen={false}
+      placement="center"
       onClose={onClose}
     >
       <form
         className="goal-create-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (title.trim() && description.trim()) onCompose(title.trim(), description.trim());
+          if (valid)
+            onCompose(
+              title.trim(),
+              description.trim(),
+              rules.map((row) => row.value.trim()).filter(Boolean),
+            );
         }}
       >
-        <label>
-          {t('desktop.goal.outcome')}
-          <Input
-            variant="secondary"
-            fullWidth
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            maxLength={100}
-            required
-          />
-        </label>
-        <label>
-          {t('desktop.goal.assistance')}
-          <TextArea
-            variant="secondary"
-            fullWidth
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            maxLength={1600}
-            required
-            rows={4}
-          />
-        </label>
-        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+        <div className="goal-edit-fields">
+          <label>
+            {t('desktop.goal.name')}
+            <Input
+              ref={nameField}
+              variant="secondary"
+              fullWidth
+              value={title}
+              placeholder={t('desktop.goal.outcome')}
+              onChange={(event) => setTitle(event.target.value)}
+              maxLength={100}
+              disabled={preparing}
+              required
+            />
+          </label>
+          <label>
+            {t('desktop.goal.description')}
+            <TextArea
+              variant="secondary"
+              fullWidth
+              value={description}
+              placeholder={t('desktop.goal.assistance', { agent: agentName })}
+              onChange={(event) => setDescription(event.target.value)}
+              maxLength={1600}
+              disabled={preparing}
+              required
+              rows={3}
+            />
+          </label>
+          {direct && <GoalRuleFields rows={rules} change={setRules} disabled={preparing} />}
+          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+        </div>
         <footer>
-          <button
-            type="submit"
-            className="pill primary"
-            disabled={preparing || !title.trim() || !description.trim()}
-          >
-            {t('desktop.goal.reviewInMainChat')}
-          </button>
+          <Button type="button" variant="ghost" onPress={onClose} isDisabled={preparing && !error}>
+            {t('desktop.action.cancel')}
+          </Button>
+          <Button type="submit" className="pill primary" variant="primary" isDisabled={!valid}>
+            {t(direct ? 'desktop.goal.create' : 'desktop.goal.reviewInMainChat')}
+          </Button>
         </footer>
       </form>
     </Drawer>

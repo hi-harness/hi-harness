@@ -29,7 +29,10 @@ export async function attachmentRequest<T>(
     identity
   ) {
     const query = new URLSearchParams({ path: input.path });
-    if (typeof input.conversationId === 'string') query.set('conversationId', input.conversationId);
+    for (const key of ['conversationId', 'messageId', 'artifactId', 'attachmentId']) {
+      const value = input[key];
+      if (typeof value === 'string') query.set(key, value);
+    }
     const response = await fetch('/hh-attachments/add?' + query, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-hh-identity': identity },

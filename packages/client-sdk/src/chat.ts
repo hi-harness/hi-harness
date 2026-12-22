@@ -316,6 +316,12 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         '/v1/model-usage/prompts/' + encodeURIComponent(id),
       ),
     listDebugTraces: () => request<unknown>('/v1/debug/traces'),
+    previewMessageFile: (conversationId: string, messageId: string, offset: number) =>
+      request<import('@hi-harness/contracts').ArtifactPreview>(
+        path(conversationId) + '/preview-file',
+        'POST',
+        { messageId, offset },
+      ),
     previewArtifact: (conversationId: string, artifactId: string) =>
       request<import('@hi-harness/contracts').ArtifactPreview>(
         `/v1/conversations/${encodeURIComponent(conversationId)}/artifacts/${encodeURIComponent(artifactId)}/preview`,
@@ -803,6 +809,17 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       ),
     pluginUi: (platform: PluginPlatform) =>
       request<PluginUiSnapshot>('/v1/plugins/ui?platform=' + platform + '&uiApiVersion=1'),
+    previewIdea: (
+      idea: Pick<import('@hi-harness/contracts').IdeaView, 'pluginId' | 'id' | 'activationId'>,
+      requestId: string,
+      selection: JsonValue,
+      locale: IdeaLocale,
+    ) =>
+      request<{ draft: string }>(
+        `/v1/plugins/${encodeURIComponent(idea.pluginId)}/ideas/${encodeURIComponent(idea.id)}/start`,
+        'POST',
+        { activationId: idea.activationId, requestId, selection, locale, previewOnly: true },
+      ),
     startIdea: (
       idea: Pick<import('@hi-harness/contracts').IdeaView, 'pluginId' | 'id' | 'activationId'>,
       requestId: string,

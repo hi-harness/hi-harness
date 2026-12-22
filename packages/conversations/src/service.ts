@@ -109,6 +109,28 @@ async function requireConversation(state: ConversationRows, id: string) {
   if (!item) throw new ApplicationError('not_found', 'Conversation not found');
   return item;
 }
+async function readAuthorizedArtifact(
+  state: ConversationRows,
+  context: RequestContext,
+  conversationId: string,
+  artifactId: string,
+  progress: boolean,
+) {
+  const view = await requireConversation(state, conversationId);
+  const row = await readArtifactRecord(state.tx, artifactId, progress);
+  if (
+    !row ||
+    row.value.conversationId !== conversationId ||
+    row.value.principalId !== context.principalId
+  )
+    return null;
+  if (view.purpose === 'history') {
+    const { runId } = row.value;
+    if (!runId) return null;
+    await requireSidechatOwner(state.tx, context, { runId });
+  }
+  return row.value;
+}
 function dispatchWork(work: Work | undefined) {
   if (!work) return null;
   return {
@@ -2488,36 +2510,34 @@ export function createManagedConversationService(
     },
     getArtifactSource(context, conversationId, artifactId) {
       return read(context, async (state) => {
-        await requireConversation(state, conversationId);
-        const row = await readArtifactRecord(state.tx, artifactId, true);
-        if (
-          !row ||
-          row.value.conversationId !== conversationId ||
-          row.value.principalId !== context.principalId
-        ) {
-          return null;
-        }
+        const artifact = await readAuthorizedArtifact(
+          state,
+          context,
+          conversationId,
+          artifactId,
+          true,
+        );
+        if (!artifact) return null;
         return {
-          id: row.value.id,
-          conversationId: row.value.conversationId,
-          ...(row.value.title !== undefined ? { title: row.value.title } : {}),
-          ...(row.value.path !== undefined ? { path: row.value.path } : {}),
-          ...(row.value.subtype !== undefined ? { subtype: row.value.subtype } : {}),
-          ...(row.value.fileRoot !== undefined ? { fileRoot: row.value.fileRoot } : {}),
+          id: artifact.id,
+          conversationId: artifact.conversationId,
+          ...(artifact.title !== undefined ? { title: artifact.title } : {}),
+          ...(artifact.path !== undefined ? { path: artifact.path } : {}),
+          ...(artifact.subtype !== undefined ? { subtype: artifact.subtype } : {}),
+          ...(artifact.fileRoot !== undefined ? { fileRoot: artifact.fileRoot } : {}),
         };
       });
     },
     async previewArtifact(context, conversationId, artifactId, purpose) {
       const { artifact, session } = await read(context, async (state) => {
-        await requireConversation(state, conversationId);
-        const row = await readArtifactRecord(state.tx, artifactId, purpose === 'progress');
-        if (
-          !row ||
-          row.value.conversationId !== conversationId ||
-          row.value.principalId !== context.principalId
-        )
-          throw new ApplicationError('not_found', 'Artifact not found');
-        const artifact = row.value;
+        const artifact = await readAuthorizedArtifact(
+          state,
+          context,
+          conversationId,
+          artifactId,
+          purpose === 'progress',
+        );
+        if (!artifact) throw new ApplicationError('not_found', 'Artifact not found');
         const detail =
           artifact.path && artifact.fileRoot && artifact.runId
             ? (await getRunDetail(state.tx, artifact.runId))?.value

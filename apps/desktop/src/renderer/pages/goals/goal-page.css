@@ -476,3 +476,87 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+dialog.drawer.content-dialog.goal-edit-dialog[open] {
+  height: fit-content;
+  width: min(564px, var(--hh-dialog-available-width));
+}
+.content-dialog.goal-edit-dialog > .detail-panel {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  max-height: var(--hh-dialog-available-height);
+  overflow: hidden;
+}
+.goal-edit-dialog .goal-create-form {
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+dialog.drawer.content-dialog.goal-new-dialog[open] {
+  width: min(512px, var(--hh-dialog-available-width));
+  height: min(560px, var(--hh-dialog-available-height));
+}
+.content-dialog.goal-new-dialog > .detail-panel {
+  height: 100%;
+  padding: 22px;
+}
+.goal-new-dialog .goal-create-form {
+  flex: 1;
+}
+.goal-new-dialog .goal-create-form label,
+.goal-edit-dialog .goal-edit-rules h3 {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  margin: 0;
+  gap: 6px;
+}
+.goal-new-dialog :is(input, textarea) {
+  padding: 11px 12px;
+  font-weight: 400;
+}
+.goal-new-dialog footer {
+  --hh-primary-background: var(--desktop-preset-blue);
+  --hh-primary-border: var(--desktop-preset-blue);
+  --hh-primary-foreground: var(--accent-foreground);
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  margin: 0;
+  gap: 6px;
+}
+.prd-dialog.goal-new-dialog .goal-create-form footer button.pill.primary:disabled {
+  color: var(--accent-foreground);
+  background: var(--desktop-preset-blue);
+  box-shadow: none;
+  opacity: 0.5;
+}
+.goal-edit-rules .goal-add-task {
+  justify-self: start;
+  margin: 0;
+}
+.goal-edit-dialog footer [role='alert'] {
+  flex: 1 1 220px;
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--hh-font-size-sm);
+  line-height: 1.5;
+}
+.goal-edit-fields {
+  display: grid;
+  align-content: start;
+  gap: var(--goal-create-row-gap);
+  overflow-y: auto;
+  padding: 4px;
+  margin: -4px;
+}
+.goal-edit-rules {
+  display: grid;
+  gap: var(--hh-space-2);
+}
+.goal-edit-rule {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--hh-space-2);
+  align-items: start;
+}

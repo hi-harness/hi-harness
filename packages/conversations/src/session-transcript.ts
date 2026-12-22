@@ -195,6 +195,10 @@ export function readTranscript(
     result.messages = chunks.reverse().flat();
     // Sequence numbers are local to each conversation. Stable sorting preserves local ties.
     if (!page) result.messages.sort((a, b) => a.createdAt!.localeCompare(b.createdAt!));
-    return { ...result, external: source.external };
+    return {
+      ...result,
+      external: source.external,
+      transcriptConversationId: source.conversationId,
+    };
   });
 }

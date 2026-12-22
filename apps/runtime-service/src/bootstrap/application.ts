@@ -3069,6 +3069,7 @@ async function startWithProvider(
                 ? {
                     conversations: nativeRuntime.conversations,
                     chatInlineImages: nativeRuntime.chatInlineImages,
+                    previewMessageFile: nativeRuntime.chatInlineImages.previewMessageFile,
                     tools: nativeRuntime.tools,
                     updates: nativeRuntime.updates,
                     runtimes: nativeRuntime.runtimes,

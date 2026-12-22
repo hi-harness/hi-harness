@@ -30,7 +30,26 @@ Opening a new session has a separate 30-second budget by default. If setup times
 
 By default, a run has one hour from execution admission, including time spent waiting for approval. Progress updates do not reset the clock. Before dispatch the host can report failure. After dispatch it requests cancellation and marks the outcome unconfirmed until the executor confirms what happened. A late confirmation updates the original run automatically. If you need to check again, reuse the same message ID. A new ID could repeat an action that already took effect.
 
+## Format an assistant reply
+
+Desktop, Web and mobile render Markdown in assistant replies. They preserve line breaks in prose and support six heading levels, bold, italics, strikethrough, quotes, horizontal rules, nested lists, read-only task lists, aligned tables, HTTP(S) links and inline or fenced code. On mobile, link labels support inline formatting, and an escaped pipe in a table code span displays as a single pipe. User messages keep their original formatting characters. Raw HTML does not run.
+
+For example, send this as the assistant reply to check numbering and task states. The first item starts at 3. The last item shows both the number 4 and an unchecked box. The nested items show a checked and an unchecked box. The link opens the guide, and the inline code keeps its asterisks and both spaces.
+
+```md
+3. Review **changes**
+   - [x] Read the [guide][docs]
+
+   - [ ] Check `**literal  text**`
+
+4. [ ] Publish
+
+[docs]: https://example.org/guide
+```
+
 ## Read a local image in an assistant reply
+
+On desktop, select a file link such as `[Report](weekly.md)` in a reply to preview the current file in the side panel. Relative paths start in the working directory of the original run. Absolute paths and local `file://` links must also stay within that directory. Windows drive paths accept both forward slashes and backslashes. No artifact registration is needed. For imported conversations, the host must verify the working directory before it can preview a file. In Main, Goals and sidechats, opening a file, revealing it, downloading it or adding it to a draft uses the original working directory, even after a fork. Links in run details use that run’s directory. History previews also support standalone links such as `<file:///project/report.md>`. They recheck whether the reply is visible. For locally saved sidechat files, access through a message, artifact or run requires the same principal and delegation as the original run. For an uploaded file in a user message, the desktop checks the attachment ID within the current workspace when you open it or show it in its folder. Leaving the conversation closes the preview. HTTP(S) links open in a sandboxed preview with scripts disabled. Choose **Open original link** for sites that require sign-in or block embedding.
 
 An assistant can place `![Diagram](<architecture diagram.png>)` between two paragraphs. The Runtime stores the original Markdown. Mobile and Web receive a reference such as `/v1/chat/conversations/c1/messages/m1/inline-images/0`. An inline illustration does not create an attachment or an artifact.
 
@@ -47,6 +66,16 @@ Main Chat can call `sidechat_dispatch` with a task such as `{"harness":"codex","
 Find the same `conversationId` in `GET /v1/chat/sidechats`. The managed row has `sidechatOrigin: "hh"`, a `runtimeKind` and a display `sourceLabel`. Its status is `running` from queue acceptance through execution, `attention` for a pending approval, failure or unknown outcome, and `review` for 24 hours after success. Older successes, cancelled turns and idle drafts show `done`. Opening a returned thread clears its sidebar badge without changing the Runtime status.
 
 The sidechat list excludes native Codex sessions outside hi harness. Opening the list does not scan the Codex history directory.
+
+## Preview an idea
+
+For a prompt, the desktop can request a preview with the same locale and validated selection used for starting the idea. For example, a built-in idea that takes no parameters accepts this call.
+
+```ts
+const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'en');
+```
+
+This sets `previewOnly: true` on the idea start request. The host returns the prepared text without sending a chat message, creating follow-up records or consuming a memory suggestion. The desktop sends the displayed text only on an explicit send action. Navigation shortcuts use their registered destinations. A plugin with a selector keeps its own selection flow.
 
 ## Create and identify a goal
 

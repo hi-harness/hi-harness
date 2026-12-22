@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { stripSidechatSystemText } from '@hi-harness/contracts';
 
 function deferred() {
   let resolve, reject;
@@ -68,6 +69,7 @@ function sidebar(t, client) {
     throw new Error('Unexpected helper import');
   });
   function resolve(name) {
+    if (name === '@hi-harness/contracts') return { stripSidechatSystemText };
     if (name === 'react') return hooks;
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
     if (name.endsWith('sidechat-create.js')) return helpers;

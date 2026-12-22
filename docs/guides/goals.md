@@ -4,6 +4,12 @@ Keep one outcome, its remaining work and its progress together. For example, **F
 
 When the assistant retries the same task creation call after a lost reply, it gets the existing task and its current revision. For example, retrying the original checksum call after an edit keeps the edit. A new call can still create a separate task with the same title.
 
+## Create a goal or start from an idea
+
+In **Goals**, choose **New goal**, fill in the outcome and how the assistant can help, then select **Create goal**. The saved goal opens immediately.
+
+For a starting point, select a prompt in **Ideas**. You can close the preview without sending anything. **Send to Main** submits only the displayed text and keeps any existing draft. If Main is busy, try again after the current request finishes. If delivery is uncertain, check Main before sending again. A connection shortcut opens **Connections**.
+
 ## Inspect or add a task
 
 Open **Goals**, select the goal, then use its details menu and choose **View rules, tasks, and schedules**. Under **Tasks**, expand an existing task to inspect its description and completion conditions. Use **Add task** to record another action.

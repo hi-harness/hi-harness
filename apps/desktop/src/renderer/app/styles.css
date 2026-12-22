@@ -1017,30 +1017,49 @@ button .hh-loading {
 .message-markdown > :last-child {
   margin-bottom: 0;
 }
-.message-markdown p,
-.message-markdown ul,
-.message-markdown ol,
-.message-markdown blockquote,
-.message-markdown pre,
-.message-markdown .markdown-table {
+.message-markdown :where(p, ul, ol, blockquote, hr, .code-block, .markdown-table) {
   margin: 12px 0;
 }
-.message-markdown h1,
-.message-markdown h2 {
-  font-size: 18px;
+.message-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 600;
   line-height: 1.4;
-  margin: 20px 0 10px;
-}
-.message-markdown h3,
-.message-markdown h4,
-.message-markdown h5,
-.message-markdown h6 {
-  font-size: 14px;
   margin: 16px 0 8px;
 }
-.message-markdown ul,
+.message-markdown h1 {
+  font-size: 20px;
+}
+.message-markdown h2 {
+  font-size: 18px;
+}
+.message-markdown h3 {
+  font-size: 16px;
+}
+.message-markdown h4 {
+  font-size: 15px;
+}
+.message-markdown h6 {
+  color: var(--muted);
+}
+.message-markdown em {
+  font-synthesis: style;
+}
+.message-markdown hr {
+  margin-block: 16px;
+}
+/* HeroUI resets list markers. Keep ordinary siblings numbered even in a task list. */
+.message-markdown ul {
+  list-style: disc;
+  padding-inline-start: 1.5em;
+}
+.message-markdown :is(ul, ol) ul {
+  list-style-type: circle;
+}
+.message-markdown :is(ul, ol) :is(ul, ol) ul {
+  list-style-type: square;
+}
 .message-markdown ol {
-  padding-left: 22px;
+  list-style: decimal;
+  padding-inline-start: 2em;
 }
 .message-markdown li + li {
   margin-top: 5px;
@@ -1050,16 +1069,23 @@ button .hh-loading {
 .message-markdown li > p {
   margin: 5px 0;
 }
-.message-markdown .contains-task-list {
+.message-markdown ul > .task-list-item {
   list-style: none;
-  padding-left: 0;
 }
-.message-markdown .task-list-item input {
-  margin: 0 7px 0 0;
+.message-markdown .task-list-item input[type='checkbox'] {
+  width: 1em;
+  height: 1em;
+  margin-inline: 0 0.25em;
+  vertical-align: -0.12em;
   accent-color: var(--ink);
+}
+.message-markdown ul > .task-list-item > input[type='checkbox'],
+.message-markdown ul > .task-list-item > p > input[type='checkbox'] {
+  margin-inline-start: -1.5em;
 }
 .message-markdown a {
   color: var(--blue);
+  text-decoration: underline;
   text-underline-offset: 3px;
 }
 .message-markdown .markdown-file-link {
@@ -1106,9 +1132,21 @@ button .hh-loading {
   background: var(--subtle);
 }
 .message-markdown blockquote {
-  padding-left: 12px;
-  border-left: var(--hh-divider-width) solid var(--line);
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--line);
   color: var(--muted);
+}
+.message-markdown .footnotes {
+  margin-top: 16px;
+  border-top: var(--hh-divider-width) solid var(--line);
+  font-size: 0.9em;
+  color: var(--muted);
+}
+.message-markdown .footnotes ol {
+  margin-bottom: 0;
+}
+.message-markdown :not(pre) > code {
+  white-space: pre-wrap;
 }
 .message-markdown code {
   font:
@@ -1143,6 +1181,7 @@ button .hh-loading {
   filter: invert(1) hue-rotate(180deg);
 }
 .message-markdown .code-block pre {
+  margin: 0;
   padding: 12px;
   overflow-x: auto;
   white-space: pre;
@@ -1236,6 +1275,10 @@ button .hh-loading {
 .message-markdown table {
   width: 100%;
   border-collapse: collapse;
+}
+.message-markdown th {
+  background: var(--subtle);
+  font-weight: 600;
 }
 .message-markdown th,
 .message-markdown td {

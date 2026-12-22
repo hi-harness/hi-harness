@@ -109,6 +109,10 @@ GET /v1/chat/sidechats 与 POST /v1/chat/sidechats 使用既有账号/Agent 认�
 `POST /v1/memory-store/maintenance` 发起一次 Memory 图谱整理并返回 202；`GET /v1/memory-store/maintenance` 返回最近一次的状态，`trigger` 区分手动请求和新事实入库后的每日自动整理。
 `GET /v1/me/workspace` 按已认证的当前 Agent 返回其定义中的绝对 workspace，供本机原生附件桥保存及读取文件；不接受客户端指定目录或作用域。未配置 Agent 定义服务时明确不可用，不影响原有 `/v1/me` 身份接口。
 
+`GET /v1/chat/conversations/:id/file-roots` 供桌面宿主核验目录。打开、定位、下载文件或添加到聊天时，从 `messageId`、`artifactId` 和 `runId` 中只传一个。执行详情使用 `runId`。服务端按来源检查归属，找不到可信目录时返回空列表。无参数请求仍返回会话目录。设备直连无权访问。
+
+`POST /v1/chat/conversations/:id/preview-file` 供桌面预览助手回复中的文件。请求仅接受 `messageId` 与可见 Markdown 中链接起点的 UTF-16 偏移量 `offset`，沿用产物预览响应，拒绝设备直连和客户端自选路径。
+
 `GET /v1/conversations/:id/artifacts` 读取会话产物，`GET /v1/conversations/:id/artifacts/:artifactId/preview` 读取受权预览；沿用账号/Agent 认证，不接受原生工具专用凭据。预览按 ID 解析保存记录，不接受客户端任意路径。
 
 `GET /v1/events/:eventId/request?batchId=...` 可读取指定判断的原文。服务检查批次包含该事件且属于当前账号/Agent；没有匹配原文返回 null，缺省 batchId 读取最新判断。
