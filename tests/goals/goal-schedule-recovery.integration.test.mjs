@@ -5,8 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createConversationService } from '../../packages/conversations/dist/index.js';
+import { createGoalWorkspace } from '../../packages/goals/dist/index.js';
 import { createSchedulerService } from '../../packages/scheduler/dist/index.js';
 import { createGoalToolService } from '../../packages/tools/dist/index.js';
+import { createDesktopGoals } from '../../apps/runtime-service/dist/bootstrap/goals/desktop-goals.js';
 import { createGoalDefaultSchedules } from '../../apps/runtime-service/dist/bootstrap/goals/goal-default-schedules.js';
 import {
   createDefaultSchedules,
@@ -28,7 +30,7 @@ const goalInput = {
 
 async function fixture(t, hooks = {}) {
   const root = await mkdtemp(join(tmpdir(), 'hh-goal-defaults-'));
-  let storage, conversations, scheduler, defaults, tools;
+  let storage, conversations, scheduler, defaults, workspace, desktopGoals, tools;
   let clock = Date.now();
   let call = 0;
   const deliveries = [];
@@ -61,17 +63,21 @@ async function fixture(t, hooks = {}) {
       goalsRoot: join(root, 'goals'),
       now: () => clock,
     });
-    tools = createGoalToolService(storage, {
+    const goalHooks = {
       onGoalCreated: (ctx, goalId) => defaults.created(ctx, goalId),
       async onGoalChanged(ctx, goalId) {
         await defaults.changed(ctx, goalId);
         const goal = await storage.goals.get(ctx.scope, goalId);
         await scheduler.resume(ctx, { type: 'goal_session', id: goal.goalSessionId });
       },
-    });
+    };
+    workspace = createGoalWorkspace(storage, { root: join(root, 'goals') });
+    desktopGoals = createDesktopGoals(storage, conversations, workspace, goalHooks);
+    tools = createGoalToolService(storage, goalHooks);
   }
   async function close() {
     await defaults.close();
+    await workspace.drain();
     await scheduler.close();
     await conversations.close();
     await storage.close();
@@ -103,6 +109,7 @@ async function fixture(t, hooks = {}) {
         runId: 'fixture',
         callId: `call-${++call}`,
       }),
+    updateGoal: (input, ctx = context) => desktopGoals(ctx).updateGoal(input),
     async create() {
       const main = await conversations.main(context);
       return this.invoke('goals_create', { ...goalInput, homeConversationId: main.conversationId });
@@ -154,11 +161,12 @@ async function mainReminder(t, state) {
     instruction: 'Review delivery progress',
     missedFirePolicy: 'once',
   });
-  const edit = await f.invoke('goals_edit', {
+  const edit = await f.updateGoal({
     goalId: goal.goalId,
     expectedRevision: goal.revision,
     patch: { state },
   });
+  assert.equal(edit.isError, false);
   assert.equal(edit.output.state, state);
   const target = { type: 'goal_session', id: goal.goalSessionId };
   return { f, plan, goal: edit.output, target };
@@ -193,11 +201,12 @@ test('a reminder moved to a paused goal waits for it to resume', async (t) => {
   f.at(Date.parse(moved.nextFireAt));
   await f.scheduler.processDue(context);
   assert.equal(f.deliveries.length, 0);
-  await f.invoke('goals_edit', {
+  const resumed = await f.updateGoal({
     goalId: goal.goalId,
     expectedRevision: goal.revision,
     patch: { state: 'active' },
   });
+  assert.equal(resumed.isError, false);
   await f.scheduler.processDue(context);
   assert.deepEqual(
     f.deliveries.map((entry) => entry.expectedTarget),
