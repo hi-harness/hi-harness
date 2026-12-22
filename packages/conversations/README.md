@@ -119,7 +119,7 @@ ConversationRun 的 starting 保留排队接纳与原生开始的区别；业务
 
 ## Session setup and recovery
 
-Opening a new native session uses a separate `preparationTimeoutMs` budget (30 seconds by default) for acquiring the adapter and creating the session together. A late session is closed without sending the request. The execution clock starts after admission.
+Native session setup has a separate `preparationTimeoutMs` budget (30 seconds by default). Waiting for a previous operation on the same binding, acquiring an adapter, closing a replaced session and opening its successor share this budget. A timeout ends the turn without dispatch. A late session is closed before the binding is reused. If closing fails, the next request retries the close on the original handle. A confirmed run can return its reply while its writer closes. The execution clock starts after admission.
 
 If a poll expires during restart recovery, the conversation waits up to 30 more seconds for the same lookup. A confirmed reply can then be restored without another model call. If the lookup is still pending, the turn is marked unconfirmed without queuing a replacement. A later confirmation updates the original turn without delivering a second reply.
 

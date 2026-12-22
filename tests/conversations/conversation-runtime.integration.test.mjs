@@ -2860,28 +2860,67 @@ test('replaying Pi draft creation preserves the profile chosen through the runti
   assert.equal((await create()).profileId, 'codex');
 });
 
-test('a failed idle session close leaves the handoff available to the next turn', async (t) => {
+async function switchingSidechat(t, closeSession) {
   const runtimes = fakeRuntimes();
   runtimes.list = () => [
     { ...profile, kind: 'opencode' },
     { ...profile, profileId: 'second' },
   ];
   const adapter = await runtimes.acquire();
-  let attempts = 0;
   runtimes.acquire = async (_ctx, target) => ({
     ...adapter,
     async createSession(input) {
       return { ...(await adapter.createSession(input)), kind: target.kind };
     },
-    async closeSession() {
-      if (++attempts === 1) throw new Error('close failed');
-    },
+    closeSession,
   });
-  const side = await titleFixture(t, { runtimes });
+  const side = await titleFixture(t, { runtimes, preparationTimeoutMs: 250 });
   await side.finishTurn('source prompt');
   await side.chat.selectRuntime(owner, side.conversationId, { profileId: 'second' });
+  return { side, runtimes };
+}
+
+test('a stalled close times out the switch without dispatch or concurrent reuse', async (t) => {
+  const gate = Promise.withResolvers();
+  const closed = [];
+  const { side, runtimes } = await switchingSidechat(t, async (session) => {
+    closed.push(session.runtimeSessionId);
+    await gate.promise;
+  });
+  try {
+    const turnId = await side.send('switch');
+    await side.waitForTurn(turnId, 'failed');
+    const state = await side.conversations.snapshot(owner, side.conversationId);
+    assert.equal(
+      state.turns.find((turn) => turn.turnId === turnId).reason,
+      'Conversation preparation timed out',
+    );
+    await side.chat.selectRuntime(owner, side.conversationId, { profileId: 'codex' });
+    await side.waitForTurn(await side.send('switch back while closing'), 'failed');
+    assert.deepEqual(closed, [runtimes.calls[0].runtimeSessionId]);
+    assert.equal(runtimes.sessions.length, 1);
+    assert.equal(runtimes.calls.length, 1);
+  } finally {
+    gate.resolve();
+  }
+  await side.finishTurn('retry after close');
+  assert.equal(runtimes.calls.length, 2);
+  assert.notEqual(runtimes.calls[1].runtimeSessionId, closed[0]);
+});
+
+test('a failed idle session close leaves the handoff available to the next turn', async (t) => {
+  const attempts = [];
+  const { side, runtimes } = await switchingSidechat(t, async (session) => {
+    attempts.push(session.runtimeSessionId);
+    if (attempts.length === 1) throw new Error('close failed');
+  });
   await side.waitForTurn(await side.send('failed attempt'), 'failed');
+  assert.equal(runtimes.calls.length, 1);
   await side.finishTurn('retry');
+  assert.deepEqual(attempts.slice(0, 2), [
+    runtimes.calls[0].runtimeSessionId,
+    runtimes.calls[0].runtimeSessionId,
+  ]);
   assert.match(
     runtimes.calls.at(-1).context.instruction,
     /Original runtime: codex\/opencode.*User: source prompt.*retry$/s,
@@ -3137,8 +3176,10 @@ test('a session that opens after preparation expires is closed without sending',
   const runtimes = fakeRuntimes({ beforeSession: gate.promise });
   const adapter = await runtimes.acquire();
   const closed = [];
+  const closing = Promise.withResolvers();
   adapter.closeSession = async (session) => {
     closed.push(session.runtimeSessionId);
+    await closing.promise;
   };
   const bundle = createRuntimeConversationService({
     storage,
@@ -3149,6 +3190,7 @@ test('a session that opens after preparation expires is closed without sending',
   });
   t.after(async () => {
     gate.resolve();
+    closing.resolve();
     await bundle.close();
     await storage.close();
   });
@@ -3162,8 +3204,111 @@ test('a session that opens after preparation expires is closed without sending',
   assert.equal(failed.reason, 'Conversation preparation timed out');
   gate.resolve();
   await eventually(() => closed.length === 1);
+  const { turn } = await queue.send(owner, {
+    conversationId,
+    clientMessageId: 'during',
+    text: 'While closing',
+  });
+  await eventually(async () =>
+    (await queue.snapshot(owner, conversationId)).turns.some(
+      (row) => row.turnId === turn.turnId && row.reason === 'Conversation preparation timed out',
+    ),
+  );
   assert.equal(runtimes.calls.length, 0);
+  assert.equal(runtimes.sessions.length, 1);
+  closing.resolve();
   await queue.send(owner, { conversationId, clientMessageId: 'next', text: 'Next request' });
   await eventually(() => runtimes.calls.length === 1);
   assert.notEqual(runtimes.calls[0].runtimeSessionId, closed[0]);
+});
+
+test('closing a finished sidechat never holds its reply or lets the next turn reuse the writer', async (t) => {
+  const runtimes = fakeRuntimes();
+  const adapter = await runtimes.acquire();
+  const gate = Promise.withResolvers();
+  const closes = [];
+  adapter.closeSession = async (session) => {
+    closes.push(session.runtimeSessionId);
+    await gate.promise;
+  };
+  const side = await titleFixture(t, { runtimes, preparationTimeoutMs: 250 });
+  try {
+    await side.finishTurn('complete');
+    assert.ok(
+      (await side.chat.get(owner, side.conversationId)).messages.some((m) => m.text === 'answer'),
+    );
+    await side.waitForTurn(await side.send('while closing'), 'failed');
+    assert.equal(runtimes.calls.length, 1);
+    assert.deepEqual(closes, [runtimes.calls[0].runtimeSessionId]);
+    const { conversationId } = await side.conversations.main(owner);
+    const { turn } = await side.conversations.send(owner, {
+      conversationId,
+      clientMessageId: 'unrelated',
+      text: 'Independent question',
+    });
+    await eventually(async () =>
+      (await side.conversations.snapshot(owner, conversationId)).turns.some(
+        (row) => row.turnId === turn.turnId && row.state === 'succeeded',
+      ),
+    );
+  } finally {
+    gate.resolve();
+  }
+  await side.finishTurn('after close');
+  assert.equal(runtimes.calls.length, 3);
+});
+
+test('closing a replaced session cannot dispatch an expired request or evict its replacement', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const adapter = await runtimes.acquire();
+  const gate = Promise.withResolvers();
+  let retired = false;
+  let closes = 0;
+  runtimes.acquire = async () => {
+    const old = !retired;
+    return {
+      ...adapter,
+      isCurrent: () => !old || !retired,
+      async closeSession() {
+        closes++;
+        await gate.promise;
+      },
+    };
+  };
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    preparationTimeoutMs: 250,
+  });
+  t.after(async () => {
+    gate.resolve();
+    await bundle.close();
+    await storage.close();
+  });
+  const queue = bundle.conversations;
+  const { conversationId } = await queue.main(owner);
+  const send = async (text, state) => {
+    const { turn } = await queue.send(owner, { conversationId, clientMessageId: text, text });
+    return eventually(async () =>
+      (await queue.snapshot(owner, conversationId)).turns.find(
+        (row) => row.turnId === turn.turnId && row.state === state,
+      ),
+    );
+  };
+  await send('first', 'succeeded');
+  retired = true;
+  try {
+    assert.equal((await send('replace', 'failed')).reason, 'Conversation preparation timed out');
+    assert.equal(runtimes.sessions.length, 2);
+    assert.equal(runtimes.calls.length, 1);
+  } finally {
+    gate.resolve();
+  }
+  await send('retry', 'succeeded');
+  assert.equal(closes, 1);
+  assert.equal(runtimes.sessions.length, 2);
+  assert.equal(runtimes.calls.length, 2);
 });

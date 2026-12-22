@@ -1,3 +1,4 @@
+import { SessionSetup } from './session-setup.js';
 import { waitUntil } from './wait-until.js';
 import { forkOnce, requireSidechatOwner, verifyForkHistory } from './sidechat-fork.js';
 import { sidechatHandoff } from './sidechat-handoff.js';
@@ -528,7 +529,22 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     }
   };
   const live = new Map<string, LiveSession>();
-  const openings = new Map<string, Promise<ConversationSession>>();
+  const sessionSetup = new SessionSetup();
+  function retire(key: string, entry: LiveSession) {
+    // Detach before closing. A late completion must never delete a replacement.
+    if (live.get(key) === entry) live.delete(key);
+    return sessionSetup.close(key, { adapter: entry.adapter, session: entry.session });
+  }
+  function releaseIsolated(context: RequestContext, key: string, entry: LiveSession) {
+    if (live.get(key) !== entry) return;
+    live.delete(key);
+    // Fresh background sessions have unique run keys and cannot be resumed.
+    void Promise.resolve()
+      .then(() => entry.adapter.closeSession(entry.session))
+      .catch((error: unknown) =>
+        reportError(context, entry.session.kind, 'conversation.release_native_writer', error),
+      );
+  }
   const identity = (context: RequestContext, id: string) =>
     JSON.stringify([dataScopeKey(context.scope), id]);
   const backgroundKey = (context: RequestContext, runId: string) =>
@@ -591,7 +607,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       entry.hasSuccessfulRun &&
       !entry.pendingContext &&
       (!requireSnapshot || entry.contextSnapshot !== undefined) &&
-      !openings.has(key) &&
+      !sessionSetup.busy(key) &&
       entry.view.sessionId === bindingId &&
       entry.view.profileId === profileId &&
       entry.view.kind === profile(context, profileId).kind &&
@@ -620,32 +636,29 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     triggerId?: string,
   ): Promise<ConversationSession> {
     const key = freshRunId ? backgroundKey(context, freshRunId) : identity(context, id);
-    const opening = openings.get(key);
-    if (opening) {
-      await opening;
-      return open(context, id, profileId, pack, freshRunId, triggerId);
-    }
-    const selectedProfile = profile(context, profileId);
-    const initial = live.get(key);
-    if (
-      initial?.transcript &&
-      initial.principalId === context.principalId &&
-      initial.transcript.delegationRef !== context.delegationRef
-    )
-      throw new ApplicationError('forbidden', 'Session delegation changed');
-    const configuration = runtimeSessionConfigurationKey(pack.runtime);
-    if (
-      initial?.view.profileId === profileId &&
-      initial.view.kind === selectedProfile.kind &&
-      initial.adapter.isCurrent?.() !== false &&
-      !initial.pendingHandoff &&
-      !initial.unconfirmedRunId &&
-      !initial.promptUpdateUnconfirmed &&
-      initial.principalId === context.principalId &&
-      initial.configuration === configuration
-    )
-      return initial.view;
-    const pending = (async () => {
+    return sessionSetup.open(key, options.preparationTimeoutMs ?? 30_000, prepare);
+
+    async function prepare(setup: AbortSignal): Promise<ConversationSession> {
+      const selectedProfile = profile(context, profileId);
+      const initial = live.get(key);
+      if (
+        initial?.transcript &&
+        initial.principalId === context.principalId &&
+        initial.transcript.delegationRef !== context.delegationRef
+      )
+        throw new ApplicationError('forbidden', 'Session delegation changed');
+      const configuration = runtimeSessionConfigurationKey(pack.runtime);
+      if (
+        initial?.view.profileId === profileId &&
+        initial.view.kind === selectedProfile.kind &&
+        initial.adapter.isCurrent?.() !== false &&
+        !initial.pendingHandoff &&
+        !initial.unconfirmedRunId &&
+        !initial.promptUpdateUnconfirmed &&
+        initial.principalId === context.principalId &&
+        initial.configuration === configuration
+      )
+        return initial.view;
       const conversation = await conversations.get(context, id);
       if (initial?.unconfirmedRunId && initial.principalId === context.principalId) {
         // Only imported histories require that exact session. Independent managed inputs can
@@ -664,7 +677,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         if (initial.unconfirmedRunId && conversation.purpose === 'history')
           throw new Error(unconfirmedExecution);
       }
-      // Reconciliation may have released the old adapter.
+      // Reconciliation can start a close after this opening acquired its turn.
+      setup.throwIfAborted();
+      await sessionSetup.finishClosing(key);
+      setup.throwIfAborted();
       const current = live.get(key);
       const canReuse =
         current?.view.profileId === profileId &&
@@ -780,9 +796,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           (prefix && rest.startsWith('\n\n') ? rest : '\n\n' + rest);
       }
       const route = await historyRoute(context, conversation, profileId, binding?.nativeSessionId);
-      // Session setup happens before execution admission. Bound acquisition and
-      // creation together so a late session can never dispatch this request.
-      const setup = AbortSignal.timeout(options.preparationTimeoutMs ?? 30_000);
+      setup.throwIfAborted();
       const adapter = await waitUntil(
         options.runtimes.acquire(context, selectedProfile, {
           conversationId: id,
@@ -796,7 +810,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         }),
         setup,
       );
-      if (!adapter) throw new Error(preparationTimeout, { cause: setup.reason });
+      if (!adapter || setup.aborted) throw new Error(preparationTimeout, { cause: setup.reason });
       let closedCurrent = false;
       if (
         current &&
@@ -804,12 +818,11 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         (switched ||
           (binding?.nativeSessionId && current.session.nativeSessionId === binding.nativeSessionId))
       ) {
-        await current.adapter.closeSession(current.session);
-        live.delete(key);
+        await retire(key, current);
         closedCurrent = true;
       }
       if (setup.aborted) throw new Error(preparationTimeout, { cause: setup.reason });
-      const creating = adapter.createSession({
+      const session = await adapter.createSession({
         sessionBindingId: freshRunId ?? id,
         ...(conversation.sidechatOrigin ? { sidechatOrigin: conversation.sidechatOrigin } : {}),
         purpose:
@@ -830,13 +843,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             }
           : {}),
       });
-      const session = await waitUntil(creating, setup);
-      if (!session) {
-        void creating
-          .then((late) => adapter.closeSession(late))
-          .catch((error: unknown) =>
-            reportError(context, selectedProfile.kind, 'conversation.release_late_session', error),
-          );
+      const closeNewSession = async () =>
+        freshRunId ? adapter.closeSession(session) : sessionSetup.close(key, { adapter, session });
+      if (setup.aborted) {
+        await closeNewSession().catch((error: unknown) =>
+          reportError(context, selectedProfile.kind, 'conversation.release_late_session', error),
+        );
         throw new Error(preparationTimeout, { cause: setup.reason });
       }
       const view: ConversationSession = {
@@ -866,7 +878,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             if (!switched) await saveSession(tx, id, view);
           });
       } catch (error) {
-        await adapter.closeSession(session);
+        await closeNewSession();
         throw error;
       }
       live.set(key, {
@@ -887,15 +899,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         configurationWithoutModel: runtimeSessionConfigurationKey(pack.runtime, false),
         configurationWithoutSystemPrompt: runtimeSessionConfigurationKey(pack.runtime, true, false),
       });
-      if (current && !current.unconfirmedRunId && !closedCurrent)
-        await current.adapter.closeSession(current.session);
+      if (current && !current.unconfirmedRunId && !closedCurrent) await retire(key, current);
       return view;
-    })();
-    openings.set(key, pending);
-    try {
-      return await pending;
-    } finally {
-      openings.delete(key);
     }
   }
   function reportError(context: RequestContext, runtime: string, scene: string, error: unknown) {
@@ -1189,12 +1194,11 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         (current.releaseAfterRun || current.adapter.isCurrent?.() === false) &&
         (run.state === 'succeeded' || run.state === 'failed' || run.state === 'cancelled')
       ) {
-        try {
-          await current.adapter.closeSession(current.session);
-          live.delete(key);
-        } catch (error) {
-          reportError(context, current.session.kind, 'conversation.release_native_writer', error);
-        }
+        if (key === backgroundKey(context, runId)) releaseIsolated(context, key, current);
+        else
+          void retire(key, current).catch((error: unknown) =>
+            reportError(context, current.session.kind, 'conversation.release_native_writer', error),
+          );
       }
     }
     // In the main chat, a Run the user did not start speaks only through the speak tool.
@@ -1293,10 +1297,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         Date.now() >= request.background.latestStartAt
       ) {
         const current = live.get(sessionKey);
-        if (fresh && current) {
-          await current.adapter.closeSession(current.session);
-          live.delete(sessionKey);
-        }
+        if (fresh && current) releaseIsolated(context, sessionKey, current);
         throw new ConversationPreparationError(new Error(backgroundExpired));
       }
       const introducedDrafts =
@@ -1418,10 +1419,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         })
         .catch(async (error: unknown) => {
           const current = live.get(sessionKey);
-          if (fresh && current) {
-            await current.adapter.closeSession(current.session);
-            live.delete(sessionKey);
-          }
+          if (fresh && current) releaseIsolated(context, sessionKey, current);
           throw new ConversationPreparationError(error);
         });
       // A live native session already holds the session context and history.
@@ -2480,7 +2478,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       resolvedModel === undefined && previous.runtimeProfileId === profileId
         ? previous.runtimeModel
         : (resolvedModel ?? undefined);
-    const existingLive = live.get(identity(context, id));
+    const sessionKey = identity(context, id);
+    const existingLive = sessionSetup.busy(sessionKey) ? undefined : live.get(sessionKey);
     let confirmedLiveUpdate:
       | {
           entry: LiveSession;
