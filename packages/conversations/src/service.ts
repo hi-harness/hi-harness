@@ -1,6 +1,6 @@
 import { withModelUsageSource } from '@hi-harness/model-usage';
 import { extractAttachmentLinks } from '@hi-harness/contracts/chat-attachment';
-import { forkTranscript } from './sidechat-fork.js';
+import { forkTranscript, requireSidechatOwner } from './sidechat-fork.js';
 import { indexTranscriptMessage } from './session-transcript.js';
 import { rowOutputMessages } from './output-context.js';
 import { conversationMessageKey } from '@hi-harness/storage';
@@ -336,12 +336,30 @@ export function createConversationService(deps: ConversationDependencies): Conve
 export function createManagedConversationService(
   deps: ConversationDependencies,
   runtime?: {
+    sidechatRuntimeIds(context: RequestContext, view: ConversationView): string[] | undefined;
     permissionModes(
       context: RequestContext,
       profileId: string,
     ): readonly import('@hi-harness/contracts').RuntimePermission[];
   },
 ): ConversationService {
+  async function checkSidechatOwner(
+    state: ConversationRows,
+    context: RequestContext,
+    view: ConversationView,
+  ) {
+    const { conversationId } = view;
+    if (view.historySession?.localTranscript) {
+      await requireSidechatOwner(state.tx, context, { conversationId });
+      return;
+    }
+    // An external system message can precede the first human turn without creating work.
+    const owner =
+      (await state.work({ conversationId, limit: 1 }))[0]?.origin ??
+      (await state.deliveries({ conversationId, limit: 1 }))[0]?.origin;
+    if (owner && !sameAuthority(owner, context))
+      throw new ApplicationError('forbidden', 'Conversation input owner mismatch');
+  }
   const contexts = new Map<string, RequestContext>();
   const lanes = new Map<string, Promise<void>>();
   // Per-turn signal that stops awaiting known-unsubmitted preparation (authorize/compile).
@@ -1761,6 +1779,8 @@ export function createManagedConversationService(
           'Background target no longer matches the expected managed conversation',
         );
       if (!conversation) throw new ApplicationError('not_found', 'Conversation not found');
+      if (conversation.purpose === 'history')
+        await checkSidechatOwner(state, context, conversation);
       if (background && conversation.purpose === 'history')
         throw new ApplicationError(
           'invalid_request',
@@ -1854,6 +1874,10 @@ export function createManagedConversationService(
           !(end.originRunId || end.forkSourceRunId)
         )
           throw new ApplicationError('conflict', 'Side chat fork point is unavailable');
+        // Native dispatch can overlap a profile switch. Never publish its ID under another profile.
+        const runId = end.forkSourceRunId ?? end.originRunId!;
+        if ((await getRunDetail(state.tx, runId))?.value.session.profileId !== profileId)
+          throw new ApplicationError('conflict', 'Side chat Runtime changed during fork');
         const conversationId = randomUUID();
         const fork: ConversationView = {
           accountId: context.scope.accountId,
@@ -2054,8 +2078,15 @@ export function createManagedConversationService(
         const history = view.purpose === 'history';
         const goal = view.purpose === 'goal';
         const profileChanged = view.runtimeProfileId !== profileId;
-        if (history && profileChanged)
-          throw new ApplicationError('conflict', 'History session Runtime cannot be changed');
+        // A delayed default-model lookup must not undo a later explicit switch.
+        if (history && profileChanged && sidechatDefault) return [];
+        if (history && profileChanged) {
+          if (!runtime?.sidechatRuntimeIds(context, view)?.includes(profileId))
+            throw new ApplicationError('forbidden', 'Runtime unavailable for this side chat');
+          if ((await state.work({ conversationId: id, unfinished: true, limit: 1 })).length)
+            throw new ApplicationError('conflict', 'Cannot switch Runtime during an active turn');
+          await checkSidechatOwner(state, context, view);
+        }
         const selected =
           model === undefined && !profileChanged
             ? (view.runtimeModel ?? (history ? sidechatDefault : undefined))
@@ -2690,6 +2721,8 @@ export function createManagedConversationService(
           work?.origin ??
           (await state.work({ conversationId: input.conversationId, limit: 1 }))[0]?.origin ??
           (await state.deliveries({ conversationId: input.conversationId, limit: 1 }))[0]?.origin;
+        if (!owner && target.historySession?.localTranscript)
+          await requireSidechatOwner(state.tx, context, { conversationId: input.conversationId });
         if (owner && !sameAuthority(owner, context))
           throw new ApplicationError('forbidden', 'Conversation input owner mismatch');
         if (input.eventAdmission) {

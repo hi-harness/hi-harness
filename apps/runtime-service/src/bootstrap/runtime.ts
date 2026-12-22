@@ -899,6 +899,7 @@ export async function assembleRuntime(
       supportsIncrementalHistory: true,
     });
   const bundle = createRuntimeConversationService({
+    handoffDirectory: join(storage.databasePath, '..', '..', 'sidechat-handoffs'),
     ...(integration?.canStartBackground
       ? { canStartBackground: integration.canStartBackground }
       : {}),

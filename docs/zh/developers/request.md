@@ -103,3 +103,11 @@
 ```
 
 请使用授权工作区内的文件并保留原件。通过 `GET /v1/goal-updates/v2/items/{progressId}` 取得详情，再用返回的附件引用请求 `GET /v1/goal-updates/v2/items/{progressId}/attachments/{ref}/preview`。回执中的当日发布量仅供参考。例行检查没有产生有价值的新变化时，可以不发进展。
+
+## 切换旁聊 Runtime
+
+旁聊空闲时，从 `ChatSnapshot.sidechatRuntimeIds` 选择配置，向 `POST /v1/chat/conversations/{conversationId}/runtime` 发送请求，例如 `{"profileId":"pi","model":{"id":"example"}}`。没有该列表时请保留当前配置。有未结束的轮次时无法切换。
+
+切换会保留会话 ID 和已保存的消息。如果最近的原生会话使用了其他配置或驱动，下一轮会新建原生会话，并附上最近最多 36,000 个字符的聊天记录。记录更长时，Runtime 还会在其数据目录下提供只读快照，最多保留最近 1,000,000 个字符。在其他配置上运行一轮后再切回，也会新建原生会话。
+
+当会话跨越多个 Runtime 时，单个原生会话无法核对完整记录，因此无法使用原生复制和分支操作。

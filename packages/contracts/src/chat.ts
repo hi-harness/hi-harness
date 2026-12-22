@@ -110,6 +110,8 @@ export interface ChatSnapshot {
   nativeSessionId: string;
   /** True when the resumed native session only provides summaries and does not import earlier transcript messages. */
   historySummaryOnly?: true;
+  /** Authorized destinations for in-place sidechat switches. Absent for locked histories. */
+  sidechatRuntimeIds?: string[];
   /** Server-authorized local roots for files referenced by this native history session. */
   fileRoots?: readonly string[];
   model?: import('./model.js').RuntimeModelSelection;

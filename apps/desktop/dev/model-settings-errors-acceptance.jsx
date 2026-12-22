@@ -2,6 +2,7 @@ import { DesktopToastLayer, FeedbackToast } from '../src/renderer/ui/result-toas
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChatView } from '../src/renderer/pages/chat/chat';
+import { ConversationDrafts } from '../src/renderer/pages/chat/composer-draft';
 import { client } from '../src/renderer/host/chat-client';
 import { SettingsDetailContext } from '../src/renderer/ui/components';
 import { initializeLanguage, t } from '../src/renderer/i18n/locale';
@@ -231,7 +232,10 @@ async function verifyChatFeedback(language) {
   client.profiles = async () => [{ profileId: 'codex', kind: 'codex', availability: 'ready' }];
   client.models = async () => [{ id: 'fixture', name: 'Fixture' }];
   client.watch = () => ({ close: noop, refresh: noop });
-  client.send = async () => {
+  const drafts = new ConversationDrafts();
+  const sent = [];
+  client.send = async (_, text) => {
+    sent.push(text);
     throw Error('fixture');
   };
   const messages = [
@@ -255,6 +259,7 @@ async function verifyChatFeedback(language) {
             agentName="Fixture"
             initialChat={{ ...chat, messages }}
             draftAddition={{ text: 'One more thing' }}
+            composerDrafts={drafts}
             onOpenSettings={noop}
             harnessRevision={0}
             modelSettingsRevision={0}
@@ -263,13 +268,36 @@ async function verifyChatFeedback(language) {
         </>,
       ),
     );
-    const send = document.querySelector('.composer button[type="submit"]:not(:disabled)');
-    if (
-      !send ||
-      send.textContent !== t('desktop.chat.addInstructions') ||
-      document.querySelector('.connection-hint')
-    )
-      throw Error('A running chat should offer Add instructions without extra guidance');
+    function expectAction(icon) {
+      const action = icon === 'arrow' ? 'send' : 'stopRun';
+      const buttons = document.querySelectorAll(
+        '.composer button[type="submit"], .composer .stop-execution',
+      );
+      const [button] = buttons;
+      if (
+        buttons.length !== 1 ||
+        button.disabled ||
+        button.textContent ||
+        !button.querySelector(`svg[data-icon="${icon}"]`) ||
+        button.getAttribute('aria-label') !== t('desktop.chat.' + action) ||
+        button.dataset.uiTooltip !==
+          t('desktop.chat.' + (icon === 'arrow' ? 'sendEnter' : action)) ||
+        document.querySelector('.connection-hint')
+      )
+        throw Error('Expected only the ' + icon + ' action');
+      return button;
+    }
+    const setDraft = (text, attachments = []) =>
+      act(async () => drafts.set(chat.conversationId, { text, attachments, references: [] }));
+    expectAction('arrow');
+    await setDraft('  ');
+    expectAction('stop');
+    await setDraft('', [{ name: 'notes.txt', path: '/tmp/notes.txt', kind: 'file' }]);
+    expectAction('arrow');
+    await act(async () => document.querySelector('.attachment-draft button').click());
+    expectAction('stop');
+    await setDraft('One more thing');
+    const send = expectAction('arrow');
     const accepted =
       language === 'zh-CN'
         ? '助手已接纳追加要求'
@@ -288,6 +316,12 @@ async function verifyChatFeedback(language) {
     const failure = t('desktop.chat.deliveryUnconfirmed');
     if (statuses().at(-1) !== failure || document.body.textContent.split(failure).length !== 2)
       throw Error('The send error should only appear on the message');
+    await setDraft('Follow up with Enter');
+    const input = document.querySelector('.composer [role="textbox"]');
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    await act(async () => input.dispatchEvent(enter));
+    if (sent.length !== 2 || sent[0] !== 'One more thing' || sent[1] !== 'Follow up with Enter')
+      throw Error('Click and Enter should each send one follow-up to the running chat');
   } finally {
     await act(async () => root.unmount());
   }
