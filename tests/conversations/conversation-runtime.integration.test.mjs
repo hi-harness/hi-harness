@@ -3112,14 +3112,30 @@ test(
 );
 
 test('a late cancellation releases the only slot and settles the original turn without manual checks', async (t) => {
+  await checkLateCancellation(t, 'inspection');
+});
+
+test('the original stream unblocks a queued user after the last poll returned unknown', async (t) => {
+  await checkLateCancellation(t, 'stream');
+});
+
+async function checkLateCancellation(t, source) {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes({ unknown: true });
   const adapter = await runtimes.acquire();
   const receipt = Promise.withResolvers();
   let reads = 0;
+  if (source === 'stream') {
+    const observe = adapter.observe;
+    adapter.observe = async function* (handle) {
+      if (handle.runId !== runtimes.calls[0].runId) return yield* observe(handle);
+      const { state } = await receipt.promise;
+      yield { type: 'terminal', nativeRunId: handle.nativeRunId, sequence: 1, state };
+    };
+  }
   adapter.reconcile = async () => {
     reads++;
-    return receipt.promise;
+    return source === 'stream' ? { state: 'unknown_outcome' } : receipt.promise;
   };
   const bundle = createRuntimeConversationService({
     storage,
@@ -3168,7 +3184,7 @@ test('a late cancellation releases the only slot and settles the original turn w
   });
   assert.equal(runtimes.calls.length, 2);
   assert.equal(reads, 1);
-});
+}
 
 test('a session that opens after preparation expires is closed without sending', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });

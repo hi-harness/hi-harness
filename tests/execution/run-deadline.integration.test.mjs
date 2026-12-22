@@ -307,3 +307,38 @@ test('closing drops a native reply that arrives after storage is closed', async 
   assert.equal((await completion).state, 'unknown_outcome');
   assert.equal(events.at(-1).state, 'unknown_outcome');
 });
+
+test('the pending stream read can finish a partial reply after a fast unknown lookup', async (t) => {
+  const { service, adapter, release, events, calls } = await fixture(t, {}, 200);
+  let observations = 0;
+  adapter.observe = async function* ({ nativeRunId }) {
+    observations++;
+    const text = { type: 'text', itemId: 'answer', mode: 'append', nativeRunId };
+    yield { ...text, sequence: 1, text: 'Saved' };
+    await release.promise;
+    yield { ...text, sequence: 2, text: ' once' };
+    yield { type: 'terminal', sequence: 3, nativeRunId, state: 'succeeded' };
+  };
+  const { runId } = await service.submit(context, input);
+  await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+  let completion;
+  await service.reconcile(context, runId, undefined, (pending) => {
+    completion = pending;
+  });
+  release.resolve();
+  await until(() => service.isIdle());
+  assert.equal((await completion).state, 'succeeded');
+  assert.equal(calls.length, 1);
+  assert.equal(observations, 1);
+  const replies = new Map();
+  for (const event of events.filter((e) => e.type === 'text'))
+    replies.set(
+      event.itemId,
+      (event.mode === 'append' ? (replies.get(event.itemId) ?? '') : '') + event.text,
+    );
+  assert.deepEqual([...replies.values()], ['Saved once']);
+  assert.deepEqual(
+    events.filter((e) => e.type === 'terminal').map((e) => e.state),
+    ['unknown_outcome', 'succeeded'],
+  );
+});

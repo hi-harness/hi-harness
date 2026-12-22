@@ -343,6 +343,41 @@ test('expiry does not return the only slot until the original cancellation is co
   assert.deepEqual(f.starts, ['scheduled', 'human']);
 });
 
+test('late stream confirmations return the default background slots without another poll', async (t) => {
+  const f = await fixture(t, undefined, 250);
+  const ids = ['one', 'two', 'three'];
+  const observers = [];
+  const { observe } = f.adapter;
+  f.adapter.observe = async function* (handle) {
+    observers.push(handle.nativeRunId);
+    yield* observe(handle);
+  };
+  f.adapter.interrupt = async () => ({ status: 'accepted' });
+  f.adapter.reconcile = async () => ({ state: 'running' });
+  const runs = [];
+  for (const id of ids) runs.push(await f.submit(id));
+  const fourth = await f.submit('fourth');
+  for (const run of runs) {
+    await waitFor(async () => (await f.execution.get(ctx, run.runId)).state === 'unknown_outcome');
+    assert.equal((await f.execution.reconcile(ctx, run.runId)).state, 'unknown_outcome');
+  }
+  assert.equal((await f.execution.get(ctx, fourth.runId)).state, 'queued');
+  for (const id of ids) f.finish(id, 'cancelled');
+  await waitFor(() => f.starts.includes('fourth'));
+  f.finish('fourth');
+  await waitFor(() => f.execution.isIdle());
+  assert.deepEqual(f.starts, [...ids, 'fourth']);
+  assert.deepEqual(observers, f.starts);
+  for (const id of ids)
+    assert.deepEqual(
+      f.events.filter(([name]) => name === id),
+      [
+        [id, 'unknown_outcome', 'runtime_timeout'],
+        [id, 'cancelled', undefined],
+      ],
+    );
+});
+
 async function lateSend(t) {
   const f = await fixture(t, 1, 150);
   const receipt = Promise.withResolvers();

@@ -22,6 +22,30 @@ interface RecordValue {
   runtimeProfileId?: string;
   requestHash: string;
 }
+type TextEvent = Extract<RuntimeEvent, { type: 'text' }>;
+interface Observation {
+  iterator: AsyncIterator<RuntimeEvent>;
+  reading: Promise<IteratorResult<RuntimeEvent>> | undefined;
+  // The last distinct text item is the reply. Earlier items are progress.
+  items: Set<string>;
+  latest?: string;
+}
+
+function observe(adapter: RuntimeAdapter, handle: RuntimeRunHandle): Observation {
+  return {
+    iterator: adapter.observe(handle)[Symbol.asyncIterator](),
+    reading: undefined,
+    items: new Set(),
+  };
+}
+
+function trackText(stream: Observation, event: TextEvent) {
+  if (!stream.items.has(event.itemId)) {
+    stream.items.add(event.itemId);
+    stream.latest = event.itemId;
+  }
+}
+
 interface Job {
   release?: () => void;
   budget?: Deadline;
@@ -30,6 +54,7 @@ interface Job {
   recovery?: {
     completion: Promise<Run>;
     resolve: (run: Run) => void;
+    abandon: () => void;
     iterator?: AsyncIterator<RuntimeEvent>;
     saving?: Promise<void>;
   };
@@ -132,6 +157,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     handle: RuntimeRunHandle,
     result: Inspection,
     job?: Job,
+    reply?: TextEvent,
   ): Promise<Run> {
     const id = run.runId;
     const k = key(context, id);
@@ -142,7 +168,8 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     if (closed || state === 'running' || state === 'unknown_outcome') return run;
     const write = (async () => {
       if (job?.recovery?.saving) await job.recovery.saving;
-      if (state === 'succeeded' && result.text !== undefined)
+      if (state === 'succeeded' && reply) await options.onEvent(context, run.owner, id, reply);
+      else if (state === 'succeeded' && result.text !== undefined)
         await options.onEvent(context, run.owner, id, {
           sequence: 0,
           nativeRunId: handle.nativeRunId,
@@ -177,19 +204,25 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     return write;
   }
 
-  function recoverLateSend(
+  function recoverTimeout(
     context: RequestContext,
     run: Run,
     job: Job,
     sending: Promise<RuntimeRunHandle>,
     remember: (handle: RuntimeRunHandle) => Promise<void>,
+    activeStream?: Observation,
   ) {
-    // The conversation may make its last poll before send returns a handle.
+    // The last poll can finish before either the send receipt or the terminal event.
     let resolve!: (run: Run) => void;
     const completion = new Promise<Run>((done) => {
       resolve = done;
     });
-    const recovery: NonNullable<Job['recovery']> = { completion, resolve };
+    const recovery: NonNullable<Job['recovery']> = {
+      completion,
+      resolve,
+      abandon: () => resolve({ ...run, state: 'unknown_outcome' }),
+      ...(activeStream && { iterator: activeStream.iterator }),
+    };
     job.recovery = recovery;
     void sending
       .then(async (handle) => {
@@ -197,36 +230,35 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
         void interrupt(job);
         // A fast cancellation must not be overwritten by the timeout record.
         await job.work;
-        if (closed || !job.release) return;
-        recovery.saving = remember(handle).catch(() => {
-          // Keep observing. Settlement can persist the handle with the result.
-        });
-        const iterator = job.adapter!.observe(handle)[Symbol.asyncIterator]();
+        if (closed || !job.release) return stopRecovery(job);
+        if (!activeStream)
+          recovery.saving = remember(handle).catch(() => {
+            // Settlement can persist the handle with the result.
+          });
+        const stream = activeStream ?? observe(job.adapter!, handle);
+        const { iterator } = stream;
         recovery.iterator = iterator;
         try {
-          // As in the conversation record, only the last new text item is the
-          // answer. Keep it private until success, without replaying approvals.
-          const seen = new Set<string>();
-          let reply: { itemId: string; text: string } | undefined;
+          // Do not issue a second next() or lose the event already in flight.
+          // Only publish text received after expiry if the attempt succeeds.
+          let reply: TextEvent | undefined;
           while (!closed && recovery.iterator) {
-            const { done, value: event } = await iterator.next();
+            const { done, value: event } = await (stream.reading ?? iterator.next());
+            stream.reading = undefined;
             if (done || closed || !recovery.iterator) return;
             if (event.type === 'text') {
-              if (!seen.has(event.itemId)) {
-                seen.add(event.itemId);
-                reply = { itemId: event.itemId, text: '' };
-              }
-              if (reply?.itemId === event.itemId)
-                reply.text = event.mode === 'append' ? reply.text + event.text : event.text;
+              trackText(stream, event);
+              if (stream.latest !== event.itemId) continue;
+              if (reply?.itemId === event.itemId && event.mode === 'append')
+                reply.text += event.text;
+              else reply = { ...event, sequence: 0 };
               continue;
             }
             if (event.type !== 'terminal') continue;
             delete recovery.iterator;
             void finishObservation(iterator, true);
             if (event.state === 'unknown_outcome') return;
-            const result =
-              event.state === 'succeeded' && reply ? { ...event, text: reply.text } : event;
-            await settle(context, run, handle, result, job);
+            await settle(context, run, handle, event, job, reply);
             return;
           }
         } finally {
@@ -293,7 +325,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
           let timedOut = false;
           let dispatchStarted = false;
           let sending: Promise<RuntimeRunHandle> | undefined;
-          let iterator: AsyncIterator<RuntimeEvent> | undefined;
+          let stream: Observation | undefined;
           const remember = async (handle: RuntimeRunHandle) => {
             job.handle = handle;
             await update(context, id, (r) => {
@@ -353,10 +385,16 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             await remember(handle);
             if (closed || job.cancelOnSend) void interrupt(job);
             const pendingApprovals = new Set<string>();
-            iterator = adapter.observe(handle)[Symbol.asyncIterator]();
+            const observation = observe(adapter, handle);
+            stream = observation;
             while (!observedTerminal) {
-              const { done, value: event } = await budget.wait(() => iterator!.next());
+              const { done, value: event } = await budget.wait(() => {
+                observation.reading = observation.iterator.next();
+                return observation.reading;
+              });
+              observation.reading = undefined;
               if (done) throw new Error('execution_stream_ended_without_result');
+              if (event.type === 'text') trackText(observation, event);
               if (event.type === 'approval_required') pendingApprovals.add(event.approvalRef);
               if (event.type === 'approval_resolved') pendingApprovals.delete(event.approvalRef);
               await options.onEvent(context, input.owner, id, event);
@@ -376,10 +414,8 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             if (!observedTerminal) {
               timedOut = error === runExpired;
               if (timedOut && sending) {
-                if (job.handle) void interrupt(job);
-                else {
-                  recoverLateSend(context, run, job, sending, remember);
-                }
+                recoverTimeout(context, run, job, sending, remember, stream);
+                stream = undefined; // Recovery now owns the iterator, including cleanup.
               }
               const state = dispatchStarted
                 ? 'unknown_outcome'
@@ -415,7 +451,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             // Let the producer finish its post-terminal bookkeeping. Calling
             // return() directly skips code after the last yield. Neither this
             // cleanup nor a stalled next() may hold up the execution queue.
-            if (iterator) void finishObservation(iterator, observedTerminal);
+            if (stream) void finishObservation(stream.iterator, observedTerminal);
           }
         })().catch(() => {
           /* Persisted native state is retained; never redispatch a failed delivery. */
@@ -553,6 +589,8 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       for (const job of unresolved.values()) stopRecovery(job);
       await Promise.allSettled([...unresolved.values()].map((job) => job.recovery?.saving));
       await Promise.allSettled(writing.values());
+      // Wake readers without claiming that shutdown cancelled native work.
+      for (const job of unresolved.values()) job.recovery?.abandon();
       reconciling.clear();
       unresolved.clear();
     },
