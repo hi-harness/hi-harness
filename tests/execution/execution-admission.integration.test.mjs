@@ -338,3 +338,115 @@ test('expiry does not return the only slot until the original cancellation is co
   await waitFor(() => f.execution.isIdle());
   assert.deepEqual(f.starts, ['scheduled', 'human']);
 });
+
+async function lateSend(t) {
+  const f = await fixture(t, 1, 150);
+  const receipt = Promise.withResolvers();
+  const observing = Promise.withResolvers();
+  const interrupts = [];
+  const { send, observe } = f.adapter;
+  f.adapter.send = async (input) => {
+    const handle = await send(input);
+    if (handle.nativeRunId === 'sending') await receipt.promise;
+    return handle;
+  };
+  f.adapter.observe = async function* (handle) {
+    if (handle.nativeRunId === 'sending') {
+      observing.resolve();
+      yield { type: 'started', sequence: 1, nativeRunId: handle.nativeRunId };
+    }
+    yield* observe(handle);
+  };
+  f.adapter.interrupt = async ({ nativeRunId }) => {
+    await observing.promise;
+    interrupts.push(nativeRunId);
+    return { status: 'accepted' };
+  };
+  const first = await f.submit('sending');
+  await f.submit('waiting');
+  await waitFor(async () => (await f.execution.get(ctx, first.runId)).state === 'unknown_outcome');
+  let completion;
+  const result = await f.execution.reconcile(ctx, first.runId, undefined, (pending) => {
+    completion = pending;
+  });
+  assert.equal(result.state, 'unknown_outcome');
+  receipt.resolve();
+  await waitFor(() => interrupts.length > 0);
+  assert.deepEqual(interrupts, ['sending']);
+  assert.deepEqual(f.starts, ['sending']);
+  assert.equal((await f.execution.get(ctx, first.runId)).state, 'unknown_outcome');
+  return { ...f, first, completion };
+}
+
+test('a late send starts observation and releases the slot on confirmation without another poll', async (t) => {
+  const f = await lateSend(t);
+  f.finish('sending', 'cancelled');
+  await waitFor(() => f.starts.length === 2);
+  f.finish('waiting');
+  await waitFor(() => f.execution.isIdle());
+  assert.equal((await f.completion).state, 'cancelled');
+  assert.equal((await f.execution.get(ctx, f.first.runId)).state, 'cancelled');
+  assert.deepEqual(f.events, [
+    ['sending', 'unknown_outcome', 'runtime_timeout'],
+    ['sending', 'cancelled', undefined],
+    ['waiting', 'succeeded', undefined],
+  ]);
+  assert.equal(f.peak(), 1);
+});
+
+test('a manual check cannot overwrite a late cancellation or release a second slot', async (t) => {
+  const f = await lateSend(t);
+  const inspecting = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  f.adapter.reconcile = async () => {
+    inspecting.resolve();
+    return answer.promise;
+  };
+  await f.submit('third');
+  const check = f.execution.reconcile(ctx, f.first.runId);
+  await inspecting.promise;
+  f.finish('sending', 'cancelled');
+  await waitFor(() => f.starts.length === 2);
+  answer.resolve({ state: 'succeeded', text: 'stale reply' });
+  assert.equal((await check).state, 'cancelled');
+  assert.deepEqual(f.starts, ['sending', 'waiting']);
+  f.finish('waiting');
+  await waitFor(() => f.starts.length === 3);
+  f.finish('third');
+  await waitFor(() => f.execution.isIdle());
+  assert.equal(f.peak(), 1);
+  assert.deepEqual(
+    f.events.filter(([id]) => id === 'sending'),
+    [
+      ['sending', 'unknown_outcome', 'runtime_timeout'],
+      ['sending', 'cancelled', undefined],
+    ],
+  );
+});
+
+test('a confirmed manual check stops late observation and notifies the original caller', async (t) => {
+  const f = await lateSend(t);
+  f.adapter.reconcile = async () => ({ state: 'cancelled' });
+  assert.equal((await f.execution.reconcile(ctx, f.first.runId)).state, 'cancelled');
+  assert.equal((await f.completion).state, 'cancelled');
+  f.finish('sending', 'succeeded');
+  await waitFor(() => f.starts.length === 2);
+  f.finish('waiting');
+  await waitFor(() => f.execution.isIdle());
+  assert.equal((await f.execution.get(ctx, f.first.runId)).state, 'cancelled');
+  assert.equal(f.events.filter(([id]) => id === 'sending').length, 2);
+});
+
+test('a late observer that loses the connection does not return the slot', async (t) => {
+  const f = await lateSend(t);
+  f.finish('sending', 'unknown_outcome');
+  f.adapter.reconcile = async () => ({ state: 'running' });
+  assert.equal((await f.execution.reconcile(ctx, f.first.runId)).state, 'unknown_outcome');
+  assert.deepEqual(f.starts, ['sending']);
+  f.adapter.reconcile = async () => ({ state: 'failed', failureReason: 'runtime_connection_lost' });
+  assert.equal((await f.execution.reconcile(ctx, f.first.runId)).state, 'failed');
+  await waitFor(() => f.starts.length === 2);
+  f.finish('waiting');
+  await waitFor(() => f.execution.isIdle());
+  assert.equal(f.peak(), 1);
+});

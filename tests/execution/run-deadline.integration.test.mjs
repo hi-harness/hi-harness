@@ -141,6 +141,14 @@ test('an accepted interrupt is not a terminal receipt; concurrent readers reconc
 
 test('a late send receipt is cancelled and remains inspectable after reopening SQLite', async (t) => {
   const { dataRoot, options, adapter, service, calls, interrupts, release } = await fixture(t);
+  // Shutdown happens before the native stream confirms the cancellation.
+  const stream = Promise.withResolvers();
+  const observing = Promise.withResolvers();
+  adapter.observe = async function* ({ nativeRunId }) {
+    observing.resolve();
+    await stream.promise;
+    yield { type: 'terminal', state: 'succeeded', nativeRunId, sequence: 1 };
+  };
   const send = adapter.send;
   adapter.send = async (req) => {
     await release.promise;
@@ -150,10 +158,11 @@ test('a late send receipt is cancelled and remains inspectable after reopening S
   await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
   assert.equal(interrupts.length, 0);
   release.resolve();
-  await until(() => interrupts.length);
+  await observing.promise;
   assert.deepEqual(interrupts, calls);
   await service.close();
   await options.storage.close();
+  stream.resolve();
   const storage = await openSqliteStorage({ dataRoot });
   const checked = [];
   adapter.reconcilePersisted = async (handle) => {

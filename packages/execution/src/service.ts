@@ -27,6 +27,12 @@ interface Job {
   budget?: Deadline;
   beforeSend?: AbortController;
   cancelOnSend?: boolean;
+  recovery?: {
+    completion: Promise<Run>;
+    resolve: (run: Run) => void;
+    iterator?: AsyncIterator<RuntimeEvent>;
+    saving?: Promise<void>;
+  };
   interruption?: Promise<RuntimeControlReceipt>;
   adapter?: RuntimeAdapter;
   handle?: RuntimeRunHandle;
@@ -85,7 +91,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     string,
     { completion: Promise<Run>; poll: Promise<Run | undefined> }
   >();
-  const writing = new Set<string>();
+  const writing = new Map<string, Promise<Run>>();
   let closed = false;
   const key = (context: RequestContext, id: string) =>
     JSON.stringify([dataScopeKey(context.scope), context.principalId, id]);
@@ -111,6 +117,113 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       return row.value;
     });
   }
+  function stopRecovery(job: Job) {
+    const recovery = job.recovery;
+    if (!recovery?.iterator) return;
+    void finishObservation(recovery.iterator, false);
+    delete recovery.iterator;
+  }
+
+  // Native observation and a manual check may confirm the same attempt in
+  // either order. Only the winner publishes events and returns the slot.
+  async function settle(
+    context: RequestContext,
+    run: Run,
+    handle: RuntimeRunHandle,
+    result: Inspection,
+    job?: Job,
+  ): Promise<Run> {
+    const id = run.runId;
+    const k = key(context, id);
+    const pending = writing.get(k);
+    if (pending) return pending;
+    if (job?.recovery && !job.release) return job.recovery.completion;
+    const { state } = result;
+    if (closed || state === 'running' || state === 'unknown_outcome') return run;
+    const write = (async () => {
+      if (job?.recovery?.saving) await job.recovery.saving;
+      if (state === 'succeeded' && result.text !== undefined)
+        await options.onEvent(context, run.owner, id, {
+          sequence: 0,
+          nativeRunId: handle.nativeRunId,
+          type: 'text',
+          itemId: 'reconciled-' + id,
+          mode: 'replace',
+          text: result.text,
+        });
+      await options.onEvent(context, run.owner, id, {
+        sequence: 0,
+        nativeRunId: handle.nativeRunId,
+        type: 'terminal',
+        state,
+        ...(result.failureReason ? { failureReason: result.failureReason } : {}),
+        ...(result.failureDetails ? { failureDetails: result.failureDetails } : {}),
+      });
+      const record = await update(context, id, (r) => {
+        r.native ??= handle;
+        r.run.state = state;
+      });
+      unresolved.delete(k);
+      reconciling.delete(k);
+      const confirmed = structuredClone(record.run);
+      if (job) {
+        release(job);
+        job.recovery?.resolve(confirmed);
+        stopRecovery(job);
+      }
+      return confirmed;
+    })().finally(() => writing.delete(k));
+    writing.set(k, write);
+    return write;
+  }
+
+  function recoverLateSend(
+    context: RequestContext,
+    run: Run,
+    job: Job,
+    sending: Promise<RuntimeRunHandle>,
+    remember: (handle: RuntimeRunHandle) => Promise<void>,
+  ) {
+    // The conversation may make its last poll before send returns a handle.
+    let resolve!: (run: Run) => void;
+    const completion = new Promise<Run>((done) => {
+      resolve = done;
+    });
+    const recovery: NonNullable<Job['recovery']> = { completion, resolve };
+    job.recovery = recovery;
+    void sending
+      .then(async (handle) => {
+        job.handle = handle;
+        void interrupt(job);
+        // A fast cancellation must not be overwritten by the timeout record.
+        await job.work;
+        if (closed || !job.release) return;
+        recovery.saving = remember(handle).catch(() => {
+          // Keep observing. Settlement can persist the handle with the result.
+        });
+        const iterator = job.adapter!.observe(handle)[Symbol.asyncIterator]();
+        recovery.iterator = iterator;
+        try {
+          // The original budget has expired. Ignore progress and approval requests:
+          // only a terminal receipt can change an unconfirmed outcome.
+          while (!closed && recovery.iterator) {
+            const { done, value: event } = await iterator.next();
+            if (done || closed || !recovery.iterator) return;
+            if (event.type !== 'terminal') continue;
+            delete recovery.iterator;
+            void finishObservation(iterator, true);
+            if (event.state !== 'unknown_outcome') await settle(context, run, handle, event, job);
+            return;
+          }
+        } finally {
+          stopRecovery(job);
+        }
+      })
+      .catch(() => {
+        // A missing receipt or disconnected stream cannot establish cancellation.
+      });
+  }
+
   const service: ExecutionService = {
     async submit(context, input) {
       if (closed) throw new Error('execution_closed');
@@ -251,17 +364,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
               if (timedOut && sending) {
                 if (job.handle) void interrupt(job);
                 else {
-                  // send may resolve after the caller has stopped waiting. Never
-                  // dispatch again. Keep the original receipt for reconciliation.
-                  void sending
-                    .then(async (handle) => {
-                      job.handle = handle;
-                      void interrupt(job);
-                      if (!closed) await remember(handle);
-                    })
-                    .catch(() => {
-                      // A missing receipt cannot prove that the request was rejected.
-                    });
+                  recoverLateSend(context, run, job, sending, remember);
                 }
               }
               const state = dispatchStarted
@@ -360,6 +463,12 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       const k = key(context, id);
       const job = unresolved.get(k) ?? jobs.get(k);
       if (!closed && run.state === 'unknown_outcome') {
+        const settling = writing.get(k);
+        if (settling) return settling;
+        if (job?.recovery && !job.handle) {
+          onPending?.(job.recovery.completion);
+          return run;
+        }
         let pending = reconciling.get(k);
         if (!pending) {
           const completion = (async () => {
@@ -384,42 +493,20 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             }
             if (closed) return run;
             const result = await inspect();
-            if (closed || !['succeeded', 'failed', 'cancelled'].includes(result.state)) return run;
-            writing.add(k);
-            if (result.state === 'succeeded' && result.text !== undefined)
-              await options.onEvent(context, run.owner, id, {
-                sequence: 0,
-                nativeRunId: handle.nativeRunId,
-                type: 'text',
-                itemId: 'reconciled-' + id,
-                mode: 'replace',
-                text: result.text,
-              });
-            await options.onEvent(context, run.owner, id, {
-              sequence: 0,
-              nativeRunId: handle.nativeRunId,
-              type: 'terminal',
-              state: result.state as 'succeeded' | 'failed' | 'cancelled',
-              ...(result.failureReason ? { failureReason: result.failureReason } : {}),
-              ...(result.failureDetails ? { failureDetails: result.failureDetails } : {}),
-            });
-            const record = await update(context, id, (r) => {
-              r.run.state = result.state;
-            });
-            unresolved.delete(k);
-            if (job) release(job);
-            return structuredClone(record.run);
+            return settle(context, run, handle, result, job);
           })().finally(() => {
-            writing.delete(k);
             reconciling.delete(k);
           });
           pending = { completion, poll: bounded(controlTimeoutMs, () => completion) };
           reconciling.set(k, pending);
         }
         const result = await pending.poll;
-        if (result) return result;
-        if (writing.has(k)) return pending.completion;
-        onPending?.(pending.completion);
+        if (result && result.state !== 'unknown_outcome') return result;
+        const write = writing.get(k);
+        if (write) return write;
+        if (job?.recovery && !job.release) return job.recovery.completion;
+        if (job?.recovery) onPending?.(job.recovery.completion);
+        else if (!result) onPending?.(pending.completion);
         return run;
       }
       return run;
@@ -449,7 +536,9 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       }
       await Promise.allSettled([...jobs.values()].map((j) => j.work));
       // Drain writes already in progress, never a disconnected native reader.
-      await Promise.allSettled([...writing].map((k) => reconciling.get(k)?.completion));
+      for (const job of unresolved.values()) stopRecovery(job);
+      await Promise.allSettled([...unresolved.values()].map((job) => job.recovery?.saving));
+      await Promise.allSettled(writing.values());
       reconciling.clear();
       unresolved.clear();
     },
