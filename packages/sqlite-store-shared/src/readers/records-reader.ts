@@ -862,6 +862,21 @@ export function createSqliteRecordsReader(
           .all(...scopeVals, principal, JSON.stringify(query.runIds))
           .map((row) => String(row['value']));
       }
+      if (query.kind === 'engagement') {
+        return prepareCached(
+          db,
+          `SELECT oi.id AS value FROM output_index AS oi
+           JOIN ${table} AS r ON r.tenant=oi.tenant AND r.account=oi.account AND r.agent=oi.agent
+             AND r.collection='output-requests' AND r.id=oi.id
+           WHERE oi.tenant=? AND oi.account=? AND oi.agent=? AND oi.principal=?
+             AND oi.id>?
+             AND json_extract(r.value, '$.engagement') IS NOT NULL
+             AND coalesce(json_extract(r.value, '$.engagement.closed'), 0) = 0
+           ORDER BY oi.id LIMIT 100`,
+        )
+          .all(...scopeVals, principal, query.after)
+          .map((row) => String(row['value']));
+      }
       let clause: string;
       const args: string[] = [];
       const index = {

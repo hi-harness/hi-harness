@@ -393,6 +393,31 @@ describe('@hi-harness/sqlite-store-shared', () => {
         assert.deepEqual(await tx.outputIds('user-1', { kind: 'attention' }), ['out-1']);
       });
 
+      await manager.transaction(ctxA, async (tx) => {
+        const one = await tx.get('output-requests', 'out-1');
+        await tx.put('output-requests', {
+          id: 'out-1',
+          expectedRevision: one.revision,
+          value: { ...one.value, engagement: { until: '2026-01-02T10:00:00.000Z' } },
+        });
+        const three = await tx.get('output-requests', 'out-3');
+        await tx.put('output-requests', {
+          id: 'out-3',
+          expectedRevision: three.revision,
+          value: {
+            ...three.value,
+            engagement: { until: '2026-01-02T11:00:00.000Z', closed: true },
+          },
+        });
+      });
+      await manager.transaction(ctxA, async (tx) => {
+        assert.deepEqual(await tx.outputIds('user-1', { kind: 'engagement', after: '' }), [
+          'out-1',
+        ]);
+        assert.deepEqual(await tx.outputIds('user-1', { kind: 'engagement', after: 'out-1' }), []);
+        assert.deepEqual(await tx.outputIds('user-2', { kind: 'engagement', after: '' }), []);
+      });
+
       // Delete out-2 and confirm trigger removes it from output_index
       await manager.transaction(ctxA, async (tx) => {
         await tx.delete('output-requests', 'out-2');

@@ -1209,6 +1209,50 @@ test('a restart closes overdue engagement windows and resumes the open ones', as
   );
 });
 
+test('a restart closes an expired engagement window beyond the attention cap and resumes every open one', async (t) => {
+  const f = await fixture(t);
+  const e = engagementFixture(f);
+  const old = await settled(f.service, (await f.request('Old', 'old')).requestId);
+  e.later(3_600_000);
+  const recent = [];
+  for (let i = 0; i < 100; i++)
+    recent.push(
+      await settled(f.service, (await f.request('Recent ' + i, 'recent-' + i)).requestId),
+    );
+  assert.equal(e.windows().length, 101);
+  await f.service.close();
+  f.state.scheduled.clear();
+  e.later(23.5 * 3_600_000);
+  const restarted = f.create();
+  await restarted.resume(context);
+  assert.deepEqual(e.outcomes(), [
+    [old.requestId, 'no_conversation_activity', undefined, undefined],
+  ]);
+  const expected = new Date(Date.parse(recent[0].writtenAt) + day).toISOString();
+  assert.equal(e.windows().length, 100);
+  assert.ok(e.windows().every(([, window]) => window.at === expected));
+});
+
+test('activity updates an older open engagement window beyond the attention cap', async (t) => {
+  const f = await fixture(t);
+  const e = engagementFixture(f);
+  const old = await settled(f.service, (await f.request('Old', 'old')).requestId);
+  e.later(3_600_000);
+  for (let i = 0; i < 100; i++)
+    await settled(f.service, (await f.request('Recent ' + i, 'recent-' + i)).requestId);
+  const viewedAt = f.state.time.toISOString();
+  e.view('main');
+  await settled(f.service, old.requestId);
+  const messagedAt = f.state.time.toISOString();
+  f.service.observeUserMessage(context, 'main');
+  await settled(f.service, old.requestId);
+  await e.closeWindows();
+  assert.deepEqual(
+    e.outcomes().find(([requestId]) => requestId === old.requestId),
+    [old.requestId, 'conversation_message', viewedAt, messagedAt],
+  );
+});
+
 test('an unavailable scheduler does not hold up delivery; the window closes on the next resume', async (t) => {
   const f = await fixture(t);
   const e = engagementFixture(f);
