@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import {
   ApplicationError,
+  quoteHistoryText,
+  readMessageQuotes,
   type ConversationSession,
   type ConversationView,
   type MessageView,
@@ -84,9 +86,18 @@ export async function bindTranscript(
   };
 }
 
-function visible(message: MessageView) {
-  const text = message.displayText ?? message.text;
-  if (!text.trim() || message.transcriptOnly) return;
+function visible(message: MessageView, projection: 'display' | 'reference' = 'display') {
+  if (message.transcriptOnly) return;
+  // For a quoted message, text contains the compiled prompt. Only displayText is the body.
+  const quoted = readMessageQuotes(message).length > 0;
+  let text =
+    quoted && projection === 'reference'
+      ? quoteHistoryText(message)
+      : (message.displayText ?? (quoted ? '' : message.text));
+  if (!text.trim()) {
+    if (!quoted) return;
+    text = '（无正文）';
+  }
   if (message.role === 'user' && !message.origin) return { role: 'user' as const, text };
   if (
     message.role === 'assistant' ||
@@ -101,8 +112,8 @@ export async function indexTranscriptMessage(
   message: MessageView,
   options?: { binding?: TranscriptBinding; remove?: boolean },
 ) {
+  if (!visible(message)) return;
   let binding = options?.binding;
-  if (message.displayText === '' || message.transcriptOnly) return;
   if (!binding) {
     const prefix = 'speak:' + message.conversationId + ':';
     const runId = message.sourceRef?.startsWith(prefix)
@@ -115,7 +126,7 @@ export async function indexTranscriptMessage(
     binding = (await tx.get<{ transcript?: TranscriptBinding }>('conversation-runs', runId))?.value
       .transcript;
   }
-  if (!binding || binding.conversationId !== message.conversationId || !visible(message)) return;
+  if (!binding || binding.conversationId !== message.conversationId) return;
   const id = binding.prefix + String(Number.MAX_SAFE_INTEGER - message.seq).padStart(16, '0');
   const value = conversationMessageKey(message.conversationId, message.seq);
   const existing = await tx.get<string>(messages, id);
@@ -175,7 +186,7 @@ export function readTranscript(
         throw new ApplicationError('unavailable', 'Conversation transcript is incomplete');
       chunks.push(
         rows.reverse().flatMap(({ value }) => {
-          const item = visible(value);
+          const item = visible(value, page ? 'display' : 'reference');
           return item ? [{ ...item, id: value.messageId, createdAt: value.createdAt }] : [];
         }),
       );

@@ -97,7 +97,7 @@ RuntimeEvent.token_usage 为替换快照，ConversationRun/ConversationRunSummar
 
 `CardPayload` / `CardResponse` / `ChatCard` 定义宿主卡片及其提交关联。`parseCardResult` 只处理 `request_output` 返回的 `{status: "delivered", card}`，支持执行器的结构化结果和 JSON 文本包装。仅含旧供应方专用回执的历史工具记录不再投影为交互卡片。Runtime tool_completed 与聊天 tool_result 的可选 result 保存完整结构化结果，content 仍供文本详情展示。ChatMessage.card 由持久工具结果投影，cardResponse 记录提交；ConversationSnapshot.cardResponses 独立于消息分页，供历史卡片恢复只读状态。解析形状不替代会话和 Run 授权。
 
-MessageQuoteInput 区分 message（整条）与 selection（选中文本）；MessageQuote 保存当前会话原消息标识、作者角色、时间和文字快照。ChatMessage.quote 用于展示；MessageView.displayText 与 quote 保留用户可见正文，text 保留已编译的模型输入。历史字段可缺省，不迁移旧记录。
+MessageQuoteInput 区分 message（整条，仅提供来源 ID）与 selection（另带选文），两者均可有 comment。MessageQuoteRequestSchema 只解析请求中的引用字段：单数 quote 和有序 quotes 二选一，输出列表。MessageQuote 保存来源、作者角色、时间、原文及可选批注。readMessageQuotes 每次只读一条消息：旧 quote 视为一项，已有非空 quotes 时只读该列表，保留用户主动重复添加的条目。无需迁移旧记录。MessageView.displayText 是可见正文，text 是模型输入。
 
 RunTrigger / MessageView.origin 的 platform 表示 hi harness 产生的状态补充，例如用户在目标页面已提交的修改；它不是人工新消息或事件中心批次，不赋予新的操作授权。
 

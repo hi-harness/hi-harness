@@ -13,6 +13,7 @@ import {
 } from '@hi-harness/client-sdk';
 import { nativeSyncTransport } from './native-sync.js';
 import { desktopIdentity } from './account-client.js';
+import { t } from '../i18n/locale.js';
 
 import type { ThemeCatalogEvent } from '@hi-harness/contracts';
 const themeListeners = new Set<(event: ThemeCatalogEvent) => void>();
@@ -210,7 +211,23 @@ const transport: ChatTransport = {
     }
   },
 };
-export const client = createChatClient(transport);
+
+export class QuoteStatusError extends Error {}
+
+export const client = createChatClient(
+  {
+    ...transport,
+    request(path, method = 'GET', body, options) {
+      const pending = transport.request(path, method, body, options);
+      if (method !== 'GET' || path !== '/v1/status') return pending;
+      // This check runs before the SDK attempts the message POST.
+      return pending.catch((cause) => {
+        throw new QuoteStatusError('Quote capability check failed', { cause });
+      });
+    },
+  },
+  { legacyQuotePrompt: () => t('desktop.quotes.legacyPrompt') },
+);
 export const deviceClient = createDeviceClient(transport);
 export const ingestionClient = createIngestionClient(transport);
 export const memoryClient = createMemoryClient(transport);

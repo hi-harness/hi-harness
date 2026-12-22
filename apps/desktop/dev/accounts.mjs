@@ -657,6 +657,7 @@ export function desktopAccounts(
         }
         if (path.startsWith('/hh-api/')) {
           const target = request.url.slice('/hh-api'.length);
+          const statusRoute = request.method === 'GET' && target === '/v1/status';
           const browserRoute =
             (target === '/v1/browser/pairing' && ['GET', 'POST'].includes(request.method)) ||
             (request.method === 'POST' && target === '/v1/browser/revoke');
@@ -735,6 +736,7 @@ export function desktopAccounts(
                 /^\/v1\/devices\/[a-zA-Z0-9_-]{1,128}\/(?:revoke|rename)$/.test(target)));
           if (
             target !== '/v1/sidechat-title/settings' &&
+            !statusRoute &&
             !browserRoute &&
             !receiptRoute &&
             !approvalLookup &&

@@ -14,7 +14,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Icon } from '../../ui/components.js';
 import { UiTooltip } from '../../ui/ui-tooltip.js';
-import { forwardRailWheel } from './chat-scroll.js';
+import { chatReadingArea, chatTargetScrollTop, forwardRailWheel } from './chat-scroll.js';
 import { useChatPetOverlap } from './chat-pet-overlap.js';
 import type { ChatNavigationTurn } from './chat-timeline.js';
 import './chat-messages.css';
@@ -155,8 +155,7 @@ export function ChatMessages({
         );
       }
       setShowBottom(element.scrollHeight - element.scrollTop - element.clientHeight >= 48);
-      const headerInset = parseFloat(getComputedStyle(element).scrollPaddingTop);
-      const top = element.getBoundingClientRect().top + headerInset + 12;
+      const top = chatReadingArea(element).top + 12;
       const anchors = element.querySelectorAll<HTMLElement>('[data-chat-turn]');
       let current = anchors[0]?.dataset.chatTurn ?? '';
       for (const anchor of anchors) {
@@ -251,20 +250,8 @@ export function ChatMessages({
     const started = performance.now();
     const duration = 300;
     function destination() {
-      const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
-      if (!anchor) return bottom;
-      const style = getComputedStyle(element);
-      const start = parseFloat(style.scrollPaddingTop);
-      const end = parseFloat(style.scrollPaddingBottom);
-      const readingHeight = element.clientHeight - start - end;
-      const offset =
-        block === 'center' ? start + Math.max(0, (readingHeight - anchor.clientHeight) / 2) : start;
-      const top =
-        element.scrollTop +
-        anchor.getBoundingClientRect().top -
-        element.getBoundingClientRect().top -
-        offset;
-      return Math.max(0, Math.min(top, bottom));
+      if (!anchor) return Math.max(0, element.scrollHeight - element.clientHeight);
+      return chatTargetScrollTop(element, anchor, block);
     }
     function step(now: number) {
       if (!element.clientHeight || (anchor && !anchor.isConnected)) {

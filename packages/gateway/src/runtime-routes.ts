@@ -17,7 +17,7 @@ import {
   SidechatCommandSchema,
   ForkSidechatSchema,
   SidechatTitleSettingsSchema,
-  MessageQuoteInputSchema,
+  parseMessageQuoteFields,
   MessageEventReferenceSchema,
   type JsonValue,
   type RequestContext,
@@ -28,6 +28,13 @@ import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import type { GatewayServices } from './ports.js';
 import type { GatewayRequest } from './nest-context.js';
 import { redactDevicePayload } from './device-redaction.js';
+
+function quoteFields(v: Record<string, unknown>) {
+  if (v.quote === undefined && v.quotes === undefined) return {};
+  const items = parseMessageQuoteFields({ quote: v.quote, quotes: v.quotes });
+  if (!items.length) return {};
+  return v.quote !== undefined ? { quote: items[0]! } : { quotes: items };
+}
 
 export function projectDeviceMessage(
   message: Record<string, unknown>,
@@ -1584,7 +1591,8 @@ export async function routeRuntime(
     const references = MessageReferencesSchema.optional().safeParse(v.references);
     if (!references.success) throw new ChannelError('invalid_input');
     const clientMessageId = text(v.clientMessageId);
-    const quote = v.quote !== undefined ? MessageQuoteInputSchema.parse(v.quote) : undefined;
+    const fields = quoteFields(v);
+    const quoted = Boolean(fields.quote || fields.quotes);
     const eventReference =
       v.eventReference !== undefined
         ? MessageEventReferenceSchema.parse(v.eventReference)
@@ -1619,7 +1627,9 @@ export async function routeRuntime(
     const combinedText =
       attachmentLines.length > 0
         ? [rawText.trim(), ...attachmentLines].filter(Boolean).join('\n')
-        : text(rawText);
+        : quoted
+          ? rawText
+          : text(rawText);
     const rawDisplayText =
       v.displayText === undefined
         ? undefined
@@ -1631,7 +1641,9 @@ export async function routeRuntime(
         ? undefined
         : attachmentLines.length > 0
           ? [rawDisplayText.trim(), ...attachmentLines].filter(Boolean).join('\n')
-          : text(rawDisplayText);
+          : quoted
+            ? rawDisplayText
+            : text(rawDisplayText);
     const message = {
       conversationId: id,
       clientMessageId,
@@ -1639,7 +1651,7 @@ export async function routeRuntime(
       ...(prepared ? { bindAttachments: prepared.bind } : {}),
       ...(combinedDisplayText === undefined ? {} : { displayText: combinedDisplayText }),
       ...(v.references === undefined ? {} : { references: references.data! }),
-      ...(quote !== undefined ? { quote } : {}),
+      ...fields,
       ...(eventReference !== undefined ? { eventReference } : {}),
     };
     send(
@@ -1651,13 +1663,14 @@ export async function routeRuntime(
   }
   if (parts[3] === 'steer') {
     const v = await input();
+    const fields = quoteFields(v);
     send(
       await conversations.steer(context, {
         conversationId: id,
         runId: text(v.runId),
         clientMessageId: text(v.clientMessageId),
-        text: text(v.text),
-        ...(v.quote !== undefined ? { quote: MessageQuoteInputSchema.parse(v.quote) } : {}),
+        text: (fields.quote || fields.quotes) && typeof v.text === 'string' ? v.text : text(v.text),
+        ...fields,
         ...(v.eventReference !== undefined
           ? { eventReference: MessageEventReferenceSchema.parse(v.eventReference) }
           : {}),

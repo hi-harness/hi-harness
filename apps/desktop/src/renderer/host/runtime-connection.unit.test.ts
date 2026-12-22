@@ -58,3 +58,35 @@ test('settings observe one native sync connection with or without a chat', async
   assert.equal(open.size, 0);
   assert.equal(runtimeConnection.isConnected(), false);
 });
+
+test('only a failed quote status check means the message was never submitted', async (t) => {
+  const paths: string[] = [];
+  const offline = new Error('offline');
+  const host = {
+    async postMessage({ path }: { path: string }) {
+      paths.push(path);
+      if (path === '/v1/status' && paths.length > 1)
+        return { capabilities: { messageQuotes: true } };
+      throw offline;
+    },
+  };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: Object.assign(new EventTarget(), { webkit: { messageHandlers: { hh: host } } }),
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+  const { client, QuoteStatusError } = await import('./chat-client.js');
+  const send = (id: string) =>
+    client.send('chat', 'Compare', id, undefined, undefined, [{ mode: 'message', messageId: 'm' }]);
+  await assert.rejects(
+    send('first'),
+    (error) => error instanceof QuoteStatusError && error.cause === offline,
+  );
+  assert.deepEqual(paths, ['/v1/status']);
+  await assert.rejects(send('second'), (error) => error === offline);
+  assert.deepEqual(paths, ['/v1/status', '/v1/status', '/v1/chat/conversations/chat/messages']);
+});

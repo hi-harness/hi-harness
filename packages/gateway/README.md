@@ -88,7 +88,7 @@ GET /v1/chat/references/:referenceId 返回当前主体作用域内的引用快�
 
 `GET /v1/schedules?goalId=...` 可按计划创建来源的 Goal 筛选，并保留当前主体隔离、全部状态与分页；不把指令正文当作绑定关系。
 
-POST /v1/chat/conversations/:id/messages 和 steer 支持可选 quote；入口校验整条／选区结构，实际消息归属与资格由会话层检查。正文必须非空，即使携带引用也不例外，未知交付仍按原幂等语义核对。
+装配聊天服务时，`GET /v1/status` 返回 `capabilities.messageQuotes: true`。`POST /v1/chat/conversations/:id/messages` 和 `POST /v1/chat/conversations/:id/steer` 接受单条 `quote` 或有序数组 `quotes`，不可混传。支持逐段批注和空正文引用。来源由会话层核验。引用无效或最终输入超限时返回 HTTP 400，响应体为 `{"error":"invalid_request"}`。轻量回执结构不变。
 
 POST /v1/goals/:goalId/rules 接受 number（从 1 开始）、text 和 expectedRevision，通过 goals_edit 替换单条规则；删除时以 remove: true 代替 text，二者不可同时提供；沿用主体归属、参数及版本校验，冲突返回 409，不创建模型执行。
 

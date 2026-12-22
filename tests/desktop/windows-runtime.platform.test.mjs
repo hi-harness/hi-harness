@@ -232,6 +232,7 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
   assert.equal((await post('install', { spec: archive })).status, 413);
   assert.equal((await post('update', { trial: { archive } })).status, 413);
   for (const [method, route] of [
+    ['GET', '/v1/status'],
     ['GET', '/v1/runtime-profiles?kind=codex&view=main'],
     ...['codex', 'pi', 'opencode', 'openclaw', 'claude-code'].map((kind) => [
       'GET',

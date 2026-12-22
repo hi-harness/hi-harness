@@ -4,6 +4,7 @@ import type { ChatMessage, ConversationRunSummary } from '@hi-harness/contracts'
 import {
   chatNavigationTurns,
   chatTimeline,
+  quoteLookupState,
   sidechatDisplayMessages,
   sidechatRunPresentation,
 } from './chat-timeline.js';
@@ -63,6 +64,53 @@ test('native history matches partially linked messages within the current questi
       ?.id,
     'native-final',
   );
+});
+
+test('quote lookup continues past a window of hidden rows until the original appears', () => {
+  const recent = { firstSeq: 401, lastSeq: 600 };
+  const messages = [message('reply')];
+  const expanded = { firstSeq: 201, lastSeq: 600 };
+  const view = { messages, hasEarlier: true, messageWindow: expanded };
+  assert.equal(quoteLookupState(view, 'source', recent), 'earlier');
+  assert.equal(quoteLookupState({ messages, hasEarlier: true }, 'source'), 'earlier');
+  const oldest = {
+    messages: [message('source'), ...messages],
+    messageWindow: { firstSeq: 1, lastSeq: 600 },
+  };
+  assert.equal(quoteLookupState(oldest, 'source', expanded), 'found');
+  assert.equal(quoteLookupState(oldest, 'deleted', expanded), 'missing');
+});
+
+test('quote lookup stops retrying an unchanged physical window without declaring the source missing', () => {
+  const messageWindow = { firstSeq: 201, lastSeq: 600 };
+  const view = { messages: [message('reply')], hasEarlier: true, messageWindow };
+  assert.equal(quoteLookupState(view, 'source', { ...messageWindow }), 'stalled');
+});
+
+test('navigation previews use the user body without substituting quotes or comments', () => {
+  const quote = {
+    mode: 'selection',
+    messageId: 'source',
+    role: 'assistant',
+    text: 'Original',
+    createdAt: at,
+  } as const;
+  const quotes = [quote, { ...quote, text: 'Second', comment: 'Revise this' }];
+  const turns = chatNavigationTurns(
+    [
+      message('legacy', { role: 'user', text: '', quote }),
+      message('annotated', { role: 'user', text: '  \n', quotes }),
+      message('answer'),
+      message('body', { role: 'user', text: 'Compare', quotes }),
+    ],
+    [],
+    'main',
+  );
+  assert.deepEqual(
+    turns.map((turn) => turn.text),
+    ['（无正文）', '（无正文）', 'Compare'],
+  );
+  assert.equal(turns[1]?.reply?.text, 'answer');
 });
 
 test('an accepted follow-up gets the later reply in the same run', () => {
@@ -132,6 +180,26 @@ test('sidechats hide native Codex and Archive context while preserving visible m
     sidechatDisplayMessages([codex, archive, markup]).map(({ text }) => text),
     ['帮我检查代码', '总结这份文档', markup.text],
   );
+});
+
+test('sidechats preserve literal selections while filtering context from whole quotes', () => {
+  const selection = {
+    mode: 'selection',
+    messageId: 'source',
+    role: 'assistant',
+    text: '<system-reminder>example</system-reminder>',
+    createdAt: at,
+  } as const;
+  const only = message('only', { role: 'user', text: '', quotes: [selection] });
+  const legacy = message('legacy', { role: 'user', text: '', quote: selection });
+  const whole = { ...selection, mode: 'message', text: selection.text + '\nVisible' } as const;
+  const mixed = message('mixed', { role: 'user', text: '', quotes: [selection, whole] });
+
+  assert.deepEqual(sidechatDisplayMessages([only, legacy, mixed]), [
+    only,
+    legacy,
+    { ...mixed, quotes: [selection, { ...whole, text: 'Visible' }] },
+  ]);
 });
 
 test('an event marker cannot hide tool failures when no summary renders', () => {

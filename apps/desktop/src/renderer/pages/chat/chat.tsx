@@ -7,7 +7,9 @@ import type { MessageKey } from '../../i18n/locale-messages.js';
 import {
   appendDraftText,
   applyPrefill,
+  createDraftQuote,
   hasVisibleDraft,
+  legacyQuoteNotice,
   ConversationDrafts,
   emptyComposerDraft,
   type ComposerDraft,
@@ -58,12 +60,16 @@ import { referenceDraftText } from './references/reference-draft.js';
 import { UserMessage } from './messages/message-reference-chips.js';
 import { UserMessageText } from './messages/user-message-text.js';
 import { useSessionReferences } from './references/session-references.js';
-import { QuoteBlock, QuotableMessage } from './messages/message-quote.js';
+import { measureMessageQuoteInput } from '@hi-harness/prompts/message-quote';
+import { QuoteList } from './messages/quote-list.js';
+import type { QuoteFocus, QuoteControls } from './messages/quote-anchors.js';
+import type { DraftQuote } from './composer-draft.js';
+import { QuotableMessage } from './messages/message-quote.js';
 import { RecalledMemories } from './recalled-memories.js';
 import type { MessageQuoteInput, MessageQuote } from '@hi-harness/contracts';
 import { desktopIdentity } from '../../host/account-client.js';
 import {
-  canQuoteMessage,
+  canUseMessageActions,
   computerUseApprovalDetails,
   genericFormTemplateId,
   questionnaireTemplateId,
@@ -83,7 +89,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { client } from '../../host/chat-client.js';
+import { client, QuoteStatusError } from '../../host/chat-client.js';
 
 import { readChatProfiles, resolveChatProfiles } from './chat-profiles.js';
 import {
@@ -98,6 +104,7 @@ import { ChatMessages, type ChatMessagesHandle } from './chat-messages.js';
 import {
   chatNavigationTurns,
   chatTimeline,
+  quoteLookupState,
   sidechatRunPresentation,
   sidechatDisplayTitle,
   latestAssistantReply,
@@ -123,7 +130,7 @@ import { ModelPicker, type ExecutionSelectionPatch } from '../models/model-picke
 import { PermissionMenu } from './permission-menu.js';
 import { harnessLabels, type RuntimeSelection } from '../harnesses/harness-settings.js';
 import { RuntimeConversationModels } from '../models/model-settings.js';
-import { FeedbackToast } from '../../ui/result-toast.js';
+import { FeedbackToast, useResultToast } from '../../ui/result-toast.js';
 import { SettingsDetailContext, Drawer, Icon, IconButton } from '../../ui/components.js';
 import { PetAvatar as Avatar, chatPetAction } from '../pets/pet-avatar.js';
 import { UiEmptyState } from '../../ui/ui-empty-state.js';
@@ -958,7 +965,7 @@ export function ChatView({
     [profileId, setProfileId] = useState(initialChat?.profileId ?? ''),
     [catalogRevision, setCatalogRevision] = useState(0),
     [chat, setChat] = useState<ChatSnapshot | undefined>(initialChat),
-    [quote, setQuote] = useState<{ input: MessageQuoteInput; preview: MessageQuote }>(),
+    [quoteFocus, setQuoteFocus] = useState<QuoteFocus>(),
     [error, setError] = useState<ChatError>(''),
     [runtimeFailure, setRuntimeError] = useState<ChatError | typeof missingAssistant>(''),
     [showRuntimeErrorInChat, setShowRuntimeErrorInChat] = useState(true),
@@ -1090,6 +1097,9 @@ export function ChatView({
   const readDraft = () => drafts.get(key);
   const composer = useSyncExternalStore(drafts.subscribe, readDraft);
   const { text: draft, attachments, references } = composer;
+  const quotes = composer.quotes ?? [];
+  const hasQuotes = quotes.length > 0;
+  const { toast: quoteToast, showToast: showQuoteToast } = useResultToast();
   useLayoutEffect(() => {
     if (!window.__hhInstalledWindows || !draftKey || goal || initialChat || hidden) return;
     const revision = desktopIdentity();
@@ -1163,7 +1173,7 @@ export function ChatView({
         conversationId: string;
         text: string;
         clientMessageId: string;
-        quote?: MessageQuoteInput;
+        quotes?: MessageQuoteInput[];
         displayText?: string;
         references?: import('@hi-harness/contracts').MessageReference[];
       }
@@ -1503,10 +1513,10 @@ export function ChatView({
     const request = requestRef.current;
     if (!request || request.conversationId) return;
     const current = readDraft();
-    const auto = !hasVisibleDraft(current) && !quote && !attachmentBusy && !sessionRefs.preparing;
+    const auto = !hasVisibleDraft(current) && !attachmentBusy && !sessionRefs.preparing;
     if (request.replace) {
       sessionRefs.clear();
-      setQuote(undefined);
+      setQuoteFocus(undefined);
     }
     const applied = applyPrefill(current, request);
     drafts.set(key, applied);
@@ -1631,7 +1641,7 @@ export function ChatView({
     const displayed = [...messages, ...extra.map((item) => item.message)];
     return historyKind ? sidechatDisplayMessages(displayed) : displayed;
   }, [chat?.conversationId, chat?.messages, historyKind, submittedMessages]);
-  const { rows, firstReplyByRun, mergedRuns } = useMemo(
+  const { rows, firstReplyByRun, mergedRuns, emptyBodyIds } = useMemo(
     () => chatTimeline(displayMessages, chat?.runs ?? [], purpose),
     [displayMessages, chat?.runs, purpose],
   );
@@ -1677,7 +1687,7 @@ export function ChatView({
   }, [chat?.conversationId, chat?.messages]);
   const turns = useMemo(
     () => chatNavigationTurns(displayMessages, chat?.runs ?? [], purpose),
-    [displayMessages, chat?.runs, purpose],
+    [displayMessages, chat?.runs, purpose, desktopLanguage()],
   );
   const turnIds = new Set(turns.map((turn) => turn.id));
   const runTitle = (r: ConversationRunSummary) =>
@@ -1945,59 +1955,79 @@ export function ChatView({
     return title + t('desktop.chat.viewTraceSuffix');
   };
   const quoteJumpVersion = useRef(0);
-  async function jumpToQuotedMessage(
-    messageId: string,
-    behavior: 'smooth' | 'instant' = 'instant',
-  ) {
+  async function jumpToQuotedMessage(item: DraftQuote, readOnly: boolean) {
     if (!chat) return;
     const version = viewVersion.current;
+    const messageId = item.messageId;
     const jump = ++quoteJumpVersion.current;
     const current = () =>
       mounted.current && version === viewVersion.current && jump === quoteJumpVersion.current;
     let view = chat;
     try {
-      while (!view.messages.some((m) => m.id === messageId) && view.hasEarlier) {
+      let lookup = quoteLookupState(view, messageId);
+      while (lookup === 'earlier') {
         const loaded = historyLimit.current;
         const limit =
           (loaded.conversationId === view.conversationId ? loaded.limit : historyPage) +
           historyPage;
         historyLimit.current = { conversationId: view.conversationId, limit };
+        const previousWindow = view.messageWindow;
         view = await client.get(view.conversationId, limit);
-        if (!current()) return;
+        if (!current() || chatRef.current?.conversationId !== chat.conversationId) return;
+        lookup = quoteLookupState(view, messageId, previousWindow);
       }
-      if (!view.messages.some((m) => m.id === messageId)) {
-        setError(t('desktop.chat.originalMessageMissing'));
+      if (lookup !== 'found') {
+        setError(
+          lookup === 'missing'
+            ? t('desktop.chat.originalMessageMissing')
+            : t('desktop.chat.originalMessageUnavailable'),
+        );
         return;
       }
-      setChat(view);
-      requestAnimationFrame(() => {
-        if (!current()) return;
-        messageList.current?.focusMessage(messageId, behavior);
-      });
+      if (view !== chat) setChat(view);
+      if (!readOnly && !readDraft().quotes?.includes(item)) return;
+      setQuoteFocus({ item, readOnly });
     } catch {
       if (current()) setError(t('desktop.chat.originalMessageUnavailable'));
     }
   }
-  function quoteMessage(input: MessageQuoteInput) {
-    const source = displayMessages.find((m) => m.id === input.messageId);
-    if (!source) return;
+  function quoteMessage(input: MessageQuoteInput, offset?: number) {
+    const item = chat && createDraftQuote(chat, input, offset);
+    if (!item) return;
     invalidatePendingSubmit();
-    setQuote({
-      input,
-      preview: {
-        mode: input.mode,
-        messageId: source.id,
-        role: source.role,
-        text: input.mode === 'selection' ? input.text : source.text || source.quote?.text || '',
-        createdAt: source.createdAt,
-      },
-    });
-    composerInput.current?.focus();
+    ++quoteJumpVersion.current;
+    const current = readDraft();
+    drafts.set(key, { ...current, quotes: [...(current.quotes ?? []), item] });
+    setQuoteFocus({ item, readOnly: false });
   }
-  function removeQuote() {
+  function removeQuote(item: MessageQuote) {
+    const current = readDraft();
+    if (!current.quotes?.includes(item)) return;
     invalidatePendingSubmit();
-    setQuote(undefined);
+    ++quoteJumpVersion.current;
+    drafts.set(key, { ...current, quotes: current.quotes.filter((q) => q !== item) });
+    setQuoteFocus(undefined);
   }
+  const quoteControls: QuoteControls = {
+    emptyBodyIds,
+    items: hidden ? [] : quotes,
+    focus: hidden ? undefined : quoteFocus,
+    close: () => setQuoteFocus(undefined),
+    edit: (item) => void jumpToQuotedMessage(item, false),
+    remove: removeQuote,
+    change(item, comment) {
+      const current = readDraft();
+      if (!current.quotes || !item.localId) return;
+      const updated = { ...item };
+      if (comment) updated.comment = comment;
+      else delete updated.comment;
+      invalidatePendingSubmit();
+      drafts.set(key, {
+        ...current,
+        quotes: current.quotes.map((q) => (q.localId === item.localId ? updated : q)),
+      });
+    },
+  };
   const [attachmentBusy, setAttachmentBusy] = useState(false);
   const attachmentConversation = useRef(chat?.conversationId);
   attachmentConversation.current = chat?.conversationId;
@@ -2067,7 +2097,7 @@ export function ChatView({
     !!draft.trim() ||
     !!attachments.length ||
     !!sessionRefs.references.length ||
-    !!quote ||
+    hasQuotes ||
     sendPending ||
     cardInputLocked;
   // Only a direct main composer submission can ask the Runtime to install code.
@@ -2079,7 +2109,7 @@ export function ChatView({
     composer.shortcut?.text !== draft &&
     !attachments.length &&
     !sessionRefs.references.length &&
-    !quote &&
+    !hasQuotes &&
     Boolean(updateDraft || uninstallDraft || pluginInstallOptions(draft));
   function submitShortcut(text: string, guide: string) {
     if (actionDisabled) return;
@@ -2121,14 +2151,20 @@ export function ChatView({
       : undefined;
     const displayText = contextText || sessionRefs.references.length ? visibleText : undefined;
     if (sessionRefs.preparing) return;
-    if (input.length > 32_000) {
+    if (hasQuotes) {
+      const { length, excess } = measureMessageQuoteInput(input, quotes);
+      if (excess) {
+        setError(t('desktop.quotes.limit', { length, limit: length - excess, excess }));
+        return;
+      }
+    } else if (input.length > 32_000) {
       setError(t('desktop.chat.inputTooLong'));
       return;
     }
     if (
       !chat ||
       (!canUseModel && !packageCommand) ||
-      !visibleText ||
+      (!visibleText && !hasQuotes) ||
       attachmentBusy ||
       sending.current ||
       selectionPending.current ||
@@ -2139,6 +2175,13 @@ export function ChatView({
     )
       return;
     if (clientMessageId && submittedDraft.current === clientMessageId) return;
+    const requested = quotes.map(
+      (q): MessageQuoteInput => ({
+        messageId: q.messageId,
+        ...(q.mode === 'selection' ? { mode: q.mode, text: q.text } : { mode: q.mode }),
+        ...(q.comment?.trim() ? { comment: q.comment } : {}),
+      }),
+    );
     let submission = pendingInput.current;
     if (
       !submission ||
@@ -2147,14 +2190,14 @@ export function ChatView({
       submission.text !== input ||
       submission.displayText !== displayText ||
       JSON.stringify(submission.references) !== JSON.stringify(references) ||
-      JSON.stringify(submission.quote) !== JSON.stringify(quote?.input)
+      JSON.stringify(submission.quotes) !== JSON.stringify(hasQuotes ? requested : undefined)
     ) {
       submission = {
         conversationId: chat.conversationId,
         text: input,
         ...(displayText === undefined ? {} : { displayText }),
         ...(references ? { references } : {}),
-        ...(quote ? { quote: quote.input } : {}),
+        ...(hasQuotes ? { quotes: requested } : {}),
         clientMessageId: clientMessageId ?? crypto.randomUUID(),
       };
       pendingInput.current = submission;
@@ -2188,7 +2231,7 @@ export function ChatView({
         clientMessageId: submittedId,
         role: 'user',
         text: visibleText,
-        ...(quote ? { quote: quote.preview } : {}),
+        ...(hasQuotes ? { quotes } : {}),
         ...(references ? { references } : {}),
         createdAt: new Date().toISOString(),
       };
@@ -2211,7 +2254,7 @@ export function ChatView({
       drafts.set(key, emptyComposerDraft);
       if (requestRef.current?.expectedDraft === composer) changeRequest();
       sessionRefs.clear();
-      setQuote(undefined);
+      setQuoteFocus(undefined);
       pendingInput.current = undefined;
       // Prefilled requests with a submit ID are sent by an effect, without a composer action.
       if (!clientMessageId)
@@ -2228,12 +2271,20 @@ export function ChatView({
             submittedId,
             submission.displayText,
             submission.references,
-            submission.quote,
+            submission.quotes,
           );
       if (mounted.current && packageCommand) window.dispatchEvent(new Event('hh-plugins-changed'));
       if (mounted.current && historyKind) window.dispatchEvent(new Event('hh-sidechats-changed'));
       if (!current()) return;
       const confirmed = result.messages.find((message) => message.clientMessageId === submittedId);
+      if (hasQuotes && !confirmed) throw new Error('unknown_outcome');
+      if (confirmed?.quote && !confirmed.quotes?.length) {
+        const notice = legacyQuoteNotice(quotes, !!visibleText.trim());
+        if (notice)
+          showQuoteToast(
+            t(`desktop.quotes.${notice}`, { prompt: t('desktop.quotes.legacyPrompt') }),
+          );
+      }
       setSubmittedMessages((previous) =>
         confirmed
           ? previous.map((item) =>
@@ -2247,13 +2298,24 @@ export function ChatView({
     } catch (cause) {
       if (mounted.current && version === viewVersion.current) {
         const code = cause instanceof Error ? cause.message : '';
-        const detail = Object.hasOwn(deliveryErrors, code) ? t(deliveryErrors[code]!) : undefined;
+        const detail =
+          cause instanceof QuoteStatusError
+            ? t('desktop.chat.quoteStatusFailed')
+            : Object.hasOwn(deliveryErrors, code)
+              ? t(deliveryErrors[code]!)
+              : undefined;
         if (!shownId) {
           if (pendingInput.current !== submission) return;
           pendingInput.current = undefined;
           if (clientMessageId && requestRef.current?.submitId === clientMessageId)
             invalidatePendingSubmit();
           if (readDraft() !== composer) return;
+        } else if (cause instanceof QuoteStatusError && readDraft() === emptyComposerDraft) {
+          // The status GET failed before any POST. Leave a newer draft untouched.
+          drafts.set(key, composer);
+          setSubmittedMessages((previous) =>
+            previous.filter((item) => item.clientMessageId !== shownId),
+          );
         } else {
           setSubmittedMessages((previous) =>
             previous.map((item) =>
@@ -2313,7 +2375,8 @@ export function ChatView({
     hidden,
   ]);
   useEffect(() => {
-    setQuote(undefined);
+    ++quoteJumpVersion.current;
+    setQuoteFocus(undefined);
     setDetail(undefined);
     setQueryTarget(undefined);
     setSelectedArtifact(undefined);
@@ -3141,7 +3204,7 @@ export function ChatView({
         composer.shortcut ||
         composingText ||
         attachments.length ||
-        quote ||
+        hasQuotes ||
         attachmentBusy ||
         switching ||
         profileSidebar ||
@@ -3321,6 +3384,7 @@ export function ChatView({
               {goal.title}
             </p>
           ))}
+        {quoteToast}
         {chatError && (
           <FeedbackToast
             {...(typeof error === 'object' && { event: error })}
@@ -3381,8 +3445,8 @@ export function ChatView({
             ) : isLocal || message.steering?.receipt.status === 'unknown' ? (
               submitted?.status
             ) : undefined;
-          const quoteEnabled =
-            Boolean(chat && canQuoteMessage(message, chat)) &&
+          const actionsEnabled =
+            Boolean(chat && canUseMessageActions(message, chat)) &&
             !isLocal &&
             !message.cardResponse &&
             !message.userInputRequest;
@@ -3449,8 +3513,8 @@ export function ChatView({
                   <QuotableMessage
                     conversationId={chat?.conversationId}
                     message={message}
-                    agentName={agentName}
-                    enabled={quoteEnabled}
+                    enabled={actionsEnabled}
+                    quotable={actionsEnabled}
                     extraAction={
                       message.canFork &&
                       selectedProfile?.availability !== 'unavailable' &&
@@ -3493,13 +3557,14 @@ export function ChatView({
                         </>
                       ) : undefined
                     }
+                    controls={quoteControls}
                     onQuote={quoteMessage}
                     onAddFile={
                       chat?.canSend && !attachmentBusy
                         ? (path) => void addFileFromMessage(path)
                         : undefined
                     }
-                    onJump={(id) => void jumpToQuotedMessage(id)}
+                    onJump={(item) => void jumpToQuotedMessage(item, true)}
                   >
                     {message.role === 'assistant' ? (
                       <MessageMarkdown
@@ -3574,7 +3639,7 @@ export function ChatView({
                   artifacts={artifactRows.get(message.id)!}
                   onOpen={openArtifact}
                   onQuote={
-                    quoteEnabled
+                    actionsEnabled
                       ? () => quoteMessage({ mode: 'message', messageId: message.id })
                       : undefined
                   }
@@ -3809,11 +3874,13 @@ export function ChatView({
                 setAttachments((items) => items.filter((item) => item.path !== path))
               }
             />
-            {quote && (
-              <QuoteBlock
-                quote={quote.preview}
-                onJump={(id) => void jumpToQuotedMessage(id, 'smooth')}
-                agentName={agentName}
+            {hasQuotes && (
+              <QuoteList
+                key={key}
+                items={quotes}
+                sidechatDraft={Boolean(historyKind)}
+                emptyBodyIds={emptyBodyIds}
+                onOpen={quoteControls.edit}
                 onRemove={removeQuote}
               />
             )}
@@ -3857,11 +3924,6 @@ export function ChatView({
                 }}
                 onKeyDown={(e) => {
                   if (sessionRefs.keyDown(e)) return;
-                  if (quote && draft === '' && (e.key === 'Backspace' || e.key === 'Delete')) {
-                    e.preventDefault();
-                    removeQuote();
-                    return;
-                  }
                   if (e.key === 'Enter' && !e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey) {
                     e.preventDefault();
                     void send();
@@ -3966,6 +4028,7 @@ export function ChatView({
                 {!active(chat) ||
                 draft.trim() ||
                 attachments.length ||
+                hasQuotes ||
                 sessionRefs.references.length ? (
                   <button
                     type="submit"
@@ -3993,7 +4056,8 @@ export function ChatView({
                       attachmentBusy ||
                       (!draft.trim() &&
                         !attachments.length &&
-                        (Boolean(quote) || !sessionRefs.references.length))
+                        !hasQuotes &&
+                        !sessionRefs.references.length)
                     }
                   >
                     {active(chat) ? t('desktop.chat.addInstructions') : <Icon name="arrow" />}

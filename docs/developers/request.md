@@ -18,6 +18,54 @@ For `antigravity` and `gemini`, the Client SDK reads settings with `GET /v1/harn
 
 If `savedCredentialUnreadable` is true, the CLI can use its native sign-in. Ask the administrator to reset the saved key with `{ "clear": true }` before replacing it.
 
+## Send several quotes in one request
+
+In Desktop, select text and choose **Add to conversation**, or use the reply arrow for a whole message. Each selection is added in order. Select a marker to comment, or open the quote count in the composer to review, edit, or remove individual entries. With a valid quote, both the message and comments are optional. For a message with an empty body, Desktop copies `(No message body)` and shows the same placeholder when you quote the whole message again. The model still receives the original quoted material. After sending, open the count to read the snapshots and choose one to return to its source.
+
+While a task is running, you can quote a published progress update (`speak`) in full or in part and select **Add instructions**. For a reply that is still streaming, wait until it finishes before quoting it.
+
+If the input is too long, shorten the retained draft. If delivery is uncertain, let the chat synchronize before sending again.
+
+Pass an ordered array as the sixth argument to `chat.send` or the fifth argument to `chat.steer`. For example, to comment on only the second excerpt from the same reply:
+
+```ts
+const quotes = [
+  { mode: 'selection' as const, messageId, text: 'Keep for seven days' },
+  {
+    mode: 'selection' as const,
+    messageId,
+    text: 'Back up daily',
+    comment: 'Could we do this weekly?',
+  },
+];
+await chat.send(conversationId, '', clientMessageId, undefined, undefined, quotes);
+```
+
+The paired Web client shows each quote with its comment, in the order sent. In this example the message body is empty, so you see both excerpts with “Could we do this weekly?” under the second.
+
+A whole message needs only `mode: 'message'` and its `messageId`. The server checks the source in this conversation, fills in whole messages, and keeps repeated selections in order.
+
+In a side chat, **Copy current chat** and **Fork from here** preserve quotes and comments in the copied messages. For example, the message above keeps both excerpts in order and the comment on the second, even with an empty body. If the new chat includes the source, selecting a quote takes you to that copy of the source.
+
+For a single quote, `send` and `steer` also accept a `MessageQuoteInput` object. The SDK treats it as a one-element array.
+
+```ts
+await chat.send(conversationId, 'Explain this reply', clientMessageId, undefined, undefined, {
+  mode: 'message',
+  messageId,
+});
+```
+
+The SDK checks `GET /v1/status` before sending quoted messages until it receives `capabilities.messageQuotes: true`. Concurrent sends share one check. The same chat client then sends `quotes` directly to `POST /v1/chat/conversations/:id/messages` or `POST /v1/chat/conversations/:id/steer`. Messages without quotes skip the status check.
+
+If the flag is absent or false, the SDK sends only the first quote as `quote` and omits its `comment` field. It uses the visible message, then the first quote’s comment if the message is blank, then the English default `Please analyze this quote.`. To use a localized message, pass `{ legacyQuotePrompt: () => '请分析这段引用内容。' }` to `createChatClient` as its second argument. If the status request fails, the SDK leaves the message unsent. A request can contain either `quote` or `quotes`, never both.
+
+Desktop clears the composer when sending begins. If the status check fails before submission, Desktop restores the full draft, including comments and session references, unless you have started another draft. Once the message POST begins, Desktop leaves the draft cleared even if delivery is uncertain. After a legacy runtime confirms delivery, Desktop shows a notice if it supplied a message or omitted content.
+
+The 32,000 UTF-16 code unit limit applies to the compiled message, including metadata, JSON escaping, template and attachment lines. If a quote is invalid or the compiled message exceeds the limit, the gateway returns HTTP 400 with `{"error":"invalid_request"}`. No part of the group is saved. A lightweight receipt still returns only `messageId` and optional `steering`. If the response is lost, check the snapshot by `clientMessageId` before taking any further action. Read each history row separately with `readMessageQuotes`; a nonempty list takes precedence over a legacy single quote.
+
+For OpenCode ACP sessions that use the local transcript, a whole-session reference includes each quoted message’s visible body and ordered excerpts with their comments. This preserves questions written entirely in comments. Resumed sidechats show only the visible body, with `（无正文）` (“No message body”) for a blank body.
+
 ## Send images with a chat message
 
 The Gateway resolves uploaded attachment IDs on the Runtime host. The conversation queue selects attachments from the current user message and any held user messages being sent for the first time. Restoring history, quoting a message or recovering a missing reply keeps the text without reopening earlier attachments. For example, after a restart you can ask about a previous answer even if an old screenshot was deleted. Attach the image again if you want the model to inspect its pixels.

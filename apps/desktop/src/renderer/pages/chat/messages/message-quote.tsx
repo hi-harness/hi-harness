@@ -3,130 +3,28 @@ import { FeedbackToast } from '../../../ui/result-toast.js';
 import { OverlayPresence } from '../../../ui/overlay-presence.js';
 import { desktopBridge, installedWindows, windowsHost } from '../../../host/desktop-bridge.js';
 import { desktopLanguage, t } from '../../../i18n/locale.js';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { readMessageQuotes } from '@hi-harness/contracts';
 import type { ChatMessage, MessageQuote, MessageQuoteInput } from '@hi-harness/contracts';
 import { Icon } from '../../../ui/components.js';
 import { desktopIdentity } from '../../../host/account-client.js';
-import { attachmentRequest, attachmentSummary } from '../attachments.js';
+import { attachmentRequest } from '../attachments.js';
 import { messageClipboardText } from './message-references.js';
 import { messageTime } from './message-time.js';
 import { EventReference } from '../event-reference.js';
 import { UiTooltip } from '../../../ui/ui-tooltip.js';
 import './message-quote.css';
 
-export function QuoteBlock({
-  quote,
-  agentName,
-  onRemove,
-  onJump,
-}: {
-  quote: MessageQuote;
-  agentName: string;
-  onRemove?: () => void;
-  onJump: (messageId: string) => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [overflowing, setOverflowing] = useState(false);
-  const content = useRef<HTMLDivElement>(null);
-  const draft = Boolean(onRemove);
-  const text = attachmentSummary(quote.text);
-  const expandable = !draft && (overflowing || expanded || /[\r\n]/.test(text.trim()));
-  const label = t('desktop.quotes.originalMessage', {
-    sender: String(quote.role === 'user' ? t('settings.activity.me') : agentName),
-  });
-  useEffect(() => setExpanded(false), [quote.text]);
-  useLayoutEffect(() => {
-    const element = content.current;
-    if (!element || draft || expanded) return;
-    const measure = () => setOverflowing(element.scrollWidth > element.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [text, expanded, draft]);
-  if (onRemove) {
-    return (
-      <div className="message-quote draft-message-quote">
-        <button
-          type="button"
-          className="message-quote-text draft-quote-jump"
-          aria-label={t('desktop.quotes.jumpToOriginal')}
-          onClick={() => onJump(quote.messageId)}
-        >
-          {text.trimStart()}
-        </button>
-        <button
-          type="button"
-          className="quote-icon-button"
-          aria-label={t('desktop.quotes.remove')}
-          data-ui-tooltip={t('desktop.quotes.remove')}
-          onClick={onRemove}
-        >
-          <Icon name="close" />
-        </button>
-      </div>
-    );
-  }
-  return (
-    <div
-      className="message-quote"
-      tabIndex={0}
-      aria-label={label}
-      onClick={
-        expandable
-          ? (event) => {
-              const selection = window.getSelection();
-              if (
-                event.detail === 1 &&
-                selection &&
-                !selection.isCollapsed &&
-                content.current?.contains(event.target as Node) &&
-                content.current.contains(selection.anchorNode)
-              )
-                return;
-              setExpanded((open) => !open);
-            }
-          : undefined
-      }
-      onDoubleClick={(event) => {
-        if (!(event.target as HTMLElement).closest('button')) onJump(quote.messageId);
-      }}
-      onKeyDown={(event) => {
-        if (event.target === event.currentTarget && event.key === 'Enter') {
-          event.preventDefault();
-          onJump(quote.messageId);
-        }
-      }}
-    >
-      <div
-        ref={content}
-        className={expanded ? 'message-quote-text expanded' : 'message-quote-text'}
-      >
-        {text.trimStart()}
-      </div>
-      <div className="message-quote-actions">
-        {expandable && (
-          <button
-            type="button"
-            className="message-quote-expand"
-            aria-expanded={expanded}
-            aria-label={expanded ? t('desktop.quotes.collapse') : t('desktop.quotes.expand')}
-            data-ui-tooltip={expanded ? t('desktop.quotes.collapse') : t('desktop.quotes.expand')}
-          >
-            <Icon name="chevron" />
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
+import { QuoteList } from './quote-list.js';
+import { QuoteAnchors, type QuoteControls } from './quote-anchors.js';
 
 export function QuotableMessage({
   message,
   conversationId,
-  agentName,
   enabled,
+  quotable,
   onQuote,
+  controls,
   onJump,
   onAddFile,
   footer,
@@ -135,10 +33,13 @@ export function QuotableMessage({
 }: {
   message: ChatMessage;
   conversationId?: string | undefined;
-  agentName: string;
+  /** Copy, speech, time and the context menu. */
   enabled: boolean;
-  onQuote: (quote: MessageQuoteInput) => void;
-  onJump: (messageId: string) => void;
+  /** Adding the message or a selection to the composer. Implies `enabled`. */
+  quotable: boolean;
+  controls: QuoteControls;
+  onQuote: (quote: MessageQuoteInput, offset?: number) => void;
+  onJump: (quote: MessageQuote) => void;
   onAddFile?: ((path: string) => void) | undefined;
   footer?: ReactNode;
   extraAction?: ReactNode;
@@ -223,27 +124,94 @@ export function QuotableMessage({
       setCopyState('failed');
     }
   }
-  const [selection, setSelection] = useState<{ text: string; x: number; y: number }>();
+  const [selection, setSelection] = useState<{
+    text: string;
+    offset: number;
+    x: number;
+    y: number;
+  }>();
+  const selectionDrag = useRef<AbortController | null>(null);
   useEffect(() => {
     const dismiss = () => setSelection(undefined);
     const changed = () => {
-      if (window.getSelection()?.isCollapsed) dismiss();
+      const current = window.getSelection();
+      if (
+        current?.isCollapsed ||
+        !body.current?.contains(current?.anchorNode ?? null) ||
+        !body.current.contains(current?.focusNode ?? null)
+      )
+        dismiss();
     };
     window.addEventListener('scroll', dismiss, true);
     window.addEventListener('resize', dismiss);
     document.addEventListener('selectionchange', changed);
     return () => {
+      selectionDrag.current?.abort();
       window.removeEventListener('scroll', dismiss, true);
       window.removeEventListener('resize', dismiss);
       document.removeEventListener('selectionchange', changed);
     };
-  }, []);
+  }, [message.id, quotable]);
+  // The selection can end inside the text even when the mouse is released in the bubble padding.
+  function trackSelectionDrag() {
+    const drag = new AbortController();
+    selectionDrag.current = drag;
+    const cancel = () => {
+      drag.abort();
+      selectionDrag.current = null;
+    };
+    const options = { capture: true, signal: drag.signal };
+    window.addEventListener('blur', cancel, { signal: drag.signal });
+    document.addEventListener('mousedown', cancel, options);
+    document.addEventListener('dragstart', cancel, options);
+    document.addEventListener(
+      'mouseup',
+      (event) => {
+        cancel();
+        if (event.button === 0 && !body.current?.contains(event.target as Node)) captureSelection();
+      },
+      options,
+    );
+  }
+  function captureSelection() {
+    const current = window.getSelection(),
+      el = body.current;
+    if (
+      !quotable ||
+      !el ||
+      !current?.rangeCount ||
+      current.isCollapsed ||
+      !el.contains(current.anchorNode) ||
+      !el.contains(current.focusNode) ||
+      !current.toString().trim()
+    ) {
+      setSelection(undefined);
+      return;
+    }
+    const range = current.getRangeAt(0),
+      prefix = document.createRange();
+    prefix.selectNodeContents(el);
+    prefix.setEnd(range.startContainer, range.startOffset);
+    const viewport = el.closest('.messages')?.getBoundingClientRect();
+    const top = Math.max(8, viewport?.top ?? 0);
+    const bottom = Math.min(window.innerHeight, viewport?.bottom ?? window.innerHeight);
+    const rect =
+      Array.from(range.getClientRects()).find(
+        (r) => r.bottom > top && r.top < bottom && r.width > 0,
+      ) ?? range.getBoundingClientRect();
+    setSelection({
+      text: current.toString(),
+      offset: prefix.toString().length,
+      x: Math.min(Math.max(8, rect.left + rect.width / 2 - 45), window.innerWidth - 134),
+      y: Math.max(top, Math.min(rect.top - 36, bottom - 36)),
+    });
+  }
   function quote(input: MessageQuoteInput) {
     setMenu(undefined);
     setSelection(undefined);
     const current = window.getSelection();
     if (current && body.current?.contains(current.anchorNode)) current.removeAllRanges();
-    onQuote(input);
+    onQuote(input, input.mode === 'selection' ? selection?.offset : undefined);
   }
   function openContextMenu(target: Element, x: number, y: number, keyboard: boolean) {
     const image = target.closest<HTMLElement>('[data-image-path]');
@@ -274,7 +242,14 @@ export function QuotableMessage({
         openContextMenu(target, rect.left, rect.bottom, true);
       }}
     >
-      {message.quote && <QuoteBlock quote={message.quote} agentName={agentName} onJump={onJump} />}
+      {readMessageQuotes(message).length > 0 && (
+        <QuoteList
+          key={message.id}
+          items={readMessageQuotes(message)}
+          emptyBodyIds={controls.emptyBodyIds}
+          onOpen={onJump}
+        />
+      )}
       <div
         ref={body}
         onContextMenu={(event) => {
@@ -284,29 +259,12 @@ export function QuotableMessage({
           openContextMenu(target, event.clientX, event.clientY, false);
         }}
         className="quotable-message-body"
-        onMouseUp={() => {
-          const current = window.getSelection();
-          if (
-            !enabled ||
-            !current?.rangeCount ||
-            current.isCollapsed ||
-            !body.current?.contains(current.anchorNode) ||
-            !body.current.contains(current.focusNode)
-          ) {
-            setSelection(undefined);
-            return;
-          }
-          const text = current.toString();
-          if (!text.trim()) {
-            setSelection(undefined);
-            return;
-          }
-          const rect = current.getRangeAt(0).getBoundingClientRect();
-          setSelection({
-            text,
-            x: Math.min(Math.max(8, rect.left + (rect.width - 24) / 2), window.innerWidth - 32),
-            y: Math.max(8, rect.top - 32),
-          });
+        onMouseDown={(event) => {
+          if (quotable && event.button === 0) trackSelectionDrag();
+        }}
+        onMouseUp={captureSelection}
+        onKeyUp={(event) => {
+          if (event.shiftKey) captureSelection();
         }}
       >
         {children}
@@ -330,17 +288,19 @@ export function QuotableMessage({
           >
             {messageTime(message.createdAt)}
           </time>
-          <button
-            type="button"
-            className="quote-icon-button"
-            aria-label={quoteLabel}
-            onClick={() => quote({ mode: 'message', messageId: message.id })}
-          >
-            <Icon name="reply" />
-            <UiTooltip className="hh-inline-tooltip" aria-hidden="true">
-              {quoteLabel}
-            </UiTooltip>
-          </button>
+          {quotable && (
+            <button
+              type="button"
+              className="quote-icon-button"
+              aria-label={quoteLabel}
+              onClick={() => quote({ mode: 'message', messageId: message.id })}
+            >
+              <Icon name="reply" />
+              <UiTooltip className="hh-inline-tooltip" aria-hidden="true">
+                {quoteLabel}
+              </UiTooltip>
+            </button>
+          )}
           <button
             type="button"
             className="quote-icon-button"
@@ -356,6 +316,10 @@ export function QuotableMessage({
           </button>
           {extraAction}
         </div>
+      )}
+      {(controls.items.some((q) => q.messageId === message.id) ||
+        controls.focus?.item.messageId === message.id) && (
+        <QuoteAnchors body={body} messageId={message.id} controls={controls} />
       )}
       <OverlayPresence>
         {menu && (
@@ -404,14 +368,16 @@ export function QuotableMessage({
                 {t('desktop.quotes.addToChat')}
               </button>
             )}
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => quote({ mode: 'message', messageId: message.id })}
-            >
-              <Icon name="reply" />
-              {quoteLabel}
-            </button>
+            {quotable && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => quote({ mode: 'message', messageId: message.id })}
+              >
+                <Icon name="reply" />
+                {quoteLabel}
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
@@ -463,17 +429,17 @@ export function QuotableMessage({
         )}
       </OverlayPresence>
       {fileError && <FeedbackToast tone="danger">{fileError}</FeedbackToast>}
-      {enabled && selection && (
+      {quotable && selection && (
         <button
           type="button"
-          className="quote-selection-action quote-icon-button"
-          aria-label={t('desktop.quotes.quoteSelection')}
-          data-ui-tooltip={t('desktop.quotes.quoteSelection')}
+          className="quote-selection-action"
+          aria-label={t('desktop.quotes.addSelection')}
           style={{ left: selection.x, top: selection.y }}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => quote({ mode: 'selection', messageId: message.id, text: selection.text })}
         >
           <Icon name="reply" />
+          {t('desktop.quotes.addSelection')}
         </button>
       )}
     </div>

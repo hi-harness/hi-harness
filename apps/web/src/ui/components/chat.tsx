@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import type { MessageQuote } from '@hi-harness/contracts';
 import { View, Pressable } from '../rn.js';
 import { useTheme, useCopy } from '../theme/index.js';
 import {
@@ -19,7 +20,7 @@ export interface MessageBubbleProps {
   text: string;
   inlineImages?: InlineImageSource | undefined;
   attachments?: ReactNode;
-  quote?: string;
+  quotes: readonly Pick<MessageQuote, 'text' | 'comment'>[];
   timestamp?: string | undefined;
   actions?: readonly IconButtonProps[];
   author?: string;
@@ -28,7 +29,7 @@ export function MessageBubble({
   role,
   text,
   inlineImages,
-  quote,
+  quotes,
   attachments,
   timestamp,
   actions,
@@ -65,21 +66,18 @@ export function MessageBubble({
             : undefined
         }
       >
-        {quote && (
-          <Label
-            variant="subtext"
-            style={{
-              color: c.inkMuted,
-              paddingLeft: 10,
-              borderLeftColor: c.calloutBar,
-              borderLeftWidth: 2,
-              marginBottom: 6,
-            }}
+        {quotes.map((quote, index) => (
+          <View
+            key={index}
+            style={{ paddingLeft: 10, borderLeftColor: c.calloutBar, borderLeftWidth: 2, gap: 4 }}
           >
-            {quote}
-          </Label>
-        )}
-        {text &&
+            <Label selectable variant="subtext" style={{ color: c.inkSecondary }}>
+              {quote.text}
+            </Label>
+            {!!quote.comment && <Label selectable>{quote.comment}</Label>}
+          </View>
+        ))}
+        {!!text &&
           (user ? (
             <Label selectable>{text}</Label>
           ) : (

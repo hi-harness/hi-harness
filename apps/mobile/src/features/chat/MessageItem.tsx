@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { readMessageQuotes } from '@hi-harness/contracts';
 import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import type {
   ChatMessage,
@@ -57,16 +58,22 @@ export function UserMessageBubble({
           pressed && onLongPress && { opacity: 0.85 },
         ]}
       >
-        {message.quote ? (
-          <View style={[styles.quoteInside, { borderLeftColor: theme.colors.calloutBar }]}>
+        {readMessageQuotes(message).map((quote, index) => (
+          <View
+            key={index}
+            style={[styles.quoteInside, { borderLeftColor: theme.colors.calloutBar }]}
+          >
             <Text
               numberOfLines={2}
               style={[theme.typography.meta, { color: theme.colors.inkMuted }]}
             >
-              {message.quote.text}
+              {quote.text}
             </Text>
+            {quote.comment ? (
+              <Text style={{ color: theme.colors.ink }}>{quote.comment}</Text>
+            ) : null}
           </View>
-        ) : null}
+        ))}
 
         {message.references?.length ? (
           <View style={[styles.refRow, { gap: theme.spacing.xs }]}>

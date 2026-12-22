@@ -1,7 +1,16 @@
-import type { PreparedSessionReference } from '@hi-harness/contracts';
+import {
+  canQuoteMessage,
+  visibleQuoteText,
+  type ChatSnapshot,
+  type MessageQuote,
+  type MessageQuoteInput,
+  type PreparedSessionReference,
+} from '@hi-harness/contracts';
 import type { Attachment } from './attachments.js';
 
+export type DraftQuote = MessageQuote & { localId?: string; offset?: number | undefined };
 export type ComposerDraft = {
+  quotes?: DraftQuote[] | undefined;
   text: string;
   attachments: Attachment[];
   references: PreparedSessionReference[];
@@ -11,6 +20,25 @@ export type ComposerDraft = {
 
 export const emptyComposerDraft: ComposerDraft = { text: '', attachments: [], references: [] };
 
+export function createDraftQuote(
+  chat: Pick<ChatSnapshot, 'messages' | 'status' | 'runId'>,
+  input: MessageQuoteInput,
+  offset?: number,
+): DraftQuote | undefined {
+  // Keep the Runtime's full source for length checks, even after it leaves the loaded page.
+  const source = chat.messages.find((m) => m.id === input.messageId);
+  if (!source || !canQuoteMessage(source, chat)) return;
+  return {
+    mode: input.mode,
+    messageId: source.id,
+    role: source.role,
+    createdAt: source.createdAt,
+    text: input.mode === 'selection' ? input.text : visibleQuoteText(source),
+    localId: crypto.randomUUID(),
+    offset,
+  };
+}
+
 export function appendDraftText(current: string, addition: string) {
   if (!addition) return current;
   return current.trim() ? current + '\n\n' + addition : addition;
@@ -19,13 +47,19 @@ export function appendDraftText(current: string, addition: string) {
 export type DraftPrefill = { text: string; contextText?: string | undefined; replace?: boolean };
 
 export function hasVisibleDraft(draft: ComposerDraft) {
-  return Boolean(draft.text.trim() || draft.attachments.length || draft.references.length);
+  return Boolean(
+    draft.text.trim() ||
+      draft.quotes?.length ||
+      draft.attachments.length ||
+      draft.references.length,
+  );
 }
 
 export function applyPrefill(draft: ComposerDraft, prefill: DraftPrefill): ComposerDraft {
   const keepContext = !prefill.replace && hasVisibleDraft(draft);
   return {
     ...draft,
+    ...(prefill.replace && draft.quotes ? { quotes: [] } : {}),
     text: prefill.replace ? prefill.text : appendDraftText(draft.text, prefill.text),
     contextText: keepContext
       ? appendDraftText(draft.contextText ?? '', prefill.contextText ?? '') || undefined
@@ -33,6 +67,14 @@ export function applyPrefill(draft: ComposerDraft, prefill: DraftPrefill): Compo
     references: prefill.replace ? [] : draft.references,
     shortcut: prefill.replace ? undefined : draft.shortcut,
   };
+}
+
+export function legacyQuoteNotice(quotes: readonly MessageQuote[], hasBody: boolean) {
+  const first = quotes[0];
+  if (!first) return;
+  if (hasBody && first.comment?.trim()) return 'commentOmitted';
+  if (quotes.length > 1) return 'firstOnly';
+  if (!hasBody) return first.comment?.trim() ? 'commentSent' : 'promptSent';
 }
 
 export class ConversationDrafts {
@@ -51,7 +93,7 @@ export class ConversationDrafts {
   }
 
   set(id: string, draft: ComposerDraft) {
-    if (draft.text || draft.attachments.length || draft.references.length) {
+    if (draft.text || draft.quotes?.length || draft.attachments.length || draft.references.length) {
       // A cleared message must not lend its hidden material to the next one.
       const clearContext = !draft.text.trim() && (draft.contextText || draft.shortcut);
       this.entries.set(

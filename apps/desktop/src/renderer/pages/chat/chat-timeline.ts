@@ -1,11 +1,29 @@
 import { t } from '../../i18n/locale.js';
 import { referenceDraftText } from './references/reference-draft.js';
 import type { ChatMessage, ChatSnapshot, ConversationRunSummary } from '@hi-harness/contracts';
+import { readMessageQuotes } from '@hi-harness/contracts';
 
 export interface ChatNavigationTurn {
   id: string;
   text: string;
   reply?: Pick<ChatMessage, 'id' | 'text'>;
+}
+
+export function quoteLookupState(
+  view: Pick<ChatSnapshot, 'messages' | 'hasEarlier' | 'messageWindow'>,
+  messageId: string,
+  previousWindow?: ChatSnapshot['messageWindow'],
+) {
+  if (view.messages.some((message) => message.id === messageId)) return 'found';
+  if (!view.hasEarlier) return 'missing';
+  // A larger window can add only hidden rows, leaving the first visible message unchanged.
+  if (
+    previousWindow &&
+    view.messageWindow?.firstSeq === previousWindow.firstSeq &&
+    view.messageWindow.lastSeq === previousWindow.lastSeq
+  )
+    return 'stalled';
+  return 'earlier';
 }
 
 export function latestAssistantReply(messages: readonly ChatMessage[]): string {
@@ -48,10 +66,9 @@ export function chatNavigationTurns(
         continue;
       const turn: ChatNavigationTurn = {
         id: message.id,
-        text: referenceDraftText(
-          message.text || message.quote?.text || '',
-          message.references ?? [],
-        ),
+        text: message.text.trim()
+          ? referenceDraftText(message.text, message.references ?? [])
+          : t('desktop.messageList.noContent'),
       };
       result.push(turn);
       if (message.steering && message.steering.receipt.status !== 'accepted') continue;
@@ -108,11 +125,16 @@ export function stripSidechatSystemText(text: string) {
 export function sidechatDisplayMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   return messages.flatMap((message) => {
     const text = stripSidechatSystemText(message.text);
-    const quoteText = message.quote && stripSidechatSystemText(message.quote.text);
-    if (text === message.text && quoteText === message.quote?.text) return [message];
+    const original = readMessageQuotes(message);
+    const quotes = original.map((item) => {
+      if (item.mode === 'selection') return item;
+      const clean = stripSidechatSystemText(item.text);
+      return clean === item.text ? item : { ...item, text: clean };
+    });
+    if (text === message.text && quotes.every((item, i) => item === original[i])) return [message];
     if (
       !text &&
-      !quoteText &&
+      !quotes.some((item) => item.text || item.comment) &&
       !message.references?.length &&
       !message.card &&
       !message.cardResponse &&
@@ -125,9 +147,7 @@ export function sidechatDisplayMessages(messages: readonly ChatMessage[]): ChatM
       {
         ...message,
         text,
-        ...(message.quote && quoteText !== undefined
-          ? { quote: { ...message.quote, text: quoteText } }
-          : {}),
+        ...(message.quotes?.length ? { quotes } : quotes[0] && { quote: quotes[0] }),
       },
     ];
   });
@@ -145,7 +165,9 @@ export function chatTimeline(
   const isMain = purpose === 'main';
   const runsById = new Map(runs.map((run) => [run.runId, run]));
   const firstReplyByRun = new Map<string, string>();
+  const emptyBodyIds = new Set<string>();
   for (const message of messages) {
+    if (!message.text.trim()) emptyBodyIds.add(message.id);
     const source = message.source;
     if (source?.kind === 'speak' && !firstReplyByRun.has(source.runId))
       firstReplyByRun.set(source.runId, message.id);
@@ -198,7 +220,7 @@ export function chatTimeline(
       ),
     });
   }
-  return { rows, firstReplyByRun, mergedRuns };
+  return { rows, firstReplyByRun, mergedRuns, emptyBodyIds };
 }
 
 export function sidechatRunPresentation(

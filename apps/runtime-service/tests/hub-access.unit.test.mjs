@@ -306,6 +306,7 @@ test(
     );
     const status = await client.chat.request('/v1/status');
     assert.equal(status.protocolVersion, 1);
+    assert.equal(status.capabilities.messageQuotes, false);
     for (const path of ['/v1/direct-access/status', '/v1/debug/traces', '/v1/plugins'])
       await assert.rejects(client.chat.request(path), { status: 404 });
     await assert.rejects(client.chat.request('/v1/devices/login', 'POST', {}), { status: 404 });

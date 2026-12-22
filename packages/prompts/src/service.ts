@@ -1,3 +1,6 @@
+import type { MessageQuote } from '@hi-harness/contracts';
+import { measureMessageInput, quoteVariables } from './message-quote.js';
+import { renderTemplate } from './render-template.js';
 import { readPackageText } from '@hi-harness/fs';
 import type { PromptDescriptor, PromptService } from './api.js';
 import { promptManifest } from './manifest.js';
@@ -54,14 +57,20 @@ export function createPromptService(
       const template = await readPackageText(new URL(descriptor.templatePath, root));
       const selected =
         input.requestOutputAvailable === false ? withoutOutputInstructions(template) : template;
-      const text = selected.replace(/\{\{([a-zA-Z][a-zA-Z0-9_]*)\}\}/g, (_match, name: string) => {
-        const value = input.variables[name];
-        if (value === undefined) throw new Error('Unknown prompt variable: ' + name);
-        return value;
-      });
+      const text = renderTemplate(selected, input.variables);
       return { id: input.id, version: input.version, text };
     },
   };
+}
+
+export async function compileMessageQuoteInput(message: string, quotes: readonly MessageQuote[]) {
+  if (!quotes.length) return measureMessageInput(message);
+  const { text } = await createPromptService().render({
+    id: 'conversation.message-quote',
+    version: '1.2.0',
+    variables: quoteVariables(message, quotes),
+  });
+  return measureMessageInput(text);
 }
 
 interface ChoiceQuestion {

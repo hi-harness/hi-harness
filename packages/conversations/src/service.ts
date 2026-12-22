@@ -32,6 +32,7 @@ import {
   dataScopeKey,
   type ConversationChange,
   type ConversationView,
+  type MessageQuote,
   type MessageView,
   type RequestContext,
   type TurnView,
@@ -155,6 +156,10 @@ async function copyForkTranscript(
   // Copy display data only. Never clone work, approvals, deliveries or tool calls.
   const rows = await forkTranscript(state.tx, context, end);
   const ids = new Map<string, string>();
+  const copyQuote = (quote: MessageQuote) => ({
+    ...quote,
+    messageId: ids.get(quote.messageId) ?? quote.messageId,
+  });
   let seq = 0;
   for (const { message: row, runId: forkSourceRunId } of rows) {
     const messageId = randomUUID();
@@ -169,9 +174,9 @@ async function copyForkTranscript(
       ...(row.messageId === end.messageId && { forkedFromConversationId: end.conversationId }),
       createdAt: row.createdAt,
       ...(forkSourceRunId && { forkSourceRunId }),
-      ...(row.quote && {
-        quote: { ...row.quote, messageId: ids.get(row.quote.messageId) ?? row.quote.messageId },
-      }),
+      ...(row.quotes?.length
+        ? { quotes: row.quotes.map(copyQuote) }
+        : row.quote && { quote: copyQuote(row.quote) }),
       ...(row.references && { references: row.references }),
       ...(row.eventReference && { eventReference: row.eventReference }),
     };
@@ -268,6 +273,11 @@ async function humanInputsForTurn(
     .sort((a, b) => a.seq - b.seq);
 }
 
+/** Storage omits an empty quote list, so a retry with `quotes: []` must compare as absent. */
+function quotesKey(quotes: readonly MessageQuote[] | undefined) {
+  return quotes?.length ? JSON.stringify(quotes) : undefined;
+}
+
 function deliveryFingerprint(
   context: RequestContext,
   input: DeliverMessageInput,
@@ -275,11 +285,13 @@ function deliveryFingerprint(
 ) {
   return digest([
     input.text,
-    ...(input.quote
-      ? [input.quote, input.displayText]
-      : input.displayText !== undefined
-        ? [input.displayText]
-        : []),
+    ...(input.quotes?.length
+      ? [input.quotes, input.displayText]
+      : input.quote
+        ? [input.quote, input.displayText]
+        : input.displayText !== undefined
+          ? [input.displayText]
+          : []),
     input.wake,
     ...(input.steer === false ? [false] : []),
     ...(transcriptOnly ? ['transcriptOnly'] : []),
@@ -1758,7 +1770,7 @@ export function createManagedConversationService(
     textInput(input.text, 32_000);
     if (
       input.displayText !== undefined &&
-      !(input.displayText === '' && (background || input.quote))
+      !(input.displayText === '' && (background || input.quote || input.quotes?.length))
     )
       textInput(input.displayText, 32_000);
     if (input.references !== undefined) {
@@ -1808,6 +1820,7 @@ export function createManagedConversationService(
           message.displayText !== input.displayText ||
           JSON.stringify(message.references) !== JSON.stringify(input.references) ||
           JSON.stringify(message.quote) !== JSON.stringify(input.quote) ||
+          quotesKey(message.quotes) !== quotesKey(input.quotes) ||
           JSON.stringify(message.eventReference) !== JSON.stringify(input.eventReference) ||
           JSON.stringify(previous.trigger) !== JSON.stringify(input.trigger) ||
           JSON.stringify(previous.background) !== JSON.stringify(background)
@@ -1832,6 +1845,7 @@ export function createManagedConversationService(
         ...(input.references === undefined ? {} : { references: input.references }),
         ...(input.eventReference ? { eventReference: input.eventReference } : {}),
         ...(input.quote ? { quote: input.quote } : {}),
+        ...(input.quotes?.length ? { quotes: structuredClone(input.quotes) } : {}),
         ...(input.trigger && input.trigger.kind !== 'human' ? { origin: input.trigger.kind } : {}),
       });
       const view = await enqueue(
@@ -2656,6 +2670,7 @@ export function createManagedConversationService(
             message.displayText !== input.displayText ||
             JSON.stringify(message.references) !== JSON.stringify(input.references) ||
             JSON.stringify(message.quote) !== JSON.stringify(input.quote) ||
+            quotesKey(message.quotes) !== quotesKey(input.quotes) ||
             JSON.stringify(message.eventReference) !== JSON.stringify(input.eventReference) ||
             JSON.stringify(oldWork.trigger) !== JSON.stringify(input.trigger)
           )
@@ -2676,6 +2691,7 @@ export function createManagedConversationService(
               : { references: structuredClone(input.references) }),
             ...(input.eventReference ? { eventReference: input.eventReference } : {}),
             ...(input.quote ? { quote: input.quote } : {}),
+            ...(input.quotes?.length ? { quotes: structuredClone(input.quotes) } : {}),
             sourceRef: input.sourceRef,
           };
           if (input.wake !== 'next' || oldExternal.digest !== digest(original))
@@ -2738,6 +2754,7 @@ export function createManagedConversationService(
             : { references: structuredClone(input.references) }),
           ...(input.eventReference ? { eventReference: input.eventReference } : {}),
           ...(input.quote ? { quote: input.quote } : {}),
+          ...(input.quotes?.length ? { quotes: structuredClone(input.quotes) } : {}),
           role: origin || input.sourceRef ? 'system' : 'user',
           ...(input.transcriptOnly && { transcriptOnly: true }),
           ...(origin ? { origin } : {}),
@@ -3367,7 +3384,10 @@ export function createManagedConversationService(
       identifier(input.clientMessageId);
       identifier(input.runId);
       textInput(input.text, 32_000);
-      if (input.displayText !== undefined && !(input.quote && input.displayText === ''))
+      if (
+        input.displayText !== undefined &&
+        !((input.quote || input.quotes?.length) && input.displayText === '')
+      )
         textInput(input.displayText, 32_000);
       if (input.references !== undefined) {
         const parsed = MessageReferencesSchema.safeParse(input.references);
@@ -3394,6 +3414,7 @@ export function createManagedConversationService(
             message.displayText !== input.displayText ||
             JSON.stringify(message.references) !== JSON.stringify(input.references) ||
             JSON.stringify(message.quote) !== JSON.stringify(input.quote) ||
+            quotesKey(message.quotes) !== quotesKey(input.quotes) ||
             JSON.stringify(message.eventReference) !== JSON.stringify(input.eventReference) ||
             message.steering?.runId !== input.runId
           )
@@ -3437,6 +3458,7 @@ export function createManagedConversationService(
             : { references: structuredClone(input.references) }),
           ...(input.eventReference ? { eventReference: input.eventReference } : {}),
           ...(input.quote ? { quote: input.quote } : {}),
+          ...(input.quotes?.length ? { quotes: structuredClone(input.quotes) } : {}),
           steering: { runId: input.runId, receipt: { status: 'unknown' } },
         });
         await admitSteer(state, requestKey, context.principalId, message, input.runId);

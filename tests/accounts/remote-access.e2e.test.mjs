@@ -327,6 +327,13 @@ for (const direct of [false, true]) {
           main.conversationId,
         );
         await assert.rejects(phone.request('/v1/memory-store/status'), { status: 404 });
+        assert.equal((await phone.gateway.status()).capabilities.messageQuotes, true);
+        await assert.rejects(
+          chat.send(info.conversationId, 'Explain', 'missing-source', undefined, undefined, [
+            { mode: 'message', messageId: 'missing' },
+          ]),
+          { status: 400, message: 'gateway_http_400' },
+        );
         const deviceId = mobile.deviceId;
         const open = async (address) => {
           const channel = direct

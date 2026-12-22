@@ -17,6 +17,31 @@ export interface RailWheelInput {
 const WHEEL_LINE_PX = 16;
 const SCROLL_EPSILON_PX = 1;
 
+/** The header and composer overlay the scroller. Its scroll padding reserves their space. */
+export function chatReadingArea(scroller: HTMLElement) {
+  const { top, left, right, width } = scroller.getBoundingClientRect();
+  const style = getComputedStyle(scroller);
+  return {
+    top: top + (parseFloat(style.scrollPaddingTop) || 0),
+    bottom: top + scroller.clientHeight - (parseFloat(style.scrollPaddingBottom) || 0),
+    left,
+    right,
+    width,
+  };
+}
+
+export function chatTargetScrollTop(
+  scroller: HTMLElement,
+  target: HTMLElement,
+  block: 'start' | 'center',
+  area = chatReadingArea(scroller),
+) {
+  const inset =
+    block === 'center' ? Math.max(0, (area.bottom - area.top - target.clientHeight) / 2) : 0;
+  const top = scroller.scrollTop + target.getBoundingClientRect().top - area.top - inset;
+  return Math.max(0, Math.min(top, scroller.scrollHeight - scroller.clientHeight));
+}
+
 /** Convert DOM wheel deltaY to CSS pixels across pixel, line, and page modes. */
 export function normalizeWheelDeltaY(
   deltaY: number,

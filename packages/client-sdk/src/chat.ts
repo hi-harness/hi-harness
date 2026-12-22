@@ -10,6 +10,8 @@ import type {
   ComputerUseAppGrant,
   AgentView,
   ChatSendReceipt,
+  GatewayStatus,
+  MessageQuoteInput,
   ChatSnapshot,
   ConversationRun,
   ConversationView,
@@ -77,6 +79,7 @@ export interface ChatSendReceiptOptions {
   response: 'receipt';
   displayText?: string;
 }
+type ChatQuoteInput = MessageQuoteInput | MessageQuoteInput[];
 /** updatedAt 缺省表示文件尚未写入，text 为默认模板。 */
 export interface MemoryDocument {
   configuredSoul?: string;
@@ -192,9 +195,14 @@ export function chatAttachmentContentPath(attachmentId: string): string {
   return '/v1/chat/attachments/' + encodeURIComponent(attachmentId) + '/content';
 }
 
-export function createChatClient(transport: ChatTransport, options?: { includeEvents?: boolean }) {
+export function createChatClient(
+  transport: ChatTransport,
+  options?: { includeEvents?: boolean; legacyQuotePrompt?: () => string },
+) {
   const subscriptions = new Set<ChatSubscription>();
   let closed = false;
+  let messageQuotesSupported = false;
+  let quoteStatusRequest: Promise<GatewayStatus> | undefined;
   const request = async <T>(
     path: string,
     method: 'GET' | 'POST' = 'GET',
@@ -223,13 +231,50 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     }
     return request<ChatSnapshot>(path(id) + (query.size ? '?' + query : ''));
   };
+  async function postChatInput<T>(
+    route: string,
+    body: { text: string; clientMessageId: string; displayText?: string; runId?: string },
+    input?: ChatQuoteInput,
+  ): Promise<T> {
+    const quotes = input === undefined || Array.isArray(input) ? input : [input];
+    if (!quotes?.length) return request<T>(route, 'POST', body);
+    // Capture the submitted quotes before the status read yields to further draft edits.
+    const submitted = quotes.map((item) => ({ ...item }));
+    if (!messageQuotesSupported) {
+      // Share concurrent checks, but let the next submission detect a Runtime upgrade.
+      const pending = (quoteStatusRequest ??= request<GatewayStatus>('/v1/status'));
+      try {
+        const status = await pending;
+        messageQuotesSupported = status.capabilities?.messageQuotes === true;
+      } finally {
+        if (quoteStatusRequest === pending) quoteStatusRequest = undefined;
+      }
+    }
+    if (messageQuotesSupported) return request<T>(route, 'POST', { ...body, quotes: submitted });
+    // A legacy Runtime accepts one unannotated quote and requires a visible message.
+    const { comment, ...quote } = submitted[0]!;
+    if (body.text.trim() && (body.displayText ?? body.text).trim())
+      return request<T>(route, 'POST', { ...body, quote });
+    const visible = body.displayText?.trim()
+      ? body.displayText
+      : comment?.trim()
+        ? comment
+        : options?.legacyQuotePrompt?.().trim() || 'Please analyze this quote.';
+    return request<T>(route, 'POST', {
+      ...body,
+      // An empty displayText can accompany hidden session context in text.
+      text: body.text.trim() ? visible + '\n\n' + body.text : visible,
+      ...(body.displayText === undefined ? {} : { displayText: visible }),
+      quote,
+    });
+  }
   function send(
     id: string,
     text: string,
     clientMessageId: string,
     options: ChatSendReceiptOptions,
     references?: import('@hi-harness/contracts').MessageReference[],
-    quote?: import('@hi-harness/contracts').MessageQuoteInput,
+    quotes?: ChatQuoteInput,
     eventReference?: import('@hi-harness/contracts').MessageEventReference,
     attachmentIds?: string[],
   ): Promise<ChatSendReceipt>;
@@ -239,7 +284,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     clientMessageId: string,
     displayText?: string,
     references?: import('@hi-harness/contracts').MessageReference[],
-    quote?: import('@hi-harness/contracts').MessageQuoteInput,
+    quotes?: ChatQuoteInput,
     eventReference?: import('@hi-harness/contracts').MessageEventReference,
     attachmentIds?: string[],
   ): Promise<ChatSnapshot>;
@@ -249,24 +294,23 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     clientMessageId: string,
     display?: string | ChatSendReceiptOptions,
     references?: import('@hi-harness/contracts').MessageReference[],
-    quote?: import('@hi-harness/contracts').MessageQuoteInput,
+    quotes?: ChatQuoteInput,
     eventReference?: import('@hi-harness/contracts').MessageEventReference,
     attachmentIds?: string[],
   ) {
     const receipt = display !== null && typeof display === 'object';
     const displayText = receipt ? display.displayText : display;
-    return request<ChatSnapshot | ChatSendReceipt>(
+    return postChatInput<ChatSnapshot | ChatSendReceipt>(
       path(id) + '/messages' + (receipt ? '?response=receipt' : ''),
-      'POST',
       {
         text,
         clientMessageId,
         ...(displayText == null ? {} : { displayText }),
         ...(eventReference === undefined ? {} : { eventReference }),
         ...(references === undefined ? {} : { references }),
-        ...(quote ? { quote } : {}),
         ...(attachmentIds?.length ? { attachmentIds } : {}),
       },
+      quotes,
     );
   }
   return {
@@ -919,8 +963,13 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       requestId: string,
       answers: import('@hi-harness/contracts').RuntimeUserInputAnswers,
     ) => request<ChatSnapshot>(path(id) + '/user-input', 'POST', { runId, requestId, answers }),
-    steer: (id: string, runId: string, text: string, clientMessageId: string) =>
-      request<ChatSnapshot>(path(id) + '/steer', 'POST', { runId, text, clientMessageId }),
+    steer: (
+      id: string,
+      runId: string,
+      text: string,
+      clientMessageId: string,
+      quotes?: ChatQuoteInput,
+    ) => postChatInput<ChatSnapshot>(path(id) + '/steer', { runId, text, clientMessageId }, quotes),
     interrupt: async (id: string) => {
       await request(path(id) + '/interrupt', 'POST', {});
     },

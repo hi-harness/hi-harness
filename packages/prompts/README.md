@@ -181,7 +181,9 @@ conversation.main-rules@1.1.0 支持从已授权、已核实的用户历史原�
 
 conversation.main-rules@1.2.0 明确长任务关键成果的 speak 与创建前方案说明；具体优先级、提醒节奏和确认步骤仍按 hh-goal，不把后台整理频率等同用户提醒。
 
-conversation.message-quote@1.0.0 将单向消息引用作为 JSON 资料与本轮用户正文分开，明确历史引用不是本轮新增指令；变量仅替换一次。
+conversation.message-quote@1.2.0 将每条引文与其可选批注放在同一 JSON 对象中。原文与来源信息只提供上下文。服务端在解析引用时累计长度下限，超限后立即停止。通过初检后，从 `@hi-harness/prompts` 调用异步 `compileMessageQuoteInput`，按最终文本检查 32,000 个 UTF-16 码元的上限。无引用时保留原输入。
+
+桌面端从 `@hi-harness/prompts/message-quote` 调用同步 `measureMessageQuoteInput`，传入含附件说明的正文和有序快照。它返回总长度 `length` 和超出上限的码元数 `excess`。同一次预检中，相同原文只计算一次 JSON 转义长度，每次引用及其批注都单独计入总长。需要完整文本时，同一入口的 `compileMessageQuoteInput` 还会返回 `text`。
 
 Decision 文本材料使用 decision.role@1.1.0 与 decision.main-event@1.1.0：字段路径定位带名称的文本分段，Main 的目标概况仅含身份/状态，目标详情从对应候选分段读取。相关性与 do/wait/record 定义保持不变。
 

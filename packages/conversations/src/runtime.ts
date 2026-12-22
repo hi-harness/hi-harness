@@ -4,7 +4,11 @@ import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import { observePreparation } from '@hi-harness/observability';
 import { traceServiceObject } from './spans.js';
 import { parseCardResult } from '@hi-harness/contracts';
-import { createPromptService } from '@hi-harness/prompts';
+import {
+  compileMessageQuoteInput,
+  createPromptService,
+  messageInputLimit,
+} from '@hi-harness/prompts';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   ApplicationError,
@@ -14,7 +18,10 @@ import {
   allowsFreshBackgroundTool,
   RuntimeRecoveringError,
   canQuoteMessage,
-  MessageQuoteInputSchema,
+  parseMessageQuoteFields,
+  visibleQuoteText,
+  readMessageQuotes,
+  type MessageQuote,
   dataScopeKey,
   runtimeSessionConfigurationKey,
   type ChatMessage,
@@ -1694,18 +1701,20 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   async function snapshot(
     context: RequestContext,
     id: string,
-    messageWindow: number | { messageId: string } = 200,
+    messageWindow: number | { messageId: string; sourceOnly?: true } = 200,
     historyPage?: import('@hi-harness/contracts').RuntimeHistoryPage,
     before?: { beforeSeq: number } | { beforeMessageId: string },
     nativePage?: { cursor?: string; limit?: number; localOnly?: boolean; nativeOnly?: boolean },
   ): Promise<ChatSnapshot | null> {
     const limit = typeof messageWindow === 'number' ? messageWindow : Number.MAX_SAFE_INTEGER;
+    // Quote validation only needs the source message and run state, not artifacts or extensions.
+    const sourceOnly = typeof messageWindow === 'object' && messageWindow.sourceOnly === true;
     const state = await conversations.snapshot(
       context,
       id,
       typeof messageWindow === 'number'
         ? { messageLimit: limit, projectRunCards: true, ...before }
-        : messageWindow,
+        : { messageId: messageWindow.messageId },
     );
     const conversation = state.conversations.find((c) => c.conversationId === id);
     if (!conversation) return null;
@@ -1794,7 +1803,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         (m) =>
           m.conversationId === id &&
           !rejectedMessages.has(m.messageId) &&
-          (m.displayText !== '' || m.quote),
+          (m.displayText !== '' || readMessageQuotes(m).length > 0),
       )
       .map((m) => {
         const extension =
@@ -1838,7 +1847,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           role: m.role === 'user' ? 'user' : 'assistant',
           text,
           ...(extractedAttachments.length ? { attachments: extractedAttachments } : {}),
-          ...(m.quote ? { quote: m.quote } : {}),
+          ...(m.quotes?.length ? { quotes: m.quotes } : m.quote ? { quote: m.quote } : {}),
           ...(m.eventReference ? { eventReference: m.eventReference } : {}),
           ...((references) => (references ? { references } : {}))(messageReferenceMetadata(m)),
           createdAt: m.createdAt,
@@ -2121,7 +2130,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           // trusted display body; a locally submitted user message without a match is in local[].
           return matched ? [{ ...matched, createdAt }] : [];
         }
-        if (matched && (matched.quote || displayOverrides.has(matched.id)))
+        if (matched && (readMessageQuotes(matched).length || displayOverrides.has(matched.id)))
           return [{ ...matched, createdAt }];
         return [
           {
@@ -2143,7 +2152,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       (await options.runtimes.isHistoryWriteLocked?.(context, profileId, nativeSessionId)) === true;
     const runs = details.map((d) => summarize(d.run));
     const { extensions, runAttachments } =
-      (await options.snapshotData?.(context, id, runs, messages)) ?? {};
+      (sourceOnly ? undefined : await options.snapshotData?.(context, id, runs, messages)) ?? {};
     return {
       conversationId: id,
       cursor: state.cursor,
@@ -2164,7 +2173,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ...(conversation.historySession?.summaryOnly ? { historySummaryOnly: true as const } : {}),
       ...(fileRoots ? { fileRoots } : {}),
       messages,
-      artifacts: await conversations.listArtifacts(context, id),
+      artifacts: sourceOnly ? [] : await conversations.listArtifacts(context, id),
       ...(extensions && { extensions }),
       ...(runAttachments && { runAttachments }),
       status,
@@ -2616,47 +2625,66 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     context: RequestContext,
     input: import('./chat-api.js').AppendMessageInput,
   ): Promise<import('@hi-harness/contracts').SendMessageInput> {
-    const { quote: requested, ...message } = input;
-    if (requested === undefined) return message;
-    const parsed = MessageQuoteInputSchema.safeParse(requested);
+    const { quote, quotes, ...message } = input;
+    if (quote === undefined && quotes === undefined) return message;
+    const items = parseMessageQuoteFields({ quote, quotes });
+    if (!items.length) return message;
     if (
-      !parsed.success ||
-      typeof input.text !== 'string' ||
-      !(input.displayText ?? input.text).trim() ||
-      input.text.length > 32_000
+      typeof message.text !== 'string' ||
+      (message.displayText !== undefined && typeof message.displayText !== 'string')
     )
-      throw new ApplicationError('invalid_request', 'Invalid message quote');
-    const conversation = await conversations.get(context, input.conversationId);
-    const { messageId } = parsed.data;
-    // A native merge or a synthesized legacy final can supply a bubble without a stored message.
-    const view = await snapshot(
-      context,
-      input.conversationId,
-      conversation.purpose === 'history' || messageId.startsWith('assistant-')
-        ? Number.MAX_SAFE_INTEGER
-        : { messageId },
-    );
-    if (!view) throw new ApplicationError('not_found', 'Conversation not found');
-    const source = view.messages.find((m) => m.id === messageId);
-    if (!source || !canQuoteMessage(source, view))
-      throw new ApplicationError('invalid_request', 'Message cannot be quoted');
-    const quote = {
-      mode: parsed.data.mode,
-      messageId: source.id,
-      role: source.role,
-      text:
-        parsed.data.mode === 'selection'
-          ? parsed.data.text
-          : source.text || source.quote?.text || '',
-      createdAt: source.createdAt,
+      throw new ApplicationError('invalid_request', 'Invalid message body');
+    const body = message.text.trim() ? message.text : '';
+    let minimumLength = body.length;
+    if (minimumLength > messageInputLimit)
+      throw new ApplicationError('invalid_request', 'Message too long');
+    const id = input.conversationId;
+    const display = message.displayText ?? body;
+    const conversation = await conversations.get(context, id);
+    // A native merge or a synthesized legacy final can supply a bubble without a stored row.
+    const full =
+      conversation.purpose === 'history' || items.some((q) => q.messageId.startsWith('assistant-'));
+    const sources = new Map<string, ChatMessage>();
+    if (full) {
+      const view = await snapshot(context, id, Number.MAX_SAFE_INTEGER);
+      if (!view) throw new ApplicationError('not_found', 'Conversation not found');
+      for (const source of view.messages)
+        if (canQuoteMessage(source, view)) sources.set(source.id, source);
+    }
+    const snapshots: MessageQuote[] = [];
+    for (const item of items) {
+      const { messageId, mode, comment } = item;
+      if (!full && !sources.has(messageId)) {
+        const view = await snapshot(context, id, { messageId, sourceOnly: true });
+        const source = view?.messages.find((m) => m.id === messageId);
+        if (view && source && canQuoteMessage(source, view)) sources.set(messageId, source);
+      }
+      const source = sources.get(messageId);
+      if (!source) throw new ApplicationError('invalid_request', 'Message cannot be quoted');
+      const text = item.mode === 'selection' ? item.text : visibleQuoteText(source);
+      // These strings must all fit even before JSON escaping, separators and the template.
+      minimumLength +=
+        text.length + (comment?.length ?? 0) + messageId.length + source.createdAt.length;
+      if (minimumLength > messageInputLimit)
+        throw new ApplicationError('invalid_request', 'Message too long');
+      if (!text.trim()) throw new ApplicationError('invalid_request', 'Empty quote');
+      snapshots.push({
+        mode,
+        messageId,
+        role: source.role,
+        text,
+        createdAt: source.createdAt,
+        ...(comment ? { comment } : {}),
+      });
+    }
+    const rendered = await compileMessageQuoteInput(body, snapshots);
+    if (rendered.excess) throw new ApplicationError('invalid_request', 'Message too long');
+    return {
+      ...message,
+      text: rendered.text,
+      displayText: display.trim() ? display : '',
+      ...(quote !== undefined ? { quote: snapshots[0]! } : { quotes: snapshots }),
     };
-    if (!quote.text.trim()) throw new ApplicationError('invalid_request', 'Empty quote');
-    const rendered = await createPromptService().render({
-      id: 'conversation.message-quote',
-      version: '1.1.0',
-      variables: { quote: JSON.stringify(quote), message: input.text },
-    });
-    return { ...message, text: rendered.text, displayText: input.displayText ?? input.text, quote };
   }
   const sidechatSources = (context: RequestContext) =>
     options.runtimes.sidechatSources?.(context) ?? options.runtimes.historySources(context);

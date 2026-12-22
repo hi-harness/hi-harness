@@ -48,6 +48,7 @@ export interface MessageView {
   transcriptOnly?: true;
   references?: import('./session-reference.js').MessageReference[];
   quote?: import('./message-quote.js').MessageQuote;
+  quotes?: import('./message-quote.js').MessageQuote[];
   eventReference?: import('./event.js').MessageEventReference;
   createdAt: string;
   originRunId?: string;
@@ -95,6 +96,7 @@ export interface BackgroundRunPolicy {
 export type BackgroundRunTarget = { purpose: 'main' } | { purpose: 'goal'; goalId: string };
 export interface SendMessageInput {
   quote?: import('./message-quote.js').MessageQuote;
+  quotes?: import('./message-quote.js').MessageQuote[];
   eventReference?: import('./event.js').MessageEventReference;
   conversationId: string;
   clientMessageId: string;
@@ -158,6 +160,7 @@ export type SyncServerMessage =
 export interface GatewayStatus {
   scope?: DataScope;
   protocolVersion: 1;
+  capabilities?: { messageQuotes?: boolean };
   execution: 'unconfigured' | 'debug_echo' | 'external';
   persistence: 'sqlite' | 'injected';
 }

@@ -2,6 +2,7 @@ import { createTestHost } from '../../../tests/support/transport-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { createChatClient } from '@hi-harness/client-sdk';
 import { ensureHubCryptoProvider, detectQrFromImageUri } from '../dist/transport/hub-crypto.js';
 import { installTestStorage, localTls } from './connection-fixtures.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -34,6 +35,7 @@ test(
         const headers = new Headers(input.headers);
         assert.equal(headers.has('authorization'), false);
         assert.equal(headers.get('x-agent-id'), 'second');
+        if (input.path === '/v1/status') return { protocolVersion: 1 };
         if (input.path === '/v1/agents')
           return {
             status: 200,
@@ -108,6 +110,14 @@ test(
     assert.equal(transport.transportKind, 'hub');
     const body = { text: 'secret mobile message' };
     assert.deepEqual(await transport.request('/v1/chat/conversations', 'POST', body), body);
+    const chat = createChatClient(transport);
+    const quote = { mode: 'message', messageId: 'source' };
+    assert.deepEqual(await chat.send('id', body.text, 'legacy', undefined, undefined, [quote]), {
+      ...body,
+      clientMessageId: 'legacy',
+      quote,
+    });
+    chat.close();
     assert.deepEqual(await transport.gateway.agents(), { items: [{ agentId: 'second' }] });
     const synced = Promise.withResolvers();
     const revoked = Promise.withResolvers();

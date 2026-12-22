@@ -11,6 +11,7 @@ import type {
 export interface AppendMessageInput {
   bindAttachments?: import('./api.js').DeliverMessageInput['bindAttachments'];
   quote?: import('@hi-harness/contracts').MessageQuoteInput;
+  quotes?: import('@hi-harness/contracts').MessageQuoteInput[];
   conversationId: string;
   clientMessageId: string;
   text: string;

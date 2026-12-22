@@ -384,7 +384,14 @@ export class ConversationController {
     });
   }
   @Get('status') status(@Req() request: GatewayRequest) {
-    return { ...this.deps.status, scope: request.context.scope };
+    return {
+      ...this.deps.status,
+      scope: request.context.scope,
+      capabilities: {
+        ...this.deps.status.capabilities,
+        messageQuotes: Boolean(this.deps.services?.conversations),
+      },
+    };
   }
   @Get('me') me(@Req() request: GatewayRequest) {
     const { tenantId, accountId } = request.context.scope;

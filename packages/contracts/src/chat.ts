@@ -57,6 +57,7 @@ export interface ChatMessage {
   attachments?: import('./chat-attachment.js').ChatAttachmentView[];
   references?: import('./session-reference.js').MessageReference[];
   quote?: import('./message-quote.js').MessageQuote;
+  quotes?: import('./message-quote.js').MessageQuote[];
   eventReference?: import('./event.js').MessageEventReference;
   recalledMemories?: RecalledMemorySummary[];
   runId?: string;

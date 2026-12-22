@@ -1355,6 +1355,57 @@ test('forking a finished reply skips later queued inputs and cannot cross accoun
   assert.deepEqual((await chat.get(owner, conversationId)).messages, source.messages);
 });
 
+test('whole-chat copies and reply forks keep quotes and link them to copied messages', async (t) => {
+  const runtimes = fakeRuntimes();
+  const turns = [];
+  runtimes.sidechatForkCapabilities = () => ({ whole: true, throughTurn: true });
+  runtimes.forkSidechat = async (_context, _session, turn, beforeDispatch, verify) => {
+    assert.equal(await verify(turns), turn ?? turns.at(-1));
+    await beforeDispatch();
+    return randomUUID();
+  };
+  const { chat, conversationId } = await titleFixture(t, { runtimes });
+  async function send(input) {
+    await chat.append(owner, { conversationId, clientMessageId: randomUUID(), ...input });
+    const snapshot = await eventually(async () => {
+      const view = await chat.get(owner, conversationId);
+      return view.status === 'succeeded' && view;
+    });
+    turns.push(snapshot.events.find(({ event }) => event.nativeRunId).event.nativeRunId);
+    return snapshot.messages;
+  }
+  const [question, reply] = await send({ text: 'Keep seven days. Back up daily.' });
+  const selection = { mode: 'selection', messageId: question.id, text: 'Back up daily.' };
+  const quotes = [
+    { ...selection, comment: 'Weekly?' },
+    { mode: 'message', messageId: reply.id, comment: 'Explain this.' },
+    { ...selection, comment: 'Or monthly?' },
+  ];
+  await send({ text: 'Compare', quotes });
+  await send({ text: '', quote: selection });
+  const prefix = await send({ text: '', quotes });
+  const all = await send({ text: 'Later', quotes: [selection] });
+  for (const source of [all, prefix]) {
+    const { messages } = await chat.forkSidechat(owner, {
+      action: 'fork',
+      conversationId,
+      requestId: randomUUID(),
+      ...(source === prefix && { messageId: prefix.at(-1).id }),
+    });
+    assert.deepEqual(
+      messages.map((m) => m.text),
+      source.map((m) => m.text),
+    );
+    const ids = new Map(source.map((m, i) => [m.id, messages[i].id]));
+    const remap = (quote) => ({ ...quote, messageId: ids.get(quote.messageId) });
+    for (const [i, original] of source.entries()) {
+      assert.notEqual(messages[i].id, original.id);
+      assert.deepEqual(messages[i].quotes, original.quotes?.map(remap));
+      assert.deepEqual(messages[i].quote, original.quote && remap(original.quote));
+    }
+  }
+});
+
 test('inherited inline images stay bound to the original reply across forks and restarts', async (t) => {
   const image = '![chart](chart.png)';
   const runtimes = fakeRuntimes({ answer: image });
@@ -2023,6 +2074,55 @@ test('a reference interleaves Main and sidechat messages in the same native sess
   assert.equal(
     reference.content,
     '用户：\nHeld for the first turn\n\n用户：\nMain first\n\n用户：\nSide next\n\n助手：\nanswer\n\n用户：\nMain again',
+  );
+});
+
+test('session references preserve ordered quotes and comments while sidechats show the visible body', async (t) => {
+  const { bundle, profileId } = await transcriptFixture(t, fakeRuntimes(), () =>
+    assert.fail('Unexpected native read'),
+  );
+  const { conversationId } = await bundle.chat.main(owner, profileId);
+  async function send(input) {
+    const clientMessageId = randomUUID();
+    await bundle.chat.append(owner, { conversationId, clientMessageId, ...input });
+    return eventually(async () => {
+      const chat = await bundle.chat.get(owner, conversationId);
+      return (
+        chat.status === 'succeeded' &&
+        chat.messages.find((m) => m.clientMessageId === clientMessageId)
+      );
+    });
+  }
+  const source = await send({ text: 'Keep seven days. Back up daily.' });
+  const selection = { mode: 'selection', messageId: source.id };
+  const quotes = [
+    { ...selection, text: 'Keep seven days.', comment: 'Why seven?' },
+    { ...selection, text: 'Back up daily.', comment: 'Weekly?\nWhy?' },
+  ];
+  const quoted = await send({ text: '', quotes });
+  assert.equal(quoted.text, '');
+  assert.equal(quoted.quotes[1].comment, quotes[1].comment);
+  await send({ text: 'Compare both', quotes });
+  await send({ text: 'Compare with hidden context', displayText: 'Compare', quote: quotes[0] });
+  await send({ text: '', quote: quotes[0] });
+  const { nativeSessionId: id } = await bundle.chat.get(owner, conversationId);
+  const reference = await bundle.referenceProviders(owner)[0].read({ id });
+  const excerpts = quotes.map(({ text, comment }) => ({ text, comment }));
+  const rows = reference.content.split('\n\n用户：\n');
+  assert.equal(rows[0], '用户：\n' + source.text);
+  assert.deepEqual(
+    rows.slice(1).map((row) => JSON.parse(row)),
+    [
+      { quotes: excerpts, message: '' },
+      { quotes: excerpts, message: 'Compare both' },
+      { quotes: excerpts.slice(0, 1), message: 'Compare' },
+      { quotes: excerpts.slice(0, 1), message: '' },
+    ],
+  );
+  const side = await bundle.chat.resumeHistorySession(owner, profileId, { nativeSessionId: id });
+  assert.deepEqual(
+    side.messages.map((m) => m.text),
+    [source.text, '（无正文）', 'Compare both', 'Compare', '（无正文）'],
   );
 });
 

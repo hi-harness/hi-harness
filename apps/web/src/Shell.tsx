@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { readMessageQuotes } from '@hi-harness/contracts';
 import {
   ApprovalCard,
   ConnectionStatusBanner,
@@ -534,6 +535,7 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
                 key={m.id}
                 role={m.role}
                 text={media.text}
+                quotes={readMessageQuotes(m)}
                 inlineImages={
                   read && m.role === 'assistant'
                     ? {

@@ -8,6 +8,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./message-quote": {
+      "types": "./dist/message-quote-browser.d.ts",
+      "import": "./dist/message-quote-browser.js"
+    },
     "./goal-drafts": {
       "types": "./dist/goal-drafts.d.ts",
       "import": "./dist/goal-drafts.js"

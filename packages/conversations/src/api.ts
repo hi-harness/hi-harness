@@ -42,6 +42,7 @@ export interface DeliverMessageInput {
   eventReference?: import('@hi-harness/contracts').MessageEventReference;
   references?: import('@hi-harness/contracts').MessageReference[];
   quote?: import('@hi-harness/contracts').MessageQuote;
+  quotes?: import('@hi-harness/contracts').MessageQuote[];
   conversationId: string;
   clientMessageId: string;
   text: string;

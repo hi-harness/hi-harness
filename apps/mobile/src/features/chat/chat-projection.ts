@@ -1,3 +1,4 @@
+import { readMessageQuotes } from '@hi-harness/contracts';
 import type {
   ChatMessage,
   ChatProfile,
@@ -106,7 +107,11 @@ export function visibleChatMessages(chat: ChatSnapshot | null | undefined): Chat
     if (msg.origin === 'event' || msg.origin === 'session') return false;
     if (msg.source?.kind === 'event' || msg.source?.kind === 'session') return false;
     return Boolean(
-      msg.text.trim() || msg.quote || msg.references?.length || msg.attachments?.length || msg.card,
+      msg.text.trim() ||
+        readMessageQuotes(msg).length ||
+        msg.references?.length ||
+        msg.attachments?.length ||
+        msg.card,
     );
   });
 }

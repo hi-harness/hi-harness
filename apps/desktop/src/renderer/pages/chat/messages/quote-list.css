@@ -1,0 +1,210 @@
+.quote-count,
+.quote-tools button,
+.quote-open,
+.quote-marker {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: var(--cursor-interactive);
+}
+.quote-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 4px 9px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink);
+  background: var(--default-hover);
+}
+.composer > .quote-count {
+  margin: 0 0 6px 4px;
+}
+.bubble.user .quote-count {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.quote-count svg,
+.quote-tools svg {
+  width: 14px;
+  height: 14px;
+}
+.quote-count svg:last-child {
+  width: 11px;
+  transform: rotate(90deg);
+}
+.quote-count[aria-expanded='true'] svg:last-child {
+  transform: rotate(-90deg);
+}
+.quote-list,
+.quote-editor {
+  position: fixed;
+  z-index: 110;
+  box-sizing: border-box;
+  background: var(--overlay);
+  color: var(--ink);
+  box-shadow: var(--hh-overlay-shadow);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  text-align: left;
+  font-size: 13px;
+}
+.quote-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 14px;
+}
+.quote-list-entry {
+  position: relative;
+  padding: 12px 0;
+}
+.quote-list-entry + .quote-list-entry {
+  border-top: 2px solid var(--line);
+}
+.quote-open {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0;
+}
+.quote-open:hover .quote-caption,
+.quote-open:focus-visible .quote-caption {
+  color: var(--ink);
+}
+.quote-caption,
+.quote-content {
+  display: block;
+}
+.quote-caption {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 22px;
+}
+.quote-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.quote-content + .quote-caption {
+  margin-top: 6px;
+}
+.quote-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.quote-list-entry .quote-tools {
+  position: absolute;
+  right: 0;
+  top: 10px;
+}
+.quote-tools button {
+  display: grid;
+  place-content: center;
+  color: var(--muted);
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+.quote-tools button:hover,
+.quote-tools button:focus-visible,
+.quote-count:hover {
+  background: var(--default-hover);
+  color: var(--ink);
+}
+.quote-tools .quote-remove:hover {
+  color: var(--danger);
+}
+.quote-editor {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto;
+  align-items: end;
+  overflow: auto;
+  gap: 4px;
+  padding: 7px 8px 7px 12px;
+}
+.quote-editor textarea {
+  display: block;
+  resize: none;
+  max-height: 100%;
+  min-width: 0;
+  padding: 4px 0;
+  line-height: 18px;
+  font-size: 13px;
+  font-family: inherit;
+  background: none;
+  outline: none;
+  color: var(--ink);
+  border: 0;
+}
+.quote-tools .quote-done,
+.quote-marker,
+.quote-locator {
+  background: var(--desktop-preset-blue);
+  color: white;
+  border-radius: 50%;
+}
+.quote-marker,
+.quote-locator {
+  display: grid;
+  place-content: center;
+  min-width: 16px;
+  height: 16px;
+  line-height: 16px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0 3px;
+  white-space: nowrap;
+  box-shadow: 0 0 0 1.5px var(--app);
+}
+.quote-point,
+.quote-target,
+.quote-highlight {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 3px;
+}
+.quote-highlight {
+  background: color-mix(in srgb, var(--desktop-preset-blue) 11%, transparent);
+}
+.quote-highlight.current {
+  background: color-mix(in srgb, var(--desktop-preset-blue) 23%, transparent);
+}
+.quote-target,
+.quote-point {
+  display: inline-flex;
+  z-index: 1;
+}
+.quote-marker {
+  pointer-events: auto;
+}
+.quote-marker:hover,
+.quote-target .quote-marker {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--desktop-preset-blue) 20%, transparent);
+}
+.quote-locator {
+  min-width: 8px;
+  height: 8px;
+  margin: 4px;
+}
+
+.quote-editor textarea:focus-visible,
+.quote-list .quote-open:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.quote-editor:focus-within {
+  border-color: color-mix(in srgb, var(--desktop-preset-blue) 45%, var(--line));
+}
+.quote-list .quote-open:focus-visible .quote-caption {
+  color: var(--desktop-preset-blue);
+}
+.quote-list .quote-open:focus-visible {
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--desktop-preset-blue) 5%, transparent);
+}

@@ -492,11 +492,12 @@ test('visibleChatMessages filters internal event/session triggers and mergeEarli
         createdAt: '2026-01-01T00:00:01Z',
       },
       { id: 'm3', role: 'assistant', text: 'Hello!', createdAt: '2026-01-01T00:00:02Z' },
+      { id: 'm4', role: 'user', text: '', quotes: [{ messageId: 'm3', text: 'Hello!' }] },
     ],
   });
   assert.deepEqual(
     visible.map((m) => m.id),
-    ['m1', 'm3'],
+    ['m1', 'm3', 'm4'],
   );
 
   const merged = mergeEarlierMessages(
@@ -508,7 +509,7 @@ test('visibleChatMessages filters internal event/session triggers and mergeEarli
   );
   assert.deepEqual(
     merged.map((m) => m.id),
-    ['m0', 'm1', 'm3'],
+    ['m0', 'm1', 'm3', 'm4'],
   );
 
   const steps = deriveRunSteps(
