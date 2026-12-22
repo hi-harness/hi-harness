@@ -161,12 +161,16 @@ export function InstalledSetupView() {
         setScanResults((previous) => ({
           ...previous,
           ...Object.fromEntries(
-            Object.entries(value).map(([kind, installed]) => [
-              kind,
-              installed
-                ? 'settings.onboarding.needsConfiguration'
-                : 'settings.onboarding.notInstalled',
-            ]),
+            runtimeKinds
+              .filter((kind) => kind !== 'codex')
+              .map((kind) => [
+                kind,
+                Object.hasOwn(value, kind)
+                  ? value[kind]
+                    ? 'settings.onboarding.needsConfiguration'
+                    : 'settings.onboarding.notInstalled'
+                  : 'settings.onboarding.unverified',
+              ]),
           ),
         }));
       })

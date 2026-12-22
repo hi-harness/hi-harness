@@ -35,3 +35,14 @@ hi harness 1.2.0 支持七种 Harness。完成配置后，任选一种就能开�
 Antigravity 在临时目录中验证密钥，聊天时沿用主机上的权限规则和会话记录。验证和使用密钥都不会更改主机保存的 CLI 登录方式。Gemini CLI 在使用已保存的密钥时采用独立的设置和会话目录。如需自定义模型目录的请求地址，请为 Antigravity 设置 `GOOGLE_GEMINI_BASE_URL`，为 Gemini CLI 设置 `GEMINI_API_BASE_URL`。
 
 保存、更换或清除密钥后，该 CLI 的新连接都会使用更新后的凭证，包括指定了可执行文件路径的配置。清除密钥会恢复原来的 CLI 环境，另一个 CLI 不受影响。没有保存密钥也可以沿用已有的 CLI 登录。设置页无法确认时会显示“CLI 登录状态未验证”。
+
+## Kimi Code CLI
+
+**开发版**（`main` 分支）新增基于 ACP v1 stdio JSON-RPC（`kimi acp`）的 Kimi Code CLI 驱动（`packages/harness-driver-kimi`）。该功能不包含在 v1.2.0 中，且尚未完成全部真实付费账号验收项。
+
+- **仅支持外部安装**：请按[官方入门指南](https://moonshotai.github.io/kimi-code/en/guides/getting-started.html)在 Runtime 主机上自行安装 Kimi Code CLI。hi harness 不内置副本，也不提供托管**安装**按钮。
+- **可执行文件发现**：Runtime Service 会检测服务主机 `PATH` 上的 `kimi` 或配置中显式指定的 `command`，并通过 ACP `initialize` 握手校验（`agentInfo.name === "Kimi Code CLI"`、协议版本 `1`），不会发送 Prompt。缺少可执行文件时返回 `harness_cli_missing`。
+- **登录与授权**：请在 Runtime 主机执行 `kimi login`。模型发现成功不代表订阅或推理已授权；`AUTH_REQUIRED`（`-32000`）可能出现在 `session/new`、`session/resume`、`session/load` 或首次 `session/prompt` 阶段，在 Prompt 执行阶段映射为 `model_authorization_failed`。请勿向 hi harness 提供凭据文件或 API Key。
+- **模型与思考强度**：动态发现模型以及按模型区分的 `thought_level` 选项（如 `low`/`high`/`max` 或 `on`/`off`）。切换时先应用模型再应用思考强度，并核对返回的 `configOptions`。
+- **附件、审批与取消**：图片块受 `agentCapabilities.promptCapabilities.image` 能力门控；文本附件使用 `resource_link`。工具审批默认采用 `ask` 单次决定（`allow_once` / `reject_once`）。取消会终止当前回合且保持会话后续可用。当前未启用 `session/fork`。
+- **恢复范围与限制**：仅 Kimi **主聊** 会话启用 `resumeMainNativeSession`，在干净重启 Runtime 后基于作用域、配置（含有效 `cwd`）及续接标识的 SHA-256 摘要校验恢复；所有内部恢复元数据都会从公开 `ChatSnapshot.sessions` 中剥离。失败、取消、`unknown_outcome` 及在途崩溃回合会阻止复用，不确定的 Prompt 绝不自动重发。仅在 `session/resume` 或 `session/load` 明确返回缺失会话错误（`-32002`，或带明确缺失会话信息的 `-32602`）时才单次回退到带重构历史的新会话；通用 `-32602`、`-32000` 与传输断连均 fail closed。旁聊恢复逻辑保持不变。

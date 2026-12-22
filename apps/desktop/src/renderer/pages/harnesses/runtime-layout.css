@@ -514,7 +514,7 @@
   min-height: 56px;
 }
 .runtime-index .rt-row .settings-list-entry button.settings-list-row .channel-logo,
-.runtime-index .rt-row .settings-list-entry button.settings-list-row img {
+.runtime-index .rt-row .settings-list-entry button.settings-list-row .channel-logo :is(img, svg) {
   width: 26px;
   height: 26px;
   grid-row: 1;
@@ -701,7 +701,7 @@
   transform: rotate(180deg);
 }
 .runtime-inspector .channel-detail-scroll .channel-detail-identity .channel-logo,
-.runtime-inspector .channel-detail-scroll .channel-detail-identity .channel-logo img {
+.runtime-inspector .channel-detail-scroll .channel-detail-identity .channel-logo :is(img, svg) {
   height: 36px;
   width: 36px;
 }

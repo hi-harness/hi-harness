@@ -1415,7 +1415,9 @@ export function createManagedConversationService(
                   !work.background &&
                   conversation.purpose !== 'history' &&
                   binding &&
-                  deps.canContinue?.(work.origin, conversation, binding);
+                  (deps.canContinue?.(work.origin, conversation, binding) ||
+                    ((conversation.purpose ?? 'main') === 'main' &&
+                      (await deps.canResumeMain?.(work.origin, conversation, binding, state.tx))));
                 const historyWork = work.background
                   ? []
                   : await state.work({ conversationId, historyExceptionsAfter: work.view.turnId });

@@ -111,6 +111,24 @@ interface NativeSession {
 const instructionConstraint =
   'Instructions are sent as text on first use, after changes or compaction, or when delivery cannot be verified. Replacing or clearing them does not erase earlier messages.';
 const maxClosedReceipts = 128;
+const missingSessionMessagePattern =
+  /\b(?:unknown|missing) session(?:id)?\b|\bsession(?:id)?\b.*\bnot found\b|\bnot found\b.*\bsession(?:id)?\b/i;
+
+function markMissingNativeSession(error: unknown): unknown {
+  if (!(error instanceof RequestError)) return error;
+  const isMissing =
+    error.code === -32002 ||
+    (error.code === -32602 && missingSessionMessagePattern.test(error.message));
+  if (!isMissing) return error;
+  if (Object.isExtensible(error)) {
+    return Object.assign(error, { reason: 'native_session_not_found' as const });
+  }
+  return Object.assign(new Error(error.message, { cause: error }), {
+    code: error.code,
+    data: error.data,
+    reason: 'native_session_not_found' as const,
+  });
+}
 
 type SelectConfig = Extract<SessionConfigOption, { type: 'select' }>;
 
@@ -833,15 +851,20 @@ export class AcpDriver implements DriverPort {
     let tools: NativeSession['tools'];
     try {
       tools = await this.mountTools(native, snapshot);
-      const result = await native.connection.agent.request<LoadSessionResponse, LoadSessionRequest>(
-        method,
-        {
-          sessionId: id,
-          cwd: snapshot.cwd ?? this.options.cwd,
-          mcpServers: tools ? [tools.descriptor] : [],
-        },
-        this.deadline(),
-      );
+      let result: LoadSessionResponse;
+      try {
+        result = await native.connection.agent.request<LoadSessionResponse, LoadSessionRequest>(
+          method,
+          {
+            sessionId: id,
+            cwd: snapshot.cwd ?? this.options.cwd,
+            mcpServers: tools ? [tools.descriptor] : [],
+          },
+          this.deadline(),
+        );
+      } catch (error) {
+        throw markMissingNativeSession(error);
+      }
       await this.bindSession(
         native,
         id,

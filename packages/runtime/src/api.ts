@@ -24,6 +24,8 @@ export interface RuntimeProfile {
   /** Native history can list both product conversations and external sessions. */
   useConversationTranscript?: boolean;
   modelProtocols?: readonly import('@hi-harness/contracts').RuntimeModelProtocol[];
+  /** Opt in to restoring a compatible persisted native session for main conversations after restart. */
+  resumeMainNativeSession?: boolean;
   /** Derived product default; omitted preserves an explicit native profile policy. */
   defaultPermission?: import('@hi-harness/contracts').RuntimePermission;
 }

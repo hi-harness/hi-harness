@@ -237,4 +237,16 @@ export interface ConversationSession {
   endedAt?: string;
   /** Draft IDs already delivered by successful Runs in this native session. */
   followupDraftIds?: readonly string[];
+  /** SHA-256 digest of normalized session configuration (never raw prompts or secrets). */
+  configurationDigest?: string;
+  /** SHA-256 digest of tenant/account/agent/principal/conversation/purpose identity. */
+  scopeDigest?: string;
+  /** SHA-256 continuation identity (promptRef and workspace) of the last successful run. */
+  continuationKey?: string;
+  /** Set once at least one Run in this native session completed with status 'succeeded'. */
+  hasSuccessfulRun?: true;
+  /** Set when a Run in this session failed, was cancelled, or ended with unknown_outcome. */
+  recoveryBlocked?: true;
+  /** Set atomically before dispatch and cleared on that Run's terminal event to prevent resuming across a crash. */
+  recoveryPendingRunId?: string;
 }

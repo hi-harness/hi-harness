@@ -102,6 +102,14 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        kind: z.literal('kimi'),
+        scope: scope.optional(),
+        cwd: filePath,
+        command: filePath.optional(),
+        commandArgs: z.array(z.string()).optional(),
+      }),
+      z.strictObject({
+        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('pi'),
         scope: scope.optional(),
         cwd: filePath,
@@ -278,7 +286,8 @@ export async function assembleRuntime(
               kind === 'antigravity' ||
               kind === 'gemini' ||
               kind === 'claude-code' ||
-              kind === 'dsh',
+              kind === 'dsh' ||
+              kind === 'kimi',
           )
           .map((kind) => ({ profileId: kind, kind, cwd: dirname(resolve(configurationPath)) }));
       const configuredProfiles = raw.profiles as unknown[];
@@ -307,7 +316,7 @@ export async function assembleRuntime(
         if (profile.codexHistoryHome !== undefined)
           profile.codexHistoryHome = resolveConfigPath(profile.codexHistoryHome, base);
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
-      } else if (profile.kind === 'dsh') {
+      } else if (profile.kind === 'dsh' || profile.kind === 'kimi') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'pi') {
@@ -371,6 +380,7 @@ export async function assembleRuntime(
         profile.kind === 'codex' ||
         profile.kind === 'pi' ||
         profile.kind === 'dsh' ||
+        profile.kind === 'kimi' ||
         profile.kind === 'antigravity' ||
         profile.kind === 'gemini' ||
         profile.kind === 'claude-code' ||
@@ -429,6 +439,18 @@ export async function assembleRuntime(
         },
       });
     else if (profile.kind === 'dsh')
+      profiles.push({
+        ...common,
+        driver: {
+          kind: profile.kind,
+          options: {
+            cwd: profile.cwd,
+            ...(profile.command ? { command: profile.command } : {}),
+            ...(profile.commandArgs ? { commandArgs: profile.commandArgs } : {}),
+          },
+        },
+      });
+    else if (profile.kind === 'kimi')
       profiles.push({
         ...common,
         driver: {
@@ -1127,7 +1149,8 @@ export async function assembleRuntime(
           profile?.driver.kind === 'antigravity' ||
           profile?.driver.kind === 'gemini' ||
           profile?.driver.kind === 'claude-code' ||
-          profile?.driver.kind === 'dsh'
+          profile?.driver.kind === 'dsh' ||
+          profile?.driver.kind === 'kimi'
             ? profile.driver.options.cwd
             : profile?.driver.kind === 'opencode'
               ? profile.driver.options.directory
