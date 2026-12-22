@@ -1546,11 +1546,16 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     },
     observeUserMessage(context, conversationId) {
       if (closed) return;
+      const observedAt = +now();
+      const at = new Date(observedAt).toISOString();
       track(
         engageOpen(context, (open) => {
-          const at = now().toISOString();
           for (const r of open)
-            if (r.origin.conversationId === conversationId && r.engagement.until > at)
+            if (
+              r.origin.conversationId === conversationId &&
+              Date.parse(r.writtenAt!) <= observedAt &&
+              Date.parse(r.engagement.until) > observedAt
+            )
               r.engagement.messagedAt ??= at;
         }),
       );
