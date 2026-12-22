@@ -93,3 +93,11 @@ A Goal agent calls `goals_publish_progress` with its `goalId` and a standalone `
 ```
 
 Use authorized workspace files. References depend on the original files remaining available. Read details from `GET /v1/goal-updates/v2/items/{progressId}` and use the returned attachment reference for `GET /v1/goal-updates/v2/items/{progressId}/attachments/{ref}/preview`. The daily count in the receipt is informational. A routine check with no useful change does not require a publication.
+
+## Switch a sidechat Runtime
+
+For an idle sidechat, choose a profile from `ChatSnapshot.sidechatRuntimeIds` and send `POST /v1/chat/conversations/{conversationId}/runtime` with a body such as `{"profileId":"pi","model":{"id":"example"}}`. If the list is absent, keep the current profile. A pending turn blocks a switch.
+
+The thread and its saved messages stay together. When the latest native session belongs to another profile or driver, the next turn starts a fresh session with up to 36,000 characters of recent saved chat. For longer histories, the Runtime also supplies a read-only snapshot under its data directory, limited to the latest 1,000,000 characters. Returning to a previously used profile after a turn elsewhere starts another fresh session.
+
+Native copy and fork actions are unavailable when the saved thread spans multiple Runtimes. A single native session cannot verify the full timeline.

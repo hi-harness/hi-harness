@@ -12,7 +12,7 @@ In the main chat, ask your assistant:
 
 > Help me track Friday’s release. Create a goal called Friday release and add one task: verify the installer checksum.
 
-While the assistant works, the status below the messages updates as it creates the goal and adds the task. Quick changes are grouped in the chat. Click the status to see each recorded step in the run timeline. You can inspect a step and keep the window open as later steps arrive. If the assistant replies in several messages, the status stays visible between them and clears when the turn ends. Use **View trace** above the reply to reopen the timeline.
+In the main chat, the three bouncing dots disappear as soon as the first reply arrives. The assistant may send several replies in one turn. While the stop button is visible in the composer, the turn is still running. Select the assistant’s avatar and open the current run to see steps such as creating the goal and adding the task. The timeline updates as the assistant works. You can also select **View trace** above a reply to open the timeline.
 
 Open **Goals** and look for **Friday release**. Select the goal to open its details. In the details menu (**…**), choose **View rules, tasks, and schedules**. Under **Tasks**, look for **Verify the installer checksum**. The task should still be open.
 

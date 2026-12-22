@@ -24,6 +24,7 @@ import { onboardingKey, readOnboarding } from '../pages/onboarding/onboarding-st
 import { DeveloperTools } from '../pages/diagnostics/developer-tools.js';
 import { updateUnread, type Unread } from './unread.js';
 import { useLaunchContent } from './launch-content.js';
+import type { SeenMessage } from '../pages/chat/chat-timeline.js';
 import { Sidechats } from '../pages/chat/sidechats.js';
 import { NewSidechatPage } from '../pages/chat/new-sidechat-page.js';
 import { ConversationSearchPalette } from '../pages/chat/conversation-search-palette.js';
@@ -143,6 +144,7 @@ type ChatTarget =
   | {
       kind: 'history';
       snapshot: ChatSnapshot;
+      unreadId?: string | undefined;
     }
   | {
       kind: 'new-sidechat';
@@ -1399,6 +1401,10 @@ function PersonalAgentApp({
     (settingsPage === 'models' && !configuringGoalModel);
 
   const [itemsOpened, setItemsOpened] = useState(page === 'todo');
+  useEffect(() => {
+    if (page !== 'chat' && chatTarget.kind === 'history' && chatTarget.unreadId)
+      setChatTarget({ kind: 'history', snapshot: chatTarget.snapshot });
+  }, [page, chatTarget]);
   const currentChatTarget = useRef(chatTarget);
   currentChatTarget.current = chatTarget;
   const [searchPaletteOpen, setSearchPaletteOpen] = useState(false);
@@ -1414,6 +1420,7 @@ function PersonalAgentApp({
   }, []);
   const [sessionQuery, setSessionQuery] = useState('');
   const scopeKey = dataScopeKey(scope);
+  const seenMessages = useMemo(() => new Map<string, SeenMessage>(), [scopeKey, harnessRevision]);
   useEffect(() => {
     setSelectedGoalTask(undefined);
     setRestoreGoalTask(undefined);
@@ -2086,6 +2093,8 @@ function PersonalAgentApp({
           harnessRevision={harnessRevision}
           modelSettingsRevision={modelSettingsRevision}
           initialChat={chatTarget.snapshot}
+          initialUnreadId={chatTarget.unreadId}
+          seenMessages={seenMessages}
           navigationGuard={navigationGuard.current}
           onOpenSidechat={(snapshot) => {
             setSessionQuery('');
@@ -2440,8 +2449,9 @@ function PersonalAgentApp({
               selectedId={
                 chatTarget.kind === 'history' ? chatTarget.snapshot.conversationId : undefined
               }
-              onOpen={(snapshot) => {
-                navigateChatTarget({ kind: 'history', snapshot });
+              seenMessages={seenMessages}
+              onOpen={(snapshot, unreadId) => {
+                navigateChatTarget({ kind: 'history', snapshot, unreadId });
                 show('chat');
               }}
               onNewSidechat={(draft) => {

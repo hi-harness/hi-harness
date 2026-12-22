@@ -133,7 +133,12 @@ export function readTranscript(
   context: RequestContext,
   profileId: string,
   nativeSessionId: string,
-  page?: { sidechatId: string; cursor?: string; limit?: number },
+  page?: {
+    sidechatId: string;
+    cursor?: string;
+    limit?: number;
+    include?: (message: MessageView) => boolean;
+  },
 ) {
   return storage.transaction(context, async (tx) => {
     const id = key(profileId, nativeSessionId);
@@ -175,6 +180,7 @@ export function readTranscript(
         throw new ApplicationError('unavailable', 'Conversation transcript is incomplete');
       chunks.push(
         rows.reverse().flatMap(({ value }) => {
+          if (page?.include && !page.include(value)) return [];
           const item = visible(value);
           return item ? [{ ...item, id: value.messageId, createdAt: value.createdAt }] : [];
         }),
