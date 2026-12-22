@@ -18,6 +18,10 @@ import {
   createGatewayClient,
 } from '../../packages/client-sdk/dist/index.js';
 import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
+import { assembleRuntime } from '../../apps/runtime-service/dist/bootstrap/runtime.js';
+import { withGoalContext } from '../../apps/runtime-service/dist/bootstrap/goals/goal-context.js';
+import { withEventContext } from '../../apps/runtime-service/dist/bootstrap/events/event-routing.js';
+import { eventSearchTool } from '../../packages/tools/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
 import { createHarnessRuntime } from '../../packages/execution/dist/index.js';
 import { attachmentMarkdown } from '../../packages/contracts/dist/chat-attachment.js';
@@ -1150,6 +1154,166 @@ test('idempotent duplicate retry keeps unconfirmed receipt when reconcile fails 
   assert.equal(before.calls.length, 1);
 });
 
+function largeEventBatch(target) {
+  const timestamp = new Date().toISOString();
+  return {
+    batch_id: 'test',
+    events: [
+      {
+        event: {
+          request_id: randomUUID(),
+          timestamp,
+          client: { app: 'mail', os: 'linux', detail: {} },
+          body: 'a'.repeat(30000) + 'HIDDEN' + 'b'.repeat(30000) + 'DEADLINE',
+        },
+        receive_timestamp: timestamp,
+        decision_result: { target, tag: 'do' },
+      },
+    ],
+  };
+}
+
+async function sendLargeEvent(queue, conversationId) {
+  const { turn } = await queue.enqueueBackground(owner, {
+    conversationId,
+    clientMessageId: randomUUID(),
+    text: 'summary',
+    trigger: { kind: 'event', sourceId: 'test', summary: 'summary' },
+    policy: { sessionPolicy: 'reuse' },
+  });
+  await eventually(async () =>
+    (await queue.snapshot(owner)).turns.some(
+      (item) => item.turnId === turn.turnId && item.state === 'succeeded',
+    ),
+  );
+}
+
+test('session tool policy keeps full events when the adapter cannot page', async (t) => {
+  const workspace = await directory(t);
+  const storage = await openSqliteStorage({ dataRoot: workspace });
+  const createGoal = (title) =>
+    storage.goals.create(owner.scope, {
+      ownerPrincipalId: owner.principalId,
+      homeConversationId: 'home',
+      title,
+      description: 'Read status updates',
+      kind: 'outcome',
+      rules: [],
+      doneWhen: ['Reviewed'],
+    });
+  const blocked = await createGoal('Restricted');
+  const allowed = await createGoal('Default');
+  const config = join(workspace, 'runtime.json');
+  await writeFile(
+    config,
+    JSON.stringify({
+      profiles: [{ profileId: 'codex', kind: 'codex', cwd: workspace }],
+      sessions: {
+        main: { toolNames: [] },
+        goal: { toolNames: ['events_search'] },
+        goals: { [blocked.goalId]: { toolNames: [] } },
+      },
+    }),
+  );
+  let batch;
+  let excluded = [];
+  const runtime = await assembleRuntime(storage, owner, config, {
+    storage,
+    createConversationIntegration: () => ({
+      snapshotData: async () => ({}),
+      excludedTools: () => excluded,
+      close: async () => {},
+    }),
+    context: withGoalContext(
+      storage,
+      withEventContext(() => ({ getDelivery: async () => ({ batch }) }), {
+        compile: (ctx, input) =>
+          compileConversationContext(ctx, {
+            ...input,
+            agentDefinition: { scope: ctx.scope, name: 'Assistant', workspace },
+          }),
+      }),
+    ),
+  });
+  t.after(async () => {
+    await runtime.close();
+    await storage.close();
+  });
+  const fake = fakeRuntimes();
+  Object.assign(runtime.runtimes, {
+    acquire: fake.acquire,
+    release: fake.release,
+    capabilities: fake.capabilities,
+    models: async () => [],
+    definition: async () => ({ systemPrompt: '', version: '3', tools: [eventSearchTool] }),
+  });
+  const queue = runtime.queue;
+  const main = await queue.main(owner);
+  for (const [goal, deny, canPage] of [
+    [undefined, false, false],
+    [blocked, false, false],
+    [allowed, false, true],
+    [allowed, true, false],
+  ]) {
+    excluded = deny ? ['events_search'] : [];
+    const { conversationId } = goal
+      ? await queue.goal(owner, { goalId: goal.goalId, title: goal.title })
+      : main;
+    const target = goal
+      ? { type: 'goal_session', id: goal.goalSessionId }
+      : { type: 'main_session', id: conversationId };
+    batch = largeEventBatch(target);
+    await sendLargeEvent(queue, conversationId);
+    const { instruction, runtime: settings } = fake.calls.at(-1).context;
+    assert.deepEqual(settings.toolNames, canPage ? ['events_search'] : []);
+    assert.equal(instruction.includes('HIDDEN'), !canPage, goal?.title ?? 'Main');
+    assert.equal(instruction.includes('"partial":true'), canPage);
+  }
+});
+
+test('event previews reach the adapter only with a page-capable host tool', async (t) => {
+  const workspace = await directory(t);
+  const storage = await openSqliteStorage({ dataRoot: workspace });
+  const runtimes = fakeRuntimes();
+  let tools = [];
+  runtimes.definition = async () => ({ systemPrompt: '', version: '3', tools });
+  let batch;
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: withEventContext(() => ({ getDelivery: async () => ({ batch }) }), {
+      compile: (ctx, input) =>
+        compileConversationContext(ctx, {
+          ...input,
+          agentDefinition: { scope: ctx.scope, name: 'Assistant', workspace },
+        }),
+    }),
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.conversations.main(owner);
+  batch = largeEventBatch({ type: 'main_session', id: conversationId });
+  for (const reader of [
+    eventSearchTool,
+    {
+      ...eventSearchTool,
+      inputSchema: { type: 'object', properties: { eventId: { type: 'string' } } },
+    },
+    undefined,
+  ]) {
+    tools = reader ? [reader] : [];
+    await sendLargeEvent(bundle.conversations, conversationId);
+    const sent = runtimes.calls.at(-1).context.instruction;
+    assert.match(sent, /DEADLINE/);
+    assert.equal(sent.includes('HIDDEN'), reader !== eventSearchTool);
+    assert.equal(sent.includes('"partial":true'), reader === eventSearchTool);
+  }
+});
+
 test('reuse background turns continue without re-injecting prompt and keep first human turn full', async (t) => {
   const workspace = await directory(t);
   const storage = await openSqliteStorage({ dataRoot: workspace });
@@ -2197,7 +2361,7 @@ test('rejects a model switch on an OpenClaw side chat bound by its first turn', 
   );
 });
 
-test('picker probes only the target through the Gateway and gets HTTP 409 for a History switch', async (t) => {
+test('picker probes only the target through the Gateway and switches a managed draft in place', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes();
   const probes = [];
@@ -2269,11 +2433,244 @@ test('picker probes only the target through the Gateway and gets HTTP 409 for a 
   assert.equal(switched.permission, 'ask');
   assert.deepEqual(switched.model, { id: 'model' });
   const history = await bundle.chat.createHistoryDraft(owner, 'codex', randomUUID());
-  const conflict = await fetch(
-    gateway.url + '/v1/chat/conversations/' + history.conversationId + '/runtime',
-    { method: 'POST', headers, body: JSON.stringify({ profileId: 'pi' }) },
+  assert.deepEqual(history.sidechatRuntimeIds, ['codex', 'pi']);
+  const updated = await desktop.selectRuntime(history.conversationId, {
+    profileId: 'pi',
+    model: { id: 'model' },
+  });
+  assert.equal(updated.profileId, 'pi');
+  assert.equal(updated.conversationId, history.conversationId);
+  assert.equal(updated.nativeSessionId, '');
+});
+
+test('sidechat resumes only the latest profile and hands off once per switch across restarts', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.list = () => [profile, { ...profile, profileId: 'second', kind: 'pi' }];
+  const adapter = await runtimes.acquire();
+  runtimes.acquire = async (_context, target) => ({
+    ...adapter,
+    async createSession(input) {
+      const result = await adapter.createSession(input);
+      return {
+        ...result,
+        kind: target.kind,
+        nativeSessionId: input.nativeSessionId ?? result.nativeSessionId,
+      };
+    },
+  });
+  const side = await titleFixture(t, {
+    runtimes,
+    context: {
+      async compile(context, input) {
+        const pack = await compileConversationContext(context, input);
+        return {
+          ...pack,
+          nativeInstruction: 'memory\n\n' + input.trigger.text,
+          promptMemoryPrefix: { initial: 6, continuation: 6 },
+        };
+      },
+    },
+  });
+  const id = side.conversationId;
+  await side.finishTurn('first prompt');
+  for (const actor of [
+    { ...owner, delegationRef: 'other' },
+    { ...owner, principalId: 'other' },
+  ])
+    await assert.rejects(side.chat.selectRuntime(actor, id, { profileId: 'second' }), {
+      code: 'forbidden',
+    });
+  await assert.rejects(side.chat.selectRuntime(owner, id, { profileId: 'unknown' }), {
+    code: 'forbidden',
+  });
+  const next = await side.chat.selectRuntime(owner, id, { profileId: 'second' });
+  assert.equal(next.conversationId, id);
+  assert.equal(next.nativeSessionId, '');
+  await side.restart();
+  await side.finishTurn('second prompt');
+  const second = await side.chat.get(owner, id);
+  assert.equal(second.profileId, 'second');
+  assert.equal(runtimes.sessions[1].nativeSessionId, undefined);
+  assert.equal(runtimes.sessions[1].nativeHistoryRootId, undefined);
+  const instruction = runtimes.calls[1].context.instruction;
+  assert.match(
+    instruction,
+    /^memory\n\nThe saved chat history.*Original runtime: codex\/codex.*User: first prompt.*Assistant: answer.*second prompt$/s,
   );
-  assert.equal(conflict.status, 409);
+  assert.equal(instruction.split('second prompt').length, 2);
+  await side.finishTurn('third prompt');
+  assert.equal(runtimes.sessions[2].nativeSessionId, second.nativeSessionId);
+  assert.equal(runtimes.calls[2].context.instruction, 'memory\n\nthird prompt');
+  await side.chat.selectRuntime(owner, id, { profileId: 'codex' });
+  await side.finishTurn('last prompt');
+  assert.equal(runtimes.sessions[3].nativeSessionId, undefined);
+  assert.equal(runtimes.sessions[3].nativeHistoryRootId, undefined);
+  assert.match(
+    runtimes.calls[3].context.instruction,
+    /Original runtime: second\/pi.*User: third prompt.*last prompt$/s,
+  );
+  assert.deepEqual(
+    (await side.chat.get(owner, id)).messages.filter((m) => m.role === 'user').map((m) => m.text),
+    ['first prompt', 'second prompt', 'third prompt', 'last prompt'],
+  );
+});
+
+test('a running sidechat cannot change profiles', async (t) => {
+  const runtimes = fakeRuntimes({ approvals: true });
+  runtimes.list = () => [profile, { ...profile, profileId: 'second' }];
+  const side = await titleFixture(t, { runtimes });
+  await side.send('wait');
+  await eventually(() => runtimes.calls.length);
+  try {
+    await assert.rejects(
+      side.chat.selectRuntime(owner, side.conversationId, { profileId: 'second' }),
+      { code: 'conflict' },
+    );
+  } finally {
+    runtimes.approval.resolve();
+  }
+});
+
+test('forked sidechat verifies inherited ownership and never resumes a stale Codex root', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.list = () => [profile, { ...profile, profileId: 'other' }];
+  runtimes.sidechatForkCapabilities = () => ({ whole: true, throughTurn: true });
+  let duringFork;
+  runtimes.forkSidechat = async (_ctx, _session, _turn, reserve) => {
+    await reserve();
+    await duringFork?.();
+    return 'fork-root';
+  };
+  const side = await titleFixture(t, { runtimes });
+  await side.finishTurn('inherited');
+  const fork = () =>
+    side.chat.forkSidechat(owner, {
+      action: 'fork',
+      conversationId: side.conversationId,
+      requestId: randomUUID(),
+    });
+  const { conversationId } = await fork();
+  const select = (profileId) => side.chat.selectRuntime(owner, conversationId, { profileId });
+  await select('other');
+  const input = { conversationId, clientMessageId: randomUUID(), text: 'next' };
+  await assert.rejects(side.chat.append({ ...owner, principalId: 'other' }, input), {
+    code: 'forbidden',
+  });
+  await assert.rejects(side.conversations.send({ ...owner, delegationRef: 'other' }, input), {
+    code: 'forbidden',
+  });
+  for (const text of ['next', 'back', 'again']) {
+    if (text === 'back') await select('codex');
+    const { turn } = await side.conversations.send(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text,
+    });
+    await eventually(async () =>
+      (await side.conversations.snapshot(owner, conversationId)).turns.some(
+        (t) => t.turnId === turn.turnId && t.state === 'succeeded',
+      ),
+    );
+    assert.equal(runtimes.sessions.at(-1).nativeHistoryRootId, undefined);
+  }
+  assert.match(runtimes.calls[1].context.instruction, /User: inherited/);
+  assert.equal(runtimes.sessions[2].nativeSessionId, undefined);
+  assert.equal(runtimes.calls[3].context.instruction, 'again');
+  assert.ok((await side.chat.get(owner, conversationId)).messages.every((m) => !m.canFork));
+  assert.equal(
+    (await side.chat.sidechats(owner)).sessions.find((s) => s.conversationId === conversationId)
+      .canCopy,
+    undefined,
+  );
+  await assert.rejects(
+    side.chat.forkSidechat(owner, { action: 'fork', conversationId, requestId: randomUUID() }),
+    /Native fork unavailable/,
+  );
+  duringFork = () => side.chat.selectRuntime(owner, side.conversationId, { profileId: 'other' });
+  await assert.rejects(fork(), /Runtime changed during fork/);
+});
+
+test('replaying Pi draft creation preserves the profile chosen through the runtime route', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.list = () => [profile, { ...profile, kind: 'pi', profileId: 'pi' }];
+  const started = Promise.withResolvers();
+  const result = Promise.withResolvers();
+  const side = await titleFixture(t, {
+    runtimes,
+    defaultModel: async (_ctx, id) => {
+      if (id !== 'pi') return;
+      started.resolve();
+      return result.promise;
+    },
+  });
+  const key = randomUUID();
+  const create = () => side.chat.createHistoryDraft(owner, 'pi', key);
+  const { conversationId } = await side.conversations.create(owner, {
+    clientConversationId: key,
+    historyProfileId: 'pi',
+    title: '',
+  });
+  const delayed = create();
+  await started.promise;
+  const handle = createApplicationHandler(
+    { conversations: side.chat, authenticate: async () => owner },
+    () => 'http://localhost',
+  );
+  let updated;
+  await handle(
+    {
+      method: 'POST',
+      url: '/v1/chat/conversations/' + conversationId + '/runtime',
+      headers: {
+        host: 'localhost',
+        authorization: 'Bearer test',
+        'content-type': 'application/json',
+      },
+      async *iterator() {
+        yield Buffer.from(JSON.stringify({ profileId: 'codex' }));
+      },
+    },
+    {
+      writeHead: (code) => assert.equal(code, 200),
+      end: (body) => {
+        updated = JSON.parse(body);
+      },
+    },
+  );
+  assert.equal(updated.conversationId, conversationId);
+  assert.equal(updated.profileId, 'codex');
+  result.resolve({ id: 'pi-default' });
+  assert.equal((await delayed).profileId, 'codex');
+  assert.equal((await create()).profileId, 'codex');
+});
+
+test('a failed idle session close leaves the handoff available to the next turn', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.list = () => [
+    { ...profile, kind: 'opencode' },
+    { ...profile, profileId: 'second' },
+  ];
+  const adapter = await runtimes.acquire();
+  let attempts = 0;
+  runtimes.acquire = async (_ctx, target) => ({
+    ...adapter,
+    async createSession(input) {
+      return { ...(await adapter.createSession(input)), kind: target.kind };
+    },
+    async closeSession() {
+      if (++attempts === 1) throw new Error('close failed');
+    },
+  });
+  const side = await titleFixture(t, { runtimes });
+  await side.finishTurn('source prompt');
+  await side.chat.selectRuntime(owner, side.conversationId, { profileId: 'second' });
+  await side.waitForTurn(await side.send('failed attempt'), 'failed');
+  await side.finishTurn('retry');
+  assert.match(
+    runtimes.calls.at(-1).context.instruction,
+    /Original runtime: codex\/opencode.*User: source prompt.*retry$/s,
+  );
+  assert.equal(runtimes.sessions.at(-1).nativeSessionId, undefined);
 });
 
 test('a human turn passes an older background turn waiting on another account', async (t) => {

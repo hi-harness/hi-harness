@@ -18,7 +18,7 @@ import { UiSelect } from '../../ui/ui-select.js';
 import { UiSearchField } from '../../ui/ui-search-field.js';
 import { UiEmptyState } from '../../ui/ui-empty-state.js';
 import { sidechatEmptyCopy } from './sidechat-empty-copy.js';
-import { sidechatDisplayTitle } from './chat-timeline.js';
+import { sidechatDisplayTitle, unreadQuestion, type SeenMessage } from './chat-timeline.js';
 import { SidechatCreateMenu } from './sidechat-create-menu.js';
 import {
   ProjectSwitcherPopover,
@@ -129,6 +129,7 @@ export function Sidechats({
   onQueryChange,
   onOpenSearch,
   selectedId,
+  seenMessages,
   onOpen,
   onNewSidechat,
   onArchived,
@@ -143,7 +144,8 @@ export function Sidechats({
   onQueryChange(value: string): void;
   onOpenSearch?(): void;
   selectedId?: string | undefined;
-  onOpen(chat: ChatSnapshot): void;
+  seenMessages: ReadonlyMap<string, SeenMessage>;
+  onOpen(chat: ChatSnapshot, unreadId?: string): void;
   onNewSidechat?(draft: {
     projectId: string | null;
     projectName?: string | undefined;
@@ -364,13 +366,13 @@ export function Sidechats({
     };
   }, [visible, client]);
 
-  async function open(id: string) {
+  async function open(id: string, unread = false) {
     const seq = ++openVersion.current;
     setError(undefined);
     const cached = snapshotCache.current.get(id);
     const entry = inbox.get(id);
     const hasUnseen = Boolean(entry && !entry.seen);
-    if (cached && !hasUnseen) {
+    if (cached && !hasUnseen && !unread) {
       // T3-style instant switch for already-read chats: show cached snapshot
       // immediately (0ms), then silently sync in background if messages changed.
       onOpen(cached);
@@ -403,10 +405,43 @@ export function Sidechats({
       (intent === undefined || navigationGuard?.isCurrent(intent));
     setOpening(true);
     try {
-      const chat = await client.get(id);
+      const chat = unread ? await client.get(id, 200, { paged: true }) : await client.get(id);
+      if (!current()) return;
       snapshotCache.current.set(id, chat);
+      const lastSeen = unread ? seenMessages.get(id) : undefined;
+      let anchor = unread ? unreadQuestion(chat, lastSeen) : undefined;
+      let view = chat;
+      if (anchor === null) {
+        // Bound automatic backfill to one adjacent page, even for a stale read marker.
+        const nativeCursor = chat.nativeWindow?.next;
+        const beforeSeq = chat.messageWindow?.firstSeq;
+        const beforeMessageId = chat.messages[0]?.id;
+        const cursor = nativeCursor
+          ? { nativeCursor }
+          : beforeSeq
+            ? { beforeSeq }
+            : beforeMessageId
+              ? { beforeMessageId }
+              : undefined;
+        if (cursor) {
+          try {
+            const older = await client.get(id, 200, { paged: true, ...cursor });
+            if (!current()) return;
+            const combined = {
+              ...chat,
+              messages: [...older.messages, ...chat.messages],
+              runs: [...(older.runs ?? []), ...(chat.runs ?? [])],
+              hasEarlier: !!older.hasEarlier,
+            };
+            anchor = unreadQuestion(combined, lastSeen);
+            if (anchor) view = combined;
+          } catch {
+            // An expired history cursor must not prevent opening the newest page.
+          }
+        }
+      }
       if (current()) {
-        onOpen(chat);
+        onOpen(view, anchor ?? undefined);
         markSeen(id);
       }
     } catch {
@@ -928,7 +963,7 @@ export function Sidechats({
               const rect = anchor.getBoundingClientRect();
               setMenu({ session, anchor, point: new DOMRect(rect.left, rect.bottom) });
             }}
-            onClick={() => void open(session.conversationId)}
+            onClick={() => void open(session.conversationId, statusKind === 'review')}
           >
             {hasCodeMeta ? (
               <span className="sidechat-row-body">
@@ -1012,9 +1047,7 @@ export function Sidechats({
                   type="button"
                   className="icon-button sidechat-row-settle"
                   aria-label={t(settled ? 'desktop.sidechats.undo' : 'desktop.sidechats.settle')}
-                  data-ui-tooltip={t(
-                    settled ? 'desktop.sidechats.undo' : 'desktop.sidechats.settle',
-                  )}
+                  data-ui-tooltip={settled ? t('desktop.sidechats.undo') : undefined}
                   onClick={() =>
                     saveSettledOverrides({
                       ...settledOverrides,

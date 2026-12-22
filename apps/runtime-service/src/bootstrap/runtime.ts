@@ -907,6 +907,7 @@ export async function assembleRuntime(
       supportsIncrementalHistory: true,
     });
   const bundle = createRuntimeConversationService({
+    handoffDirectory: join(storage.databasePath, '..', '..', 'sidechat-handoffs'),
     ...(integration?.canStartBackground
       ? { canStartBackground: integration.canStartBackground }
       : {}),
@@ -1025,10 +1026,6 @@ export async function assembleRuntime(
             ? integration?.localCodexTools?.skillWorkspace
             : undefined;
         const { additionalSkillWorkspace: _untrustedSource, ...baseInput } = input;
-        const pack = await compiler.compile(request, {
-          ...baseInput,
-          ...(additionalSkillWorkspace ? { additionalSkillWorkspace } : {}),
-        });
         const defaults =
           input.conversation.purpose === 'goal' ? config.sessions?.goal : config.sessions?.main;
         const specific = input.conversation.goalId
@@ -1037,12 +1034,23 @@ export async function assembleRuntime(
         const settings = (defaults || specific ? { ...defaults, ...specific } : undefined) as
           | RuntimeSessionConfiguration
           | undefined;
-        const runtime = { ...settings, ...pack.runtime };
         const nativeSidechat = input.conversation.purpose === 'history';
         const excludedTools = [
           ...(profileId ? (conversationIntegration?.excludedTools(profile?.kind) ?? []) : []),
           ...(!nativeSidechat ? ['present_artifacts'] : []),
         ];
+        // A profile can advertise the reader even when this session cannot use it.
+        // Apply the session policy before the event compiler replaces bodies with previews.
+        const eventPaging =
+          input.eventPaging === true &&
+          (settings?.toolNames === undefined || settings.toolNames.includes('events_search')) &&
+          !excludedTools.includes('events_search');
+        const pack = await compiler.compile(request, {
+          ...baseInput,
+          eventPaging,
+          ...(additionalSkillWorkspace ? { additionalSkillWorkspace } : {}),
+        });
+        const runtime = { ...settings, ...pack.runtime };
         if (profileId && excludedTools.length) {
           const tools =
             runtime.toolNames ??
