@@ -1,0 +1,33 @@
+apps/desktop/src/renderer/pages/plugins/plugin-ui.tsx
+  s_d06f181913ff0c::t_7730597a7e4855 537,547
+  s_d06f181913ff0c::t_cd4127023676cc 10,242,552-558,561-562,609-619
+  s_d06f181913ff0c::t_c23086f5f06f21 514-519,559-560,563-576,624-628
+apps/desktop/src/renderer/pages/connections/connections.tsx
+  s_d06f181913ff0c::t_c23086f5f06f21 652,1494
+  s_d06f181913ff0c::t_7730597a7e4855 499,735-748
+  s_d06f181913ff0c::t_74f4365c5b34a1 653,749,1092,1495-1501
+docs/zh/developers/plugin.md
+  s_d06f181913ff0c::t_c23086f5f06f21 255
+  s_d06f181913ff0c::t_54ac0b9e8cf2aa 256
+docs/developers/plugin.md
+  s_d06f181913ff0c::t_c23086f5f06f21 253
+  s_d06f181913ff0c::t_54ac0b9e8cf2aa 254
+apps/desktop/src/renderer/pages/connections/channel-authorization.ts
+  s_d06f181913ff0c::t_7730597a7e4855 71-75,93-99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "cf777930bb7b140e28f945df7eb92b8026aca0dd",
+  "prompts": {},
+  "sessions": {
+    "s_d06f181913ff0c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2980e-7573-7b42-858a-3e9726a91590",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
