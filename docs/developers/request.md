@@ -26,7 +26,9 @@ For runtimes that accept image blocks or image links, a turn can include up to e
 
 ## When a run times out
 
-By default, a run has one hour from execution admission, including time spent waiting for approval. Progress updates do not reset the clock. Before dispatch the host can report failure. After dispatch it requests cancellation and marks the outcome unconfirmed until the executor confirms what happened. Reuse the same message ID to check the original request. A new ID could repeat an action that already took effect.
+Opening a new session has a separate 30-second budget by default. If setup times out, the host closes any late session without sending the request.
+
+By default, a run has one hour from execution admission, including time spent waiting for approval. Progress updates do not reset the clock. Before dispatch the host can report failure. After dispatch it requests cancellation and marks the outcome unconfirmed until the executor confirms what happened. A late confirmation updates the original run automatically. If you need to check again, reuse the same message ID. A new ID could repeat an action that already took effect.
 
 ## Read a local image in an assistant reply
 

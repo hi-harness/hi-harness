@@ -14,6 +14,7 @@ import type {
   ConversationView,
   MessageView,
   RequestContext,
+  Run,
   RunState,
   RunTrigger,
   ConversationRunDetail,
@@ -51,6 +52,8 @@ export interface ConversationRunUpdate {
   outputs: readonly { outputItemId: string; text: string; displayText?: string }[];
   reason?: string;
   detail?: ConversationRunDetail;
+  /** Local only. Never part of a durable result receipt. */
+  pendingInspection?: Promise<Run>;
 }
 export interface ConversationExecutionPort {
   /** Durable idempotency: same key and payload returns the original execution. */

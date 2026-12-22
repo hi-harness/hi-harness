@@ -30,7 +30,7 @@ const input = {
   },
 };
 
-async function fixture(t, overrides = {}) {
+async function fixture(t, overrides = {}, runTimeoutMs = 80) {
   const dataRoot = await testDirectory('deadline-');
   const storage = await openSqliteStorage({ dataRoot });
   const release = Promise.withResolvers();
@@ -61,7 +61,7 @@ async function fixture(t, overrides = {}) {
     ...overrides,
   };
   const options = {
-    runTimeoutMs: 80,
+    runTimeoutMs,
     storage,
     runtimes: { list: () => [{ profileId: 'local' }], acquire: async () => adapter },
     onEvent: async (_context, _owner, _id, event) => {
@@ -204,7 +204,7 @@ test(
   },
 );
 
-test('a slow inspection is shared across timeouts and its late result can still be consumed', async (t) => {
+test('a slow inspection finishes once without another poll', async (t) => {
   const { adapter, service, release, events, interrupts } = await fixture(t);
   let reads = 0;
   adapter.reconcile = async () => {
@@ -218,6 +218,8 @@ test('a slow inspection is shared across timeouts and its late result can still 
     assert.equal((await service.reconcile(context, runId)).state, 'unknown_outcome');
   assert.equal(reads, 1);
   release.resolve({ state: 'succeeded', text: 'confirmed once' });
+  await until(() => service.isIdle());
+  assert.equal((await service.get(context, runId)).state, 'succeeded');
   assert.equal((await service.reconcile(context, runId)).state, 'succeeded');
   assert.equal(reads, 1);
   assert.equal(events.filter((e) => e.type === 'text').length, 1);
@@ -259,3 +261,40 @@ test(
     assert.equal(events.length, 1);
   },
 );
+
+test(
+  'cancel stops waiting for acquisition and ignores a late adapter',
+  { timeout: 3000 },
+  async (t) => {
+    const { options, adapter, service, calls, release } = await fixture(t, {}, 10_000);
+    const started = Promise.withResolvers();
+    options.runtimes.acquire = async () => {
+      started.resolve();
+      await release.promise;
+      return adapter;
+    };
+    const { runId } = await service.submit(context, input);
+    await started.promise;
+    assert.equal((await service.cancel(context, runId)).state, 'cancelled');
+    release.resolve();
+    await service.close();
+    assert.equal(calls.length, 0);
+  },
+);
+
+test('closing drops a native reply that arrives after storage is closed', async (t) => {
+  const { adapter, service, events, release, options } = await fixture(t);
+  adapter.reconcile = async () => release.promise;
+  const { runId } = await service.submit(context, input);
+  await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+  let completion;
+  await service.reconcile(context, runId, undefined, (pending) => {
+    completion = pending;
+  });
+  assert.ok(completion);
+  await service.close();
+  await options.storage.close();
+  release.resolve({ state: 'succeeded', text: 'too late' });
+  assert.equal((await completion).state, 'unknown_outcome');
+  assert.equal(events.at(-1).state, 'unknown_outcome');
+});

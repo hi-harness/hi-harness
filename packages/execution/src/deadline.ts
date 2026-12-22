@@ -25,14 +25,18 @@ export class Deadline {
     this.timer = setTimeout(() => this.expire(), ms);
   }
 
-  async wait<T>(start: () => Promise<T>): Promise<T> {
+  async wait<T>(start: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
     if (Date.now() >= this.end) throw expired;
+    const abort = () => this.reject?.(signal!.reason);
+    signal?.addEventListener('abort', abort, { once: true });
     try {
       return await new Promise<T>((resolve, reject) => {
         this.reject = reject;
         start().then(resolve, reject);
       });
     } finally {
+      signal?.removeEventListener('abort', abort);
       delete this.reject;
     }
   }

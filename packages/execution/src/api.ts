@@ -30,7 +30,12 @@ export interface ExecutionService {
   ): Promise<RuntimeControlReceipt>;
   canSteerCurrent(context: RequestContext, runId: string): Promise<boolean>;
   /** profileId is supplied from the stored Conversation Session for legacy Run records. */
-  reconcile(context: RequestContext, runId: string, profileId?: string): Promise<Run>;
+  reconcile(
+    context: RequestContext,
+    runId: string,
+    profileId?: string,
+    onPending?: (completion: Promise<Run>) => void,
+  ): Promise<Run>;
   respondUserInput(
     context: RequestContext,
     runId: string,

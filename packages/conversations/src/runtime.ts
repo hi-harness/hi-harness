@@ -1,3 +1,4 @@
+import { waitUntil } from './wait-until.js';
 import { forkOnce, requireSidechatOwner, verifyForkHistory } from './sidechat-fork.js';
 import { sidechatTitleGenerator } from './sidechat-title.js';
 import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
@@ -48,6 +49,7 @@ import type {
 import {
   ContinuationUnavailable,
   ConversationPreparationError,
+  preparationTimeout,
   createManagedConversationService,
   unconfirmedExecution,
   backgroundExpired,
@@ -723,16 +725,23 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           : undefined;
       const binding = freshRunId ? undefined : (lastHistoryBinding ?? conversation.historySession);
       const route = await historyRoute(context, conversation, profileId, binding?.nativeSessionId);
-      const adapter = await options.runtimes.acquire(context, selectedProfile, {
-        conversationId: id,
-        ...(route === 'native'
-          ? {
-              nativeSession: true,
-              ...(binding ? { nativeSessionId: binding.nativeSessionId } : {}),
-            }
-          : {}),
-        ...(pack.runtime?.model ? { model: pack.runtime.model } : {}),
-      });
+      // Session setup happens before execution admission. Bound acquisition and
+      // creation together so a late session can never dispatch this request.
+      const setup = AbortSignal.timeout(options.preparationTimeoutMs ?? 30_000);
+      const adapter = await waitUntil(
+        options.runtimes.acquire(context, selectedProfile, {
+          conversationId: id,
+          ...(route === 'native'
+            ? {
+                nativeSession: true,
+                ...(binding ? { nativeSessionId: binding.nativeSessionId } : {}),
+              }
+            : {}),
+          ...(pack.runtime?.model ? { model: pack.runtime.model } : {}),
+        }),
+        setup,
+      );
+      if (!adapter) throw new Error(preparationTimeout, { cause: setup.reason });
       let closedCurrent = false;
       if (
         current &&
@@ -744,7 +753,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         live.delete(key);
         closedCurrent = true;
       }
-      const session = await adapter.createSession({
+      if (setup.aborted) throw new Error(preparationTimeout, { cause: setup.reason });
+      const creating = adapter.createSession({
         sessionBindingId: freshRunId ?? id,
         ...(conversation.sidechatOrigin ? { sidechatOrigin: conversation.sidechatOrigin } : {}),
         purpose:
@@ -765,6 +775,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             }
           : {}),
       });
+      const session = await waitUntil(creating, setup);
+      if (!session) {
+        void creating
+          .then((late) => adapter.closeSession(late))
+          .catch((error: unknown) =>
+            reportError(context, selectedProfile.kind, 'conversation.release_late_session', error),
+          );
+        throw new Error(preparationTimeout, { cause: setup.reason });
+      }
       const view: ConversationSession = {
         ...(conversation.purpose !== 'history' &&
         replyDelivery(conversation.purpose, pack.runtime?.toolNames, selectedProfile.hostTools) ===
@@ -1093,7 +1112,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   });
   async function update(context: RequestContext, runId: string): Promise<ConversationRunUpdate> {
     const previous = await load(context, runId);
-    const run = await execution.reconcile(context, runId, previous.detail.session.profileId);
+    let pendingInspection: ConversationRunUpdate['pendingInspection'];
+    const run = await execution.reconcile(
+      context,
+      runId,
+      previous.detail.session.profileId,
+      (completion) => {
+        pendingInspection = completion;
+      },
+    );
     const { ledger, detail } = await load(context, runId);
     // A terminal event recorded after `reconcile` read its state is newer than that state;
     // never let the earlier reading put a finished body back to running.
@@ -1130,6 +1157,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       : finalText(record.run);
     return {
       scope: { ...context.scope },
+      ...(pendingInspection && { pendingInspection }),
       resultId: hash([run, detail]),
       runId,
       attemptId: run.attemptId!,

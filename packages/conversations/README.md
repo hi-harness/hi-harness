@@ -115,6 +115,12 @@ ConversationRun 的 starting 保留排队接纳与原生开始的区别；业务
 观察者异常不影响业务结果，执行终态与未知语义不变。
 可信 ContextPack 显式要求 ask 时优先于 PA 的统一 full/auto 选择，供受限后台会话保持审批边界；不改写用户的统一选择，其他会话继续使用原配置。验收见 runtime-integration 中的后台权限用例。
 
+## Session setup and recovery
+
+Opening a new native session uses a separate `preparationTimeoutMs` budget (30 seconds by default) for acquiring the adapter and creating the session together. A late session is closed without sending the request. The execution clock starts after admission.
+
+If a poll expires during restart recovery, the conversation waits up to 30 more seconds for the same lookup. A confirmed reply can then be restored without another model call. If the lookup is still pending, the turn is marked unconfirmed without queuing a replacement. A later confirmation updates the original turn without delivering a second reply.
+
 ## 卡片提交
 
 `submitCard(context,{conversationId,runId,callId,cardId,action,data})` 先校验原工具结果、作用域、主体与会话归属，再沿既有 deliver 保存用户输入。wire text 使用 `<!-- a2ui-response:{"cardId":...,"data":...} -->`；action 为 submit 或 skip，服务端复核 disallowSkip。同一卡片使用稳定 clientMessageId，只允许一次提交，不因重试或刷新再次 steer。

@@ -1,3 +1,4 @@
+import { waitUntil } from './wait-until.js';
 import { withModelUsageSource } from '@hi-harness/model-usage';
 import { extractAttachmentLinks } from '@hi-harness/contracts/chat-attachment';
 import { forkTranscript } from './sidechat-fork.js';
@@ -113,6 +114,7 @@ function dispatchWork(work: Work | undefined) {
   return {
     phase: work.phase,
     forceFullHistory: work.forceFullHistory,
+    recoveringAfterRestart: work.recoveringAfterRestart,
     enqueuedAt: work.enqueuedAt,
     view: {
       turnId: work.view.turnId,
@@ -221,7 +223,7 @@ export class ConversationPreparationError extends Error {
   }
 }
 const terminal = (state: TurnView['state']) => ['succeeded', 'failed', 'cancelled'].includes(state);
-const preparationTimeout = 'Conversation preparation timed out';
+export const preparationTimeout = 'Conversation preparation timed out';
 export const unconfirmedExecution = 'Execution ended without a confirmed result';
 export const backgroundExpired = 'background_start_expired';
 export const backgroundBudgetExhausted = 'background_budget_exhausted';
@@ -346,7 +348,9 @@ export function createManagedConversationService(
   >();
   const retention = Math.max(10, deps.changeRetention ?? 1000);
   let closed = false;
-  const titleShutdown = new AbortController();
+  const shutdown = new AbortController();
+  const watched = new WeakSet<Promise<unknown>>();
+  const lateUpdates = new Set<Promise<unknown>>();
   let stopping = false;
   let closing: Promise<void> | undefined;
   let dispatchPaused = false;
@@ -778,7 +782,7 @@ export function createManagedConversationService(
     } while (cursor);
   }
   async function suggestTitle(context: RequestContext, input: SidechatTitleInput) {
-    const signal = AbortSignal.any([titleShutdown.signal, AbortSignal.timeout(30_000)]);
+    const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(30_000)]);
     await deps.authorizeDispatch(context);
     if ((await checkBackgroundPause(context)) || signal.aborted) return;
     if (
@@ -800,7 +804,32 @@ export function createManagedConversationService(
       await change(state, { type: 'conversation.created', conversation: view });
     });
   }
-  async function accept(context: RequestContext, turnId: string, result: ConversationRunUpdate) {
+  function watchInspection(
+    context: RequestContext,
+    conversationId: string,
+    turnId: string,
+    completion: NonNullable<ConversationRunUpdate['pendingInspection']>,
+  ) {
+    if (watched.has(completion)) return;
+    watched.add(completion);
+    void completion
+      .then(async (run) => {
+        if (stopping || !terminal(run.state)) return;
+        // Reuse the owner and attempt checks for settled turns. Never deliver a second reply.
+        const write = service.reconcileTurn(context, conversationId, turnId);
+        lateUpdates.add(write);
+        try {
+          await write;
+        } finally {
+          lateUpdates.delete(write);
+        }
+      })
+      .catch((error: unknown) =>
+        deps.onError?.(error, context, conversationId, 'conversation.reconcile'),
+      );
+  }
+  async function accept(context: RequestContext, turnId: string, receipt: ConversationRunUpdate) {
+    const { pendingInspection, ...result } = receipt;
     if (dataScopeKey(result.scope) !== dataScopeKey(context.scope))
       throw new ApplicationError('conflict', 'Result scope does not match submitted work');
     await transaction(context, async (state) => {
@@ -897,7 +926,7 @@ export function createManagedConversationService(
         });
       if (result.state === 'unknown_outcome') {
         await settleUnconfirmed(state, work, result.reason || unconfirmedExecution, result.runId);
-        if (!work.recoveringAfterRestart) return;
+        if (pendingInspection || !work.recoveringAfterRestart) return;
       } else {
         work.phase = terminal(result.state) ? 'settled' : 'submitted';
         await update(state, work, {
@@ -1113,6 +1142,8 @@ export function createManagedConversationService(
         message,
       );
     });
+    if (pendingInspection)
+      watchInspection(context, result.owner.conversationId, turnId, pendingInspection);
     await deliverReplyFallbacks(context);
   }
   async function expireQueued(context: RequestContext, conversationId: string) {
@@ -1641,6 +1672,16 @@ export function createManagedConversationService(
       let result = work.view.runId
         ? await execution.reconcile(work.origin, work.view.runId)
         : await execution.submit(work.origin, request);
+      if (result.pendingInspection && work.recoveringAfterRestart) {
+        // A poll expiring is not evidence that the original reply was lost.
+        // Give the same read a bounded recovery window before settling without replay.
+        const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(30_000)]);
+        const finished = await waitUntil(result.pendingInspection, signal);
+        if (stopping) return;
+        if (finished && terminal(finished.state))
+          result = await execution.reconcile(work.origin, result.runId);
+        else if (finished) delete result.pendingInspection;
+      }
       await accept(context, work.view.turnId, result);
       const cancel = await read(
         context,
@@ -1677,6 +1718,7 @@ export function createManagedConversationService(
           state: preparationReason === backgroundExpired ? 'cancelled' : 'failed',
           reason:
             preparationReason === unconfirmedExecution ||
+            preparationReason === preparationTimeout ||
             preparationReason === 'runtime_session_busy' ||
             preparationReason === backgroundExpired
               ? preparationReason
@@ -3212,6 +3254,8 @@ export function createManagedConversationService(
       if (!view.runId || !deps.execution) return view;
       await deps.authorizeDispatch(context);
       const result = await deps.execution.reconcile(context, view.runId);
+      if (result.pendingInspection)
+        watchInspection(context, conversationId, view.turnId, result.pendingInspection);
       if (!terminal(result.state)) return view;
       return transaction(context, async (state) => {
         const work = (await state.get('conversation-work', view.turnId))!;
@@ -3580,10 +3624,11 @@ export function createManagedConversationService(
     close() {
       return (closing ??= (async () => {
         stopping = true;
-        titleShutdown.abort();
+        shutdown.abort();
         clearInterval(timer);
         try {
           await Promise.allSettled([...lanes.values()]);
+          await Promise.allSettled(lateUpdates);
           // Usage and terminal events still read their conversation while execution drains.
           await deps.execution?.close?.();
         } finally {

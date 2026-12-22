@@ -78,31 +78,14 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
   const controlTimeoutMs = Math.min(runTimeoutMs, 5_000);
   const jobs = new Map<string, Job>();
   const unresolved = new Map<string, Job>();
-  const reconciling = new Map<string, Promise<Run>>();
   type Inspection = Awaited<ReturnType<RuntimeAdapter['reconcile']>>;
-  // An adapter may still be waiting for the native result after our poll
-  // returns. Share that read and consume its late receipt on the next poll.
-  const inspections = new Map<string, { result?: Inspection }>();
-  async function inspectOnce(k: string, inspect: () => Promise<Inspection>) {
-    const previous = inspections.get(k);
-    if (previous) {
-      if (previous.result) inspections.delete(k);
-      return previous.result;
-    }
-    const entry: { result?: Inspection } = {};
-    const result = await bounded(controlTimeoutMs, async () => {
-      inspections.set(k, entry);
-      try {
-        entry.result = await inspect();
-        return entry.result;
-      } catch (error) {
-        inspections.delete(k);
-        throw error;
-      }
-    });
-    if (result) inspections.delete(k);
-    return result;
-  }
+  // Bound the caller's wait, not the native read. A late receipt must still
+  // finish the run even if the conversation has stopped polling.
+  const reconciling = new Map<
+    string,
+    { completion: Promise<Run>; poll: Promise<Run | undefined> }
+  >();
+  const writing = new Set<string>();
   let closed = false;
   const key = (context: RequestContext, id: string) =>
     JSON.stringify([dataScopeKey(context.scope), context.principalId, id]);
@@ -221,7 +204,11 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
                 context,
                 profile.profileId,
                 input.runtimeSessionId,
-              ) ?? (await budget.wait(() => options.runtimes.acquire(context, profile)));
+              ) ??
+              (await budget.wait(
+                () => options.runtimes.acquire(context, profile),
+                controller.signal,
+              ));
             const adapter = job.adapter;
             const handle = await budget.wait(() => {
               checkStart();
@@ -367,15 +354,15 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       if (receipt?.status !== 'accepted') throw new Error('execution_control_unconfirmed');
       return service.reconcile(context, id);
     },
-    async reconcile(context, id, profileId) {
+    async reconcile(context, id, profileId, onPending) {
       const run = await service.get(context, id);
       if (!run) throw new Error('execution_not_found');
       const k = key(context, id);
       const job = unresolved.get(k) ?? jobs.get(k);
-      if (run.state === 'unknown_outcome') {
+      if (!closed && run.state === 'unknown_outcome') {
         let pending = reconciling.get(k);
         if (!pending) {
-          pending = (async () => {
+          const completion = (async () => {
             let handle = job?.handle;
             let inspect: () => Promise<Inspection>;
             if (job?.adapter && handle) {
@@ -391,12 +378,14 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
               handle = record.native;
               inspect = async () => {
                 const adapter = await options.runtimes.acquire(context, profile);
-                if (!adapter.reconcilePersisted) return { state: 'unknown_outcome' };
+                if (closed || !adapter.reconcilePersisted) return { state: 'unknown_outcome' };
                 return adapter.reconcilePersisted(handle!);
               };
             }
-            const result = await inspectOnce(k, inspect);
-            if (!result || !['succeeded', 'failed', 'cancelled'].includes(result.state)) return run;
+            if (closed) return run;
+            const result = await inspect();
+            if (closed || !['succeeded', 'failed', 'cancelled'].includes(result.state)) return run;
+            writing.add(k);
             if (result.state === 'succeeded' && result.text !== undefined)
               await options.onEvent(context, run.owner, id, {
                 sequence: 0,
@@ -420,10 +409,18 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             unresolved.delete(k);
             if (job) release(job);
             return structuredClone(record.run);
-          })().finally(() => reconciling.delete(k));
+          })().finally(() => {
+            writing.delete(k);
+            reconciling.delete(k);
+          });
+          pending = { completion, poll: bounded(controlTimeoutMs, () => completion) };
           reconciling.set(k, pending);
         }
-        return pending;
+        const result = await pending.poll;
+        if (result) return result;
+        if (writing.has(k)) return pending.completion;
+        onPending?.(pending.completion);
+        return run;
       }
       return run;
     },
@@ -451,8 +448,9 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
         if (job.adapter && job.handle) void interrupt(job);
       }
       await Promise.allSettled([...jobs.values()].map((j) => j.work));
-      await Promise.allSettled(reconciling.values());
-      inspections.clear();
+      // Drain writes already in progress, never a disconnected native reader.
+      await Promise.allSettled([...writing].map((k) => reconciling.get(k)?.completion));
+      reconciling.clear();
       unresolved.clear();
     },
   };

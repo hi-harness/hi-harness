@@ -231,6 +231,7 @@ export interface RuntimeConversationOptions {
     profileId: string,
   ): Promise<import('@hi-harness/contracts').RuntimeModelSelection | undefined>;
   pollIntervalMs?: number;
+  /** Separate budgets for context preparation and opening a new native session. */
   preparationTimeoutMs?: number;
   /** Absolute budget from execution admission through the terminal receipt, including approvals. */
   runTimeoutMs?: number;
