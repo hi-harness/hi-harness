@@ -102,6 +102,15 @@ struct DesktopLocation {
         return validEncodedSkillName(String(segments[0]))
     }
 
+    static func allowsHarnessInstallRoute(verb: String, path: String) -> Bool {
+        guard path.utf8.count <= 600 else { return false }
+        if verb == "GET" {
+            return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|claude-code|dsh)/status$"#, options: .regularExpression) != nil
+        }
+        guard verb == "POST" else { return false }
+        return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|claude-code|dsh)/(?:install|connect|status)(?:/cancel)?$"#, options: .regularExpression) != nil
+    }
+
     static func allowsChatImage(verb: String, path: String) -> Bool {
         guard verb == "GET", path.utf8.count <= 4096 else { return false }
         if path.hasPrefix("/v1/chat/attachments/") {
