@@ -1,0 +1,19 @@
+apps/desktop/src/renderer/pages/connections/connections.tsx
+  s_d06f181913ff0c::t_034e255753ac69 724-727,1095-1102,1508
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "262a3233482ac06dc0c9571fcce636ced349361b",
+  "prompts": {},
+  "sessions": {
+    "s_d06f181913ff0c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2980e-7573-7b42-858a-3e9726a91590",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
