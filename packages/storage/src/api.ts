@@ -253,6 +253,7 @@ export type OutputIndexQuery =
   | { kind: 'children'; parent: string; after: string }
   | { kind: 'history'; item: string }
   | { kind: 'attention' }
+  | { kind: 'engagement'; after: string }
   | { kind: 'resume'; after: string };
 
 export interface StorageTransaction {

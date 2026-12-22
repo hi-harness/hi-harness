@@ -1,4 +1,4 @@
-import { WIKI_VISIBLE } from '../schema.js';
+import { OPEN_OUTPUT_ENGAGEMENT, WIKI_VISIBLE } from '../schema.js';
 import { prepareCached } from '../stmt-cache.js';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
@@ -852,6 +852,14 @@ export function createSqliteRecordsReader(
       const db = resolveDb(scope, 'main');
       if (!db) return [];
       const scopeVals = scopeTuple(scope);
+      if (query.kind === 'engagement')
+        return prepareCached(
+          db,
+          `SELECT id FROM ${table} WHERE ${OWNER} AND ${OPEN_OUTPUT_ENGAGEMENT}
+            AND json_extract(value,'$.principalId')=? AND id>? ORDER BY id LIMIT 100`,
+        )
+          .all(...scopeVals, principal, query.after)
+          .map((row) => String(row['id']));
       ensureOutputIndex(db, scopeVals);
       let clause: string;
       const args: string[] = [];
