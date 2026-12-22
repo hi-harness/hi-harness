@@ -100,7 +100,13 @@ type AgentScan = {
 // The selection catalog includes default profiles even when the CLI is missing.
 // Probe these profiles directly so a working custom command also remains selectable.
 function needsProfileProbe(kind: RuntimeKind) {
-  return kind === 'dsh' || kind === 'claude-code' || kind === 'gemini' || kind === 'antigravity';
+  return (
+    kind === 'dsh' ||
+    kind === 'claude-code' ||
+    kind === 'gemini' ||
+    kind === 'antigravity' ||
+    kind === 'qoder-cn'
+  );
 }
 
 export function scanSelectionProfiles(
@@ -647,6 +653,7 @@ function AgentSelection({
             'gemini',
             'claude-code',
             'dsh',
+            'qoder-cn',
           ]);
         } finally {
           if (current()) setDetectionPending(false);

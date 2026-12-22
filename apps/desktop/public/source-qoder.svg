@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+  <title>Qoder CN</title>
+  <rect width="24" height="24" rx="6" fill="url(#qoder-bg)"/>
+  <path d="M12 5.2a6.8 6.8 0 1 0 4.3 12.1l1.4 1.4 1.1-1.1-1.4-1.4A6.8 6.8 0 0 0 12 5.2zm0 2.4a4.4 4.4 0 1 1 0 8.8 4.4 4.4 0 0 1 0-8.8z" fill="#fff"/>
+  <circle cx="16.6" cy="16.6" r="1.3" fill="#fff"/>
+  <defs>
+    <linearGradient id="qoder-bg" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1F7AFF"/>
+      <stop offset="1" stop-color="#00C2A8"/>
+    </linearGradient>
+  </defs>
+</svg>

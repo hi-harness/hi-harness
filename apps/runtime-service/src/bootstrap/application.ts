@@ -7,6 +7,7 @@ import {
   acpEntryIdentity,
   claudeCodeLoginCommand,
   openCodeTransport,
+  qoderCnLoginCommand,
   harnessKinds,
   installPluginPackage,
   latestPluginRelease,
@@ -2924,7 +2925,10 @@ async function startWithProvider(
               const entry = await installs.discover(kind, true);
               if (
                 requestedKind &&
-                (kind === 'dsh' || kind === 'claude-code' || kind === 'opencode')
+                (kind === 'dsh' ||
+                  kind === 'claude-code' ||
+                  kind === 'opencode' ||
+                  kind === 'qoder-cn')
               )
                 await nativeRuntime?.runtimes.invalidateManagedEntry(
                   kind,
@@ -2935,6 +2939,8 @@ async function startWithProvider(
               status[kind] = Boolean(entry && !entry.unsupportedOpenCode);
               if (kind === 'claude-code' && entry && canManage)
                 status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
+              if (kind === 'qoder-cn' && entry && canManage)
+                status.qoderCnLoginCommand = qoderCnLoginCommand(entry);
               if (kind === 'opencode' && entry?.version && !entry.unsupportedOpenCode) {
                 status.openCodeVersion = entry.version;
                 if (openCodeTransport(entry.version) === 'acp')
@@ -2958,6 +2964,7 @@ async function startWithProvider(
             kind === 'antigravity' ||
             kind === 'gemini' ||
             kind === 'dsh' ||
+            kind === 'qoder-cn' ||
             (kind === 'codex' && before?.command !== entry.command)
           )
             await nativeRuntime?.runtimes.invalidateManagedEntry(kind);

@@ -45,6 +45,7 @@ const labels: Record<string, string> = {
   antigravity: 'Antigravity',
   pi: 'Pi',
   gemini: 'Gemini CLI',
+  'qoder-cn': 'Qoder CLI CN',
   dsh: 'DeepSeek Harness',
 };
 export function harnessName(kind: string) {

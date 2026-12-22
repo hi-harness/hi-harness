@@ -398,6 +398,19 @@ export async function writeLaunchConfiguration(
             },
           ]
         : []),
+      ...(selected.includes('qoder-cn') &&
+      !additional.some(
+        (profile) =>
+          profile.profileId === 'qoder-cn' || ('kind' in profile && profile.kind === 'qoder-cn'),
+      )
+        ? [
+            {
+              profileId: 'qoder-cn',
+              kind: 'qoder-cn',
+              cwd: join(directory, 'runtime-workspace'),
+            },
+          ]
+        : []),
       ...selected
         .filter((kind) => kind === 'dsh' && !additional.some((p) => p.profileId === kind))
         .map((kind) => ({ profileId: kind, kind, cwd: join(directory, 'runtime-workspace') })),

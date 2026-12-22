@@ -219,6 +219,7 @@ test('zero-profile Runtime separates installation privileges from account-scoped
     antigravity: false,
     gemini: false,
     dsh: false,
+    'qoder-cn': false,
     canManage: false,
   });
   assert.equal((await request(member.token, '/codex')).status, 403);
@@ -555,13 +556,20 @@ test('the desktop proxy supports Antigravity setup and Claude Code installation 
   const member = localAccount('member');
   let antigravityInstalled = false;
   let claudeInstalled = false;
+  let qoderInstalled = false;
   const claudeEntry = { command: "/test/Ada's tools/claude.exe", args: [], version: '2.1.348' };
+  let qoderEntry = {
+    command: "/test/Ada's tools/node",
+    args: ["/test/Ada's tools/qoder/qodercn-npm-dispatcher.cjs"],
+    version: '1.2.2',
+  };
   const installations = {
     discover: async (kind) => {
       if (kind === 'codex') return { command: '/test/codex', args: [], version: '1.0.0' };
       if (kind === 'antigravity' && antigravityInstalled)
         return { command: '/test/agy', args: [], version: '1.5.26' };
       if (kind === 'claude-code' && claudeInstalled) return claudeEntry;
+      if (kind === 'qoder-cn' && qoderInstalled) return qoderEntry;
       return undefined;
     },
     install: async (kind) => {
@@ -569,6 +577,10 @@ test('the desktop proxy supports Antigravity setup and Claude Code installation 
       if (kind === 'claude-code') {
         claudeInstalled = true;
         return claudeEntry;
+      }
+      if (kind === 'qoder-cn') {
+        qoderInstalled = true;
+        return qoderEntry;
       }
       return { version: '1.5.26' };
     },
@@ -675,4 +687,28 @@ test('the desktop proxy supports Antigravity setup and Claude Code installation 
     assert.equal(body['claude-code'], true);
     assert.ok(!('claudeCodeLoginCommand' in body));
   }
+
+  assert.equal((await request(member.token, '/qoder-cn/install', {})).status, 403);
+  assert.deepEqual(await client.installHarness('qoder-cn'), { version: '1.2.2' });
+  const expectedQoderManaged =
+    process.platform === 'win32'
+      ? "& '/test/Ada''s tools/node' '/test/Ada''s tools/qoder/qodercn-npm-dispatcher.cjs' 'login'"
+      : "'/test/Ada'\\''s tools/node' '/test/Ada'\\''s tools/qoder/qodercn-npm-dispatcher.cjs' 'login'";
+  for (const status of [
+    await client.harnessInstallation('qoder-cn'),
+    await client.harnessInstallations(),
+  ]) {
+    assert.equal(status['qoder-cn'], true);
+    assert.equal(status.qoderCnLoginCommand, expectedQoderManaged);
+  }
+  for (const path of ['', '/qoder-cn/status']) {
+    const { body } = await request(member.token, path);
+    assert.equal(body['qoder-cn'], true);
+    assert.ok(!('qoderCnLoginCommand' in body));
+  }
+  qoderEntry = { command: '/test/qodercn', args: [], version: '1.2.1' };
+  assert.equal(
+    (await client.harnessInstallation('qoder-cn')).qoderCnLoginCommand,
+    process.platform === 'win32' ? "& '/test/qodercn' 'login'" : "'/test/qodercn' 'login'",
+  );
 });

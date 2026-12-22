@@ -4092,7 +4092,9 @@ export function ChatView({
                 <Icon name="plus" />
               </button>
               {chat &&
-                (['codex', 'pi', 'claude-code', 'antigravity', 'gemini'].includes(chat.kind) ||
+                (['codex', 'pi', 'claude-code', 'antigravity', 'gemini', 'qoder-cn'].includes(
+                  chat.kind,
+                ) ||
                   (chat.kind === 'opencode' && !!chat.permission)) && (
                   <PermissionMenu
                     label={t('desktop.chat.permission', {

@@ -8,6 +8,7 @@ export const runtimeDisplayOrder = [
   'openclaw',
   'opencode',
   'gemini',
+  'qoder-cn',
   'dsh',
 ] as const satisfies readonly InstallableHarnessKind[];
 
@@ -20,6 +21,7 @@ export const harnessLabels = {
   opencode: 'OpenCode',
   antigravity: 'Antigravity',
   gemini: 'Gemini CLI',
+  'qoder-cn': 'Qoder CLI CN',
 };
 
 export const runtimeIcons = {
@@ -31,6 +33,7 @@ export const runtimeIcons = {
   opencode: './source-opencode.png',
   antigravity: './source-antigravity.svg',
   gemini: './source-gemini.svg',
+  'qoder-cn': './source-qoder.svg',
 };
 
 const runtimeSearchAliases: Partial<Record<InstallableHarnessKind, string[]>> = {

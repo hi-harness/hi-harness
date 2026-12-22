@@ -73,7 +73,11 @@ export type InstallKind = InstallableHarnessKind;
 // Keep the original four installable statuses while including optional drivers selected by the distribution.
 export const harnessKinds = installableHarnessKinds.filter(
   (kind) =>
-    (kind !== 'dsh' && kind !== 'antigravity' && kind !== 'claude-code' && kind !== 'gemini') ||
+    (kind !== 'dsh' &&
+      kind !== 'antigravity' &&
+      kind !== 'claude-code' &&
+      kind !== 'gemini' &&
+      kind !== 'qoder-cn') ||
     selectedHarnesses().includes(kind),
 );
 type ManagedInstallKind = Exclude<InstallKind, 'codex'>;
@@ -81,6 +85,10 @@ type Entry = { command: string; args: string[] };
 export function claudeCodeLoginCommand(entry: Entry) {
   const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
   return (windows ? '& ' : '') + command + ' auth login';
+}
+export function qoderCnLoginCommand(entry: Entry) {
+  const command = [entry.command, ...entry.args, 'login'].map(shellArgument).join(' ');
+  return (windows ? '& ' : '') + command;
 }
 
 const direct = (command: string): Entry => ({ command, args: [] });
@@ -91,7 +99,9 @@ const executableNames = (kind: InstallKind): readonly string[] =>
       ? ['claude']
       : kind === 'opencode'
         ? ['opencode', 'opencode2']
-        : [kind];
+        : kind === 'qoder-cn'
+          ? ['qodercn', 'qoderclicn']
+          : [kind];
 const versions: Record<ManagedInstallKind, string> = {
   dsh: '0.2.2-rc.5',
   pi: '1.5.2',
@@ -101,6 +111,7 @@ const versions: Record<ManagedInstallKind, string> = {
   openclaw: '2026.10.9',
   antigravity: antigravityCliVersion,
   gemini: '0.73.0',
+  'qoder-cn': '1.2.2',
 };
 const piHashes: Record<string, string> = {
   'darwin-arm64': '56b5e194d485ced555667b8ba3276157a8272e9ecde9e001e428af80985bdd9b',
@@ -142,7 +153,9 @@ function managedEntry(kind: ManagedInstallKind, root: string): Entry {
       ? '@deepseek-ai/dsh/lib/bin.js'
       : kind === 'gemini'
         ? '@google/gemini-cli/bundle/gemini.js'
-        : 'openclaw/openclaw.mjs';
+        : kind === 'qoder-cn'
+          ? '@qodercn-ai/qoderclicn/bundle/qodercn-npm-dispatcher.cjs'
+          : 'openclaw/openclaw.mjs';
   return {
     command: join(root, 'runtime', 'node_modules', 'node', 'bin', windows ? 'node.exe' : 'node'),
     args: [join(root, 'node_modules', script)],
@@ -356,7 +369,7 @@ export async function installPluginPackage(
 }
 
 function usesPrivateNode(kind: InstallKind) {
-  return kind === 'dsh' || kind === 'gemini' || kind === 'openclaw';
+  return kind === 'dsh' || kind === 'gemini' || kind === 'qoder-cn' || kind === 'openclaw';
 }
 
 async function installPackage(
@@ -424,7 +437,13 @@ async function installPackage(
       true,
     );
     const packageName =
-      kind === 'dsh' ? '@deepseek-ai/dsh' : kind === 'gemini' ? '@google/gemini-cli' : 'openclaw';
+      kind === 'dsh'
+        ? '@deepseek-ai/dsh'
+        : kind === 'gemini'
+          ? '@google/gemini-cli'
+          : kind === 'qoder-cn'
+            ? '@qodercn-ai/qoderclicn'
+            : 'openclaw';
     await installWith(managedEntry(kind, stage).command, stage, [
       packageName + '@' + versions[kind],
     ]);
@@ -487,7 +506,13 @@ async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSig
         }
       });
     }
-    if (kind === 'pi' || kind === 'dsh' || kind === 'antigravity' || kind === 'gemini') {
+    if (
+      kind === 'pi' ||
+      kind === 'dsh' ||
+      kind === 'antigravity' ||
+      kind === 'gemini' ||
+      kind === 'qoder-cn'
+    ) {
       return await withPrivateTempDirectory(async (cwd) => {
         const env = installEnvironment(cwd);
         if (kind === 'dsh') {
@@ -747,6 +772,15 @@ export function createHarnessInstallations(
           for (const nodeDir of directories)
             yield { command: join(nodeDir, 'node.exe'), args: [script] };
       }
+      if (windows && kind === 'qoder-cn') {
+        const script = join(
+          dir,
+          'node_modules/@qodercn-ai/qoderclicn/bundle/qodercn-npm-dispatcher.cjs',
+        );
+        if (await isLocalRegularFile(script))
+          for (const nodeDir of directories)
+            yield { command: join(nodeDir, 'node.exe'), args: [script] };
+      }
       if (windows && kind === 'pi')
         yield {
           command: process.execPath,
@@ -811,7 +845,8 @@ export function createHarnessInstallations(
       kind !== 'antigravity' &&
       kind !== 'gemini' &&
       kind !== 'dsh' &&
-      kind !== 'claude-code'
+      kind !== 'claude-code' &&
+      kind !== 'qoder-cn'
         ? kind === 'codex'
           ? versionForStatus(entry.command)
           : probeHarnessVersion(entry)

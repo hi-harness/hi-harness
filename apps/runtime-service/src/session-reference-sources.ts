@@ -212,6 +212,14 @@ const registry: {
       });
     },
   },
+  'qoder-cn': {
+    label: 'Qoder CLI CN',
+    iconUrl: '/source-qoder.svg',
+    access: 'profile',
+    // Qoder CLI CN native session transcript references are not implemented yet.
+    enabled: () => false,
+    open: async ({ options }) => createHarness('qoder-cn', options),
+  },
   openclaw: {
     label: 'OpenClaw',
     iconUrl: '/source-openclaw.svg',

@@ -91,7 +91,7 @@ Open **Model usage → Background quota** in Settings to see the current cycle's
 
 ## Development builds
 
-The following changes are available in builds from `main` after v1.2.0. These builds also support [Gemini CLI](../reference/runtimes.md#antigravity-and-gemini-cli-credentials).
+The following changes are available in builds from `main` after v1.2.0. These builds also support [Gemini CLI](../reference/runtimes.md#antigravity-and-gemini-cli-credentials) and Qoder CLI CN (`qodercn`).
 
 In **Settings → Runtime**, the current runtime is listed first, followed by runtimes ready to use and runtimes that need setup or are unavailable. Open a runtime row for its connection status and settings.
 
@@ -122,6 +122,12 @@ If the Runtime cannot read a saved Antigravity or Gemini CLI key, it keeps the f
 With an API key, hi harness adds chat models from the Gemini API only when the installed CLI accepts their IDs in a temporary session. If a page fails to load, the picker keeps the CLI models and any models it has already loaded. It retries the catalog on the next refresh.
 
 Saving or clearing an API key keeps your existing Antigravity side chats and host settings. Development builds install CLI version 1.5.31. The new **Accept edits** mode lets Antigravity edit files in the workspace automatically. Other actions, including commands, keep their approval rules.
+
+### Qoder CLI CN in development builds
+
+Qoder CLI CN uses `qodercn --acp`. It reuses the CLI login; to sign in, run `qodercn login` on the Runtime host, then select **Check again**. A `QODERCN_PERSONAL_ACCESS_TOKEN` or `QODERCN_SERVICE_ACCOUNT_KEY` in the Runtime environment also works.
+
+The driver keeps the CLI's native model list and reasoning options. Permission rules follow the selected in-session mode: **Request approval** uses the CLI default or plan rules, **Auto** maps to accept-edits when available, and **Full access** maps to the CLI's bypass/YOLO mode after confirmation.
 
 ### Claude Code in development builds
 

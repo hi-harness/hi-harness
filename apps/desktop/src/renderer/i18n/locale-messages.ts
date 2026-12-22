@@ -1434,6 +1434,10 @@ export const zhCN = {
     '使用服务主机上的 Antigravity CLI（agy），可用已有登录或 Gemini API Key。',
   'settings.harnessSettings.usesYourConfiguredGemini':
     '使用本机已安装的 Gemini CLI（gemini）及其账号或 API Key 模型。',
+  'settings.harnessSettings.usesYourConfiguredQoderCn':
+    '使用本机已安装的 Qoder CLI CN（qodercn）及其登录账号和模型。',
+  'settings.harnessSettings.qoderCnSignIn':
+    '如需登录，请在服务主机终端运行下面的命令，然后点击「重新检测」。',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
   'settings.harnessSettings.antigravitySignIn':
     '可沿用已有登录。如需登录，在服务主机运行 agy acp --login，然后重新检查。',
@@ -3582,6 +3586,7 @@ export const zhCN = {
   'settings.runtime.pi': '使用已配置的模型，也可以添加新模型。',
   'settings.runtime.openclaw': '安装后连接 OpenClaw 网关。',
   'settings.runtime.gemini': '使用 Google 账号登录，或配置 API Key。',
+  'settings.runtime.qoder-cn': '沿用 Qoder CLI CN 的登录状态，或配置访问令牌。',
   'settings.runtime.opencode': '连接服务主机上的 OpenCode，沿用已有凭据。',
   'settings.runtime.antigravity': '安装后使用 Google 账号登录。',
   'settings.runtime.dsh': '沿用已有的模型配置，或添加 API Key。',
@@ -5602,6 +5607,10 @@ export const en = {
     'Uses Antigravity CLI (agy) on the Runtime host with your existing sign-in or a Gemini API key.',
   'settings.harnessSettings.usesYourConfiguredGemini':
     'Uses your installed Gemini CLI (gemini) and account or API key models.',
+  'settings.harnessSettings.usesYourConfiguredQoderCn':
+    'Uses your installed Qoder CLI CN (qodercn), signed-in account, and models.',
+  'settings.harnessSettings.qoderCnSignIn':
+    'To sign in, run the command below on the service host, then select Check again.',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
   'settings.harnessSettings.antigravitySignIn':
     'Use your existing sign-in or run agy acp --login on the Runtime host, then click Check again.',
@@ -7945,6 +7954,7 @@ export const en = {
   'settings.runtime.pi': 'Use an existing model or add a new one.',
   'settings.runtime.openclaw': 'Connect to the OpenClaw gateway after installation.',
   'settings.runtime.gemini': 'Sign in with Google or configure an API key.',
+  'settings.runtime.qoder-cn': 'Reuse Qoder CLI CN sign-in or configure an access token.',
   'settings.runtime.opencode':
     'Connect to OpenCode on the service host using your saved credentials.',
   'settings.runtime.antigravity': 'Sign in with your Google account after installing.',

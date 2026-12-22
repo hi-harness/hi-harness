@@ -126,6 +126,15 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        kind: z.literal('qoder-cn'),
+        scope: scope.optional(),
+        cwd: filePath,
+        model: z.string().optional(),
+        command: z.string().optional(),
+        commandArgs: z.array(z.string()).optional(),
+      }),
+      z.strictObject({
+        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('claude-code'),
         scope: scope.optional(),
         cwd: filePath,
@@ -278,7 +287,8 @@ export async function assembleRuntime(
               kind === 'antigravity' ||
               kind === 'gemini' ||
               kind === 'claude-code' ||
-              kind === 'dsh',
+              kind === 'dsh' ||
+              kind === 'qoder-cn',
           )
           .map((kind) => ({ profileId: kind, kind, cwd: dirname(resolve(configurationPath)) }));
       const configuredProfiles = raw.profiles as unknown[];
@@ -312,7 +322,11 @@ export async function assembleRuntime(
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'pi') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
-      } else if (profile.kind === 'antigravity' || profile.kind === 'gemini') {
+      } else if (
+        profile.kind === 'antigravity' ||
+        profile.kind === 'gemini' ||
+        profile.kind === 'qoder-cn'
+      ) {
         profile.cwd = resolveConfigPath(profile.cwd, base);
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'claude-code') {
@@ -374,6 +388,7 @@ export async function assembleRuntime(
         profile.kind === 'antigravity' ||
         profile.kind === 'gemini' ||
         profile.kind === 'claude-code' ||
+        profile.kind === 'qoder-cn' ||
         profile.kind === 'opencode' ||
         profile.kind === 'openclaw',
       nativeHistory: profile.kind === 'codex' || profile.kind === 'pi' || profile.kind === 'dsh',
@@ -449,7 +464,11 @@ export async function assembleRuntime(
           historyDirectory: join(storage.databasePath, '..', '..', 'native', 'pi'),
         },
       });
-    else if (profile.kind === 'antigravity' || profile.kind === 'gemini')
+    else if (
+      profile.kind === 'antigravity' ||
+      profile.kind === 'gemini' ||
+      profile.kind === 'qoder-cn'
+    )
       profiles.push({
         ...common,
         driver: {
@@ -1127,7 +1146,8 @@ export async function assembleRuntime(
           profile?.driver.kind === 'antigravity' ||
           profile?.driver.kind === 'gemini' ||
           profile?.driver.kind === 'claude-code' ||
-          profile?.driver.kind === 'dsh'
+          profile?.driver.kind === 'dsh' ||
+          profile?.driver.kind === 'qoder-cn'
             ? profile.driver.options.cwd
             : profile?.driver.kind === 'opencode'
               ? profile.driver.options.directory
