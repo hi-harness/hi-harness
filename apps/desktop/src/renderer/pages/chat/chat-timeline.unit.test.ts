@@ -150,3 +150,15 @@ test('an event marker cannot hide tool failures when no summary renders', () => 
   assert.equal(withAnswer.sidechatRunRows.get(run.runId), answer);
   assert.equal(withAnswer.failedTools, 0);
 });
+
+test('a pending sidechat shows the reply indicator without hiding tool failures', () => {
+  const run = { ...mainRun, status: 'running', failedToolCalls: 1 } as const;
+  const question = message('question', { role: 'user', runId: run.runId });
+  const { rows } = chatTimeline([question], [run], 'history');
+  const pending = sidechatRunPresentation(rows, [run], run, run.runId);
+  assert.equal(pending.sidechatRunRows.size, 0);
+  assert.equal(pending.failedTools, 1);
+  const visible = sidechatRunPresentation(rows, [run], run);
+  assert.equal(visible.sidechatRunRows.get(run.runId), question);
+  assert.equal(visible.failedTools, 0);
+});

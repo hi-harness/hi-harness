@@ -16,7 +16,110 @@ enum CollectorApp {
 }
 
 @main struct CompanionShutdownTest {
+    private static func checkDeferredUnread() {
+        var main = CompanionItem(key: "output:m", kind: "result", conversationId: "m",
+            goalId: nil, runId: "r", approvalId: nil, title: "Reply", summary: "Main",
+            createdAt: "2026-12-21T10:00:00Z", requiresAction: false, systemNotification: false,
+            messageId: "main-message", outputRequestId: "m", outputChannels: [])
+        var goal = CompanionItem(key: "output:g", kind: "result", conversationId: "g",
+            goalId: "goal", runId: "s", approvalId: nil, title: "Reply", summary: "Goal",
+            createdAt: main.createdAt, requiresAction: false, systemNotification: false,
+            messageId: "goal-message", outputRequestId: "g", outputChannels: [])
+        var ledger = CompanionLedger()
+        _ = ledger.receive([])
+        precondition(ledger.receive([main, goal]).isEmpty)
+        precondition(ledger.unread([main, goal]) == CompanionUnread(main: true, goalIds: ["goal"]))
+        precondition(CompanionSpeech([main, goal]) == nil)
+        ledger.markSeen(main.key)
+        var restored = CompanionLedger(seen: Array(ledger.seen), attempted: Array(ledger.attempted))
+        precondition(restored.receive([main, goal]).isEmpty)
+        precondition(restored.unread([main, goal]) == CompanionUnread(main: false, goalIds: ["goal"]))
+        main.outputChannels = ["companion_bubble"]
+        goal.outputChannels = ["companion_bubble"]
+        precondition(restored.receive([main, goal]).map(\.key) == [goal.key])
+        precondition(restored.receive([main, goal]).isEmpty)
+
+        // Losing channels during a claim is not itself permission to retry.
+        goal.outputChannels = []
+        precondition(restored.receive([goal]).isEmpty)
+        goal.outputChannels = ["companion_bubble"]
+        precondition(restored.receive([goal]).isEmpty)
+        // The server withdrew the first offer for quiet hours. Only unread results
+        // may alert, even if the host restarted during the silent interval.
+        main.outputOffer = 1
+        goal.outputOffer = 1
+        goal.outputChannels = []
+        var resumed = CompanionLedger(seen: Array(restored.seen), attempted: Array(restored.attempted))
+        precondition(resumed.receive([goal]).isEmpty)
+        goal.outputChannels = ["desktop_notification", "companion_bubble"]
+        precondition(resumed.receive([main, goal]).map(\.key) == [goal.key])
+        precondition(resumed.receive([goal]).isEmpty)
+        goal.outputOffer = 2
+        goal.seen = true
+        precondition(resumed.receive([goal]).isEmpty)
+    }
+
+    private static func checkBubblePreview() {
+        func reply(_ key: String, _ createdAt: String, action: Bool = false) -> CompanionItem {
+            CompanionItem(key: key, kind: action ? "approval" : "result", conversationId: "main",
+                goalId: nil, runId: nil, approvalId: nil, title: "Reply", summary: key,
+                createdAt: createdAt, requiresAction: action, systemNotification: action)
+        }
+        let first = reply("first", "2026-12-21T10:00:00Z")
+        let newest = reply("newest", "2026-12-21T10:00:00.001Z")
+        var delayed = reply("delayed", "2026-12-21T17:59:59+08:00")
+        delayed.outputRequestId = "claim"
+        delayed.outputChannels = ["companion_bubble"]
+        let visible = CompanionSpeech([first])!
+        let grouped = CompanionSpeech(visible.items + [newest, delayed, first])!
+        precondition(grouped.items.count == 3 && grouped.detail(previews: true) == newest.summary)
+        precondition(CompanionSpeech([newest, first])?.lead == newest)
+        let live = [delayed, newest, first]
+        precondition(grouped.retaining(live, seen: [newest.key])?.lead == first)
+        let tied = reply("tied", newest.createdAt)
+        let updated = CompanionSpeech(grouped.items + [tied])!
+        precondition(updated.lead == tied && updated.retaining([tied] + live, seen: [])?.lead == tied)
+        let approval = reply("private", first.createdAt, action: true)
+        let urgent = CompanionSpeech([approval, newest])!
+        precondition(urgent.lead == approval && urgent.detail(previews: true) == urgent.detail(previews: false))
+        precondition(urgent.retaining([newest], seen: [])?.lead == newest)
+    }
+
+    @MainActor private static func checkBubblePlacement() {
+        let compact = NSRect(x: 0, y: 0, width: 1024, height: 768)
+        // At 450% scale there is room below with a 5pt gap, but neither side fits.
+        let tall = NSRect(x: 224, y: 91, width: 576, height: 630)
+        let below = CompanionSpeechView.frame(near: tall, in: compact)
+        precondition(compact.insetBy(dx: 12, dy: 12).contains(below) && below.maxY == tall.minY - 5)
+        let tight = tall.offsetBy(dx: 0, dy: -12)
+        let flush = CompanionSpeechView.frame(near: tight, in: compact)
+        precondition(compact.contains(flush) && flush.maxY <= tight.minY)
+        // A centered 500% pet leaves no completely clear side on this display.
+        let centered = NSRect(x: 192, y: 34, width: 640, height: 700)
+        let corner = CompanionSpeechView.frame(near: centered, in: compact)
+        precondition(compact.contains(corner) && corner.intersection(centered).size == NSSize(width: 156, height: 40))
+
+        // The second display can be on either side and have a different Dock inset.
+        for screen in [NSRect(x: -1440, y: 25, width: 1440, height: 800),
+                       NSRect(x: 0, y: -90, width: 1280, height: 720)] {
+            let safe = screen.insetBy(dx: 12, dy: 12)
+            let lower = NSRect(x: safe.maxX - 128, y: safe.minY, width: 128, height: 140)
+            let upper = NSRect(x: safe.minX, y: safe.maxY - 140, width: 128, height: 140)
+            let large = NSRect(x: safe.minX, y: safe.midY - 350, width: 640, height: 700)
+            for pet in [lower, upper, large] {
+                let bubble = CompanionSpeechView.frame(near: pet, in: screen)
+                precondition(bubble.size == CompanionSpeechView.size && safe.contains(bubble))
+                precondition(!bubble.intersects(pet))
+            }
+            precondition(CompanionSpeechView.frame(near: lower, in: screen).minY > lower.maxY)
+            precondition(CompanionSpeechView.frame(near: upper, in: screen).maxY < upper.minY)
+        }
+    }
+
     @MainActor static func main() {
+        checkBubblePlacement()
+        checkBubblePreview()
+        checkDeferredUnread()
         var publisher = CompanionUnreadPublisher()
         let empty = CompanionUnread(main: false, goalIds: [])
         let mainOnly = CompanionUnread(main: true, goalIds: [])
@@ -62,6 +165,38 @@ enum CollectorApp {
         precondition(publisher.beginPublish(identity: "second", unread: empty) != nil)
         precondition(publisher.beginPublish(identity: "second", unread: goals) != nil)
 
+        // The first snapshot is scoped to the ledger, even if the prior PA was online.
+        var ledger = CompanionLedger()
+        var result = CompanionItem(key: "reply", kind: "result", conversationId: "chat", goalId: nil,
+            runId: nil, approvalId: nil, title: "Reply", summary: "Text", createdAt: "",
+            requiresAction: false, systemNotification: false, outputRequestId: "request",
+            outputChannels: ["companion_bubble"])
+        precondition(ledger.receive([result]).isEmpty && ledger.visible([result]) == [result])
+        ledger = CompanionLedger()
+        precondition(ledger.receive([]).isEmpty && ledger.receive([result]) == [result])
+        let bubble = CompanionSpeech([result])!
+        result.outputChannels = []
+        result.summary = "Snapshot after claim"
+        precondition(bubble.retaining([result], seen: []) == bubble)
+        result.seen = true
+        precondition(bubble.retaining([result], seen: []) == nil)
+        ledger.disconnected()
+        precondition(ledger.receive([result]).isEmpty && ledger.visible([result]).isEmpty)
+
+        // The same result can acquire a new summary and destination without a new alert.
+        let goal = CompanionItem(key: "result:source-run", kind: "result", conversationId: "goal-chat",
+            goalId: "g1", runId: "source-run", approvalId: nil, title: "Goal", summary: "Draft",
+            createdAt: "", requiresAction: false, systemNotification: false)
+        var report = CompanionItem(key: goal.key, kind: "result", conversationId: "main", goalId: nil,
+            runId: "main-reply", approvalId: nil, title: "Main Chat", summary: "Report ready",
+            createdAt: "", requiresAction: false, systemNotification: false, messageId: "spoken-reply")
+        let original = CompanionSpeech([goal])!
+        let refreshed = original.retaining([report], seen: [])
+        precondition(refreshed?.lead == report && refreshed?.detail(previews: true) == "Report ready")
+        precondition(original.retaining([report], seen: [goal.key]) == nil)
+        report.outputChannels = []
+        precondition(original.retaining([report], seen: []) == nil)
+
         var dock = CompanionPetDock()
         let pet = CGRect(x: 10, y: 10, width: 100, height: 100)
         let message = CGRect(x: 100, y: 100, width: 160, height: 60)
@@ -86,6 +221,8 @@ enum CollectorApp {
             model.onOpen = { _ in opened = true }
             model.isForeground = { false }
             do {
+                try await checkChat(accounts)
+                try await checkReconnect(accounts, config)
                 try model.setPetScale(0.25)
                 precondition(model.petScale == 0.25)
                 try model.setPetScale(5)
@@ -132,7 +269,7 @@ enum CollectorApp {
                 guard model.items.isEmpty && model.speech == nil && !opened else { throw NSError(domain: "shutdown-revived", code: 4) }
                 guard app.windows.isEmpty else { throw NSError(domain: "shutdown-created-window", code: 5) }
                 let after = try await accounts.request("/test/status") as! [String: Any]
-                guard after["notificationRequests"] as? Int == 2 else { throw NSError(domain: "shutdown-restarted-requests", code: 6) }
+                guard after["notificationRequests"] as? Int == 6 else { throw NSError(domain: "shutdown-restarted-requests", code: 6) }
                 model.close()
                 print("native companion shutdown passed")
                 exit(0)
@@ -144,6 +281,53 @@ enum CollectorApp {
         }
         app.run()
     }
+    @MainActor static func checkChat(_ accounts: DesktopAccounts) async throws {
+        let chat = CompanionChat(accounts: accounts)
+        chat.bind()
+        for (index, text) in ["  A ", "B", "A", "B", "A", "A", "C", "C"].enumerated() {
+            if index == 7 {
+                chat.reset()
+                chat.bind()
+            }
+            chat.draft = text
+            precondition(chat.canSend)
+            chat.send()
+            try await until { !chat.sending }
+            if [0, 1, 2, 6].contains(index) {
+                precondition(chat.error == .unconfirmed && chat.draft == text)
+            } else {
+                precondition(chat.error == nil && chat.draft.isEmpty)
+            }
+        }
+    }
+
+    @MainActor static func checkReconnect(_ accounts: DesktopAccounts, _ config: CollectorConfig) async throws {
+        var ledger = CompanionLedger()
+        var cursors: [String] = []
+        var fresh: [String] = []
+        var disconnected = false
+        let feed = CompanionAttention(accounts: accounts, config: config) { event in
+            switch event {
+            case .reading: break
+            case .snapshot(let snapshot):
+                cursors.append(snapshot.cursor)
+                fresh += ledger.receive(snapshot.items).map(\.key)
+            case .disconnected:
+                ledger.disconnected()
+                disconnected = true
+            case .signedOut:
+                preconditionFailure("Socket loss must preserve the account")
+            }
+        }
+        defer { feed.close() }
+        feed.refresh()
+        try await until { disconnected }
+        _ = try await accounts.request("/test/stale", post: true)
+        try await until { cursors.count >= 3 }
+        precondition(cursors == ["phase-1", "phase-3", "phase-4"], "Unexpected reads: \(cursors)")
+        precondition(fresh == ["fresh"], "The reconnect baseline must not replay missed items: \(fresh)")
+    }
+
     @MainActor static func until(_ predicate: () -> Bool) async throws {
         for _ in 0..<100 {
             if predicate() { return }

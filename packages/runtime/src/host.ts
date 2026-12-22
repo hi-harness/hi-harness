@@ -1150,7 +1150,7 @@ export function createRuntimeHost(
       return [...profiles.values()].flatMap((profile) => {
         if (!permitted(context, profile)) return [];
         if (!profile.referenceSource) return [];
-        const { open, provider, ...source } = profile.referenceSource;
+        const { open, provider, isAvailable, ...source } = profile.referenceSource;
         const resource = async (): Promise<Harness> => {
           authorized(context, profile.profileId);
           const key = cachePrefix(context, profile.profileId);
@@ -1162,7 +1162,7 @@ export function createRuntimeHost(
             await cached.dispose();
             return resource();
           }
-          const reader = await open();
+          const reader = await open(context);
           const existing = referenceReaders.get(key);
           if (key !== cachePrefix(context, profile.profileId)) {
             await reader.dispose();
@@ -1176,20 +1176,24 @@ export function createRuntimeHost(
           referenceReaders.set(key, reader);
           return reader;
         };
-        if (provider)
-          return [
-            provider(
-              resource,
-              readTranscript &&
-                ((id) => {
-                  authorized(context, profile.profileId);
-                  return readTranscript(profile.profileId, id);
-                }),
-            ),
-          ];
+        const availability = isAvailable
+          ? { isAvailable: () => isAvailable(context, resource) }
+          : {};
+        if (provider) {
+          const reader = provider(
+            resource,
+            readTranscript &&
+              ((id) => {
+                authorized(context, profile.profileId);
+                return readTranscript(profile.profileId, id);
+              }),
+          );
+          return [isAvailable ? { ...reader, ...availability } : reader];
+        }
         return [
           {
             ...source,
+            ...availability,
             list: async (query: string, cursor?: string) =>
               listReferencePage(await resource(), query, cursor),
             projects: async (input: Omit<SessionReferenceProjectsInput, 'sourceId'>) =>

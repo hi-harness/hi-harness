@@ -26,7 +26,9 @@ For runtimes that accept image blocks or image links, a turn can include up to e
 
 ## Read a local image in an assistant reply
 
-An assistant can place `![Diagram](<architecture diagram.png>)` between two paragraphs. The Runtime stores the original Markdown. Mobile and Web receive a reference such as `/v1/chat/conversations/c1/messages/m1/inline-images/0`. Desktop keeps its local image handling. An inline illustration does not create an attachment or an artifact.
+An assistant can place `![Diagram](<architecture diagram.png>)` between two paragraphs. The Runtime stores the original Markdown. Mobile and Web receive a reference such as `/v1/chat/conversations/c1/messages/m1/inline-images/0`. An inline illustration does not create an attachment or an artifact.
+
+Desktop keeps the original Markdown. For an assistant image such as `![Diagram](file:///work/diagram.png)` or `![Diagram](/work/diagram.png)`, the Gateway includes the target and its original index in `inlineFileImages`. Desktop requests the image by conversation ID, message ID and index. For phone uploads and desktop attachments, including drafts, Desktop uses `/v1/chat/attachments/{attachmentId}/content`. A local attachment link and its matching ID render once. Both routes require authentication. The preview reuses the loaded image without opening a file path.
 
 Use the Client SDK's `splitChatInlineImages` with the conversation and message IDs. For a visible image, pass its returned path and the authenticated binary transport to `readChatInlineImage`. The Gateway resolves the zero-based index from the original reply and checks the account, conversation and file location on each read. The client cannot supply a filesystem path. Supported images are PNG, JPEG, GIF and WebP up to 10 MiB. If the original file moves or disappears, the image may be unavailable when the conversation reopens.
 

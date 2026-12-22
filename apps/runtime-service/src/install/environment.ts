@@ -1,3 +1,5 @@
+export const npmMetadataTimeoutMs = 15_000;
+
 /** Format arguments for the service host's POSIX shell or PowerShell. */
 export function shellArgument(value: string) {
   return "'" + value.replaceAll("'", process.platform === 'win32' ? "''" : "'\\''") + "'";

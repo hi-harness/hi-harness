@@ -54,6 +54,8 @@ export interface ChatMessage {
   /** Only the final inherited reply links to the immediate parent side chat. */
   forkedFromConversationId?: string;
   text: string;
+  /** On Desktop, map local Markdown targets to the original reply's local image indices without changing the text. */
+  inlineFileImages?: readonly { url: string; index: number }[];
   attachments?: import('./chat-attachment.js').ChatAttachmentView[];
   references?: import('./session-reference.js').MessageReference[];
   quote?: import('./message-quote.js').MessageQuote;

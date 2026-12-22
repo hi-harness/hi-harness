@@ -26,7 +26,9 @@
 
 ## 读取助手回复中的本地图片
 
-助手可以在两段正文之间插入 `![架构图](<architecture diagram.png>)`。Runtime 保存原始 Markdown，移动端和 Web 收到形如 `/v1/chat/conversations/c1/messages/m1/inline-images/0` 的引用。桌面端保留现有的本地图片展示方式。正文插图不会自动创建附件或产物。
+助手可以在两段正文之间插入 `![架构图](<architecture diagram.png>)`。Runtime 保存原始 Markdown，移动端和 Web 收到形如 `/v1/chat/conversations/c1/messages/m1/inline-images/0` 的引用。正文插图不会自动创建附件或产物。
+
+桌面端保留原始 Markdown。对于助手回复中的 `![架构图](file:///work/diagram.png)` 或 `![架构图](/work/diagram.png)`，Gateway 在 `inlineFileImages` 中返回图片目标和原始序号。桌面端按会话 ID、消息 ID 和序号请求图片。手机上传的图片、桌面附件及草稿都通过 `/v1/chat/attachments/{attachmentId}/content` 读取。本地附件链接和对应 ID 同时存在时，图片只显示一次。两个接口都要求身份认证。预览直接复用已加载的图片，无需按路径打开文件。
 
 使用 Client SDK 的 `splitChatInlineImages` 解析正文，传入会话和消息 ID。图片进入可见区域后，把解析得到的路径和已认证的二进制传输方法交给 `readChatInlineImage`。Gateway 每次读取时根据原始回复和从零开始的图片序号定位文件，检查账号、会话和文件访问范围。客户端不能指定文件系统路径。支持不超过 10 MiB 的 PNG、JPEG、GIF 和 WebP。原文件移动或删除后，重新打开对话时图片可能无法显示。
 

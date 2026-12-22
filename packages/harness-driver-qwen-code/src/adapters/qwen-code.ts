@@ -1,14 +1,38 @@
+import { createHash } from 'node:crypto';
 import {
   AcpRpcError,
   AcpSessionDriver,
   AcpTransportError,
+  asAcpRecord,
   type AcpInitializeResult,
   type AcpMcpBridgeOptions,
   type AcpModeInfo,
+  type AcpModelInfo,
 } from '@hi-harness/harness-adapter/driver-acp';
-import type { RunFailureReason, Snapshot } from '@hi-harness/harness-adapter/driver';
+import type {
+  ModelSelection,
+  RunFailureReason,
+  Snapshot,
+} from '@hi-harness/harness-adapter/driver';
 import type { QwenCodeOptions } from '@hi-harness/harness-driver-qwen-code/contract';
 export type { QwenCodeOptions } from '@hi-harness/harness-driver-qwen-code/contract';
+
+function qwenModelProvider(model: AcpModelInfo): string | undefined {
+  const meta = asAcpRecord(model._meta);
+  if (!meta) return undefined;
+  const authType = typeof meta.authType === 'string' && meta.authType ? meta.authType : undefined;
+  if (!authType) return undefined;
+  const digest =
+    typeof meta.channelBaseUrlDigest === 'string' && meta.channelBaseUrlDigest
+      ? meta.channelBaseUrlDigest
+      : undefined;
+  const baseUrl = typeof meta.baseUrl === 'string' && meta.baseUrl ? meta.baseUrl : undefined;
+  const endpoint =
+    digest ??
+    (baseUrl ? 'sha256:' + createHash('sha256').update(baseUrl).digest('hex') : 'default');
+  const envKey = typeof meta.envKey === 'string' && meta.envKey ? meta.envKey : '';
+  return `qwen:${authType}:${endpoint}${envKey ? `:${envKey}` : ''}`;
+}
 
 /** External Qwen Code CLI (`qwen --acp`) over ACP stdio JSON-RPC + loopback HTTP MCP bridge. */
 export class QwenCodeDriver extends AcpSessionDriver {
@@ -34,6 +58,23 @@ export class QwenCodeDriver extends AcpSessionDriver {
       serverName: 'hi-harness-qwen-code',
       callIdPrefix: 'qwen-mcp-',
     };
+  }
+
+  protected override modelProvider(model: AcpModelInfo): string | undefined {
+    return qwenModelProvider(model);
+  }
+
+  protected override matchModelSelection(model: AcpModelInfo, selection: ModelSelection): boolean {
+    const provider = this.modelProvider(model);
+    if (selection.provider !== undefined) {
+      if (provider !== selection.provider) return false;
+      if (model.modelId === selection.id) return true;
+      const meta = asAcpRecord(model._meta);
+      const baseModelId = typeof meta?.baseModelId === 'string' ? meta.baseModelId : undefined;
+      const authType = typeof meta?.authType === 'string' ? meta.authType : undefined;
+      return Boolean(baseModelId && authType && selection.id === `${baseModelId}(${authType})`);
+    }
+    return model.modelId === selection.id;
   }
 
   protected override mapPermissionMode(

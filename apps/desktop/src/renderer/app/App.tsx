@@ -1055,7 +1055,6 @@ function PersonalAgentApp({
   }
 
   const agentName = desktopAgentName(agent);
-  const [mainGreeting, setMainGreeting] = useState(0);
   const [mainReplyPreview, setMainReplyPreview] = useState('');
   const mainChatColor = useMainChatColor();
   const themeScope = JSON.stringify([session.account.tenantId, session.account.accountId]);
@@ -1946,6 +1945,22 @@ function PersonalAgentApp({
             key={dataScopeKey(scope)}
             scope={scope}
             countSlot={runtimeCountSlot}
+            isolation={
+              !hasSetup(session.account.providerId) &&
+              !workbenchEnabled &&
+              (typeof installedStatus?.codexIsolation === 'boolean' ? (
+                <CodexIsolationSettings
+                  key={String(installedStatus.codexIsolation)}
+                  enabled={installedStatus.codexIsolation}
+                  archiveAvailable={installedStatus.codexArchiveAvailable === true}
+                />
+              ) : (
+                <div className="runtime-isolation-unavailable settings-group">
+                  <strong>{t('settings.App.codexDirectoryIsolation')}</strong>
+                  <p>{t('settings.App.thisLaunchModeDoesNot')}</p>
+                </div>
+              ))
+            }
             selection={selection}
             codexWarning={installedStatus?.codexWarning}
             initiallyExpandCodex={openCodexRepair}
@@ -2278,20 +2293,6 @@ function PersonalAgentApp({
       {settingsPage === 'runtime' && (
         <section className="page runtime-settings grouped-settings">
           <div ref={setRuntimeSettingsContainer} />
-          {!hasSetup(session.account.providerId) &&
-            !workbenchEnabled &&
-            (typeof installedStatus?.codexIsolation === 'boolean' ? (
-              <CodexIsolationSettings
-                key={String(installedStatus.codexIsolation)}
-                enabled={installedStatus.codexIsolation}
-                archiveAvailable={installedStatus.codexArchiveAvailable === true}
-              />
-            ) : (
-              <div className="runtime-isolation-unavailable settings-group">
-                <strong>{t('settings.App.codexDirectoryIsolation')}</strong>
-                <p>{t('settings.App.thisLaunchModeDoesNot')}</p>
-              </div>
-            ))}
         </section>
       )}
       {settingsPage === 'models' && (
@@ -2458,13 +2459,10 @@ function PersonalAgentApp({
                 aria-current={chatTarget.kind === 'main' ? 'page' : undefined}
                 aria-label={mainChatLabel}
                 data-ui-tooltip={mainChatLabel}
-                onClick={() => {
-                  setMainGreeting(performance.now());
-                  navigate('chat');
-                }}
+                onClick={() => navigate('chat')}
               >
                 <MainChatCardContent
-                  avatar={<Avatar greeting={mainGreeting} onReadyChange={setRailAvatarReady} />}
+                  avatar={<Avatar still onReadyChange={setRailAvatarReady} />}
                   agentName={agentName}
                   message={mainChatPreview}
                 />
@@ -2577,25 +2575,6 @@ function PersonalAgentApp({
               onNavigate={navigate}
               onClose={closeSettings}
               storageSpaceAvailable={storageSpaceAvailable}
-              headingActions={
-                showStorageSpace && (
-                  <button
-                    type="button"
-                    className="icon-button storage-refresh"
-                    aria-label={
-                      storageSpace.busy === 'refresh'
-                        ? t('settings.App.refreshing2')
-                        : t('settings.App.refreshStorage')
-                    }
-                    aria-busy={storageSpace.busy === 'refresh'}
-                    data-ui-tooltip={t('settings.App.refreshStorage')}
-                    disabled={Boolean(storageSpace.busy)}
-                    onClick={storageSpace.refresh}
-                  >
-                    <Icon name="refresh" />
-                  </button>
-                )
-              }
               connectionsNeedAttention={connectorCli.needsAttention}
               runtimeCountRef={setRuntimeCountSlot}
               extraPages={pages.items.filter((item) => item.id.includes(':'))}

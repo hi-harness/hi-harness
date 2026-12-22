@@ -165,6 +165,7 @@ export interface AcpModelInfo {
   modelId: string;
   name?: string;
   description?: string;
+  _meta?: Record<string, unknown>;
 }
 
 export interface AcpModeInfo {
@@ -666,19 +667,26 @@ export function findAcpModelConfig(result: AcpSessionResult): AcpConfigOption | 
     : undefined;
 }
 
-export function extractAcpModels(result: AcpSessionResult): HarnessModel[] {
+export function extractAcpModels(
+  result: AcpSessionResult,
+  providerFor?: (item: AcpModelInfo) => string | undefined,
+): HarnessModel[] {
   const models = result.models?.availableModels;
   if (Array.isArray(models) && models.length) {
     const defaultId = result.models?.currentModelId;
     return models
       .filter((item) => typeof item.modelId === 'string' && item.modelId)
-      .map((item) => ({
-        id: item.modelId,
-        name: item.name || item.modelId,
-        source: 'native' as const,
-        ...(item.description ? { description: item.description } : {}),
-        ...(item.modelId === defaultId ? { isDefault: true } : {}),
-      }));
+      .map((item) => {
+        const provider = providerFor?.(item);
+        return {
+          id: item.modelId,
+          name: item.name || item.modelId,
+          source: 'native' as const,
+          ...(provider ? { provider } : {}),
+          ...(item.description ? { description: item.description } : {}),
+          ...(item.modelId === defaultId ? { isDefault: true } : {}),
+        };
+      });
   }
   const config = findAcpModelConfig(result);
   if (!config || !Array.isArray(config.options)) return [];
@@ -824,6 +832,21 @@ export abstract class AcpSessionDriver implements DriverPort {
     };
   }
 
+  /** Stable provider connection identity for a native model, when the ACP peer exposes one. */
+  protected modelProvider(_model: AcpModelInfo): string | undefined {
+    return undefined;
+  }
+
+  protected matchModelSelection(model: AcpModelInfo, selection: ModelSelection): boolean {
+    const provider = this.modelProvider(model);
+    return (
+      model.modelId === selection.id &&
+      (selection.provider === undefined ||
+        provider === undefined ||
+        provider === selection.provider)
+    );
+  }
+
   protected mapUsage(raw: unknown): TokenUsage | undefined {
     return mapAcpUsage(raw);
   }
@@ -896,7 +919,7 @@ export abstract class AcpSessionDriver implements DriverPort {
     _env: NodeJS.ProcessEnv,
     _client: AcpClient,
   ): Promise<{ models: HarnessModel[]; cacheable: boolean }> {
-    const models = extractAcpModels(created);
+    const models = extractAcpModels(created, (item) => this.modelProvider(item));
     return { models, cacheable: models.length > 0 };
   }
 
@@ -1152,7 +1175,7 @@ export abstract class AcpSessionDriver implements DriverPort {
     if (this.disposed) throw new Error('Driver disposed');
     this.mapPermissionMode(snapshot.permission);
     const cwd = snapshot.cwd ?? this.options.cwd;
-    const targetModelId = snapshot.model?.id ?? this.options.model;
+    let targetModelId = snapshot.model?.id ?? this.options.model;
     const bridge = snapshot.tools.length
       ? await AcpMcpHttpBridge.start(snapshot.tools, this.mcpBridgeOptions())
       : undefined;
@@ -1198,13 +1221,31 @@ export abstract class AcpSessionDriver implements DriverPort {
       const nativeId = result.sessionId || resumeId;
       if (!nativeId) throw new Error(`${this.label} ACP returned no sessionId`);
 
-      const hasNativeModels =
-        Array.isArray(result.models?.availableModels) && result.models.availableModels.length > 0;
+      const nativeModelInfos = Array.isArray(result.models?.availableModels)
+        ? result.models.availableModels.filter(
+            (item) => typeof item?.modelId === 'string' && item.modelId.length > 0,
+          )
+        : [];
+      const hasNativeModels = nativeModelInfos.length > 0;
       const modelConfig = findAcpModelConfig(result);
       const modelConfigId = modelConfig?.id;
       let activeModelId = hasNativeModels
         ? result.models?.currentModelId
         : (modelConfig?.currentValue ?? result.models?.currentModelId ?? targetModelId);
+      if (snapshot.model?.provider) {
+        if (!hasNativeModels) throw new Error('model_provider_unavailable');
+        const matches = nativeModelInfos.filter((item) =>
+          this.matchModelSelection(item, snapshot.model!),
+        );
+        if (matches.length !== 1) throw new Error('model_provider_unavailable');
+        targetModelId = matches[0]!.modelId;
+        const active = nativeModelInfos.find((item) => item.modelId === activeModelId);
+        if (
+          targetModelId === activeModelId &&
+          (!active || this.modelProvider(active) !== snapshot.model.provider)
+        )
+          throw new Error('model_provider_unavailable');
+      }
       const initialModelId = activeModelId;
       if (targetModelId && targetModelId !== activeModelId) {
         await this.applySessionModel(

@@ -8,6 +8,7 @@ import type { ChatMessage, MessageQuote, MessageQuoteInput } from '@hi-harness/c
 import { Icon } from '../../../ui/components.js';
 import { desktopIdentity } from '../../../host/account-client.js';
 import { attachmentRequest, attachmentSummary } from '../attachments.js';
+import { imageActions } from '../chat-image.js';
 import { messageClipboardText } from './message-references.js';
 import { messageTime } from './message-time.js';
 import { EventReference } from '../event-reference.js';
@@ -149,7 +150,7 @@ export function QuotableMessage({
     x: number;
     y: number;
     keyboard: boolean;
-    image?: { path: string; messageImage: boolean } | undefined;
+    image?: ReturnType<typeof imageActions>;
     file?: string | undefined;
   }>();
   const [fileError, setFileError] = useState('');
@@ -246,7 +247,7 @@ export function QuotableMessage({
     onQuote(input);
   }
   function openContextMenu(target: Element, x: number, y: number, keyboard: boolean) {
-    const image = target.closest<HTMLElement>('[data-image-path]');
+    const image = imageActions(target);
     const file = target.closest<HTMLElement>('[data-file-path]')?.dataset.filePath;
     menuOrigin.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -255,9 +256,7 @@ export function QuotableMessage({
       x: Math.min(x, window.innerWidth - 180),
       y: Math.max(8, Math.min(y, window.innerHeight - (file ? 240 : image ? 190 : 150))),
       keyboard,
-      image: image?.dataset.imagePath
-        ? { path: image.dataset.imagePath, messageImage: image.dataset.messageImage === 'true' }
-        : undefined,
+      image,
       file,
     });
   }
@@ -391,7 +390,7 @@ export function QuotableMessage({
                 ))}
               </>
             )}
-            {(menu.file || menu.image) && onAddFile && (desktopBridge() || windowsHost()) && (
+            {(menu.file || menu.image?.path) && onAddFile && (desktopBridge() || windowsHost()) && (
               <button
                 type="button"
                 role="menuitem"
@@ -417,13 +416,7 @@ export function QuotableMessage({
               role="menuitem"
               onClick={() => {
                 if (menu.image)
-                  void attachmentRequest(
-                    menu.image.messageImage ? 'copyMessageImage' : 'copyImage',
-                    {
-                      path: menu.image.path,
-                      conversationId,
-                    },
-                  ).then(
+                  void menu.image.copy().then(
                     () => setCopyState('copied'),
                     () => setCopyState('failed'),
                   );
@@ -439,19 +432,7 @@ export function QuotableMessage({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  const image = menu.image;
-                  if (!image) return;
-                  if (windowsHost())
-                    body.current
-                      ?.querySelector<HTMLButtonElement>(
-                        `button[data-image-path="${CSS.escape(image.path)}"]`,
-                      )
-                      ?.click();
-                  else
-                    void attachmentRequest(
-                      image.messageImage ? 'previewMessageImage' : 'previewImage',
-                      { path: image.path, conversationId },
-                    ).catch(() => setCopyState('failed'));
+                  menu.image?.preview();
                   setMenu(undefined);
                 }}
               >

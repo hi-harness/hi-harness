@@ -341,7 +341,11 @@ internal sealed class DesktopWindow : Window
             };
             toast.Click += (_, _) => notifications?.SetToastEnabled(!toast.Checked);
         }
-        Activated += (_, _) => pet?.RefreshViewedConversation();
+        Activated += (_, _) => {
+            // A system toast may be in flight even if the pet window is hidden.
+            Pets?.InterruptDelivery();
+            Pets?.RefreshViewedConversation();
+        };
         PreviewKeyDown += CloseOnShortcut;
         Loaded += Start;
     }
@@ -361,8 +365,8 @@ internal sealed class DesktopWindow : Window
                 runtime.ScopeChanged += ClearHiddenDraft;
                 if (runtime.PairedDevice != null) notifications = new WindowsNotifications(runtime, this);
             }
-            Pets = new WindowsPets(runtime, this, petData, petAssets);
-            if (notifications != null) notifications.Attention += Pets.UpdateAttention;
+            Pets = new WindowsPets(runtime, this, petData, petAssets,
+                notifications == null ? null : notifications.PrepareToast);
             Pets.SelectionChanged += identity => PetCore?.PostWebMessageAsJson(JsonSerializer.Serialize(new { petChanged = identity }));
             ready = true;
             InitializeWebView();
@@ -456,19 +460,17 @@ internal sealed class DesktopWindow : Window
     {
         companionIdentity = identity;
         companionConversation = conversation is { Length: > 0 and <= 160 } ? conversation : null;
-        pet?.RefreshViewedConversation();
+        Pets?.RefreshViewedConversation();
     }
     internal string? ViewedCompanionConversation =>
         IsMainForeground && companionIdentity != null && companionIdentity == Pets?.Identity
             ? companionConversation : null;
 
     internal bool PetVisible => pet?.IsVisible == true;
-    internal void RefreshPetAttention()
-    {
-        if (notifications != null) notifications.RefreshAttention();
-        else Pets?.RefreshDevAttention();
-    }
+    internal void NotificationConnectionChanged(bool disconnected) => notifications?.Reset(disconnected);
     internal bool PetReading => pet?.Reading == true;
+    internal bool ShowPetBubble(JsonElement item, string identity, string? preview) =>
+        pet?.ShowBubble(item, identity, preview) == true;
     internal void SetPetVisibility(bool visible)
     {
         if (Pets == null || closed) return;
@@ -477,6 +479,7 @@ internal sealed class DesktopWindow : Window
         {
             pet ??= new CompanionWindow(petData, this, Pets);
             pet.Show();
+            if (Pets.Attention == null) Pets.RefreshAttention();
             File.Delete(file);
         }
         else
@@ -486,6 +489,7 @@ internal sealed class DesktopWindow : Window
                 pet.Close();
                 pet = null;
             }
+            Pets.Hidden();
             File.WriteAllText(file, "");
         }
         SetMenuLanguage(english);
@@ -768,7 +772,6 @@ internal sealed class DesktopWindow : Window
         releaseTimer.Stop();
         if (runtime != null) runtime.ScopeChanged -= ClearHiddenDraft;
         hiddenDraft = null;
-        if (notifications != null && Pets != null) notifications.Attention -= Pets.UpdateAttention;
         notifications?.Dispose();
         pet?.Close();
         Pets?.Dispose();

@@ -1,5 +1,7 @@
 # @hi-harness/contracts
 
+`AttentionItem.key` 标识同一条消息的已读状态。可选的 `outputOffer` 是同一输出请求被撤回后再次开放提醒的编号，缺省表示首次投递。客户端按消息键与编号一起去重，仍以 `outputChannels` 判断可用渠道。
+
 `PluginView.installationId` 是 Runtime 签发的当前操作目标，换装、撤权或重启后失效。桌面确认、保存配置和启停时原样传回。新安装明确传入 `null` 表示预期当前没有安装该包。无预览的单步 CLI 命令可省略此字段。
 
 `PluginView.details` 提供可选的包信息、历史版本、权限变化、已撤权限和本次会话的诊断事件。`PluginTrialInput` 接受单个压缩包或相对路径文件集，`PluginTrialReview` 描述执行前可核对的声明。`developmentTrial.removable` 标识可在桌面结束的试装。

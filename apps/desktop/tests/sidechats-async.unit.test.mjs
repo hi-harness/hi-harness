@@ -149,6 +149,8 @@ function sidebar(t, client) {
     changed: () => events.dispatchEvent(new Event('hh-sidechats-changed')),
     invalidate: (...ids) =>
       events.dispatchEvent(new CustomEvent('hh-sidechats-changed', { detail: ids })),
+    action: (name) =>
+      find(tree, (node) => node.props?.['aria-label'] === 'desktop.sidechats.' + name)?.props,
     row: (title) => find(tree, (node) => node.props?.['data-ui-tooltip'] === title)?.props,
     section: (name) =>
       find(
@@ -484,6 +486,25 @@ test('a cancelled lookup cannot finish or unlock a newer create operation', asyn
   assert.equal(writes.length, 1);
   assert.equal(ui.opened.length, 1);
   assert.equal(ui.opened[0].conversationId, writes[0]);
+});
+
+test('settling is silent and can be undone from the settled row', async (t) => {
+  const ui = sidebar(t, { sidechats: async () => workspace('Example') });
+  ui.render();
+  await tick();
+  ui.render();
+  const settle = ui.action('settle');
+  assert.equal(settle['data-ui-tooltip'], undefined);
+  assert.equal(settle.title, undefined);
+  settle.onClick();
+  ui.render();
+  assert.doesNotMatch(ui.text(), /FeedbackToast|settledToast/);
+  const undo = ui.action('undo');
+  assert.equal(undo['data-ui-tooltip'], 'desktop.sidechats.undo');
+  undo.onClick();
+  ui.render();
+  assert.ok(ui.action('settle'));
+  assert.equal(ui.action('undo'), undefined);
 });
 
 test('a dispatched worker appears live below Active without polling unrelated runs', async (t) => {

@@ -32,6 +32,7 @@ const routes: Record<string, readonly string[]> = {
     '/v1/outputs/review-models',
     '/v1/decision-settings',
     '/v1/decision-settings/providers',
+    '/v1/harness-installations/progress',
     '/v1/runtime-profiles',
     '/v1/runtime-profiles/quotas',
     '/v1/model-configurations',
@@ -59,6 +60,7 @@ const routes: Record<string, readonly string[]> = {
     '/v1/connections',
     '/v1/connections/catalog',
     '/v1/channel-applications',
+    '/v1/channel-applications/:pluginId/logos/:key',
     '/v1/connections/:connectionId/settings',
     '/v1/authorization/:flowId',
     '/v1/events',
@@ -73,6 +75,7 @@ const routes: Record<string, readonly string[]> = {
     '/v1/skills/:name',
   ],
   POST: [
+    '/v1/harness-installations/:kind/install/cancel',
     '/v1/runtime-profiles/codex/default-connection',
     '/v1/browser/pairing',
     '/v1/browser/revoke',

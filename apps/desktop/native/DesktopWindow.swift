@@ -106,6 +106,10 @@ private final class DesktopTitlebarDragView: NSView {
     var storageDirectory: URL?
     var onStorageInstances: (([String: Any], @escaping () -> Bool) async throws -> [String: Any])?
     private let speechCapture = DesktopSpeechCapture()
+    private lazy var deviceAccess = DesktopDeviceAccess { [weak self] in
+        guard let self, let web = self.webView, self.location.allows(web.url) else { return }
+        web.evaluateJavaScript("window.dispatchEvent(new Event('hh-device-access-locked'))", completionHandler: nil)
+    }
     private var speechCaptureGeneration = 0
     private func cancelSpeechCapture() {
         speechCaptureGeneration += 1
@@ -636,9 +640,9 @@ private final class DesktopTitlebarDragView: NSView {
     func notifyLanguageRestartFailed() {
         webView?.evaluateJavaScript("window.dispatchEvent(new Event('hh-language-restart-failed'))", completionHandler: nil)
     }
-    func closeSync() { cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); sync.close(); cancelAssets() }
+    func closeSync() { deviceAccess.lock(); cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); sync.close(); cancelAssets() }
     func stopCollector() async { await collector.stop() }
-    func close() { cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); cancelAssets(); accounts.cancelLogin(); collector.cancel(); sync.close(); window?.close() }
+    func close() { deviceAccess.lock(); cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); cancelAssets(); accounts.cancelLogin(); collector.cancel(); sync.close(); window?.close() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if egoLite.isInstalling {
@@ -1120,6 +1124,12 @@ private final class DesktopTitlebarDragView: NSView {
             return try await handler(self, action, input["input"] as? [String: Any] ?? [:])
         }
         switch method {
+        case "authorizeDeviceAccess":
+            let revision = identity.revision
+            let authorized = try await deviceAccess.authorize(for: revision, reason: DesktopLanguage.text(
+                "验证身份以添加设备或管理连接通道。", "Authenticate to add a device or manage connection settings."))
+            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+            return authorized
         case "speechCaptureStart":
             cancelSpeechCapture()
             let revision = identity.revision, generation = speechCaptureGeneration
@@ -1438,15 +1448,20 @@ private final class DesktopTitlebarDragView: NSView {
             let response = await panel.beginSheetModal(for: window)
             guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
             return response == .OK ? (panel.url?.path as Any? ?? NSNull()) : NSNull()
-        case "previewArtifactImage":
-            guard let title = input["name"] as? String, !title.isEmpty, title.count <= 255,
-                  title == URL(fileURLWithPath: title).lastPathComponent,
-                  title != ".", title != "..",
-                  title.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }),
-                  let mime = input["mimeType"] as? String,
+        case "previewArtifactImage", "copyImage":
+            guard let mime = input["mimeType"] as? String,
                   let encoded = input["base64"] as? String,
                   encoded.count <= DesktopAttachmentFile.limit * 4 / 3 + 4,
                   let data = Data(base64Encoded: encoded), data.count <= DesktopAttachmentFile.limit
+            else { throw BridgeError(code: "invalid_image") }
+            if method == "copyImage" {
+                try DesktopAttachmentFile.copyImage(data)
+                return NSNull()
+            }
+            guard let title = input["name"] as? String, !title.isEmpty, title.count <= 255,
+                  title == URL(fileURLWithPath: title).lastPathComponent,
+                  title != ".", title != "..",
+                  title.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
             else { throw BridgeError(code: "invalid_image") }
             try showImagePreview(data, title: title, svg: mime == "image/svg+xml")
             return NSNull()
@@ -1479,37 +1494,17 @@ private final class DesktopTitlebarDragView: NSView {
                 return try DesktopAttachmentFile.save(data, name: name, root: root)
             }
             return NSNull()
-        case "readMessageImage", "previewMessageImage", "copyMessageImage":
+        case "readWorkspaceImage", "downloadFile", "revealAuthorizedFile":
             guard let path = input["path"] as? String, path.count <= 8192,
                   path.hasPrefix("/"), !path.hasPrefix("//"),
                   !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
             else { throw BridgeError(code: "invalid_request") }
             let revision = identity.revision
-            let url = URL(fileURLWithPath: path)
-            let (data, source) = try await Task.detached(priority: .userInitiated) {
-                let data = try DesktopAttachmentFile.readLocalFile(url)
-                let mime = try DesktopAttachmentFile.image(data)
-                let source = method == "readMessageImage" ? "data:\(mime);base64,\(data.base64EncodedString())" : nil
-                return (data, source)
-            }.value
-            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-            if let source { return source }
-            if method == "copyMessageImage" {
-                try DesktopAttachmentFile.copyImage(data)
-            } else {
-                try showImagePreview(data, title: url.lastPathComponent)
-            }
-            return NSNull()
-        case "readImage", "previewImage", "copyImage", "downloadFile", "revealAuthorizedFile":
-            guard let path = input["path"] as? String, path.count <= 8192,
-                  path.hasPrefix("/"), !path.hasPrefix("//"),
-                  !path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw BridgeError(code: "invalid_request") }
-            let revision = identity.revision
             let roots: [URL]
-            if let conversationId = input["conversationId"] as? String {
-                roots = try await authorizedFileRoots(conversationId)
-            } else if method == "readImage" || method == "previewImage" || method == "copyImage" {
+            if method == "readWorkspaceImage" {
                 roots = [try await attachmentRoot()]
+            } else if let conversationId = input["conversationId"] as? String {
+                roots = try await authorizedFileRoots(conversationId)
             } else {
                 throw BridgeError(code: "invalid_request")
             }
@@ -1523,18 +1518,14 @@ private final class DesktopTitlebarDragView: NSView {
                 return NSNull()
             }
             let data = try DesktopAttachmentFile.read(url, roots: roots)
-            if method == "downloadFile" {
-                let panel = NSSavePanel()
-                panel.nameFieldStringValue = url.lastPathComponent
-                guard await panel.beginSheetModal(for: window) == .OK, let destination = panel.url else { return ["cancelled": true] }
-                try data.write(to: destination, options: .atomic)
-                return ["cancelled": false]
+            if method == "readWorkspaceImage" {
+                return try DesktopAttachmentFile.imageSource(data)
             }
-            let mime = try DesktopAttachmentFile.image(data)
-            if method == "readImage" { return "data:\(mime);base64,\(data.base64EncodedString())" }
-            if method == "copyImage" { try DesktopAttachmentFile.copyImage(data) }
-            else { try showImagePreview(data, title: url.lastPathComponent) }
-            return NSNull()
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = url.lastPathComponent
+            guard await panel.beginSheetModal(for: window) == .OK, let destination = panel.url else { return ["cancelled": true] }
+            try data.write(to: destination, options: .atomic)
+            return ["cancelled": false]
         case "revealLocalFile", "openLocalFile":
             guard let path = input["path"] as? String, path.count <= 8192,
                   path.hasPrefix("/"), !path.hasPrefix("//"),
@@ -1547,12 +1538,28 @@ private final class DesktopTitlebarDragView: NSView {
             return NSNull()
         case "chatRequest":
             guard let path = input["path"] as? String,
-                  let verb = input["verb"] as? String, ["GET", "POST"].contains(verb),
-                  DesktopLocation.allowsSkillRoute(verb: verb, path: path) ||
+                  let verb = input["verb"] as? String, ["GET", "POST"].contains(verb)
+            else { throw BridgeError(code: "invalid_request") }
+            if DesktopLocation.allowsChatImage(verb: verb, path: path) {
+                let revision = identity.revision
+                let (data, response) = try await accounts.requestData(path, post: false)
+                guard let mime = response.mimeType else { throw BridgeError(code: "invalid_image") }
+                let source = try await Task.detached(priority: .userInitiated) {
+                    try DesktopAttachmentFile.imageSource(data, expectedMime: mime)
+                }.value
+                guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+                return source
+            }
+            guard DesktopLocation.allowsSkillRoute(verb: verb, path: path) ||
                   DesktopLocation.allowsGoalUpdatesV2Route(verb: verb, path: path) ||
                   (path.count < 600 && (
                       (verb == "POST" && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")) ||
-                      (verb == "GET" && (path == "/v1/direct-access/status" || path == "/v1/devices")) ||
+                      ((verb == "GET" || verb == "POST") && path == "/v1/devices/push/settings") ||
+                      (verb == "POST" && path == "/v1/devices/push/settings/test") ||
+                      (verb == "POST" && (path == "/v1/notifications/read" || path == "/v1/notifications/items/read")) ||
+                      (verb == "GET" && (path == "/v1/direct-access/status" || path == "/v1/devices" || path == "/v1/harness-installations/progress")) ||
+                      (verb == "GET" && path.range(of: #"^/v1/channel-applications(?:\?logos=deferred(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,3}|/[a-z][a-z0-9-]{0,63}/logos/[a-f0-9]{64})$"#, options: .regularExpression) != nil) ||
+                      (verb == "POST" && path.range(of: #"^/v1/harness-installations/(pi|codex|openclaw|opencode|antigravity|gemini|claude-code|dsh)/install/cancel$"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/(?:revoke|rename)$"#, options: .regularExpression) != nil)) ||
                       path == "/v1/sidechat-title/settings" || path == "/v1/browser/pairing" || (verb == "POST" && path == "/v1/browser/revoke") ||
                       path.range(of: #"^/v1/(outputs/(?:settings|review-models)|notifications/voice-call/(?:providers|settings|verify/(?:start|confirm)|test|records(?:/[a-zA-Z0-9_-]+(?:/cancel)?|\?(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)(?:&(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)){0,3})?|watches(?:/[a-zA-Z0-9_-]+/cancel)?)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|themes(?:/current|/apply|/[a-z][a-z0-9-]{0,63}/delete)?|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me(?:/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code)/(?:install|connect|status)|/opencode/setup|/claude-code/(?:install|status)|/dsh/(?:install|status|setup|configure(?:/cancel)?)|/(?:gemini|antigravity)/(?:setup|configure))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code|antigravity|gemini|dsh|qwen-code)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions(?:/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages(?:\?response=receipt)?|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil
@@ -1580,7 +1587,14 @@ private final class DesktopTitlebarDragView: NSView {
                     return status
                 }
             }
+            let protected = verb == "POST" && DesktopDeviceAccess.requiresUnlock(path: path, body: input["body"])
+            if protected && !deviceAccess.isUnlocked(for: identity.revision) {
+                throw BridgeError(code: "device_access_locked")
+            }
             let result = try await request(path, post: verb == "POST", body: input["body"])
+            if protected && !deviceAccess.isUnlocked(for: identity.revision) {
+                throw BridgeError(code: "device_access_locked")
+            }
             if verb == "POST", path.hasPrefix("/v1/agents/"), path.hasSuffix("/name"),
                input["identity"] as? String == identity.revision,
                let renamed = result as? [String: Any],
@@ -1682,6 +1696,7 @@ private final class DesktopTitlebarDragView: NSView {
         let previous = identity.revision
         let result = try await accounts.perform(input)
         if previous != identity.revision {
+            deviceAccess.lock()
             onDiagnosticSessionChanged?(try? identity.current())
             closeDeveloperTools()
             closeImagePreviews()

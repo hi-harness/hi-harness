@@ -61,23 +61,10 @@ export async function windowsAttachment(
   if (!root) throw invalid();
   const relative = path.relative(root, filename);
   if (url.pathname === '/windows-host/file') return resolveWorkspaceFile(root, relative);
-  const adding = url.pathname === '/hh-attachments/add';
-  if (!adding && url.searchParams.get('message') !== 'true') {
-    const parts = path.relative(workspace, filename).split(path.sep);
-    if (
-      parts.length !== 3 ||
-      parts[0] !== '.hh-attachments' ||
-      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(parts[1])
-    )
-      throw invalid();
-  }
+  if (url.pathname !== '/hh-attachments/add') throw invalid();
   const bytes = Buffer.from(await readWorkspaceBytes(root, relative, limit));
   checkIdentity();
-  if (adding)
-    return [await saveAttachment(bytes, path.basename(filename), workspace, checkIdentity)];
-  const mime = imageType(bytes);
-  if (!mime) throw invalid();
-  return 'data:' + mime + ';base64,' + bytes.toString('base64');
+  return [await saveAttachment(bytes, path.basename(filename), workspace, checkIdentity)];
 }
 
 async function saveAttachment(bytes, name, workspace, checkIdentity) {

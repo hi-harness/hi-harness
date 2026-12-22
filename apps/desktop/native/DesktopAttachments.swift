@@ -176,6 +176,11 @@ enum DesktopAttachmentFile {
         }
         return mime
     }
+    static func imageSource(_ data: Data, expectedMime: String? = nil) throws -> String {
+        let mime = try image(data)
+        if let expectedMime, expectedMime != mime { throw BridgeError(code: "invalid_image") }
+        return "data:\(mime);base64,\(data.base64EncodedString())"
+    }
     @MainActor static func copyImage(_ data: Data, to board: NSPasteboard = .general) throws {
         let mime = try image(data)
         guard let picture = NSImage(data: data), let tiff = picture.tiffRepresentation else {
@@ -196,10 +201,6 @@ enum DesktopAttachmentFile {
         guard roots.contains(where: { path.hasPrefix($0.resolvingSymlinksInPath().path + "/") }) else {
             throw BridgeError(code: "image_outside_workspace")
         }
-        return try readLocalFile(URL(fileURLWithPath: path))
-    }
-    static func readLocalFile(_ url: URL) throws -> Data {
-        let path = url.resolvingSymlinksInPath().path
         let attributes = try FileManager.default.attributesOfItem(atPath: path)
         guard attributes[.type] as? FileAttributeType == .typeRegular,
               let size = attributes[.size] as? Int, size <= limit else {

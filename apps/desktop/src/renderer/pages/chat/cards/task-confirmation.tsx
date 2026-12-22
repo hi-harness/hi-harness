@@ -13,7 +13,7 @@ export function TaskConfirmationPanel({
   onResolved,
 }: {
   task: Task;
-  onResolved(key: 'desktop.task.replySaved' | 'desktop.task.replyQueued'): void;
+  onResolved(key: 'desktop.task.replySaved'): void;
 }) {
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
@@ -34,10 +34,8 @@ export function TaskConfirmationPanel({
     };
     attempt.current = reply;
     try {
-      const receipt = await client.confirmTask(task.taskId, reply);
-      onResolved(
-        receipt.delivery === 'delivered' ? 'desktop.task.replySaved' : 'desktop.task.replyQueued',
-      );
+      await client.confirmTask(task.taskId, reply);
+      onResolved('desktop.task.replySaved');
     } catch {
       setError({});
     } finally {

@@ -198,20 +198,28 @@ export function chatTimeline(
       ),
     });
   }
-  return { rows, firstReplyByRun, mergedRuns };
+  return { rows, mergedRuns };
 }
 
 export function sidechatRunPresentation(
   rows: ReturnType<typeof chatTimeline>['rows'],
   runs: readonly ConversationRunSummary[] | undefined,
   currentRun: ConversationRunSummary | undefined,
+  pendingSidechatRunId?: string,
 ) {
   const sidechatRunRows = new Map<string, ChatMessage>();
   if (runs) {
     const runIds = new Set(runs.map((run) => run.runId));
     for (const { message, showSource } of rows) {
       const id = message.runId;
-      if (!id || !runIds.has(id) || message.origin === 'event' || message.card || showSource)
+      if (
+        !id ||
+        id === pendingSidechatRunId ||
+        !runIds.has(id) ||
+        message.origin === 'event' ||
+        message.card ||
+        showSource
+      )
         continue;
       const current = sidechatRunRows.get(id);
       if (!current || (current.role === 'user' && message.role === 'assistant'))

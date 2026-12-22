@@ -102,6 +102,22 @@ struct DesktopLocation {
         return validEncodedSkillName(String(segments[0]))
     }
 
+    static func allowsChatImage(verb: String, path: String) -> Bool {
+        guard verb == "GET", path.utf8.count <= 4096 else { return false }
+        if path.hasPrefix("/v1/chat/attachments/") {
+            return path.range(of: #"\A/v1/chat/attachments/[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}/content\z"#, options: .regularExpression) != nil
+        }
+        guard path.hasPrefix("/v1/chat/conversations/"),
+              path.range(of: #"\A/v1/chat/conversations/[a-zA-Z0-9_-]{1,200}/messages/[^/]+/inline-images/(?:0|[1-9][0-9]{0,8})\z"#, options: .regularExpression) != nil else { return false }
+        // Native history IDs may contain encoded slashes and Unicode. Accept only the
+        // canonical single segment emitted by chatInlineImagePath.
+        let encoded = String(path.split(separator: "/")[5])
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.!~*'")
+        guard let id = encoded.removingPercentEncoding, id != ".", id != "..",
+              id.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
+        return id.addingPercentEncoding(withAllowedCharacters: allowed) == encoded
+    }
+
     static func allowsGoalUpdatesV2Route(verb: String, path: String) -> Bool {
         guard verb == "GET", path.utf8.count <= 1024, !path.contains("#") else { return false }
         let parts = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)

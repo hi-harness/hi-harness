@@ -47,9 +47,17 @@ if (actions.forkConversation.available) {
 
 OpenCode publishes tool arguments from the registered JSON Schemas. A string field can declare `format: "uri"` or combine multiple patterns with `allOf`. Local references can point to either draft-07 `definitions` or `$defs`, including recursive definitions. The native tool host validates each call against the original schema.
 
-## DeepSeek Harness attachments and history
+## Reference a session from another runtime
 
-In a main or side chat using DeepSeek Harness, open **+ → More chats** under DeepSeek Harness to browse the selected profile's native sessions by project. Selecting a session adds a read-only snapshot of its user and assistant text from the DSH session log on the Runtime host. The message includes the first 3,000 characters and a path to the complete snapshot. A missing or unreadable log prevents the reference from being added.
+In the chat composer, open **+** or type `@` and a keyword. Choose **More chats** to search, page through results and select up to four conversations across sources. The Runtime checks access to the source profile even when the current chat uses another runtime. It saves a read-only snapshot of the selected text without resuming the original conversation. The message includes the first 3,000 characters and a path to the complete snapshot.
+
+The picker checks for local executables and history files before offering a source. Codex keeps its project library. Pi needs a session log in the current account and profile's native directory. DeepSeek Harness needs a local session archive. It and OpenCode 2.x use ACP session lists. OpenCode 1.x and OpenClaw use their configured endpoints. OpenCode limits history to the configured directory, and OpenClaw needs session listing and chat history access for the bound agent.
+
+On a private single-owner Runtime, Claude Code, Antigravity CLI and Gemini CLI can read local logs without starting a CLI. An owner who keeps the original guest data retains access after signing in, including on devices paired through Direct or Hub. If the guest space is unclaimed, an independent account needs an active pairing approved by the host, with all paired devices belonging to that account. Signing in on a device with a password alone does not grant access.
+
+For example, create a reader with `createHarness('claude-code', { cwd, historyOnly: true })`, call `searchReferences({ query, cursor })` and `readReference(id)`, then dispose of the reader. Antigravity needs the full JSONL transcript. A missing or unreadable log prevents insertion.
+
+## DeepSeek Harness attachments
 
 DSH can receive a file as an ACP resource link. For a PNG added or dropped into the composer, HH sends inline image data when the route advertises image input. Otherwise DSH can use its native image reader on the validated attachment in the workspace.
 

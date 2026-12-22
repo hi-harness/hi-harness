@@ -10,6 +10,8 @@ For example, in **Friday release**, ask: “This Friday at 4 pm London time, rev
 
 Open the goal details and choose **View rules, tasks, and schedules**. The list shows active one-time schedules first, then recurring schedules, then paused schedules. Each group shows the most recently created schedule first. Expand **History** to see completed and canceled schedules in the same order. Open an entry to check its frequency, next run, timezone, and delivery destination.
 
+If you try to move a check-in to a completed or canceled goal, or to a conversation the assistant cannot find or access, the schedule keeps its current destination. You can move a check-in to a paused goal. Delivery waits until the goal resumes.
+
 The built-in **Goal check-in** runs at 11:30 and 19:30 each day in the schedule’s time zone. Existing check-ins on the original five-times-a-day schedule adopt these times on upgrade. Custom times and instructions are preserved.
 
 Built-in titles and instructions follow the app display language. For example, **Daily chat review** appears as **【每日沟通复盘】** in Simplified Chinese. A display-language change preserves instructions you have edited, the schedule time, and its paused state. When you ask the assistant to create a schedule, it follows your conversation language or a language you specify.
@@ -19,6 +21,8 @@ Built-in titles and instructions follow the app display language. For example, *
 _The example is a single check-in. Confirm the next run and timezone before relying on it._
 
 ## Check the outcome
+
+If you move a recurring check-in you created from a goal to Main, a delivery already in progress still retries at the original goal. If the goal ends and that delivery is canceled, future check-ins continue in Main.
 
 If a one-time reminder misses its start window, its history entry and details show **Missed (did not run)**. **Triggered** means the queue accepted the reminder. It does not confirm that the assistant completed the task.
 

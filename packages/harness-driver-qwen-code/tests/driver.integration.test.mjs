@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -112,4 +114,99 @@ test('qwen-code driver resumes a native session after a fresh driver instance', 
   assert.equal(res.status, 'completed');
   assert.match(res.text, /echo=AFTER_RESUME/);
   await harness2.closeSession(resumed.id);
+});
+
+const provider = (id, name, modelId = `qwen-route:v1:${id.toLowerCase()}`) => ({
+  id,
+  name,
+  modelId,
+  authType: 'openai',
+  baseModelId: 'shared-model',
+  channelBaseUrlDigest: `sha256:${id.toLowerCase()}`,
+  envKey: `KEY_${id}`,
+});
+
+async function providerConfigFile(t, config) {
+  const dir = await mkdtemp(join(tmpdir(), 'qwen-provider-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'providers.json');
+  await writeFile(path, JSON.stringify(config));
+  return path;
+}
+
+test('Qwen Code restores the original provider connection after the active provider changes externally', async (t) => {
+  const configPath = await providerConfigFile(t, {
+    active: 'A',
+    providers: [provider('A', 'Shared A'), provider('B', 'Shared B')],
+  });
+  const env = { ...process.env, MOCK_ACP_PROVIDER_CONFIG: configPath };
+  const harness = createScriptedHarness({ env });
+  t.after(() => harness.dispose());
+  const models = await harness.listModels();
+  assert.equal(models.length, 2);
+  const original = models.find((model) => model.name === 'Shared A');
+  assert.ok(original?.provider);
+  assert.notEqual(original.provider, models.find((model) => model.name === 'Shared B')?.provider);
+  const session = await harness.createConversation({
+    model: { id: original.id, provider: original.provider },
+    permission: 'ask',
+  });
+  const first = await harness.run(session.id, 'FIRST');
+  assert.equal(first.status, 'completed');
+  assert.match(first.text, /provider=A /);
+  await harness.closeSession(session.id);
+
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      active: 'B',
+      providers: [provider('A', 'Shared A'), provider('B', 'Shared B')],
+    }),
+  );
+  const harness2 = createScriptedHarness({ env });
+  t.after(() => harness2.dispose());
+  const resumed = await harness2.resumeSession(session, {
+    model: { id: original.id, provider: original.provider },
+    permission: 'ask',
+  });
+  const second = await harness2.run(resumed.id, 'AFTER');
+  assert.equal(second.status, 'completed');
+  assert.match(second.text, /provider=A /);
+  assert.match(second.text, /echo=AFTER/);
+  await harness2.closeSession(resumed.id);
+});
+
+test('Qwen Code refuses a resume when the original provider is gone but another connection exposes the same model ID', async (t) => {
+  const modelId = 'shared-model(openai)';
+  const configPath = await providerConfigFile(t, {
+    active: 'A',
+    providers: [provider('A', 'Shared A', modelId)],
+  });
+  const env = { ...process.env, MOCK_ACP_PROVIDER_CONFIG: configPath };
+  const harness = createScriptedHarness({ env });
+  t.after(() => harness.dispose());
+  const [original] = await harness.listModels();
+  assert.equal(original?.id, modelId);
+  assert.ok(original?.provider);
+  const session = await harness.createConversation({
+    model: { id: original.id, provider: original.provider },
+    permission: 'ask',
+  });
+  assert.equal((await harness.run(session.id, 'FIRST')).status, 'completed');
+  await harness.closeSession(session.id);
+
+  await writeFile(
+    configPath,
+    JSON.stringify({ active: 'B', providers: [provider('B', 'Shared B', modelId)] }),
+  );
+  const harness2 = createScriptedHarness({ env });
+  t.after(() => harness2.dispose());
+  await assert.rejects(
+    () =>
+      harness2.resumeSession(session, {
+        model: { id: original.id, provider: original.provider },
+        permission: 'ask',
+      }),
+    /model_provider_unavailable/,
+  );
 });

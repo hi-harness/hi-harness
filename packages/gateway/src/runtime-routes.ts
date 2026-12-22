@@ -19,15 +19,44 @@ import {
   SidechatTitleSettingsSchema,
   MessageQuoteInputSchema,
   MessageEventReferenceSchema,
+  type ChatSnapshot,
   type JsonValue,
   type RequestContext,
   type Task,
 } from '@hi-harness/contracts';
-import { projectChatInlineImages } from '@hi-harness/notifications';
+import { projectChatInlineImages, scanChatInlineImages } from '@hi-harness/notifications';
 import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import type { GatewayServices } from './ports.js';
 import type { GatewayRequest } from './nest-context.js';
 import { redactDevicePayload } from './device-redaction.js';
+
+// Keep copy, quotes and ordinary desktop file references intact. The same scan is
+// repeated against the stored reply when the client asks for a particular image.
+function projectDesktopImages(snapshot: ChatSnapshot): ChatSnapshot {
+  let messages: ChatSnapshot['messages'] | undefined;
+  snapshot.messages.forEach((message, i) => {
+    if (message.role !== 'assistant' || !message.text.includes('![')) return;
+    const inlineFileImages = scanChatInlineImages(message.text).localImages.flatMap(
+      ({ rawTarget, candidates, index }) => {
+        // Only project local Markdown targets, never a resource path from message text.
+        if (!candidates.length || rawTarget.startsWith('/v1/chat/')) return [];
+        if (/^file:/i.test(rawTarget)) {
+          if (
+            !/^file:\/\/(?:localhost)?\/(?!\/)/i.test(rawTarget) ||
+            !/\.(?:png|jpe?g|gif|webp)$/i.test(candidates[0]!)
+          )
+            return [];
+          return [{ url: new URL(rawTarget).href, index }];
+        }
+        return /^(?:\/(?!\/)|[a-z]:\/)/i.test(rawTarget) ? [{ url: rawTarget, index }] : [];
+      },
+    );
+    if (!inlineFileImages.length) return;
+    messages ??= snapshot.messages.slice();
+    messages[i] = { ...message, inlineFileImages };
+  });
+  return messages ? { ...snapshot, messages } : snapshot;
+}
 
 export function projectDeviceMessage(
   message: Record<string, unknown>,
@@ -99,8 +128,20 @@ export async function routeRuntime(
     ...(workspaceRoot ? { workspaceRoots: [workspaceRoot] } : {}),
     transformMessage: projectDeviceMessage,
   };
-  const sanitize = <T>(value: T): T =>
-    directAccess ? redactDevicePayload(value, redactionOptions) : value;
+  const sanitize = (value: unknown): unknown => {
+    if (directAccess) return redactDevicePayload(value, redactionOptions);
+    if (
+      services.chatInlineImages &&
+      value &&
+      typeof value === 'object' &&
+      'conversationId' in value &&
+      'nativeSessionId' in value &&
+      'messages' in value &&
+      Array.isArray(value.messages)
+    )
+      return projectDesktopImages(value as ChatSnapshot);
+    return value;
+  };
   const send = (value: unknown, status = 200) => {
     response.writeHead(status);
     response.end(JSON.stringify(sanitize(value)));
@@ -151,6 +192,10 @@ export async function routeRuntime(
         'forbidden',
         'Runtime installation management requires an administrator credential',
       );
+    if (parts.length === 3 && kind === 'progress' && request.method === 'GET' && service.progress) {
+      send(service.progress());
+      return true;
+    }
     if (
       parts.length === 4 &&
       kind === 'opencode' &&
@@ -177,6 +222,18 @@ export async function routeRuntime(
       return true;
     }
     if (parts.length === 5 && request.method === 'POST' && parts[4] === 'cancel') {
+      if (statusKind && parts[3] === 'install' && service.cancelInstall) {
+        const { attemptId } = await input();
+        if (
+          typeof attemptId !== 'string' ||
+          !attemptId ||
+          attemptId.length > 64 ||
+          !(await service.cancelInstall(statusKind, attemptId))
+        )
+          throw new ChannelError('invalid_input');
+        send({});
+        return true;
+      }
       if (kind === 'dsh' && parts[3] === 'configure' && service.cancelConfigure) {
         send(await service.cancelConfigure('dsh'));
         return true;

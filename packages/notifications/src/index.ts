@@ -27,6 +27,7 @@ export {
   type OutputDependencies,
   type OutputFacts,
 } from './output-service.js';
+export { createMobileReminders, type MobileReminderDependencies } from './mobile-reminders.js';
 export {
   createVoiceCallService,
   createVoiceCallProviderRegistry,

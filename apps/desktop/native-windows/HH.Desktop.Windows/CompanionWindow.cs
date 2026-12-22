@@ -104,6 +104,7 @@ internal sealed partial class CompanionWindow : Window
         grid.Children.Add(sprite); grid.Children.Add(counter); grid.Children.Add(labelPill);
         Content = grid;
         grid.ContextMenu = PetMenu();
+        SetupBubble(grid);
         panel.PlacementTarget = grid;
         panel.Child = BuildPanel();
         panel.VerticalOffset = -8;
@@ -132,6 +133,7 @@ internal sealed partial class CompanionWindow : Window
         };
         DpiChanged += (_, _) => { if (!dragging) Dispatcher.BeginInvoke(Place); };
         panel.Opened += (_, _) => {
+            DismissBubble();
             panelSource = PresentationSource.FromVisual(panel.Child) as HwndSource;
             panelSource?.AddHook(PanelMouse);
             RefreshLabel();
@@ -226,6 +228,13 @@ internal sealed partial class CompanionWindow : Window
     {
         var body = new DockPanel();
         var heading = PanelText("", 12, FontWeights.SemiBold);
+        heading.TextWrapping = TextWrapping.NoWrap;
+        heading.TextTrimming = TextTrimming.CharacterEllipsis;
+        var shortcut = PanelText("", 11, FontWeights.Medium, Brushes.RoyalBlue);
+        shortcut.TextWrapping = TextWrapping.NoWrap;
+        var openMain = PanelButton(new StackPanel { Children = { heading, shortcut } }, double.NaN, 36);
+        openMain.HorizontalAlignment = HorizontalAlignment.Left;
+        openMain.Click += (_, _) => { panel.IsOpen = false; OpenMainWindow(PetPage.MainChat); };
         var avatar = new System.Windows.Controls.Image { Width = 32, Height = 35, Margin = new Thickness(0, 0, 9, 0) };
         avatar.SetBinding(System.Windows.Controls.Image.SourceProperty, new System.Windows.Data.Binding(nameof(sprite.Source)) { Source = sprite });
         var more = PanelButton("⋯", 28, 36);
@@ -249,7 +258,7 @@ internal sealed partial class CompanionWindow : Window
         header.Children.Add(usageButton);
         header.Children.Add(more);
         header.Children.Add(avatar);
-        header.Children.Add(heading);
+        header.Children.Add(openMain);
         DockPanel.SetDock(header, Dock.Top);
         body.Children.Add(header);
 
@@ -257,21 +266,9 @@ internal sealed partial class CompanionWindow : Window
         DockPanel.SetDock(divider, Dock.Top);
         body.Children.Add(divider);
 
-        var openLabel = PanelText("", 12, FontWeights.Medium);
-        var openContent = new DockPanel();
-        var chatIcon = PanelText("\uE8F2", 13, FontWeights.Normal);
-        chatIcon.FontFamily = new FontFamily("Segoe MDL2 Assets");
-        chatIcon.Margin = new Thickness(0, 0, 8, 0);
-        var arrow = PanelText("↗", 13, FontWeights.Normal);
-        DockPanel.SetDock(arrow, Dock.Right);
-        openContent.Children.Add(arrow);
-        openContent.Children.Add(chatIcon);
-        openContent.Children.Add(openLabel);
-        var open = PanelButton(openContent, double.NaN, 42, footer: true);
-        open.Margin = new Thickness(22, 9, 22, 20);
-        open.Click += (_, _) => { panel.IsOpen = false; OpenMainWindow(PetPage.MainChat); };
-        DockPanel.SetDock(open, Dock.Bottom);
-        body.Children.Add(open);
+        var composer = BuildComposer();
+        DockPanel.SetDock(composer, Dock.Bottom);
+        body.Children.Add(composer);
         rows.Margin = new Thickness(22, 17, 22, 18);
         body.Children.Add(new ScrollViewer {
             Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
@@ -287,14 +284,16 @@ internal sealed partial class CompanionWindow : Window
         };
         panel.Opened += (_, _) => {
             heading.Text = appearance?.Name(main.PetLanguage) ?? main.PetText("pet.title");
-            openLabel.Text = string.Format(main.PetText("pet.chatWith"), heading.Text);
+            var openLabel = main.PetText("pet.openMainConversation");
+            shortcut.Text = openLabel + " ↗";
+            System.Windows.Automation.AutomationProperties.SetName(openMain, openLabel);
+            RefreshComposer(heading.Text);
             close.ToolTip = main.PetText("pet.closePanel");
             usageButton.ToolTip = main.PetText("pet.usage");
             System.Windows.Automation.AutomationProperties.SetName(usageButton, (string)usageButton.ToolTip);
             more.ToolTip = main.PetText("pet.panelSettings");
             System.Windows.Automation.AutomationProperties.SetName(close, (string)close.ToolTip);
             System.Windows.Automation.AutomationProperties.SetName(more, (string)more.ToolTip);
-            System.Windows.Automation.AutomationProperties.SetName(open, openLabel.Text);
             RenderPanel();
             card.Focus();
         };
@@ -333,6 +332,12 @@ internal sealed partial class CompanionWindow : Window
     internal void RefreshAppearance()
     {
         if (usage.IsVisible && usageIdentity != pets.Identity) HideUsage();
+        var chat = pets.Identity == null ? null : pets.Chat;
+        if (composer != chat) {
+            BindComposer(chat);
+            panel.IsOpen = false;
+            DismissBubble();
+        }
         Title = main.PetText("pet.title");
         var size = 104 * pets.Scale;
         var textScale = Math.Min(1, pets.Scale);
@@ -508,10 +513,12 @@ internal sealed partial class CompanionWindow : Window
         if (!SystemParameters.HighContrast) StylePetMenu(menu);
         var chat = new MenuItem();
         var mute = new MenuItem();
+        var previews = new MenuItem();
         var manage = new MenuItem();
         var hide = new MenuItem();
         menu.Items.Add(chat);
         menu.Items.Add(mute);
+        menu.Items.Add(previews);
         menu.Items.Add(manage);
         menu.Items.Add(hide);
         string? identity = null;
@@ -524,19 +531,25 @@ internal sealed partial class CompanionWindow : Window
             chat.Header = main.PetText("pet.open");
             mute.Header = main.PetText(resume ? "pet.resume" : "pet.mute");
             mute.IsEnabled = identity != null;
+            previews.Header = main.PetText(pets.PreviewReplies ? "pet.hidePreviews" : "pet.previewReplies");
+            previews.IsEnabled = identity != null;
             manage.Header = main.PetText("pet.manage");
             hide.Header = main.PetText("tray.hidePet");
         };
         chat.Click += (_, _) => { panel.IsOpen = false; OpenMainWindow(PetPage.MainChat); };
         manage.Click += (_, _) => { panel.IsOpen = false; OpenMainWindow(PetPage.Settings); };
-        mute.Click += (_, _) => {
+        void SetPreference(object sender, RoutedEventArgs args) {
             if (identity == null || identity != pets.Identity) return;
             try {
-                pets.SetMuted(!resume);
+                if (sender == previews) pets.SetPreviewReplies(!pets.PreviewReplies);
+                else pets.SetMuted(!resume);
+                DismissBubble();
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
                 MessageBox.Show(this, main.PetText("pet.preferenceSaveFailed"), Title);
             }
-        };
+        }
+        mute.Click += SetPreference;
+        previews.Click += SetPreference;
         hide.Click += (_, _) => main.SetPetVisibility(false);
         return menu;
     }
@@ -631,20 +644,13 @@ internal sealed partial class CompanionWindow : Window
         SetWindowPos(handle, IntPtr.Zero, Math.Clamp(x,area.Left,Math.Max(area.Left,area.Right - (rect.Right-rect.Left))),
             Math.Clamp(y,area.Top,Math.Max(area.Top,area.Bottom - (rect.Bottom-rect.Top))),0,0,0x15);
     }
-    internal void RefreshViewedConversation()
+    private void Update(JsonElement? next, bool notify = false, bool readChanged = false)
     {
-        if (snapshot != null && main.ViewedCompanionConversation != null) Update(snapshot);
-    }
-    private void Update(JsonElement? next)
-    {
-        var changed = snapshot?.GetProperty("cursor").GetString() != next?.GetProperty("cursor").GetString();
+        var changed = readChanged || PetSnapshot.Changed(snapshot, next);
         snapshot = next;
         if (covered && IsVisible && !Covered()) Restart();
         var items = next?.GetProperty("items");
-        if (items is { } values && main.ViewedCompanionConversation is { } conversation) {
-            changed |= pets.MarkResultsRead(values.EnumerateArray().Where(item =>
-                item.GetProperty("conversationId").GetString() == conversation));
-        }
+        UpdateBubble(next, notify);
         if (panel.IsOpen && changed) RenderPanel();
         int count = items?.EnumerateArray().Count(i => i.GetProperty("requiresAction").GetBoolean()) ?? 0;
         bool hasResult = items?.EnumerateArray().Any(item => !pets.IsResultRead(item)) == true;
@@ -739,7 +745,9 @@ internal sealed partial class CompanionWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         panel.IsOpen = false;
+        DismissBubble();
         ClearPanel();
+        BindComposer(null);
         pets.Changed -= RefreshAppearance;
         pets.AttentionChanged -= Update;
         pets.ApprovalChanged -= RefreshApprovals;

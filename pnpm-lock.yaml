@@ -162,6 +162,9 @@ importers:
       micromark:
         specifier: 4.0.3
         version: 4.0.3
+      pele:
+        specifier: 1.13.0
+        version: 1.13.0
       qrcode:
         specifier: 1.5.4
         version: 1.5.4
@@ -604,15 +607,6 @@ importers:
       '@hi-harness/observability-mixpanel':
         specifier: workspace:*
         version: link:../../plugins/observability/mixpanel
-      '@hi-harness/pet-blue-cat':
-        specifier: workspace:*
-        version: link:../../plugins/pets/blue-cat
-      '@hi-harness/pet-classic':
-        specifier: workspace:*
-        version: link:../../plugins/pets/classic
-      '@hi-harness/pet-fox-homie':
-        specifier: workspace:*
-        version: link:../../plugins/pets/fox-homie
       '@hi-harness/pet-hi':
         specifier: workspace:*
         version: link:../../plugins/pets/hi
@@ -6374,6 +6368,10 @@ packages:
 
   path-to-regexp@8.4.2:
     resolution: {integrity: sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA==}
+
+  pele@1.13.0:
+    resolution: {integrity: sha512-Ie8UKY9x00MsuR3jO6AzUwzK2Z6MIV3Tf4EDdITiuk8Uaz8K7g0R082WqsqNaSU8DdgkrRvZThzhit83mi/uiw==}
+    engines: {node: '>=20'}
 
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
@@ -12884,6 +12882,8 @@ snapshots:
       minipass: 7.1.3
 
   path-to-regexp@8.4.2: {}
+
+  pele@1.13.0: {}
 
   picocolors@1.1.1: {}
 

@@ -56,20 +56,15 @@ async function main(
       qwenCodeSignInCommand,
     } = await import('@hi-harness/runtime-service/harness-installations');
     const installations = createHarnessInstallations(directory, resources);
-    const kinds = harnessKinds.filter(
-      (kind) =>
-        kind === 'pi' ||
-        kind === 'openclaw' ||
-        kind === 'opencode' ||
-        kind === 'dsh' ||
-        kind === 'claude-code' ||
-        kind === 'qwen-code',
-    );
-    const status: HarnessInstallationStatus = {};
+    // Codex has its own parallel account scan. All other rows use the same
+    // discovery and download estimates as the Runtime settings page.
+    const kinds = harnessKinds.filter((kind) => kind !== 'codex');
+    const status: HarnessInstallationStatus = { installPlans: installations.installPlans() };
     await Promise.all(
       kinds.map(async (kind) => {
         const entry = await installations.discover(kind, true);
-        status[kind] = Boolean(entry);
+        status[kind] = Boolean(entry && !entry.unsupportedOpenCode);
+        if (entry?.unsupportedOpenCode) status.unsupportedOpenCode = entry.unsupportedOpenCode;
         if (kind === 'claude-code' && entry)
           status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
         if (kind === 'qwen-code' && entry)

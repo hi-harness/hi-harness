@@ -2,6 +2,7 @@ import { testDirectory } from '../support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
@@ -11,8 +12,16 @@ import {
 } from '../../packages/conversations/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createApplicationHandler } from '../../packages/gateway/dist/routes.js';
-import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
+import {
+  chatInlineImagePath,
+  createChatClient,
+  createGatewayClient,
+} from '../../packages/client-sdk/dist/index.js';
 import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
+import { assembleRuntime } from '../../apps/runtime-service/dist/bootstrap/runtime.js';
+import { withGoalContext } from '../../apps/runtime-service/dist/bootstrap/goals/goal-context.js';
+import { withEventContext } from '../../apps/runtime-service/dist/bootstrap/events/event-routing.js';
+import { eventSearchTool } from '../../packages/tools/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
 import { createHarnessRuntime } from '../../packages/execution/dist/index.js';
 import { attachmentMarkdown } from '../../packages/contracts/dist/chat-attachment.js';
@@ -250,7 +259,7 @@ test('inline images are bound to the visible assistant message and its original 
     {
       conversationId,
       clientMessageId: 'test-images',
-      text: '![request](diagram.png)',
+      text: '![request](file:///workspace/diagram.png)',
     },
     'receipt',
   );
@@ -266,6 +275,9 @@ test('inline images are bound to the visible assistant message and its original 
   );
   await mkdir(workspace);
   await writeFile(join(workspace, 'diagram.png'), png);
+  const file = join(workspace, '图 A.png');
+  await writeFile(file, png);
+  const localURL = pathToFileURL(file).href;
   await writeFile(join(workspace, 'invalid.png'), 'invalid');
   await writeFile(join(dataRoot, 'outside.png'), png);
   await symlink(
@@ -279,13 +291,18 @@ test('inline images are bound to the visible assistant message and its original 
   }
   const original = [
     '![diagram](diagram.png)',
-    '![generated](<' + generated + '>)',
-    '![other thread](<' + foreign + '>)',
+    '![generated](<' + generated.replaceAll('\\', '/') + '>)',
+    '![other thread](<' + foreign.replaceAll('\\', '/') + '>)',
     '![outside](../outside.png)',
     '![invalid](invalid.png)',
     '![link](linked/outside.png)',
     'diagram.png',
     '`![example](diagram.png)`',
+    '![File](' + localURL + ')',
+    '[Location](' + localURL + ')',
+    '![outside](' + pathToFileURL(join(dataRoot, 'outside.png')).href + ')',
+    '![network](file://other/share.png)',
+    '![invalid](file:///work/%xx.png)',
   ].join('\n\n');
   const { messageId } = await bundle.conversations.appendExternalMessage(owner, {
     conversationId,
@@ -306,7 +323,39 @@ test('inline images are bound to the visible assistant message and its original 
   const read = (index) => images.read(owner, conversationId, messageId, index);
   assert.deepEqual(await read(0), { mimeType: 'image/png', bytes: png });
   assert.deepEqual(await read(1), { mimeType: 'image/png', bytes: png });
-  for (const index of [2, 3, 4, 5, 6]) await assert.rejects(read(index), { code: 'not_found' });
+  for (const index of [2, 3, 4, 5, 7, 8, 9, 10])
+    await assert.rejects(read(index), { code: 'not_found' });
+  const gateway = await startGateway(
+    { host: '127.0.0.1', port: 0 },
+    { conversations: bundle.chat, chatInlineImages: images, authenticate: async () => owner },
+  );
+  t.after(() => gateway.close());
+  const get = (path) => fetch(gateway.url + path, { headers: { authorization: 'Bearer test' } });
+  const history = await get('/v1/chat/conversations/' + conversationId);
+  assert.equal(history.status, 200);
+  const { messages } = await history.json();
+  const reply = messages.find((message) => message.id === messageId);
+  assert.equal(reply.text, original);
+  assert.deepEqual(reply.inlineFileImages, [
+    { url: generated.replaceAll('\\', '/'), index: 1 },
+    { url: foreign.replaceAll('\\', '/'), index: 2 },
+    { url: localURL, index: 6 },
+    { url: pathToFileURL(join(dataRoot, 'outside.png')).href, index: 7 },
+  ]);
+  assert.equal(
+    messages.find((message) => message.id === user.messageId).inlineFileImages,
+    undefined,
+  );
+  const preview = await get(
+    chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[2].index),
+  );
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await preview.arrayBuffer()), png);
+  const outside = await get(
+    chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[3].index),
+  );
+  assert.equal(outside.status, 404);
   await assert.rejects(read(-1), { code: 'invalid_request' });
   await assert.rejects(images.read(owner, conversationId, user.messageId, 0), {
     code: 'not_found',
@@ -1103,6 +1152,166 @@ test('idempotent duplicate retry keeps unconfirmed receipt when reconcile fails 
   assert.equal(recovered.turn.state, 'succeeded');
   assert.equal(recovered.turn.outcomeUnconfirmed, undefined);
   assert.equal(before.calls.length, 1);
+});
+
+function largeEventBatch(target) {
+  const timestamp = new Date().toISOString();
+  return {
+    batch_id: 'test',
+    events: [
+      {
+        event: {
+          request_id: randomUUID(),
+          timestamp,
+          client: { app: 'mail', os: 'linux', detail: {} },
+          body: 'a'.repeat(30000) + 'HIDDEN' + 'b'.repeat(30000) + 'DEADLINE',
+        },
+        receive_timestamp: timestamp,
+        decision_result: { target, tag: 'do' },
+      },
+    ],
+  };
+}
+
+async function sendLargeEvent(queue, conversationId) {
+  const { turn } = await queue.enqueueBackground(owner, {
+    conversationId,
+    clientMessageId: randomUUID(),
+    text: 'summary',
+    trigger: { kind: 'event', sourceId: 'test', summary: 'summary' },
+    policy: { sessionPolicy: 'reuse' },
+  });
+  await eventually(async () =>
+    (await queue.snapshot(owner)).turns.some(
+      (item) => item.turnId === turn.turnId && item.state === 'succeeded',
+    ),
+  );
+}
+
+test('session tool policy keeps full events when the adapter cannot page', async (t) => {
+  const workspace = await directory(t);
+  const storage = await openSqliteStorage({ dataRoot: workspace });
+  const createGoal = (title) =>
+    storage.goals.create(owner.scope, {
+      ownerPrincipalId: owner.principalId,
+      homeConversationId: 'home',
+      title,
+      description: 'Read status updates',
+      kind: 'outcome',
+      rules: [],
+      doneWhen: ['Reviewed'],
+    });
+  const blocked = await createGoal('Restricted');
+  const allowed = await createGoal('Default');
+  const config = join(workspace, 'runtime.json');
+  await writeFile(
+    config,
+    JSON.stringify({
+      profiles: [{ profileId: 'codex', kind: 'codex', cwd: workspace }],
+      sessions: {
+        main: { toolNames: [] },
+        goal: { toolNames: ['events_search'] },
+        goals: { [blocked.goalId]: { toolNames: [] } },
+      },
+    }),
+  );
+  let batch;
+  let excluded = [];
+  const runtime = await assembleRuntime(storage, owner, config, {
+    storage,
+    createConversationIntegration: () => ({
+      snapshotData: async () => ({}),
+      excludedTools: () => excluded,
+      close: async () => {},
+    }),
+    context: withGoalContext(
+      storage,
+      withEventContext(() => ({ getDelivery: async () => ({ batch }) }), {
+        compile: (ctx, input) =>
+          compileConversationContext(ctx, {
+            ...input,
+            agentDefinition: { scope: ctx.scope, name: 'Assistant', workspace },
+          }),
+      }),
+    ),
+  });
+  t.after(async () => {
+    await runtime.close();
+    await storage.close();
+  });
+  const fake = fakeRuntimes();
+  Object.assign(runtime.runtimes, {
+    acquire: fake.acquire,
+    release: fake.release,
+    capabilities: fake.capabilities,
+    models: async () => [],
+    definition: async () => ({ systemPrompt: '', version: '3', tools: [eventSearchTool] }),
+  });
+  const queue = runtime.queue;
+  const main = await queue.main(owner);
+  for (const [goal, deny, canPage] of [
+    [undefined, false, false],
+    [blocked, false, false],
+    [allowed, false, true],
+    [allowed, true, false],
+  ]) {
+    excluded = deny ? ['events_search'] : [];
+    const { conversationId } = goal
+      ? await queue.goal(owner, { goalId: goal.goalId, title: goal.title })
+      : main;
+    const target = goal
+      ? { type: 'goal_session', id: goal.goalSessionId }
+      : { type: 'main_session', id: conversationId };
+    batch = largeEventBatch(target);
+    await sendLargeEvent(queue, conversationId);
+    const { instruction, runtime: settings } = fake.calls.at(-1).context;
+    assert.deepEqual(settings.toolNames, canPage ? ['events_search'] : []);
+    assert.equal(instruction.includes('HIDDEN'), !canPage, goal?.title ?? 'Main');
+    assert.equal(instruction.includes('"partial":true'), canPage);
+  }
+});
+
+test('event previews reach the adapter only with a page-capable host tool', async (t) => {
+  const workspace = await directory(t);
+  const storage = await openSqliteStorage({ dataRoot: workspace });
+  const runtimes = fakeRuntimes();
+  let tools = [];
+  runtimes.definition = async () => ({ systemPrompt: '', version: '3', tools });
+  let batch;
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: withEventContext(() => ({ getDelivery: async () => ({ batch }) }), {
+      compile: (ctx, input) =>
+        compileConversationContext(ctx, {
+          ...input,
+          agentDefinition: { scope: ctx.scope, name: 'Assistant', workspace },
+        }),
+    }),
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.conversations.main(owner);
+  batch = largeEventBatch({ type: 'main_session', id: conversationId });
+  for (const reader of [
+    eventSearchTool,
+    {
+      ...eventSearchTool,
+      inputSchema: { type: 'object', properties: { eventId: { type: 'string' } } },
+    },
+    undefined,
+  ]) {
+    tools = reader ? [reader] : [];
+    await sendLargeEvent(bundle.conversations, conversationId);
+    const sent = runtimes.calls.at(-1).context.instruction;
+    assert.match(sent, /DEADLINE/);
+    assert.equal(sent.includes('HIDDEN'), reader !== eventSearchTool);
+    assert.equal(sent.includes('"partial":true'), reader === eventSearchTool);
+  }
 });
 
 test('reuse background turns continue without re-injecting prompt and keep first human turn full', async (t) => {

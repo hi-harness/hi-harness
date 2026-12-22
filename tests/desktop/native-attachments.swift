@@ -6,6 +6,19 @@ import WebKit
 struct BridgeError: Error { let code: String }
 @main struct AttachmentChecks {
     @MainActor static func main() async throws {
+        let resource = "/v1/chat/conversations/c-1/messages/native%3A1%2Fabc%20%28%E5%9B%BE%29/inline-images/0"
+        precondition(DesktopLocation.allowsChatImage(verb: "GET", path: resource))
+        precondition(!DesktopLocation.allowsChatImage(verb: "POST", path: resource))
+        let attachment = "/v1/chat/attachments/" + UUID().uuidString + "/content"
+        precondition(DesktopLocation.allowsChatImage(verb: "GET", path: attachment))
+        precondition(!DesktopLocation.allowsChatImage(verb: "POST", path: attachment))
+        precondition(!DesktopLocation.allowsChatImage(verb: "GET", path: attachment + "?path=other"))
+        precondition(!DesktopLocation.allowsChatImage(verb: "GET", path: "/v1/chat/attachments/not-an-id/content"))
+        for invalid in ["file:///tmp/test.png", resource + "?path=other", resource + "0", resource + "/..",
+                        resource.replacingOccurrences(of: "native%3A1%2Fabc%20%28%E5%9B%BE%29", with: ".."),
+                        resource.replacingOccurrences(of: "native%3A1%2Fabc%20%28%E5%9B%BE%29", with: "%00")] {
+            precondition(!DesktopLocation.allowsChatImage(verb: "GET", path: invalid))
+        }
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent("hh-attachment-test-" + UUID().uuidString)
         let outside = root.appendingPathExtension("outside")
@@ -30,6 +43,10 @@ struct BridgeError: Error { let code: String }
         func rejects(_ operation: () throws -> Void) {
             do { try operation(); fatalError("expected rejection") } catch {}
         }
+        let source = try DesktopAttachmentFile.imageSource(stored, expectedMime: mime)
+        precondition(source == "data:image/gif;base64," + gif.base64EncodedString())
+        rejects { _ = try DesktopAttachmentFile.imageSource(stored, expectedMime: "image/png") }
+        rejects { _ = try DesktopAttachmentFile.imageSource(Data("not an image".utf8), expectedMime: "image/png") }
         rejects { _ = try DesktopAttachmentFile.save(Data(repeating: 0, count: DesktopAttachmentFile.limit + 1), name: "large.bin", root: root) }
         rejects { _ = try DesktopAttachmentFile.save(Data(), name: "bad\nname", root: root) }
         let secret = outside.appendingPathComponent("outside.gif")

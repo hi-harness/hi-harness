@@ -1,3 +1,4 @@
+import { useVisibleReceipts } from '../../host/use-visible-receipts.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { desktopLanguage, t, useDesktopLanguage } from '../../i18n/locale.js';
@@ -787,20 +788,19 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
   }, []);
 
   const hasUnread = items.some((item) => !readIds.has(item.updateId));
-  useEffect(() => {
-    if (!isOpen || !hasUnread) return;
-    const next = new Set([
-      ...readUpdateIds(key),
-      ...readIds,
-      ...items.map((item) => item.updateId),
-    ]);
-    setReadIds(next);
-    try {
-      localStorage.setItem(key, JSON.stringify([...next]));
-    } catch {
-      // Reading still clears the badge in this window when storage is unavailable.
-    }
-  }, [isOpen, hasUnread, items, key, readIds]);
+  const readProgress = useVisibleReceipts(key, isOpen, {
+    kind: 'progress',
+    onVisible(ids) {
+      if (ids.every((id) => readIds.has(id))) return;
+      const next = new Set([...readUpdateIds(key), ...readIds, ...ids]);
+      setReadIds(next);
+      try {
+        localStorage.setItem(key, JSON.stringify([...next]));
+      } catch {
+        // Reading still clears the badge in this window when storage is unavailable.
+      }
+    },
+  });
 
   return {
     items,
@@ -813,6 +813,7 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
     more,
     isLegacyMode: legacyModeRef.current,
     getLegacyDetail,
+    readProgress,
     hasUnread: !isOpen && hasUnread,
   };
 }
@@ -821,6 +822,7 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
 export function ProgressUpdateCard({
   item,
   timeId,
+  registerRead,
   variant = 'feed',
   onOpenUpdate,
   onOpenGoal,
@@ -828,6 +830,7 @@ export function ProgressUpdateCard({
 }: {
   item: GoalUpdateV2FeedItem;
   timeId: string;
+  registerRead?: ReturnType<typeof useVisibleReceipts>;
   variant?: 'feed' | 'task';
   onOpenUpdate(item: GoalUpdateV2FeedItem): void;
   onOpenGoal?: ((goalId: string) => void) | undefined;
@@ -835,6 +838,7 @@ export function ProgressUpdateCard({
 }) {
   // Native and web previews fetch bytes through the authenticated client before an img exists.
   const card = useRef<HTMLElement>(null);
+  useEffect(() => registerRead?.(card.current), [registerRead, item.updateId]);
   const [nearby, setNearby] = useState(false);
   const hasCover = Boolean(item.cover);
   useEffect(() => {
@@ -1645,6 +1649,7 @@ export function GoalUpdatesPanel({
                 {group.items.map((item) => (
                   <ProgressUpdateCard
                     key={item.updateId}
+                    registerRead={feed.readProgress}
                     item={item}
                     timeId={updateTimeId}
                     variant="feed"

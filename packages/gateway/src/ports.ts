@@ -50,6 +50,11 @@ export interface GatewayServices {
   };
   harnessInstallations?: {
     canManage(context: RequestContext, bearer: string): Promise<boolean>;
+    cancelInstall?(
+      kind: import('@hi-harness/contracts').InstallableHarnessKind,
+      attemptId: string,
+    ): Promise<boolean>;
+    progress?(): import('@hi-harness/contracts').HarnessInstallProgress[];
     codexStatus(
       context: RequestContext,
       selectedOnly?: boolean,

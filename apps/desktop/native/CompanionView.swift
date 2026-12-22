@@ -82,51 +82,78 @@ struct CompanionPetView: View {
 }
 
 struct CompanionSpeechView: View {
+    static let size = NSSize(width: 348, height: 74)
+
+    static func frame(near pet: NSRect, in visibleFrame: NSRect) -> NSRect {
+        let gap: CGFloat = 8
+        let x = pet.midX - size.width / 2
+        let y = pet.midY - size.height / 2
+        let positions = [
+            NSPoint(x: x, y: pet.maxY + gap),
+            NSPoint(x: x, y: pet.minY - size.height - gap),
+            NSPoint(x: pet.maxX + gap, y: y),
+            NSPoint(x: pet.minX - size.width - gap, y: y),
+        ]
+        // Try all four sides after clamping. Give up the margin before covering the pet.
+        for bounds in [visibleFrame.insetBy(dx: 12, dy: 12), visibleFrame] {
+            guard bounds.width >= size.width, bounds.height >= size.height else { continue }
+            for point in positions {
+                let origin = NSPoint(
+                    x: min(max(point.x, bounds.minX), bounds.maxX - size.width),
+                    y: min(max(point.y, bounds.minY), bounds.maxY - size.height)
+                )
+                let bubble = NSRect(origin: origin, size: size)
+                if !NSIntersectsRect(bubble, pet) { return bubble }
+            }
+        }
+        // If no side fits, the corner farthest from the pet minimizes the overlap.
+        let corner = NSPoint(
+            x: pet.midX < visibleFrame.midX ? visibleFrame.maxX - size.width : visibleFrame.minX,
+            y: pet.midY < visibleFrame.midY ? visibleFrame.maxY - size.height : visibleFrame.minY
+        )
+        return NSRect(origin: corner, size: size)
+    }
+
     @ObservedObject var model: DesktopCompanion
     var body: some View {
         if let speech = model.speech {
-            VStack(alignment: .trailing, spacing: -2) {
-                if model.speechBelowPet { tail(up: true) }
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(model.agentName).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                        Spacer()
-                        Button { model.dismissSpeech() } label: {
-                            Image(systemName: "xmark").font(.system(size: 10, weight: .medium)).frame(width: 20, height: 20)
-                        }.buttonStyle(.plain).foregroundStyle(.secondary)
-                            .help(DesktopLanguage.text("收起提醒，事项会保留", "Dismiss the reminder. The task will remain.")).accessibilityLabel(DesktopLanguage.text("收起桌宠提醒", "Dismiss pet reminder"))
-                    }
-                    Text(speech.title).font(.system(size: 13, weight: .medium)).lineLimit(2)
-                    if let detail = speech.body(previews: model.showNotificationPreviews) {
-                        Text(detail).font(.system(size: 11)).foregroundStyle(companionMuted).lineSpacing(2).lineLimit(2)
-                    }
-                    Button { model.openSpeech() } label: {
-                        HStack(spacing: 5) {
-                            Text(DesktopLanguage.text("去看看", "View"))
-                            Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .medium))
-                        }.font(.system(size: 11, weight: .medium)).foregroundStyle(companionBlue)
-                    }.buttonStyle(.plain).accessibilityLabel(DesktopLanguage.text("去看看，打开 hi harness 并标为已读", "Open hi harness and mark as read"))
-                }
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.white, in: RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(companionInk.opacity(0.14), lineWidth: 1))
-                if !model.speechBelowPet { tail(up: false) }
+            HStack(spacing: 4) {
+                Button { model.openSpeech() } label: {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: speech.lead.symbol).font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white).frame(width: 15, height: 15)
+                            .background(speech.lead.requiresAction ? Color.orange : Color.green, in: Circle())
+                        let detail = speech.detail(previews: model.showBubblePreviews)
+                        Group {
+                            if let title = speech.headline(previews: model.showBubblePreviews) {
+                                Text(verbatim: title).fontWeight(.semibold)
+                                    + Text(verbatim: " · " + detail).foregroundColor(.secondary)
+                            } else {
+                                Text(verbatim: detail)
+                            }
+                        }
+                        .font(.system(size: 13)).lineLimit(2).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }.frame(maxHeight: .infinity).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                Button { model.dismissSpeech() } label: {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .medium)).frame(width: 26, height: 30)
+                }.buttonStyle(.plain).foregroundStyle(.secondary)
+                    .accessibilityLabel(DesktopLanguage.text("收起桌宠提醒", "Dismiss pet reminder"))
             }
             .foregroundStyle(companionInk)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .frame(width: 248, height: speech.items.count > 1 ? 116 : 148)
+            .padding(.leading, 15).padding(.trailing, 9)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26))
+            .overlay(RoundedRectangle(cornerRadius: 26).stroke(.white.opacity(0.85), lineWidth: 1))
+            .shadow(color: .black.opacity(0.13), radius: 5, y: 2)
+            .padding(9)
+            .frame(width: Self.size.width, height: Self.size.height)
             .preferredColorScheme(.light)
-            .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
             .onHover { model.speechHover($0) }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(DesktopLanguage.text("\(model.agentName) 的桌宠提醒", "Pet reminder from \(model.agentName)"))
         }
-    }
-    private func tail(up: Bool) -> some View {
-        Image(systemName: up ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
-            .font(.system(size: 14)).foregroundStyle(.white)
-            .padding(.trailing, 24)
     }
 }
 
@@ -143,8 +170,10 @@ private struct CompanionRow: View {
                         .frame(width: 30, height: 30)
                         .background(item.requiresAction ? Color(red: 0.97, green: 0.93, blue: 0.87) : companionBlue.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(item.displaySource)
-                            .font(.system(size: 10, weight: .medium)).foregroundStyle(companionMuted).lineLimit(1)
+                        if item.displaySource != item.displayTitle {
+                            Text(item.displaySource)
+                                .font(.system(size: 10, weight: .medium)).foregroundStyle(companionMuted).lineLimit(1)
+                        }
                         Text(item.displayTitle).font(.system(size: 13, weight: .medium)).foregroundStyle(companionInk).lineLimit(2)
                         if let context = model.confirmationContexts[item.key] {
                             Text(verbatim: context).font(.system(size: 12)).foregroundStyle(companionInk)
@@ -191,15 +220,76 @@ private struct CompanionRow: View {
         .overlay(RoundedRectangle(cornerRadius: 15).stroke(companionInk.opacity(0.045), lineWidth: 1))
     }
 }
+private struct CompanionComposer: View {
+    @ObservedObject var chat: CompanionChat
+    let name: String
+    let panelIsKey: () -> Bool
+    let open: () -> Void
+    @FocusState private var chatFocused: Bool
+
+    var body: some View {
+        if let error = chat.error {
+            Text(error.message)
+                .font(.system(size: 11)).foregroundStyle(.brown)
+        }
+        HStack(spacing: 8) {
+            Button { open() } label: {
+                Image(systemName: "bubble.left").frame(width: 25, height: 32)
+            }
+            .help(DesktopLanguage.text("打开主聊", "Open Main Chat"))
+            .accessibilityLabel(DesktopLanguage.text("打开主聊", "Open Main Chat"))
+            TextField(DesktopLanguage.text("和 \(name) 聊聊", "Chat with \(name)"), text: $chat.draft)
+                .textFieldStyle(.plain)
+                .focused($chatFocused)
+                .disabled(!chat.canEdit)
+                .onChange(of: chat.sending) { _, sending in
+                    if !sending && panelIsKey() { chatFocused = true }
+                }
+                .onSubmit { chat.send() }
+            Button { chat.send() } label: {
+                if chat.sending {
+                    ProgressView().controlSize(.small).frame(width: 28, height: 28)
+                } else {
+                    Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white).frame(width: 28, height: 28)
+                        .background(chat.canSend ? companionBlue : companionMuted.opacity(0.35), in: Circle())
+                }
+            }.disabled(!chat.canSend)
+                .accessibilityLabel(DesktopLanguage.text("发送到主聊", "Send to Main Chat"))
+        }
+        .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(companionInk)
+        .padding(.leading, 10).padding(.trailing, 7).frame(height: 44)
+        .background(.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(companionInk.opacity(0.10), lineWidth: 1))
+    }
+}
+
 struct CompanionPanelView: View {
     @ObservedObject var model: DesktopCompanion
     @State private var closeHovered = false
+    @State private var mainHovered = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 CompanionPetArtwork(pets: model.pets, state: model.spriteState, eventKey: model.spriteEventKey, onClick: {}, onHover: { _ in }).frame(width: 32, height: 35)
-                Text(model.agentName).font(.system(size: 12, weight: .semibold))
-                Spacer()
+                let openMain = DesktopLanguage.text("打开主会话", "Open Main Chat")
+                Button { model.open() } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: model.agentName).font(.system(size: 12, weight: .semibold))
+                        HStack(spacing: 3) {
+                            Text(verbatim: openMain).underline(mainHovered)
+                            Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold))
+                        }
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(companionBlue)
+                    }
+                    .lineLimit(1).frame(height: 36).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { mainHovered = $0 }
+                .accessibilityLabel(openMain)
+                .accessibilityValue(model.agentName)
+                .accessibilityIdentifier("companion.openMain")
+                Spacer(minLength: 0)
                 if model.preview {
                     Menu {
                         Button(DesktopLanguage.text("安静陪伴", "Idle")) { model.setPreview("idle") }
@@ -215,7 +305,9 @@ struct CompanionPanelView: View {
                     Button(model.isMuted ? DesktopLanguage.text("恢复提醒", "Resume notifications") : DesktopLanguage.text("安静一小时", "Mute for one hour")) { model.mute() }
                     Toggle(DesktopLanguage.text("系统通知", "System notifications"), isOn: Binding(get: { model.notificationsEnabled }, set: { model.setNotifications($0) }))
                     Toggle(DesktopLanguage.text("新结果提醒", "Notify about new results"), isOn: Binding(get: { model.resultNotificationsEnabled }, set: { model.setResultNotifications($0) }))
-                    Toggle(DesktopLanguage.text("通知中显示内容预览", "Show previews in notifications"), isOn: Binding(get: { model.showNotificationPreviews }, set: { model.setNotificationPreviews($0) }))
+                    Toggle(DesktopLanguage.text("桌宠气泡显示回复详情", "Show reply details in pet bubbles"), isOn: Binding(get: { model.showBubblePreviews }, set: { model.setBubblePreviews($0) }))
+                        .disabled(!model.canEditBubblePreviews)
+                    Toggle(DesktopLanguage.text("系统通知中显示内容预览", "Show previews in system notifications"), isOn: Binding(get: { model.showNotificationPreviews }, set: { model.setNotificationPreviews($0) }))
                     Button(DesktopLanguage.text("管理宠物…", "Manage pets…")) { model.managePets() }
                     Button(model.petVisibilityMenuTitle) { model.togglePetVisibility() }
                 } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }
@@ -313,17 +405,8 @@ struct CompanionPanelView: View {
                 }.padding(.horizontal, 22).padding(.top, 17).padding(.bottom, 18)
             }.scrollIndicators(.hidden)
 
-            VStack(spacing: 13) {
-                Button { model.open() } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "bubble.left").font(.system(size: 12))
-                        Text(DesktopLanguage.text("和 \(model.agentName) 聊聊", "Chat with \(model.agentName)")).font(.system(size: 12, weight: .medium))
-                        Spacer()
-                        Image(systemName: "arrow.up.right").font(.system(size: 10))
-                    }.foregroundStyle(companionInk).padding(.horizontal, 15).padding(.vertical, 13)
-                    .background(.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(companionInk.opacity(0.08), lineWidth: 1))
-                }.buttonStyle(.plain)
+            VStack(spacing: 7) {
+                CompanionComposer(chat: model.chat, name: model.agentName, panelIsKey: { model.panelIsKey }, open: { model.open() })
                 if model.preview || model.isMuted {
                     Text(model.preview ? DesktopLanguage.text("仅预览外观 · 示例事项", "Preview · Sample tasks") : DesktopLanguage.text("安静一小时，事项会保留", "Muted for one hour. Tasks will remain."))
                         .font(.system(size: 9)).foregroundStyle(companionMuted)

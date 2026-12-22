@@ -1,3 +1,4 @@
+import { useVisibleReceipts } from '../../host/use-visible-receipts.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { desktopIdentity } from '../../host/account-client.js';
@@ -122,6 +123,9 @@ export function ItemsPage({
   const itemsBody = useRef<HTMLDivElement>(null);
   const activeFilterButton = useRef<HTMLButtonElement>(null);
   const reading = active && savingIds.length === 0;
+  const readTask = useVisibleReceipts(scopeKey, reading && expanded.open && !goalDetailOpen, {
+    kind: 'todo',
+  });
   const open = useItemGroup('open', filter, versions?.tasksVersion, reading && expanded.open);
   const done = useItemGroup(
     'done',
@@ -293,7 +297,12 @@ export function ItemsPage({
               const canComplete =
                 item.worker === 'human' && (item.state === 'open' || item.state === 'in_progress');
               return (
-                <li className="item-row tab-card" key={item.taskId}>
+                <li
+                  className="item-row tab-card"
+                  key={item.taskId}
+                  data-task-id={item.taskId}
+                  ref={canComplete ? readTask : undefined}
+                >
                   {canComplete && (
                     <Checkbox
                       className="item-selection-control tab-card-body"

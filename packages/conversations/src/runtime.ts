@@ -353,8 +353,29 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             : undefined));
       const previousMemoryContext = previousMemoryContextWindow?.entries.map((entry) => entry.hash);
       const previousBudgetStage = persisted.budgetStage;
+      const profileId =
+        input.conversation.runtimeProfileId ?? options.runtimeProfileId ?? 'default';
+      const selectedProfile = options.runtimes.list(context).find((p) => p.profileId === profileId);
+      const availableTools =
+        input.conversation.purpose !== 'history' &&
+        typeof options.runtimes.definition === 'function'
+          ? (await options.runtimes.definition(context, profileId)).tools
+          : undefined;
+      const eventReader = availableTools?.find((tool) => tool.name === 'events_search');
+      const schema = eventReader?.inputSchema;
+      const properties =
+        schema && typeof schema === 'object' && 'properties' in schema
+          ? schema.properties
+          : undefined;
+      const eventPaging =
+        selectedProfile?.hostTools !== false &&
+        !(input.background?.sessionPolicy === 'fresh' && eventReader?.interactiveOnly) &&
+        properties &&
+        typeof properties === 'object' &&
+        'page' in properties;
       const pack = await sourceCompiler.compile(context, {
         ...input,
+        ...(eventPaging ? { eventPaging: true } : {}),
         ...(previousGoalContextSnapshot ? { previousGoalContextSnapshot } : {}),
         ...(previousContextSnapshot ? { previousContextSnapshot } : {}),
         ...(previousMemoryContext ? { previousMemoryContext } : {}),
@@ -369,9 +390,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       });
       if (steeringBaseline && current)
         steeringBaselines.set(pack, { entry: current, baseline: steeringBaseline });
-      const profileId =
-        input.conversation.runtimeProfileId ?? options.runtimeProfileId ?? 'default';
-      const selectedProfile = options.runtimes.list(context).find((p) => p.profileId === profileId);
       const userPermission = permissionModes(selectedProfile).length
         ? input.conversation.runtimePermission
         : undefined;
@@ -396,15 +414,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         };
         return pack;
       }
-      const availableTools =
-        typeof options.runtimes.definition === 'function'
-          ? (
-              await options.runtimes.definition(
-                context,
-                input.conversation.runtimeProfileId ?? options.runtimeProfileId ?? 'default',
-              )
-            ).tools
-          : undefined;
       const available = availableTools?.map((tool) => tool.name);
       const configured = pack.runtime?.toolNames;
       let toolNames = configured ?? available;

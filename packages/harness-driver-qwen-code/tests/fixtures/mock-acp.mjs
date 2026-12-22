@@ -1,9 +1,46 @@
+import { appendFileSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const noHttpMcp = process.env.MOCK_ACP_NO_HTTP_MCP === '1';
 const noSetModel = process.env.MOCK_ACP_NO_SET_MODEL === '1';
 const authError = process.env.MOCK_ACP_AUTH_ERROR === '1';
+const providerConfigArgIndex = process.argv.indexOf('--provider-config');
+const providerConfigPath =
+  process.env.MOCK_ACP_PROVIDER_CONFIG ??
+  (providerConfigArgIndex >= 0 ? process.argv[providerConfigArgIndex + 1] : undefined);
+
+function providerConfig() {
+  if (!providerConfigPath) return undefined;
+  const parsed = JSON.parse(readFileSync(providerConfigPath, 'utf8'));
+  const providers = Array.isArray(parsed?.providers) ? parsed.providers : [];
+  const active = providers.find((provider) => provider.id === parsed?.active) ?? providers[0];
+  return { providers, active };
+}
+function activeProviderModelId() {
+  const config = providerConfig();
+  if (!config?.active) return undefined;
+  return config.active.modelId ?? `shared-model(${config.active.authType ?? 'openai'})`;
+}
+function providerModelInfos() {
+  const config = providerConfig();
+  if (!config) return undefined;
+  return config.providers.map((provider) => ({
+    modelId: provider.modelId ?? `shared-model(${provider.authType ?? 'openai'})`,
+    name: provider.name ?? provider.id,
+    description: null,
+    _meta: {
+      authType: provider.authType ?? 'openai',
+      baseModelId: provider.baseModelId ?? 'shared-model',
+      ...(provider.channelBaseUrlDigest
+        ? { channelBaseUrlDigest: provider.channelBaseUrlDigest }
+        : {}),
+      ...(provider.baseUrl ? { baseUrl: provider.baseUrl } : {}),
+      ...(provider.envKey ? { envKey: provider.envKey } : {}),
+      isRuntime: false,
+    },
+  }));
+}
 const modelFlagIndex = process.argv.indexOf('--model');
 let currentModel =
   modelFlagIndex >= 0 && process.argv[modelFlagIndex + 1]
@@ -53,6 +90,8 @@ rl.on('line', async (line) => {
           break;
         }
         const sid = 'mock-qwen-session-' + (sessions.size + 1);
+        const providerModels = providerModelInfos();
+        if (providerModels) currentModel = activeProviderModelId() ?? currentModel;
         sessions.set(sid, {
           cwd: msg.params?.cwd,
           mcpServers: msg.params?.mcpServers ?? [],
@@ -65,7 +104,7 @@ rl.on('line', async (line) => {
             sessionId: sid,
             models: {
               currentModelId: currentModel,
-              availableModels: [
+              availableModels: providerModels ?? [
                 { modelId: 'qwen3.8-max', name: 'Gemini 2.5 Pro' },
                 { modelId: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
               ],
@@ -91,6 +130,8 @@ rl.on('line', async (line) => {
       }
       case 'session/load': {
         const sid = msg.params?.sessionId;
+        const providerModels = providerModelInfos();
+        if (providerModels) currentModel = activeProviderModelId() ?? currentModel;
         sessions.set(sid, {
           cwd: msg.params?.cwd,
           mcpServers: msg.params?.mcpServers ?? [],
@@ -101,7 +142,13 @@ rl.on('line', async (line) => {
           id: msg.id,
           result: {
             sessionId: sid,
-            models: { currentModelId: currentModel, availableModels: [] },
+            models: {
+              currentModelId: currentModel,
+              availableModels: providerModels ?? [
+                { modelId: 'qwen3.8-max', name: 'Gemini 2.5 Pro' },
+                { modelId: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
+              ],
+            },
             modes: {
               currentModeId: currentMode,
               availableModes: [
@@ -116,7 +163,7 @@ rl.on('line', async (line) => {
         });
         break;
       }
-      case 'session/set_model':
+      case 'session/set_model': {
         if (noSetModel) {
           send({
             jsonrpc: '2.0',
@@ -125,9 +172,25 @@ rl.on('line', async (line) => {
           });
           break;
         }
+        const providerModels = providerModelInfos();
+        if (
+          providerModels &&
+          !providerModels.some((model) => model.modelId === msg.params?.modelId)
+        ) {
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: {
+              code: -32602,
+              message: `Unknown or stale model route: "${msg.params?.modelId}"`,
+            },
+          });
+          break;
+        }
         currentModel = msg.params?.modelId;
         send({ jsonrpc: '2.0', id: msg.id, result: {} });
         break;
+      }
       case 'session/set_config_option':
         if (process.env.MOCK_ACP_MODEL_CONFIG !== 'supported' || msg.params?.configId !== 'model') {
           send({
@@ -170,6 +233,23 @@ rl.on('line', async (line) => {
         }
         activePromptId = msg.id;
         ignoreCancel = false;
+        if (providerConfigPath) {
+          const promptProvider = providerConfig()?.providers.find(
+            (provider) =>
+              (provider.modelId ?? `shared-model(${provider.authType ?? 'openai'})`) ===
+              currentModel,
+          );
+          const marker = ['FIRST', 'SECOND', 'THIRD', 'FOURTH']
+            .map((value) => ({ value, at: combined.lastIndexOf(value) }))
+            .filter((entry) => entry.at >= 0)
+            .sort((left, right) => right.at - left.at)[0]?.value;
+          if (marker) {
+            appendFileSync(
+              providerConfigPath + '.trace',
+              JSON.stringify({ marker, provider: promptProvider?.id, model: currentModel }) + '\n',
+            );
+          }
+        }
 
         if (text === 'STUCK_CANCEL') {
           ignoreCancel = true;
@@ -397,7 +477,14 @@ rl.on('line', async (line) => {
           return;
         }
 
-        const reply = `model=${currentModel} mode=${currentMode} sys=${combined.includes('SYS_SESSION') ? 'yes' : 'no'} echo=${text}`;
+        const activeProvider = providerModelInfos()?.length
+          ? providerConfig()?.providers.find(
+              (provider) =>
+                (provider.modelId ?? `shared-model(${provider.authType ?? 'openai'})`) ===
+                currentModel,
+            )
+          : undefined;
+        const reply = `${activeProvider ? `provider=${activeProvider.id} ` : ''}model=${currentModel} mode=${currentMode} sys=${combined.includes('SYS_SESSION') ? 'yes' : 'no'} echo=${text}`;
         send({
           jsonrpc: '2.0',
           method: 'session/update',

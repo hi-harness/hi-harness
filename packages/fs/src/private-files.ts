@@ -15,7 +15,7 @@ import {
 } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import lockfile from 'proper-lockfile';
 import { readLocalFileChunks } from './private-stream.js';
 import { openRegular } from './open-regular.js';
@@ -456,6 +456,8 @@ async function acquireKernelExclusiveLock(
 
   let db: DatabaseSync | null = null;
   try {
+    // Native plugins also import this package in hosts without node:sqlite.
+    const { DatabaseSync } = await import('node:sqlite');
     const existingJsonStat = await pathLstatOptional(lockPath);
     if (existingJsonStat && (existingJsonStat.isSymbolicLink() || !existingJsonStat.isFile())) {
       throw createBusyError();
@@ -520,6 +522,7 @@ async function acquireKernelExclusiveLock(
  * an inode locked by our own process on POSIX.
  */
 async function isKernelLockHeldByOtherProcess(lockPath: string): Promise<boolean | null> {
+  const { DatabaseSync } = await import('node:sqlite');
   const dbPath = kernelLockSqlitePath(lockPath);
   const stat = await pathLstatOptional(dbPath);
   if (!stat) return null;
