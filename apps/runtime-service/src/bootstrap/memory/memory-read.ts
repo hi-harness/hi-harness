@@ -397,9 +397,11 @@ export function withMemoryRead(
             ]
           : []),
         {
+          // Codex persists this declaration for resume and fork. Keep event
+          // lookup instructions on events_search, which owns those options.
           name: 'memory_search_local',
           description:
-            'Search the current user’s account-shared local memory library in a direct main chat, sidechat, or active Goal. Results include the exact memoryId, revision and readPath for memory_modify and memory_get (in an active Goal, pass recordId and recordRevision to memory_modify when present). Supply currentSource when the distribution requires source verification. Results are candidate excerpts, with source identifiers and exact offsets. Generated memories also list their original evidence: where to reopen a captured chat or event, and userText when the user said it to the PA directly. A candidate marked publishable: false changed after recall and is only a lead. For routine recall stop when memory suffices. Use events_search with passages.refs to verify originals and passages.since with one eventRef from eventRefs or evidence to check later changes. If a fact may have changed, unknown coverage cannot rule out newer events. Search the relevant source and time window even after a miss.',
+            'Search the current user’s account-shared local memory library in a direct main chat, sidechat, or active Goal. Results include the exact memoryId, revision and readPath for memory_modify and memory_get (in an active Goal, pass recordId and recordRevision to memory_modify when present). Supply currentSource when the distribution requires source verification. Results are candidate excerpts, with source identifiers and exact offsets. Generated memories also list their original evidence: where to reopen a captured chat or event, and userText when the user said it to the PA directly. A candidate marked publishable: false changed after recall and is only a lead. Verify related source records before treating a candidate as a current fact or using it in an insight.',
           inputSchema: z.toJSONSchema(searchInput, { target: 'draft-7', io: 'input' }) as Record<
             string,
             JsonValue

@@ -312,6 +312,33 @@ function updateEvent(id, minute, body, detail = {}, room = 'A') {
 }
 const changes = (since, opts = {}) => ({ passages: { since, query: word }, ...opts });
 
+test('since finds a later correction in a numeric conversation after normalizing its ID', async (t) => {
+  const f = await fixture(t);
+  const task = { task_id: 'payment' };
+  const anchor = await f.add(updateEvent('plan', 0, '付款计划已批准。', task, 42));
+  const hold = await f.add(updateEvent('hold', 1, '先暂停。', task, 42));
+  await f.add(updateEvent('other', 2, '先暂停。', task, 43));
+  await f.add(
+    updateEvent('other-connection', 3, '先暂停。', { ...task, connection_id: 'personal' }, 42),
+  );
+  const { output } = await invoke(f.tools, changes(anchor));
+  assert.deepEqual(
+    output.items.map((x) => [x.eventId, x.conversationId, x.relation]),
+    [[hold.eventId, '42', 'task_id']],
+  );
+});
+
+test('explicit conversation filters match numeric conversation IDs without widening the scope', async (t) => {
+  const f = await fixture(t);
+  const hit = await f.add(updateEvent('hit', 0, word, {}, 42));
+  const text = await f.add(updateEvent('text', 1, word, {}, '42'));
+  await f.add(updateEvent('other', 2, word, {}, '042'));
+  await f.add(updateEvent('other-connection', 3, word, { connection_id: 'personal' }, 42));
+  const source = { app: 'mail', connectionId: 'work', conversationId: '42' };
+  const { output } = await invoke(f.tools, { ...query, source });
+  assert.deepEqual(output.items.map((x) => x.eventId).sort(), [hit.eventId, text.eventId].sort());
+});
+
 test('a later paraphrase survives four literal plan matches without an encoder', async (t) => {
   const f = await fixture(t);
   const anchor = await f.add(
