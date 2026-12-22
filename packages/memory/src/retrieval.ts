@@ -1,3 +1,4 @@
+import { reciprocalRank } from '@hi-harness/retrieval';
 import {
   ApplicationError,
   DecisionProviderError,
@@ -63,13 +64,12 @@ export interface RetrievalOptions {
   onRecallTrace?: (trace: MemoryRecallC4cTrace) => void;
 }
 
+const VECTOR_SCAN_LIMIT = 30_000;
 /**
  * Rank fusion. A small k lets each channel's head decide more; the vector channel counts a
  * little less because the small local model is weaker than BM25 on identifiers and English.
  * Tuned on local recall evaluations (synthetic notes, real work queries, LoCoMo).
  */
-const RRF_K = 10;
-const VECTOR_SCAN_LIMIT = 30_000;
 const CHANNEL_WEIGHT: Record<Channel, number> = {
   keyword: 1,
   vector: 0.75,
@@ -334,7 +334,7 @@ export async function recallMemory(
       }
       const weight =
         (kind === 'navigation' && !wantsNavigation ? 0.25 : 1) * CHANNEL_WEIGHT[channel];
-      eligible.push({ hit, score: weight / (RRF_K + eligible.length + 1) });
+      eligible.push({ hit, score: reciprocalRank(eligible.length, weight) });
     }
     eligible.sort((a, b) => b.score - a.score || hitKey(a.hit).localeCompare(hitKey(b.hit)));
     const selected = eligible.slice(0, candidateLimit);

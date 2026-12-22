@@ -397,6 +397,13 @@ function querySearchEvents(
       params.push(value);
     }
   }
+  if (query.source?.conversationId) {
+    const detail = '$.received.event.client.detail';
+    clauses.push(
+      `coalesce(json_extract(value, '${detail}.source_conversation_id'),json_extract(value, '${detail}.source_conversation.id'))=?`,
+    );
+    params.push(query.source.conversationId);
+  }
   if (query.from) {
     clauses.push(`${time}>=julianday(?)`);
     params.push(query.from);
