@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ChatSnapshot, RuntimeEvent } from '@hi-harness/contracts';
-import { currentRunProgress, runToolLabel } from './run-progress.js';
+import { currentRunPhase, currentRunProgress, runToolLabel } from './run-progress.js';
 import { runToolNotice } from '../diagnostics/tool-diagnostics.js';
 
 type Payload<T> = T extends RuntimeEvent ? Omit<T, 'sequence' | 'nativeRunId'> : never;
@@ -37,4 +37,116 @@ test('execution details and inline failures use localized tool labels', () => {
   }
   assert.equal(notice(base.name), '执行操作：调用失败');
   assert.equal(notice('CommandExecution'), '执行命令：调用失败');
+});
+
+test('phase progress distinguishes planning, real work, retries, and intermediate commentary', () => {
+  const events: ChatSnapshot['events'] = [];
+  function push(payload: Payload<RuntimeEvent>, runId = 'current') {
+    events.push({ runId, event: { ...payload, nativeRunId: runId, sequence: events.length + 1 } });
+    return currentRunPhase(events, 'current');
+  }
+  const initial = { phase: 'understanding', completedActions: 0, retrying: false };
+  assert.deepEqual(currentRunPhase(undefined, 'current'), initial);
+  assert.deepEqual(push({ type: 'started' }), initial);
+  assert.deepEqual(
+    push({
+      type: 'text',
+      text: 'I will inspect the application first.',
+      mode: 'append',
+      itemId: 'a',
+    }),
+    initial,
+  );
+  assert.deepEqual(push({ type: 'tool_started', name: 'pwsh', callId: 'a' }), {
+    phase: 'working',
+    completedActions: 0,
+    retrying: false,
+  });
+  assert.deepEqual(push({ type: 'retrying', active: true }), {
+    phase: 'working',
+    completedActions: 0,
+    retrying: true,
+  });
+  assert.deepEqual(push({ type: 'retrying', active: false }), {
+    phase: 'working',
+    completedActions: 0,
+    retrying: false,
+  });
+  assert.deepEqual(push({ type: 'tool_completed', name: 'pwsh', callId: 'a', failed: false }), {
+    phase: 'working',
+    completedActions: 1,
+    retrying: false,
+  });
+  // A repeated completion cannot inflate the count.
+  assert.equal(
+    push({ type: 'tool_completed', name: 'pwsh', callId: 'a', failed: false }).completedActions,
+    1,
+  );
+  assert.deepEqual(
+    push({ type: 'text', text: 'Checking the next item.', mode: 'append', itemId: 'b' }),
+    {
+      phase: 'replying',
+      completedActions: 1,
+      retrying: false,
+    },
+  );
+  // More work after an interim message moves the phase back to active work.
+  assert.deepEqual(push({ type: 'tool_started', name: 'mcp__hh__pwsh', callId: 'b' }), {
+    phase: 'working',
+    completedActions: 1,
+    retrying: false,
+  });
+  push({ type: 'tool_completed', name: 'mcp__hh__pwsh', callId: 'b', failed: true });
+  assert.equal(
+    push({ type: 'tool_started', name: 'mcp__hh__read_image', callId: 'c' }).phase,
+    'working',
+  );
+  assert.deepEqual(
+    push({ type: 'tool_completed', name: 'read_image', callId: 'c', failed: false }),
+    {
+      phase: 'working',
+      completedActions: 3,
+      retrying: false,
+    },
+  );
+  assert.deepEqual(push({ type: 'tool_started', name: 'request_output', callId: 'reply' }), {
+    phase: 'replying',
+    completedActions: 3,
+    retrying: false,
+  });
+  assert.deepEqual(
+    push({ type: 'tool_completed', name: 'request_output', callId: 'reply', failed: false }),
+    {
+      phase: 'replying',
+      completedActions: 3,
+      retrying: false,
+    },
+  );
+  // Events from another run never move this run's phase.
+  assert.equal(
+    push({ type: 'tool_started', name: 'exec', callId: 'other' }, 'another').phase,
+    'replying',
+  );
+});
+
+test('a bounded snapshot beginning with a completion still reports work in progress', () => {
+  assert.deepEqual(
+    currentRunPhase(
+      [
+        {
+          runId: 'current',
+          event: {
+            type: 'tool_completed',
+            name: 'exec_command',
+            callId: 'a',
+            failed: false,
+            sequence: 102,
+            nativeRunId: 'native',
+          },
+        },
+      ],
+      'current',
+    ),
+    { phase: 'working', completedActions: 1, retrying: false },
+  );
 });

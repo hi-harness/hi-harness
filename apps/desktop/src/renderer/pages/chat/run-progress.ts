@@ -75,3 +75,71 @@ export function currentRunProgress(
   }
   return { sequence, retrying, ended };
 }
+
+/** Coarse, evidence-based stages shared by every runtime; not a guess at the number of tool calls. */
+export const runPhaseOrder = ['understanding', 'working', 'replying'] as const;
+export type RunPhase = (typeof runPhaseOrder)[number];
+
+export type RunPhaseProgress = {
+  phase: RunPhase;
+  /** Finished tool actions, excluding reply-delivery plumbing. */
+  completedActions: number;
+  retrying: boolean;
+};
+
+const replyTools = new Set(['request_output', 'get_output_result']);
+
+function isReplyTool(name: string) {
+  return replyTools.has(name.split('__').at(-1) ?? name);
+}
+
+// Derive position from observed events only. A runtime may issue any number of tool calls,
+// so completed actions are reported separately from the three lifecycle phases.
+export function currentRunPhase(
+  events: ChatSnapshot['events'] | undefined,
+  runId: string | undefined,
+): RunPhaseProgress {
+  let phase: RunPhase = 'understanding';
+  let retrying = false;
+  let sawWork = false;
+  const pending = new Set<string>();
+  const completed = new Set<string>();
+  for (const row of events ?? []) {
+    if (row.runId !== runId) continue;
+    const event = row.event;
+    if (event.type === 'retrying') {
+      retrying = event.active;
+      continue;
+    }
+    if (event.type === 'started') {
+      retrying = false;
+      continue;
+    }
+    if (event.type === 'tool_started') {
+      if (isReplyTool(event.name)) {
+        phase = 'replying';
+      } else {
+        sawWork = true;
+        pending.add(event.callId);
+        phase = 'working';
+      }
+      continue;
+    }
+    if (event.type === 'tool_completed') {
+      if (isReplyTool(event.name)) {
+        phase = 'replying';
+      } else {
+        sawWork = true;
+        pending.delete(event.callId);
+        completed.add(event.callId);
+        if (phase === 'understanding') phase = 'working';
+      }
+      continue;
+    }
+    // Commentary used to introduce work is not the final response. Response text only
+    // starts the last phase after work exists and no ordinary tool is still running.
+    if (event.type === 'text' && event.text.trim() && sawWork && pending.size === 0)
+      phase = 'replying';
+  }
+  return { phase, completedActions: completed.size, retrying };
+}

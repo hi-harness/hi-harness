@@ -229,3 +229,103 @@ test('recover a previous turn from recorded tools after snapshot rollover', () =
   ]);
   assert.equal(summarizeSteps(steps), '搜索 3 次网页');
 });
+
+test('live overview shows phase position, action count, and approval instead of thinking', () => {
+  const events: ChatSnapshot['events'] = [
+    {
+      runId: 'r',
+      event: {
+        nativeRunId: 'r',
+        sequence: 1,
+        type: 'tool_started',
+        name: 'exec_command',
+        callId: 'a',
+        input: 'echo first',
+      },
+    },
+    {
+      runId: 'r',
+      event: {
+        nativeRunId: 'r',
+        sequence: 2,
+        type: 'tool_completed',
+        name: 'exec_command',
+        callId: 'a',
+        failed: false,
+        output: 'first',
+      },
+    },
+    {
+      runId: 'r',
+      event: {
+        nativeRunId: 'r',
+        sequence: 3,
+        type: 'tool_started',
+        name: 'read',
+        callId: 'b',
+        input: 'C:\\\\tmp\\\\note.txt',
+      },
+    },
+  ];
+  function render(status: 'running' | 'awaiting_approval') {
+    return renderToStaticMarkup(
+      createElement(ManagedSidechatRunSummary, {
+        events,
+        replies: undefined,
+        waiting: undefined,
+        conversationId: 'chat',
+        async loadRun() {
+          throw new Error('Unexpected read');
+        },
+        run: {
+          runId: 'r',
+          sessionId: 's',
+          trigger: { kind: 'human', messageId: 'q' },
+          status,
+          startedAt: new Date().toISOString(),
+          toolCalls: 2,
+          failedToolCalls: 0,
+        },
+      }),
+    );
+  }
+  const waiting = render('awaiting_approval');
+  assert.match(waiting, /第 2\/3 步 · 执行任务/);
+  assert.match(waiting, /已完成 1 个动作/);
+  assert.match(waiting, /data-state="done"[\s\S]*?理解需求/);
+  assert.match(waiting, /data-state="active" aria-current="step"[\s\S]*?执行任务/);
+  assert.match(waiting, /data-state="pending"[\s\S]*?整理回复/);
+  assert.match(waiting, /等待审批/);
+  assert.doesNotMatch(waiting, /思考中/);
+
+  events.push(
+    {
+      runId: 'r',
+      event: {
+        nativeRunId: 'r',
+        sequence: 4,
+        type: 'tool_completed',
+        name: 'read',
+        callId: 'b',
+        failed: false,
+        output: 'ok',
+      },
+    },
+    {
+      runId: 'r',
+      event: {
+        nativeRunId: 'r',
+        sequence: 5,
+        type: 'text',
+        text: 'The answer is ready.',
+        mode: 'append',
+        itemId: 'reply',
+      },
+    },
+  );
+  const replying = render('running');
+  assert.match(replying, /第 3\/3 步 · 整理回复/);
+  assert.match(replying, /已完成 2 个动作/);
+  assert.match(replying, /data-state="active" aria-current="step"[\s\S]*?整理回复/);
+  assert.doesNotMatch(replying, /思考中/);
+});

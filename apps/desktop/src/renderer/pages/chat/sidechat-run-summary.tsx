@@ -13,7 +13,8 @@ import {
   runDuration,
   summarizeSteps,
 } from './sidechat-run-steps.js';
-import { runToolLabel } from './run-progress.js';
+import { currentRunPhase, runPhaseOrder, runToolLabel } from './run-progress.js';
+import type { RunPhase, RunPhaseProgress } from './run-progress.js';
 import { Icon } from '../../ui/components.js';
 import { LoadingSpinner } from '../../ui/loading.js';
 
@@ -25,6 +26,12 @@ const stepIcons = {
   web: 'globe',
   other: 'wrench',
 } as const;
+
+const phaseLabels = {
+  understanding: 'desktop.chat.runPhaseUnderstanding',
+  working: 'desktop.chat.runPhaseWorking',
+  replying: 'desktop.chat.runPhaseReplying',
+} as const satisfies Record<RunPhase, string>;
 
 function RunHeading({
   run,
@@ -66,7 +73,73 @@ function Thinking({ waiting }: { waiting?: string | undefined }) {
   );
 }
 
+export function RunPhaseOverview({
+  progress,
+  approval = false,
+}: {
+  progress: RunPhaseProgress;
+  approval?: boolean;
+}) {
+  const current = runPhaseOrder.indexOf(progress.phase);
+  const phase = t(phaseLabels[progress.phase]);
+  const actions = t(
+    progress.completedActions === 1
+      ? 'desktop.chat.runPhaseActionsOne'
+      : 'desktop.chat.runPhaseActions',
+    { count: progress.completedActions },
+  );
+  const note = approval
+    ? t('desktop.chat.waitingApproval')
+    : progress.retrying
+      ? t('desktop.chat.runPhaseRetrying')
+      : undefined;
+  return (
+    <div className="run-phase-overview">
+      <div className="run-phase-summary" role="status">
+        <span>
+          {t('desktop.chat.runPhaseSummary', {
+            current: current + 1,
+            total: runPhaseOrder.length,
+            phase,
+          })}
+        </span>
+        <span className="run-phase-separator" aria-hidden="true">
+          ·
+        </span>
+        <span className="run-phase-count">{actions}</span>
+        {note && (
+          <>
+            <span className="run-phase-separator" aria-hidden="true">
+              ·
+            </span>
+            <span className="run-phase-note">{note}</span>
+          </>
+        )}
+      </div>
+      <ol className="run-phase-list">
+        {runPhaseOrder.map((phase, index) => {
+          const state = index < current ? 'done' : index === current ? 'active' : 'pending';
+          return (
+            <li
+              key={phase}
+              className="run-phase-item"
+              data-state={state}
+              aria-current={index === current ? 'step' : undefined}
+            >
+              <span className="run-phase-marker" aria-hidden="true">
+                {state === 'done' ? '✓' : ''}
+              </span>
+              <span>{t(phaseLabels[phase])}</span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
 export function PendingSidechatRun({ startedAt }: { startedAt: string }) {
+  const progress = currentRunPhase(undefined, undefined);
   return (
     <div className="sidechat-t3-worked">
       <div className="sidechat-t3-working">
@@ -74,6 +147,7 @@ export function PendingSidechatRun({ startedAt }: { startedAt: string }) {
           <RunHeading run={{ startedAt, status: 'starting' }} running />
         </span>
       </div>
+      <RunPhaseOverview progress={progress} />
       <div className="sidechat-t3-worked-steps">
         <Thinking />
       </div>
@@ -100,6 +174,7 @@ export function ManagedSidechatRunSummary({
     () => buildRunSteps(events, run.runId, replies),
     [events, run.runId, replies],
   );
+  const phaseProgress = useMemo(() => currentRunPhase(events, run.runId), [events, run.runId]);
   const running = !run.endedAt && ['starting', 'running', 'awaiting_approval'].includes(run.status);
   const container = useRef<HTMLDivElement>(null);
   const [detail, setDetail] = useState<ReturnType<typeof recordedRunSteps> | null>();
@@ -138,9 +213,15 @@ export function ManagedSidechatRunSummary({
   return (
     <div className="sidechat-t3-worked" ref={container}>
       {running ? (
-        <div className="sidechat-t3-working">
-          <span className="processing-text">{heading}</span>
-        </div>
+        <>
+          <div className="sidechat-t3-working">
+            <span className="processing-text">{heading}</span>
+          </div>
+          <RunPhaseOverview
+            progress={phaseProgress}
+            approval={run.status === 'awaiting_approval'}
+          />
+        </>
       ) : (
         <>
           <button
@@ -169,7 +250,18 @@ export function ManagedSidechatRunSummary({
               <RunStepRow key={row.id} step={row} running={running} />
             ),
           )}
-          {running && (waiting || thinking) && <Thinking waiting={waiting} />}
+          {running && (waiting || thinking || run.status === 'awaiting_approval') && (
+            <Thinking
+              waiting={
+                waiting ??
+                (run.status === 'awaiting_approval'
+                  ? t('desktop.chat.waitingApproval')
+                  : thinking && phaseProgress.phase === 'replying'
+                    ? t('desktop.chat.runPhaseReplying')
+                    : undefined)
+              }
+            />
+          )}
           {missing && detail === null && (
             <span role="status">{t('desktop.chat.traceUnavailable')}</span>
           )}
