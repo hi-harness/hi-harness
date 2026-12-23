@@ -45,7 +45,7 @@ test('phase progress distinguishes planning, real work, retries, and intermediat
     events.push({ runId, event: { ...payload, nativeRunId: runId, sequence: events.length + 1 } });
     return currentRunPhase(events, 'current');
   }
-  const initial = { phase: 'understanding', completedActions: 0, retrying: false };
+  const initial = { phase: 'understanding', retrying: false };
   assert.deepEqual(currentRunPhase(undefined, 'current'), initial);
   assert.deepEqual(push({ type: 'started' }), initial);
   assert.deepEqual(
@@ -59,41 +59,30 @@ test('phase progress distinguishes planning, real work, retries, and intermediat
   );
   assert.deepEqual(push({ type: 'tool_started', name: 'pwsh', callId: 'a' }), {
     phase: 'working',
-    completedActions: 0,
     retrying: false,
   });
   assert.deepEqual(push({ type: 'retrying', active: true }), {
     phase: 'working',
-    completedActions: 0,
     retrying: true,
   });
   assert.deepEqual(push({ type: 'retrying', active: false }), {
     phase: 'working',
-    completedActions: 0,
     retrying: false,
   });
   assert.deepEqual(push({ type: 'tool_completed', name: 'pwsh', callId: 'a', failed: false }), {
     phase: 'working',
-    completedActions: 1,
     retrying: false,
   });
-  // A repeated completion cannot inflate the count.
-  assert.equal(
-    push({ type: 'tool_completed', name: 'pwsh', callId: 'a', failed: false }).completedActions,
-    1,
-  );
   assert.deepEqual(
     push({ type: 'text', text: 'Checking the next item.', mode: 'append', itemId: 'b' }),
     {
       phase: 'replying',
-      completedActions: 1,
       retrying: false,
     },
   );
   // More work after an interim message moves the phase back to active work.
   assert.deepEqual(push({ type: 'tool_started', name: 'mcp__hh__pwsh', callId: 'b' }), {
     phase: 'working',
-    completedActions: 1,
     retrying: false,
   });
   push({ type: 'tool_completed', name: 'mcp__hh__pwsh', callId: 'b', failed: true });
@@ -105,20 +94,17 @@ test('phase progress distinguishes planning, real work, retries, and intermediat
     push({ type: 'tool_completed', name: 'read_image', callId: 'c', failed: false }),
     {
       phase: 'working',
-      completedActions: 3,
       retrying: false,
     },
   );
   assert.deepEqual(push({ type: 'tool_started', name: 'request_output', callId: 'reply' }), {
     phase: 'replying',
-    completedActions: 3,
     retrying: false,
   });
   assert.deepEqual(
     push({ type: 'tool_completed', name: 'request_output', callId: 'reply', failed: false }),
     {
       phase: 'replying',
-      completedActions: 3,
       retrying: false,
     },
   );
@@ -147,6 +133,28 @@ test('a bounded snapshot beginning with a completion still reports work in progr
       ],
       'current',
     ),
-    { phase: 'working', completedActions: 1, retrying: false },
+    { phase: 'working', retrying: false },
   );
+});
+
+test('cumulative tool metadata keeps the phase stable after earlier events roll out', () => {
+  // Only a trailing text delta remains from this long run's bounded event window.
+  const textOnly: ChatSnapshot['events'] = [
+    {
+      runId: 'current',
+      event: {
+        type: 'text',
+        text: 'The final summary is ready.',
+        mode: 'append',
+        itemId: 'reply',
+        sequence: 401,
+        nativeRunId: 'native',
+      },
+    },
+  ];
+  assert.deepEqual(currentRunPhase(textOnly, 'current', 12), {
+    phase: 'replying',
+    retrying: false,
+  });
+  assert.deepEqual(currentRunPhase([], 'current', 12), { phase: 'working', retrying: false });
 });

@@ -82,8 +82,6 @@ export type RunPhase = (typeof runPhaseOrder)[number];
 
 export type RunPhaseProgress = {
   phase: RunPhase;
-  /** Finished tool actions, excluding reply-delivery plumbing. */
-  completedActions: number;
   retrying: boolean;
 };
 
@@ -98,12 +96,15 @@ function isReplyTool(name: string) {
 export function currentRunPhase(
   events: ChatSnapshot['events'] | undefined,
   runId: string | undefined,
+  totalToolCalls = 0,
 ): RunPhaseProgress {
-  let phase: RunPhase = 'understanding';
+  // The event snapshot is bounded. Cumulative run metadata can still prove work happened
+  // after the original tool events have rolled out of the window.
+  const sawCumulativeWork = totalToolCalls > 0;
+  let phase: RunPhase = sawCumulativeWork ? 'working' : 'understanding';
   let retrying = false;
-  let sawWork = false;
+  let sawWork = sawCumulativeWork;
   const pending = new Set<string>();
-  const completed = new Set<string>();
   for (const row of events ?? []) {
     if (row.runId !== runId) continue;
     const event = row.event;
@@ -131,7 +132,6 @@ export function currentRunPhase(
       } else {
         sawWork = true;
         pending.delete(event.callId);
-        completed.add(event.callId);
         if (phase === 'understanding') phase = 'working';
       }
       continue;
@@ -141,5 +141,5 @@ export function currentRunPhase(
     if (event.type === 'text' && event.text.trim() && sawWork && pending.size === 0)
       phase = 'replying';
   }
-  return { phase, completedActions: completed.size, retrying };
+  return { phase, retrying };
 }

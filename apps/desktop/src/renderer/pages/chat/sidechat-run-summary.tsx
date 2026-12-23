@@ -75,18 +75,21 @@ function Thinking({ waiting }: { waiting?: string | undefined }) {
 
 export function RunPhaseOverview({
   progress,
+  toolCalls = 0,
   approval = false,
 }: {
   progress: RunPhaseProgress;
+  /** Cumulative tool calls recorded for this run; never derived from the bounded event window. */
+  toolCalls?: number;
   approval?: boolean;
 }) {
   const current = runPhaseOrder.indexOf(progress.phase);
   const phase = t(phaseLabels[progress.phase]);
   const actions = t(
-    progress.completedActions === 1
-      ? 'desktop.chat.runPhaseActionsOne'
-      : 'desktop.chat.runPhaseActions',
-    { count: progress.completedActions },
+    toolCalls === 1 ? 'desktop.chat.runPhaseToolCallsOne' : 'desktop.chat.runPhaseToolCalls',
+    {
+      count: toolCalls,
+    },
   );
   const note = approval
     ? t('desktop.chat.waitingApproval')
@@ -174,7 +177,10 @@ export function ManagedSidechatRunSummary({
     () => buildRunSteps(events, run.runId, replies),
     [events, run.runId, replies],
   );
-  const phaseProgress = useMemo(() => currentRunPhase(events, run.runId), [events, run.runId]);
+  const phaseProgress = useMemo(
+    () => currentRunPhase(events, run.runId, run.toolCalls),
+    [events, run.runId, run.toolCalls],
+  );
   const running = !run.endedAt && ['starting', 'running', 'awaiting_approval'].includes(run.status);
   const container = useRef<HTMLDivElement>(null);
   const [detail, setDetail] = useState<ReturnType<typeof recordedRunSteps> | null>();
@@ -219,6 +225,7 @@ export function ManagedSidechatRunSummary({
           </div>
           <RunPhaseOverview
             progress={phaseProgress}
+            toolCalls={run.toolCalls}
             approval={run.status === 'awaiting_approval'}
           />
         </>

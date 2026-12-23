@@ -230,7 +230,7 @@ test('recover a previous turn from recorded tools after snapshot rollover', () =
   assert.equal(summarizeSteps(steps), '搜索 3 次网页');
 });
 
-test('live overview shows phase position, action count, and approval instead of thinking', () => {
+test('live overview shows phase position, cumulative tool count, and approval instead of thinking', () => {
   const events: ChatSnapshot['events'] = [
     {
       runId: 'r',
@@ -267,7 +267,7 @@ test('live overview shows phase position, action count, and approval instead of 
       },
     },
   ];
-  function render(status: 'running' | 'awaiting_approval') {
+  function render(status: 'running' | 'awaiting_approval', toolCalls = 2) {
     return renderToStaticMarkup(
       createElement(ManagedSidechatRunSummary, {
         events,
@@ -283,7 +283,7 @@ test('live overview shows phase position, action count, and approval instead of 
           trigger: { kind: 'human', messageId: 'q' },
           status,
           startedAt: new Date().toISOString(),
-          toolCalls: 2,
+          toolCalls,
           failedToolCalls: 0,
         },
       }),
@@ -291,7 +291,7 @@ test('live overview shows phase position, action count, and approval instead of 
   }
   const waiting = render('awaiting_approval');
   assert.match(waiting, /第 2\/3 步 · 执行任务/);
-  assert.match(waiting, /已完成 1 个动作/);
+  assert.match(waiting, /已发起 2 次工具调用/);
   assert.match(waiting, /data-state="done"[\s\S]*?理解需求/);
   assert.match(waiting, /data-state="active" aria-current="step"[\s\S]*?执行任务/);
   assert.match(waiting, /data-state="pending"[\s\S]*?整理回复/);
@@ -325,7 +325,46 @@ test('live overview shows phase position, action count, and approval instead of 
   );
   const replying = render('running');
   assert.match(replying, /第 3\/3 步 · 整理回复/);
-  assert.match(replying, /已完成 2 个动作/);
+  assert.match(replying, /已发起 2 次工具调用/);
   assert.match(replying, /data-state="active" aria-current="step"[\s\S]*?整理回复/);
   assert.doesNotMatch(replying, /思考中/);
+});
+
+test('live overview keeps cumulative progress after the event window rolls over', () => {
+  const html = renderToStaticMarkup(
+    createElement(ManagedSidechatRunSummary, {
+      events: [
+        {
+          runId: 'r',
+          event: {
+            nativeRunId: 'r',
+            sequence: 401,
+            type: 'text',
+            text: 'The answer is ready.',
+            mode: 'append',
+            itemId: 'reply',
+          },
+        },
+      ],
+      replies: undefined,
+      waiting: undefined,
+      conversationId: 'chat',
+      async loadRun() {
+        throw new Error('Unexpected read');
+      },
+      run: {
+        runId: 'r',
+        sessionId: 's',
+        trigger: { kind: 'human', messageId: 'q' },
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        toolCalls: 47,
+        failedToolCalls: 0,
+      },
+    }),
+  );
+  assert.match(html, /第 3\/3 步 · 整理回复/);
+  assert.match(html, /已发起 47 次工具调用/);
+  assert.match(html, /data-state="done"[\s\S]*?理解需求/);
+  assert.doesNotMatch(html, /已发起 1 次工具调用/);
 });
