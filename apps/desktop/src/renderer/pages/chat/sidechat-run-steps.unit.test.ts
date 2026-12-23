@@ -86,12 +86,20 @@ test('group aliases by first appearance and include only unclassified calls in t
     steps.map((s) => s.kind),
     ['command', 'read', 'command', 'edit', 'search', 'web', 'other'],
   );
+  assert.deepEqual(
+    ['pwsh', 'mcp__hh__pwsh', 'read_image', 'mcp__browser__open', 'mcp__files__search'].map(
+      stepKind,
+    ),
+    ['command', 'command', 'read', 'web', 'other'],
+  );
   assert.equal(
     summarizeSteps(steps),
     '运行 2 条命令、读取 1 个文件、修改 1 个文件、搜索 1 次、搜索 1 次网页、其他 1 项',
   );
   assert.equal(summarizeSteps([]), '');
   assert.equal(runToolLabel('CommandExecution'), '执行命令');
+  assert.equal(runToolLabel('pwsh'), '运行 PowerShell');
+  assert.equal(runToolLabel('read_image'), '查看图片');
   assert.equal(runToolLabel('custom'), '执行操作');
 });
 
@@ -191,6 +199,68 @@ test('live work is inline, success folds it and failure leaves warnings expanded
   });
   assert.match(render('running'), /processing-text">git status/);
   assert.doesNotMatch(render('running'), /思考中/);
+});
+
+test('DSH shell and image calls show descriptive live steps', () => {
+  const events: ChatSnapshot['events'] = [
+    {
+      runId: 'r',
+      event: {
+        nativeRunId: 'r',
+        sequence: 1,
+        type: 'tool_started',
+        name: 'pwsh',
+        callId: 'a',
+        input: '{"command":"Get-Process","description":"Check Tonghuashun process state"}',
+      },
+    },
+    {
+      runId: 'r',
+      event: {
+        nativeRunId: 'r',
+        sequence: 2,
+        type: 'tool_completed',
+        name: 'pwsh',
+        callId: 'a',
+        failed: false,
+        output: 'ok',
+      },
+    },
+    {
+      runId: 'r',
+      event: {
+        nativeRunId: 'r',
+        sequence: 3,
+        type: 'tool_started',
+        name: 'read_image',
+        callId: 'b',
+        input: '{"file_path":"C:\\\\tmp\\\\ths-screen.png"}',
+      },
+    },
+  ];
+  const html = renderToStaticMarkup(
+    createElement(ManagedSidechatRunSummary, {
+      events,
+      replies: undefined,
+      waiting: undefined,
+      conversationId: 'chat',
+      async loadRun() {
+        throw new Error('Unexpected read');
+      },
+      run: {
+        runId: 'r',
+        sessionId: 's',
+        trigger: { kind: 'human', messageId: 'q' },
+        status: 'running',
+        startedAt: '2026-01-01T00:00:00Z',
+        toolCalls: 2,
+        failedToolCalls: 0,
+      },
+    }),
+  );
+  assert.match(html, /Check Tonghuashun process state/);
+  assert.match(html, /查看图片 · ths-screen\.png/);
+  assert.doesNotMatch(html, /执行操作/);
 });
 
 test('summarize Codex native and namespaced web calls together', () => {

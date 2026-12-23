@@ -27,7 +27,27 @@ test('run details keep updating between replies and ignore events from other run
 
 test('execution details and inline failures use localized tool labels', () => {
   assert.equal(runToolLabel('skill', '{"name":"guide"}'), '读取技能 guide');
+  assert.equal(runToolLabel('mcp__hh__skill', '{"name":"guide"}'), '读取技能 guide');
   assert.equal(runToolLabel('webSearch'), '检索网页');
+  const powershell = '{"command":"Get-Process","description":"Check Tonghuashun process state"}';
+  assert.equal(
+    runToolLabel('pwsh', powershell),
+    '运行 PowerShell · Check Tonghuashun process state',
+  );
+  assert.equal(
+    runToolLabel('mcp__hh__pwsh', powershell),
+    '运行 PowerShell · Check Tonghuashun process state',
+  );
+  assert.equal(
+    runToolLabel('read_image', '{"file_path":"C:\\\\tmp\\\\ths-screen.png"}'),
+    '查看图片 · ths-screen.png',
+  );
+  assert.equal(runToolLabel('mcp__browser__open', '{"url":"https://example.com"}'), '打开网页');
+  assert.equal(
+    runToolLabel('custom', '{"description":"Custom desktop step"}'),
+    '执行操作 · Custom desktop step',
+  );
+  assert.equal(runToolLabel('custom'), '执行操作');
   const runId = 'current';
   const base = { callId: 'a', nativeRunId: runId, sequence: 1, name: 'mcp__browser__open' };
   const failed = { ...base, type: 'tool_completed', failed: true } as const;
@@ -35,6 +55,6 @@ test('execution details and inline failures use localized tool labels', () => {
     const events = [{ runId, event: { ...failed, name } }];
     return runToolNotice({ runId, events, status: 'failed' }, runToolLabel);
   }
-  assert.equal(notice(base.name), '执行操作：调用失败');
+  assert.equal(notice(base.name), '打开网页：调用失败');
   assert.equal(notice('CommandExecution'), '执行命令：调用失败');
 });

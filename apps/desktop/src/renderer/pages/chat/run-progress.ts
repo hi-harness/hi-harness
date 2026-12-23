@@ -46,14 +46,79 @@ const toolLabels = new Map<string, MessageKey>([
   ['webSearch', 'desktop.chat.searchWeb'],
   ['web_search', 'desktop.chat.searchMaterials'],
   ['web_fetch', 'desktop.chat.readWebPage'],
+  ['pwsh', 'desktop.chat.runPowerShell'],
+  ['powershell', 'desktop.chat.runPowerShell'],
+  ['read_image', 'desktop.chat.viewImage'],
 ]);
 
+const browserActions = new Map<string, MessageKey>([
+  ['open', 'desktop.chat.openWebPage'],
+  ['navigate', 'desktop.chat.openWebPage'],
+  ['goto', 'desktop.chat.openWebPage'],
+  ['visit', 'desktop.chat.openWebPage'],
+]);
+const fileDetailLabels = new Set<MessageKey>([
+  'desktop.chat.readFile',
+  'desktop.chat.editFiles',
+  'desktop.chat.saveFile',
+  'desktop.chat.viewImage',
+]);
+const pathFields = ['file_path', 'filePath', 'path', 'target_file', 'filename'];
+
+function toolBaseName(name: string) {
+  return name.split('__').at(-1) ?? name;
+}
+
+function browserToolLabel(name: string) {
+  const parts = name.toLowerCase().split('__');
+  if (parts.length < 3) return;
+  if (!/^(browser|chrome|chromium|edge|playwright|puppeteer)$/.test(parts.at(-2)!)) return;
+  return browserActions.get(parts.at(-1)!);
+}
+
+function compact(value: string, max = 80) {
+  const line = value.trim().replace(/\s+/g, ' ');
+  return line.length > max ? line.slice(0, max - 1) + '…' : line;
+}
+
+function inputRecord(input?: string): Record<string, unknown> | undefined {
+  if (!input?.trim().startsWith('{')) return;
+  try {
+    const value: unknown = JSON.parse(input);
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
+  } catch {
+    // A bounded snapshot may contain truncated JSON.
+    return undefined;
+  }
+}
+
+function fileName(value: string) {
+  return compact(value.split(/[\\/]/).filter(Boolean).at(-1) ?? value);
+}
+
+// Only use short, explicitly descriptive metadata from the input in the one-line label.
+function stepDetail(key: MessageKey | undefined, input?: string) {
+  const fields = inputRecord(input);
+  if (!fields) return;
+  if (typeof fields.description === 'string' && fields.description.trim())
+    return compact(fields.description);
+  if (!key || !fileDetailLabels.has(key)) return;
+  for (const field of pathFields) {
+    const value = fields[field];
+    if (typeof value === 'string' && value.trim()) return fileName(value);
+  }
+}
+
 export function runToolLabel(name: string, input?: string) {
-  const skill = skillName(name, input);
+  const base = toolBaseName(name);
+  const skill = skillName(base, input);
   if (skill) return t('desktop.chat.readNamedSkill', { skill });
-  const key = toolLabels.get(name);
-  if (key) return t(key);
-  return t(kindLabels[stepKind(name)]);
+  const key = toolLabels.get(name) ?? toolLabels.get(base) ?? browserToolLabel(name);
+  const label = t(key ?? kindLabels[stepKind(name)]);
+  const detail = stepDetail(key, input);
+  return detail ? `${label} · ${detail}` : label;
 }
 
 export function currentRunProgress(

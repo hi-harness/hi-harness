@@ -6,21 +6,34 @@ import {
 import { t } from '../../i18n/locale.js';
 
 export function stepKind(name: string) {
-  const key = name.toLowerCase().replace(/[_-]/g, '');
-  if (/^(commandexecution|execcommand|exec|bash|shell|shellcommand|runcommand)$/.test(key))
-    return 'command';
-  if (/^(read|readfile|readtextfile|cat)$/.test(key)) return 'read';
-  if (/^(edit|write|editfile|writefile|multiedit|filechange|applypatch)$/.test(key)) return 'edit';
-  if (/^(search|grep|glob|find|rg|listfiles|searchfiles|filesearch)$/.test(key)) return 'search';
-  const tool = name
+  const parts = name
     .toLowerCase()
     .split(/__|[.:/]/)
-    .at(-1)!
-    .replace(/[_-]/g, '');
+    .filter(Boolean);
+  const key = parts.at(-1)!.replace(/[_-]/g, '');
+  const server = parts.length >= 3 ? parts.at(-2)! : '';
+  const builtin = !server || server === 'hh';
+  if (builtin) {
+    if (
+      /^(commandexecution|execcommand|exec|bash|shell|shellcommand|runcommand|powershell|pwsh)$/.test(
+        key,
+      )
+    )
+      return 'command';
+    if (/^(read|readfile|readtextfile|readimage|cat)$/.test(key)) return 'read';
+    if (/^(edit|write|editfile|writefile|multiedit|filechange|applypatch)$/.test(key))
+      return 'edit';
+    if (/^(search|grep|glob|find|rg|listfiles|searchfiles|filesearch)$/.test(key)) return 'search';
+  }
   if (
     /^(websearch|webfetch|searchweb|fetchurl|websearchpreview|websearchrequest|fetchwebpage|openurl)$/.test(
-      tool,
+      key,
     )
+  )
+    return 'web';
+  if (
+    /^(browser|chrome|chromium|edge|playwright|puppeteer)$/.test(server) &&
+    /^(open|navigate|goto|visit)$/.test(key)
   )
     return 'web';
   return 'other';
