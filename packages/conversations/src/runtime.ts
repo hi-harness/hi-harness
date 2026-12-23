@@ -1728,7 +1728,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     if (conversation.historySession?.profileId === profileId && nativeSessionId) return 'native';
     return (await options.runtimes.historyRoute?.(context, profileId, nativeSessionId)) ?? 'native';
   }
-  const nativeImagePages = createNativeImagePages(options.runtimes);
+  const nativeImagePages = createNativeImagePages(options.storage, readHistory);
   async function readHistory(
     context: RequestContext,
     conversationId: string,
@@ -1770,7 +1770,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     context: RequestContext,
     id: string,
     messageWindow: number | { messageId: string } = 200,
-    historyPage?: import('@hi-harness/contracts').RuntimeHistoryPage,
     before?: { beforeSeq: number } | { beforeMessageId: string },
     nativePage?: { cursor?: string; limit?: number; localOnly?: boolean; nativeOnly?: boolean },
   ): Promise<ChatSnapshot | null> {
@@ -1822,9 +1821,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ? latestBinding.nativeSessionId
         : '';
     const destinations = sidechatRuntimeIds(context, conversation);
-    const fileRoots = conversation.historySession?.cwd
-      ? [conversation.historySession.cwd]
-      : undefined;
+    let fileRoots: string[] | undefined;
     const rejectedMessages = new Set<string>();
     if (codexSidechat) {
       for (const turn of turns) {
@@ -2088,26 +2085,31 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       !conversation.historySession.summaryOnly &&
       !localHistoryWindow
     ) {
-      const remote =
-        historyPage ??
-        (await readHistory(
+      const session = conversation.historySession;
+      // Even a desktop window spanning many pages must retain the provider's
+      // actual cursor and page size so a link can be re-read with a single request.
+      const readPage = async (cursor: string | undefined, size: number) => {
+        const page = await readHistory(
           context,
           id,
-          conversation.historySession.profileId,
-          conversation.historySession.nativeSessionId,
-          nativePage?.cursor,
-          nativePage?.limit,
-        ));
-      if (conversation.sidechatOrigin !== 'hh') title = remote.session.title;
-      if (remote.session.nativeSessionVersion !== conversation.historySession.nativeSessionVersion)
-        throw new ApplicationError('conflict', 'Native session identity changed');
-      nativeImagePages.remember(
-        context,
-        conversation,
-        remote,
-        nativePage?.cursor,
-        nativePage?.limit,
-      );
+          session.profileId,
+          session.nativeSessionId,
+          cursor,
+          size,
+        );
+        if (
+          page.session.nativeSessionId !== session.nativeSessionId ||
+          page.session.nativeSessionVersion !== session.nativeSessionVersion
+        )
+          throw new ApplicationError('conflict', 'Native session identity changed');
+        await nativeImagePages.remember(context, conversation, page, cursor, size);
+        return page;
+      };
+      const remote = await readPage(nativePage?.cursor, nativePage?.limit ?? Math.min(limit, 200));
+      // Unnamed Pi pages use the first user message on that page as their title.
+      // The binding already carries the session title from history discovery.
+      if (conversation.sidechatOrigin !== 'hh' && kind !== 'pi') title = remote.session.title;
+      if (remote.session.cwd) fileRoots = [remote.session.cwd];
       const visited = new Set<string>(nativePage?.cursor ? [nativePage.cursor] : []);
       let cursor = remote.nextCursor;
       // The desktop expands a message window. A cursor client needs only one visible page,
@@ -2118,19 +2120,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         if (visited.has(cursor)) throw new Error('Invalid native history pagination');
         if (remote.messages.length + localCount >= target) break;
         visited.add(cursor);
-        const previous = await readHistory(
-          context,
-          id,
-          conversation.historySession.profileId,
-          conversation.historySession.nativeSessionId,
+        const previous = await readPage(
           cursor,
-          nativePage?.limit,
+          nativePage?.limit ?? Math.min(200, target - remote.messages.length - localCount),
         );
-        if (
-          previous.session.nativeSessionVersion !== conversation.historySession.nativeSessionVersion
-        )
-          throw new ApplicationError('conflict', 'Native session identity changed');
-        nativeImagePages.remember(context, conversation, previous, cursor, nativePage?.limit);
         remote.messages.unshift(...previous.messages);
         cursor = previous.nextCursor;
       }
@@ -2628,8 +2621,27 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     messageId: string,
   ) {
     const view = await conversations.get(context, conversationId);
-    if (messageId.startsWith('native:'))
-      return nativeImagePages.read(context, view, messageId.slice('native:'.length));
+    if (!messageId.startsWith('native:')) return storedImageSource(context, view, messageId);
+    const session = view.historySession;
+    if (!session) return null;
+    const kind = profile(context, session.profileId).kind;
+    const id = messageId.slice('native:'.length);
+    const source = await nativeImagePages.read(context, view, id, kind);
+    if (!source) return null;
+    if (source.transcriptConversationId) {
+      const origin = await conversations.get(context, source.transcriptConversationId);
+      const stored = await storedImageSource(context, origin, id);
+      return stored?.text === source.text ? stored : null;
+    }
+    return {
+      text: source.text,
+      conversation: view,
+      session: { kind, profileId: session.profileId, nativeSessionId: session.nativeSessionId },
+      ...(source.root && { root: source.root }),
+    };
+  }
+  function storedImageSource(context: RequestContext, view: ConversationView, messageId: string) {
+    const conversationId = view.conversationId;
     return options.storage.transaction(context, async (tx) => {
       let conversation = view;
       let inherited = false;
@@ -2692,9 +2704,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       }
       const result = await readRun(tx, context, runId);
       if (!result) return null;
+      if (view.purpose === 'history') await requireSidechatOwner(tx, context, { runId });
       if (inherited) {
         // Even a nested fork uses the original run's workspace and generated-image thread.
-        await requireSidechatOwner(tx, context, { runId });
         const origin = await tx.get<ConversationView>(
           'conversation-views',
           result.detail.run.conversationId,
@@ -2882,6 +2894,18 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     return (await snapshot(context, id))!;
   }
   const chat: ChatService = traceServiceObject<ChatService>('conversation.chat', {
+    async fileRoot(context, id, source) {
+      if ('runId' in source)
+        return options.storage.transaction(context, async (tx) => {
+          const run = await readRun(tx, context, source.runId);
+          if (run?.detail.run.conversationId !== id) return;
+          await requireSidechatOwner(tx, context, { runId: source.runId });
+          return run.ledger.artifactRoot;
+        });
+      if ('artifactId' in source)
+        return (await conversations.getArtifactSource(context, id, source.artifactId))?.fileRoot;
+      return (await chatImageSource(context, id, source.messageId))?.root;
+    },
     async forkSidechat(context, input) {
       const key = hash([
         'sidechat-fork',
@@ -3207,7 +3231,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           context,
           id,
           pageSize,
-          undefined,
           { beforeSeq: 1 },
           {
             limit: pageSize,
@@ -3220,7 +3243,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           context,
           id,
           pageSize,
-          undefined,
           window.beforeSeq === undefined ? undefined : { beforeSeq: window.beforeSeq },
           { localOnly: true },
         );
@@ -3235,7 +3257,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           context,
           id,
           pageSize,
-          undefined,
           // This continuation was issued only after exhausting the local rows. New
           // local writes belong on the live page, not in an older native window.
           completedLocal ? { beforeSeq: 1 } : undefined,
@@ -3251,7 +3272,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           context,
           id,
           pageSize,
-          undefined,
           { beforeSeq: window.beforeSeq },
           { localOnly: true },
         );
@@ -3260,7 +3280,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           window.beforeSeq !== undefined
             ? { beforeSeq: window.beforeSeq }
             : { beforeMessageId: anchor! };
-        const result = await snapshot(context, id, pageSize, undefined, bound);
+        const result = await snapshot(context, id, pageSize, bound);
         if (!result || !anchor) return result;
         const index = result.messages.findIndex((m) => m.id === anchor);
         if (index < 0) throw new ApplicationError('conflict', 'History anchor no longer exists');
@@ -3276,7 +3296,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           context,
           id,
           pageSize,
-          undefined,
           { beforeMessageId: anchor },
           { localOnly: true },
         );
@@ -3284,7 +3303,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         const index = local.messages.findIndex((m) => m.id === anchor);
         if (index >= 0) return { ...local, messages: local.messages.slice(0, index) };
       } else {
-        const recent = await snapshot(context, id, pageSize, undefined, undefined, {
+        const recent = await snapshot(context, id, pageSize, undefined, {
           limit: pageSize,
         });
         if (!recent) return null;

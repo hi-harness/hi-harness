@@ -31,6 +31,7 @@ import type { PluginUiView, ChatExtensionLabel, GoalSummary } from '@hi-harness/
 import type { ComponentProps } from 'react';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel, LoadingSpinner } from '../../ui/loading.js';
+import { GoalRunEntry } from '../goals/goal-run-entry.js';
 import { GoalStatusChip } from '../goals/goal-status-chip.js';
 import { Chip } from '@heroui/react/chip';
 import './attachments.css';
@@ -42,6 +43,7 @@ import {
 import { projectMonogram, projectTone } from './project-picker.js';
 import { currentRunProgress, runToolLabel } from './run-progress.js';
 import { toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
+import type { ChatFileSource } from '../../host/native-channels.js';
 import { attachmentImage, ChatImage } from './chat-image.js';
 import {
   attachmentMarkdown,
@@ -50,8 +52,14 @@ import {
   savePastedFiles,
   type Attachment,
 } from './attachments.js';
-import { ArtifactCards, ArtifactPreviewPanel, artifactsByMessage } from './cards/artifact-cards.js';
-import type { ConversationArtifact, PreparedSessionReference } from '@hi-harness/contracts';
+import {
+  ArtifactCards,
+  ArtifactPreviewPanel,
+  artifactsByMessage,
+  chatPreviewKey,
+  type ChatPreview,
+} from './cards/artifact-cards.js';
+import type { PreparedSessionReference } from '@hi-harness/contracts';
 import './cards/artifacts.css';
 import './chat-layout.css';
 import {
@@ -67,6 +75,7 @@ import { RecalledMemories } from './recalled-memories.js';
 import type { MessageQuoteInput, MessageQuote } from '@hi-harness/contracts';
 import { desktopIdentity } from '../../host/account-client.js';
 import {
+  stripSidechatSystemText,
   canQuoteMessage,
   computerUseApprovalDetails,
   genericFormTemplateId,
@@ -100,15 +109,17 @@ import {
 
 import { ChatMessages, type ChatMessagesHandle } from './chat-messages.js';
 import {
+  assistantRepliesByRun,
   chatNavigationTurns,
   retainOpeningPage,
   type SeenMessage,
   chatTimeline,
+  mergeSubmissions,
+  type SubmittedMessage,
   sidechatRunPresentation,
   sidechatDisplayTitle,
   latestAssistantReply,
   sidechatDisplayMessages,
-  stripSidechatSystemText,
 } from './chat-timeline.js';
 import type { ChatSubscription, SyncState } from '@hi-harness/client-sdk';
 import type {
@@ -251,13 +262,6 @@ const deliveryErrors: Record<string, MessageKey> = {
   not_found: 'desktop.chat.chatMissing',
   conflict: 'desktop.chat.sendConflict',
   rate_limited: 'desktop.chat.sendRateLimited',
-};
-type SubmittedMessage = {
-  conversationId: string;
-  clientMessageId: string;
-  message: ChatMessage;
-  pendingTurn?: boolean;
-  status?: MessageKey | { pluginProgress: MessageKey } | { pluginError: MessageKey } | undefined;
 };
 const active = (
   chat?: ChatSnapshot,
@@ -728,7 +732,13 @@ export function RunModal({
               )}
             </div>
           )}
-          {step.kind === 'text' && <MessageMarkdown text={displayText(step.text ?? '')} />}
+          {step.kind === 'text' && (
+            <MessageMarkdown
+              text={displayText(step.text ?? '')}
+              conversationId={run.conversationId}
+              runId={run.runId}
+            />
+          )}
           {step.kind === 'tool' && step.call && (
             <>
               <section className="tool-payload">
@@ -764,7 +774,11 @@ export function RunModal({
             <div className="run-step-prose">
               {failureMessage && <p className="runtime-error">{failureMessage}</p>}
               {step.final ? (
-                <MessageMarkdown text={displayText(step.text ?? '')} />
+                <MessageMarkdown
+                  text={displayText(step.text ?? '')}
+                  conversationId={run.conversationId}
+                  runId={run.runId}
+                />
               ) : (
                 <>
                   {!failureMessage && <p className="run-muted">{t(st.text)}</p>}
@@ -880,6 +894,7 @@ export function ChatView({
   goal,
   onOpenGoal,
   onOpenSidechat,
+  onOpenSidechatById,
   navigationGuard,
   goalState,
   initialChat,
@@ -893,12 +908,15 @@ export function ChatView({
   composerAccessory,
   hidden,
   onMessageSubmitted,
+  embedded,
   onLatestAssistantMessageChange,
   modelSettingsContainer,
   runtimeSettingsContainer,
   renderRuntimeSettings,
   modelSettingsRevision,
   attention,
+  companionDeliveryId,
+  readsPaused,
   onAttentionHandled,
   onStartupReadyChange,
   onLaunchContentReadyChange,
@@ -919,6 +937,7 @@ export function ChatView({
   goal?: { goalId: string; title: string };
   onOpenGoal?(): void;
   onOpenSidechat?(snapshot: ChatSnapshot): void;
+  onOpenSidechatById?(conversationId: string): Promise<void>;
   navigationGuard?: NavigationIntentGuard;
   goalState?: GoalSummary['state'];
   initialChat?: ChatSnapshot;
@@ -939,12 +958,19 @@ export function ChatView({
   composerAccessory?: ReactNode;
   hidden?: boolean;
   onMessageSubmitted?(): void;
+  embedded?: {
+    historyOpen: boolean;
+    onHistoryChange(open: boolean): void;
+    backToChat: boolean;
+  };
   onLatestAssistantMessageChange?: ((text: string) => void) | undefined;
   modelSettingsContainer?: HTMLElement | null;
   runtimeSettingsContainer?: HTMLElement | null;
   renderRuntimeSettings?(selection: RuntimeSelection): ReactNode;
   modelSettingsRevision: number;
   attention?: AttentionNavigation | undefined;
+  companionDeliveryId?: string | undefined;
+  readsPaused?: boolean;
   onAttentionHandled?(target: AttentionNavigation): void;
   onStartupReadyChange?(ready: boolean): void;
   onLaunchContentReadyChange?(ready: boolean): void;
@@ -973,11 +999,14 @@ export function ChatView({
     [syncState, setSyncState] = useState<SyncState>('connecting'),
     [syncError, setSyncError] = useState(''),
     [slowProgress, setSlowProgress] = useState(false),
-    [runsOpen, setRunsOpen] = useState(false),
+    [panelOpen, setPanelOpen] = useState(false),
     [stopping, setStopping] = useState(false),
     [panelTab, setPanelTab] = useState<'runs' | 'schedules' | 'archive'>('runs'),
-    [selectedArtifact, setSelectedArtifact] = useState<ConversationArtifact>(),
-    [allRuns, setAllRuns] = useState(false),
+    [previewSelection, setPreviewSelection] = useState<{
+      conversationId: string;
+      artifact: ChatPreview;
+    }>(),
+    [allRuns, setAllRuns] = useState(Boolean(embedded)),
     [visibleRunCount, setVisibleRunCount] = useState(30),
     [runId, setRunId] = useState(''),
     /** Set when the opened Run belongs to another conversation, e.g. a Goal update. */
@@ -992,6 +1021,8 @@ export function ChatView({
   const unavailableKey = 'hh.missingAssistant.dismissed:' + scopeKey;
   const runtimeError =
     runtimeFailure === missingAssistant ? t('desktop.chat.noAssistant') : errorText(runtimeFailure);
+  const runsOpen = embedded?.historyOpen ?? panelOpen;
+  const setRunsOpen = embedded?.onHistoryChange ?? setPanelOpen;
   const chatError =
     errorText(error) ||
     (showRuntimeErrorInChat && runtimeFailure !== missingAssistant ? runtimeError : '');
@@ -1551,6 +1582,9 @@ export function ChatView({
     onDraftAdditionConsumed?.(draftAddition);
     requestAnimationFrame(() => composerInput.current?.focus());
   }, [draftAddition, draftKey, composingText]);
+  // The docked composer is interactive even when its message timeline is not visible.
+  const messagesHidden =
+    hidden || Boolean(embedded && (!embedded.backToChat || embedded.historyOpen));
   const conversationVisible = !hidden || Boolean(modelSettingsContainer);
   const needsVisibleSnapshot = useRef(false);
   useEffect(() => {
@@ -1640,26 +1674,29 @@ export function ChatView({
   );
   const lastMessage = chat?.messages.at(-1);
   useLayoutEffect(() => {
-    if (!hidden && chat?.conversationId && lastMessage && seenMessages) {
+    if (!messagesHidden && chat?.conversationId && lastMessage && seenMessages) {
       const { id, role, runId } = lastMessage;
       seenMessages.set(chat.conversationId, { id, role, ...(runId && { runId }) });
     }
-  }, [hidden, chat?.conversationId, lastMessage, seenMessages]);
+  }, [messagesHidden, chat?.conversationId, lastMessage, seenMessages]);
   const persistedMessageIds = new Set(chat?.messages.map((message) => message.id));
-  const readMessage = useVisibleReceipts(scopeKey, !hidden && !attention, {
+  const reading = !messagesHidden && !attention && !readsPaused;
+  const readMessage = useVisibleReceipts(scopeKey, reading, {
     kind: 'speak',
     conversationId: chat?.conversationId,
   });
-  const displayMessages = useMemo(() => {
-    const messages = chat?.messages ?? [];
-    const extra = submittedMessages.filter(
-      (item) =>
-        item.conversationId === chat?.conversationId &&
-        !messages.some((message) => message.clientMessageId === item.clientMessageId),
+  const { messages: displayMessages, remaining } = useMemo(() => {
+    const { messages, remaining } = mergeSubmissions(
+      chat?.messages ?? [],
+      chat?.conversationId,
+      submittedMessages,
     );
-    const displayed = [...messages, ...extra.map((item) => item.message)];
-    return historyKind ? sidechatDisplayMessages(displayed) : displayed;
+    return { messages: historyKind ? sidechatDisplayMessages(messages) : messages, remaining };
   }, [chat?.conversationId, chat?.messages, historyKind, submittedMessages]);
+  useEffect(() => {
+    if (remaining !== submittedMessages)
+      setSubmittedMessages((previous) => (previous === submittedMessages ? remaining : previous));
+  }, [remaining, submittedMessages]);
   const { rows, mergedRuns } = useMemo(
     () => chatTimeline(displayMessages, chat?.runs ?? [], purpose),
     [displayMessages, chat?.runs, purpose],
@@ -1699,24 +1736,6 @@ export function ChatView({
     const timer = setTimeout(() => setSlowProgress(true), 15000);
     return () => clearTimeout(timer);
   }, [chat?.conversationId, chat?.runId, chat?.status, latestSequence]);
-  useEffect(() => {
-    const ids = new Set(chat?.messages.map((message) => message.clientMessageId));
-    setSubmittedMessages((previous) =>
-      previous.some(
-        (item) =>
-          item.conversationId === chat?.conversationId &&
-          !item.status &&
-          ids.has(item.clientMessageId),
-      )
-        ? previous.filter(
-            (item) =>
-              item.conversationId !== chat?.conversationId ||
-              item.status ||
-              !ids.has(item.clientMessageId),
-          )
-        : previous,
-    );
-  }, [chat?.conversationId, chat?.messages]);
   const turns = useMemo(
     () => chatNavigationTurns(displayMessages, chat?.runs ?? [], purpose),
     [displayMessages, chat?.runs, purpose],
@@ -1889,7 +1908,7 @@ export function ChatView({
         onClick={() => {
           const parent = chat?.runs?.find((run) => run.runId === record.runId);
           if (parent && parent.trigger.kind !== 'human') setAllRuns(true);
-          setSelectedArtifact(undefined);
+          setPreviewSelection(undefined);
           setQueryTarget({ runId: record.runId, messageId });
           setPanelTab('runs');
           setRunsOpen(true);
@@ -1907,17 +1926,35 @@ export function ChatView({
       .map(({ message }) => message),
     chat?.artifacts ?? [],
   );
+  const conversationId = chat?.conversationId;
+  const selectedArtifact =
+    !messagesHidden && previewSelection && previewSelection.conversationId === conversationId
+      ? previewSelection.artifact
+      : undefined;
   const artifactOpener = useRef<HTMLElement | null>(null);
   const artifactClose = useRef<HTMLButtonElement>(null);
   const stopRequested = useRef(false);
   useEffect(() => {
     if (!archiveRequest) return;
-    setSelectedArtifact(undefined);
+    setPreviewSelection(undefined);
     setPanelTab('archive');
     setRunsOpen(true);
   }, [archiveRequest]);
   const profilePopup = runsOpen && Boolean(selectedArtifact);
-  const profileSidebar = runsOpen && !selectedArtifact;
+  const profileSidebar = runsOpen && !embedded && !selectedArtifact;
+  const inlineHistory = embedded && runsOpen;
+  const historyReplies = useMemo(
+    () => (inlineHistory ? assistantRepliesByRun(rows) : undefined),
+    [inlineHistory, rows],
+  );
+  const historyBack = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (inlineHistory) {
+      setPreviewSelection(undefined);
+      setAllRuns(true);
+      historyBack.current?.focus({ preventScroll: true });
+    }
+  }, [inlineHistory]);
   const [mainSidechatIndex, setMainSidechatIndex] = useState<
     readonly import('@hi-harness/contracts').SidechatSummary[]
   >([]);
@@ -1941,18 +1978,18 @@ export function ChatView({
     };
   }, [client, purpose, chat?.messages.length]);
 
-  async function drillDownSidechat(conversationId: string) {
-    const snap = await client.get(conversationId);
-    window.dispatchEvent(new CustomEvent('hh-open-sidechat', { detail: snap }));
-  }
-  const openArtifact = (artifact: ConversationArtifact) => {
-    artifactOpener.current = document.activeElement as HTMLElement | null;
-    setRunsOpen(false);
-    setSelectedArtifact(artifact);
-    requestAnimationFrame(() => artifactClose.current?.focus());
-  };
+  const openArtifact = useCallback(
+    (artifact: ChatPreview) => {
+      if (!conversationId) return;
+      artifactOpener.current = document.activeElement as HTMLElement | null;
+      setRunsOpen(false);
+      setPreviewSelection({ conversationId, artifact });
+      requestAnimationFrame(() => artifactClose.current?.focus());
+    },
+    [conversationId],
+  );
   const closeArtifact = () => {
-    setSelectedArtifact(undefined);
+    setPreviewSelection(undefined);
     requestAnimationFrame(() => {
       const opener = artifactOpener.current;
       (opener?.isConnected ? opener : persona.current)?.focus();
@@ -2078,16 +2115,13 @@ export function ChatView({
       if (mounted.current) setAttachmentBusy(false);
     }
   }
-  async function addFileFromMessage(path: string) {
+  async function addFileFromMessage(path: string, source: ChatFileSource) {
     if (attachmentBusy || !chat?.canSend || cardInputLocked || sessionRefs.preparing) return;
     const conversation = chat.conversationId;
     invalidatePendingSubmit();
     setAttachmentBusy(true);
     try {
-      const files = await attachmentRequest<Attachment[]>('addFileAttachment', {
-        path,
-        conversationId: conversation,
-      });
+      const files = await attachmentRequest<Attachment[]>('addFileAttachment', { path, ...source });
       if (mounted.current && attachmentConversation.current === conversation) {
         addAttachments(files);
         composerInput.current?.focus();
@@ -2263,12 +2297,14 @@ export function ChatView({
         : active(chat)
           ? 'desktop.chat.appending'
           : 'desktop.chat.sending';
+      const afterId = chatRef.current.messages.at(-1)?.id;
       setSubmittedMessages((previous) => [
         ...previous.filter((item) => item.clientMessageId !== submittedId),
         {
           conversationId,
           clientMessageId: submittedId,
           message: localMessage,
+          afterId,
           status,
           pendingTurn: !active(chat) && !packageCommand,
         },
@@ -2386,11 +2422,14 @@ export function ChatView({
     setQuote(undefined);
     setDetail(undefined);
     setQueryTarget(undefined);
-    setSelectedArtifact(undefined);
-    setRunsOpen(false);
+    setPanelOpen(false);
     stopRequested.current = false;
     setStopping(false);
   }, [chat?.conversationId]);
+  useEffect(() => {
+    setPreviewSelection(undefined);
+    artifactOpener.current = null;
+  }, [conversationId, hidden]);
   const pendingApprovals = chatApprovals(chat);
   const waitingInSidechat = historyKind && waitingForFirstReply && !hasCurrentFeed;
   const sidechatAvatar = (
@@ -2694,7 +2733,7 @@ export function ChatView({
     messageId?: string;
   }>();
   useEffect(() => {
-    if (!attention || hidden) return;
+    if (!attention || messagesHidden) return;
     let disposed = false;
     const target = attention;
     const locateReply = (view: ChatSnapshot) => {
@@ -2765,9 +2804,10 @@ export function ChatView({
     return () => {
       disposed = true;
     };
-  }, [attention, hidden, onAttentionHandled]);
+  }, [attention, messagesHidden, onAttentionHandled]);
   useEffect(() => {
-    if (hidden || !attentionFocus || attentionFocus.target !== attention) return;
+    if (messagesHidden || readsPaused || !attentionFocus || attentionFocus.target !== attention)
+      return;
     const { target, messageId } = attentionFocus;
     const frame = requestAnimationFrame(() => {
       if (messageId) {
@@ -2791,10 +2831,10 @@ export function ChatView({
       onAttentionHandled?.(target);
     });
     return () => cancelAnimationFrame(frame);
-  }, [attention, attentionFocus, hidden, onAttentionHandled]);
+  }, [attention, attentionFocus, messagesHidden, readsPaused, onAttentionHandled]);
   useEffect(() => {
     if (
-      !hidden &&
+      !messagesHidden &&
       attention &&
       (attention.kind === 'failed' || attention.kind === 'unknown') &&
       run &&
@@ -2802,15 +2842,16 @@ export function ChatView({
       run.conversationId === attention.conversationId
     )
       onAttentionHandled?.(attention);
-  }, [attention, hidden, onAttentionHandled, run]);
+  }, [attention, messagesHidden, onAttentionHandled, run]);
 
   useEffect(() => {
     const native = companionContextBridge();
-    if (!native || hidden || attention || !chat?.conversationId) return;
+    if (!native || !reading || !chat?.conversationId) return;
     const send = (conversationId: string | null) => {
       void native
         .postMessage({
           method: 'companionContext',
+          deliveryId: companionDeliveryId,
           identity: desktopIdentity(),
           conversationId,
         })
@@ -2823,7 +2864,7 @@ export function ChatView({
       document.removeEventListener('visibilitychange', update);
       send(null);
     };
-  }, [hidden, chat?.conversationId, attention]);
+  }, [reading, chat?.conversationId, companionDeliveryId]);
   const showWelcome =
     !openingMessage &&
     !openingItem &&
@@ -2835,11 +2876,31 @@ export function ChatView({
   function closeRuns() {
     setRunsOpen(false);
     setQueryTarget(undefined);
+    if (embedded && !queryTarget) return;
     requestAnimationFrame(() => {
       if (!queryTarget?.messageId || !messageList.current?.focusMessage(queryTarget.messageId))
         persona.current?.focus();
     });
   }
+  useEffect(() => {
+    if (!inlineHistory || hidden) return;
+    function leaveHistory(event: KeyboardEvent) {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        !chatSection.current?.getClientRects().length ||
+        document.querySelector(
+          'dialog[open], [role="dialog"], [role="listbox"], [role="menu"], .goal-more[aria-expanded="true"]',
+        )
+      )
+        return;
+      event.preventDefault();
+      closeRuns();
+    }
+    document.addEventListener('keydown', leaveHistory);
+    return () => document.removeEventListener('keydown', leaveHistory);
+  }, [inlineHistory, hidden, queryTarget, setRunsOpen]);
   function discussArchive(text: string) {
     applyIncoming();
     const next = appendText(text);
@@ -2929,7 +2990,7 @@ export function ChatView({
     ? (['runs', 'schedules', 'archive'] as const)
     : (['runs', 'schedules'] as const);
   const selectPanelTab = (tab: (typeof panelTabs)[number]) => {
-    if (tab === 'archive') setSelectedArtifact(undefined);
+    if (tab === 'archive') setPreviewSelection(undefined);
     setPanelTab(tab);
   };
   const panelTabLabel = (tab: (typeof panelTabs)[number]) =>
@@ -2950,6 +3011,174 @@ export function ChatView({
     )
       composerInput.current?.focus();
   }, [hidden, composerDisabled, chat?.conversationId]);
+  const runHistory = (
+    <Tabs
+      className={embedded ? 'goal-run-history' : 'hh-underline-tabs runs-scope-tabs'}
+      variant={embedded ? 'primary' : 'secondary'}
+      selectedKey={runScope}
+      onSelectionChange={(key: string | number) => setAllRuns(key === 'all')}
+    >
+      <Tabs.ListContainer>
+        <Tabs.List aria-label={t('desktop.chat.traceScope')}>
+          {(embedded ? ['all', 'mine'] : ['mine', 'all']).map((scope) => (
+            <Tabs.Tab key={scope} id={scope}>
+              <span className={embedded ? undefined : 'assistant-scope-label'}>
+                {t(scope === 'all' ? 'desktop.chat.all' : 'desktop.chat.humanOnly')}
+                <Tabs.Indicator />
+              </span>
+            </Tabs.Tab>
+          ))}
+        </Tabs.List>
+      </Tabs.ListContainer>
+      <Tabs.Panel className="runs-list" id={runScope} ref={runHistoryList}>
+        {!panelRuns.length && (
+          <UiEmptyState
+            size="sm"
+            media={<Icon name="checklist" />}
+            title={t('desktop.chat.emptyHistory')}
+            description={t('desktop.chat.emptyHistoryDescription')}
+          />
+        )}
+        {panelRuns.slice(0, displayedRunCount).map((item, i) => {
+          const day = dayLabel(item.at);
+          const attachments =
+            item.conversationId === chat?.conversationId
+              ? projections.byRun.get(item.runId)
+              : undefined;
+          const record = attachments?.[0]?.record;
+          const targeted = record && item.runId === queryTarget?.runId;
+          const held = 'batchId' in item;
+          const selected =
+            targeted ||
+            (held
+              ? heldBatch === item.batchId
+              : runId === item.runId &&
+                (runConversation || chat?.conversationId) === item.conversationId);
+          const status = record
+            ? localLabel(record.label)
+            : item.summary
+              ? t(runStatus[item.summary.status].text)
+              : t(held ? 'desktop.activity.held' : 'desktop.activity.handoff');
+          const tone =
+            record?.tone ?? (item.summary ? runStatus[item.summary.status].tone : 'grey');
+          if (inlineHistory && item.summary && !record) {
+            return (
+              <GoalRunEntry
+                key={item.conversationId + item.runId}
+                run={item.summary}
+                title={item.title}
+                source={t(
+                  item.source === 'human' ? 'desktop.chat.humanOnly' : activitySources[item.source],
+                )}
+                status={status}
+                tone={tone}
+                reply={historyReplies?.get(item.runId)}
+                onDetails={() => openRun(item.runId, item.conversationId)}
+              />
+            );
+          }
+          return (
+            <div key={item.conversationId + item.runId}>
+              {(inlineHistory || i === 0 || dayLabel(panelRuns[i - 1]!.at) !== day) && (
+                <h3 className="runs-day">{day}</h3>
+              )}
+              <div
+                className="run-history-entry"
+                data-last-in-day={!panelRuns[i + 1] || dayLabel(panelRuns[i + 1]!.at) !== day}
+              >
+                <button
+                  ref={targeted ? queryRecord : undefined}
+                  type="button"
+                  aria-current={selected ? 'true' : undefined}
+                  aria-haspopup="dialog"
+                  className="run-item"
+                  data-ui-tooltip={item.detail ?? item.title}
+                  onClick={() =>
+                    'batchId' in item && typeof item.batchId === 'string'
+                      ? setHeldBatch(item.batchId)
+                      : openRun(item.runId, item.conversationId)
+                  }
+                >
+                  {record?.tone ? (
+                    <span className={'run-icon ' + tone} aria-hidden="true">
+                      <Icon name={record.tone === 'red' ? 'close' : 'clock'} />
+                    </span>
+                  ) : item.summary ? (
+                    <RunStatusIcon status={item.summary.status} />
+                  ) : (
+                    <span className="run-icon" aria-hidden="true">
+                      <Icon name={held ? 'clock' : 'reply'} />
+                    </span>
+                  )}
+                  <span className="run-item-text">
+                    <span className="run-item-heading">
+                      <strong>{item.title}</strong>
+                      <time dateTime={item.at}>{hm(item.at)}</time>
+                    </span>
+                    <span className="run-item-meta">
+                      <span>
+                        {Object.hasOwn(activitySources, item.source)
+                          ? t(activitySources[item.source])
+                          : undefined}
+                      </span>
+                      <span className={'run-item-status ' + tone}>{status}</span>
+                      {!!item.summary?.toolCalls && (
+                        <span>
+                          {t('desktop.chat.toolCalls', {
+                            count: String(item.summary.toolCalls),
+                          })}
+                        </span>
+                      )}
+                      {!!item.summary?.failedToolCalls && (
+                        <span className="run-item-status red">
+                          {t('desktop.activity.failedTools', {
+                            count: String(item.summary.failedToolCalls),
+                          })}
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                </button>
+                {attachments?.map(({ record, pluginId }) => (
+                  <details
+                    key={pluginId}
+                    className="run-history-related"
+                    open={targeted || undefined}
+                  >
+                    <summary>
+                      {t('desktop.activity.linkedRuns', {
+                        count: String(record.children.length),
+                      })}
+                      <Icon name="chevron" />
+                    </summary>
+                    {record.children.map((child) => (
+                      <button
+                        className="chat-run-related"
+                        key={child.id}
+                        type="button"
+                        aria-haspopup="dialog"
+                        onClick={() => {
+                          setDetail({ pluginId, child: child.id });
+                          subscription.current?.refresh();
+                        }}
+                      >
+                        <strong>{child.title}</strong>
+                        <small>{localLabel(child.status)}</small>
+                        <Icon name="chevron" />
+                      </button>
+                    ))}
+                  </details>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+        {displayedRunCount < panelRuns.length && (
+          <ScrollLoader onLoad={() => setVisibleRunCount(displayedRunCount + 30)} />
+        )}
+      </Tabs.Panel>
+    </Tabs>
+  );
   const profileContent = (
     <Tabs
       className="assistant-panel-tabs"
@@ -2987,160 +3216,7 @@ export function ChatView({
             conversationId={chat?.conversationId}
           />
         ) : (
-          <Tabs
-            className="hh-underline-tabs runs-scope-tabs"
-            variant="secondary"
-            selectedKey={runScope}
-            onSelectionChange={(key: string | number) => setAllRuns(key === 'all')}
-          >
-            <Tabs.ListContainer>
-              <Tabs.List aria-label={t('desktop.chat.traceScope')}>
-                <Tabs.Tab id="mine">
-                  <span className="assistant-scope-label">
-                    {t('desktop.chat.humanOnly')}
-                    <Tabs.Indicator />
-                  </span>
-                </Tabs.Tab>
-                <Tabs.Tab id="all">
-                  <span className="assistant-scope-label">
-                    {t('desktop.chat.all')}
-                    <Tabs.Indicator />
-                  </span>
-                </Tabs.Tab>
-              </Tabs.List>
-            </Tabs.ListContainer>
-            <Tabs.Panel className="runs-list" id={runScope} ref={runHistoryList}>
-              {!panelRuns.length && (
-                <UiEmptyState
-                  size="sm"
-                  media={<Icon name="checklist" />}
-                  title={t('desktop.chat.emptyHistory')}
-                  description={t('desktop.chat.emptyHistoryDescription')}
-                />
-              )}
-              {panelRuns.slice(0, displayedRunCount).map((item, i) => {
-                const day = dayLabel(item.at);
-                const attachments =
-                  item.conversationId === chat?.conversationId
-                    ? projections.byRun.get(item.runId)
-                    : undefined;
-                const record = attachments?.[0]?.record;
-                const targeted = record && item.runId === queryTarget?.runId;
-                const held = 'batchId' in item;
-                const selected =
-                  targeted ||
-                  (held
-                    ? heldBatch === item.batchId
-                    : runId === item.runId &&
-                      (runConversation || chat?.conversationId) === item.conversationId);
-                const status = record
-                  ? localLabel(record.label)
-                  : item.summary
-                    ? t(runStatus[item.summary.status].text)
-                    : t(held ? 'desktop.activity.held' : 'desktop.activity.handoff');
-                const tone =
-                  record?.tone ?? (item.summary ? runStatus[item.summary.status].tone : 'grey');
-                return (
-                  <div key={item.conversationId + item.runId}>
-                    {(i === 0 || dayLabel(panelRuns[i - 1]!.at) !== day) && (
-                      <h3 className="runs-day">{day}</h3>
-                    )}
-                    <div
-                      className="run-history-entry"
-                      data-last-in-day={!panelRuns[i + 1] || dayLabel(panelRuns[i + 1]!.at) !== day}
-                    >
-                      <button
-                        ref={targeted ? queryRecord : undefined}
-                        type="button"
-                        aria-current={selected ? 'true' : undefined}
-                        aria-haspopup="dialog"
-                        className="run-item"
-                        data-ui-tooltip={item.detail ?? item.title}
-                        onClick={() =>
-                          'batchId' in item && typeof item.batchId === 'string'
-                            ? setHeldBatch(item.batchId)
-                            : openRun(item.runId, item.conversationId)
-                        }
-                      >
-                        {record?.tone ? (
-                          <span className={'run-icon ' + tone} aria-hidden="true">
-                            <Icon name={record.tone === 'red' ? 'close' : 'clock'} />
-                          </span>
-                        ) : item.summary ? (
-                          <RunStatusIcon status={item.summary.status} />
-                        ) : (
-                          <span className="run-icon" aria-hidden="true">
-                            <Icon name={held ? 'clock' : 'reply'} />
-                          </span>
-                        )}
-                        <span className="run-item-text">
-                          <span className="run-item-heading">
-                            <strong>{item.title}</strong>
-                            <time dateTime={item.at}>{hm(item.at)}</time>
-                          </span>
-                          <span className="run-item-meta">
-                            <span>
-                              {Object.hasOwn(activitySources, item.source)
-                                ? t(activitySources[item.source])
-                                : undefined}
-                            </span>
-                            <span className={'run-item-status ' + tone}>{status}</span>
-                            {!!item.summary?.toolCalls && (
-                              <span>
-                                {t('desktop.chat.toolCalls', {
-                                  count: String(item.summary.toolCalls),
-                                })}
-                              </span>
-                            )}
-                            {!!item.summary?.failedToolCalls && (
-                              <span className="run-item-status red">
-                                {t('desktop.activity.failedTools', {
-                                  count: String(item.summary.failedToolCalls),
-                                })}
-                              </span>
-                            )}
-                          </span>
-                        </span>
-                      </button>
-                      {attachments?.map(({ record, pluginId }) => (
-                        <details
-                          key={pluginId}
-                          className="run-history-related"
-                          open={targeted || undefined}
-                        >
-                          <summary>
-                            {t('desktop.activity.linkedRuns', {
-                              count: String(record.children.length),
-                            })}
-                            <Icon name="chevron" />
-                          </summary>
-                          {record.children.map((child) => (
-                            <button
-                              className="chat-run-related"
-                              key={child.id}
-                              type="button"
-                              aria-haspopup="dialog"
-                              onClick={() => {
-                                setDetail({ pluginId, child: child.id });
-                                subscription.current?.refresh();
-                              }}
-                            >
-                              <strong>{child.title}</strong>
-                              <small>{localLabel(child.status)}</small>
-                              <Icon name="chevron" />
-                            </button>
-                          ))}
-                        </details>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-              {displayedRunCount < panelRuns.length && (
-                <ScrollLoader onLoad={() => setVisibleRunCount(displayedRunCount + 30)} />
-              )}
-            </Tabs.Panel>
-          </Tabs>
+          runHistory
         )}
       </Tabs.Panel>
     </Tabs>
@@ -3244,6 +3320,7 @@ export function ChatView({
       className={
         'chat-view' +
         (historyKind ? ' sidechat' : '') +
+        (inlineHistory ? ' with-goal-history' : '') +
         (profileSidebar ? ' with-runs' : '') +
         (selectedArtifact ? ' with-artifact' : '')
       }
@@ -3256,6 +3333,27 @@ export function ChatView({
             : t('desktop.chat.mainChat')
       }
     >
+      {inlineHistory && (
+        <section
+          className="goal-history-panel"
+          id={controlPrefix + 'execution-history'}
+          aria-label={t('desktop.chat.runHistory')}
+        >
+          <header>
+            <button
+              ref={historyBack}
+              type="button"
+              className="workspace-return"
+              onClick={closeRuns}
+            >
+              <Icon name="back" />
+              {t(embedded.backToChat ? 'desktop.goal.backToChat' : 'settings.App.back')}
+            </button>
+            <h3>{t('desktop.chat.runHistory')}</h3>
+          </header>
+          {runHistory}
+        </section>
+      )}
       <div
         className={
           profileSidebar
@@ -3272,7 +3370,7 @@ export function ChatView({
           }
         }}
       >
-        {(!historyKind || profileSidebar) && personaControl}
+        {embedded === undefined && (!historyKind || profileSidebar) && personaControl}
         {profileSidebar && (
           <>
             <button
@@ -3374,6 +3472,7 @@ export function ChatView({
           </div>
         )}
         {goal &&
+          embedded === undefined &&
           (onOpenGoal ? (
             <button
               type="button"
@@ -3528,7 +3627,7 @@ export function ChatView({
                 <div className={'bubble ' + message.role}>
                   {historyKind && message.role === 'assistant' && sidechatAvatar}
                   <QuotableMessage
-                    conversationId={chat?.conversationId}
+                    conversationId={conversationId}
                     message={message}
                     agentName={agentName}
                     enabled={quoteEnabled}
@@ -3563,11 +3662,13 @@ export function ChatView({
                               replyCreatedAt={message.createdAt}
                             />
                           ) : null}
-                          {purpose === 'main' && mainSidechatIndex.length > 0 ? (
+                          {purpose === 'main' &&
+                          onOpenSidechatById &&
+                          mainSidechatIndex.length > 0 ? (
                             <SidechatDrilldownLinks
                               text={message.text}
                               sidechats={mainSidechatIndex}
-                              onOpen={drillDownSidechat}
+                              onOpen={onOpenSidechatById}
                             />
                           ) : null}
                           {queryHints(message.id)}
@@ -3575,17 +3676,14 @@ export function ChatView({
                       ) : undefined
                     }
                     onQuote={quoteMessage}
-                    onAddFile={
-                      chat?.canSend && !attachmentBusy
-                        ? (path) => void addFileFromMessage(path)
-                        : undefined
-                    }
+                    onAddFile={chat?.canSend && !attachmentBusy ? addFileFromMessage : undefined}
                     onJump={(id) => void jumpToQuotedMessage(id)}
                   >
                     {message.role === 'assistant' ? (
                       <MessageMarkdown
+                        key={desktopLanguage()}
                         text={message.text}
-                        conversationId={chat?.fileRoots?.length ? chat.conversationId : undefined}
+                        conversationId={conversationId}
                         imageSource={
                           chat && message.inlineFileImages?.length
                             ? {
@@ -3596,6 +3694,8 @@ export function ChatView({
                             : undefined
                         }
                         assistantMessage
+                        messageId={message.id}
+                        onPreview={openArtifact}
                       />
                     ) : message.cardResponse ? (
                       <UserMessageText
@@ -3658,9 +3758,9 @@ export function ChatView({
                   {sendingStatus ?? steeringStatus(message.steering!)}
                 </span>
               )}
-              {artifactRows.has(message.id) && (
+              {conversationId && artifactRows.has(message.id) && (
                 <ArtifactCards
-                  conversationId={chat?.conversationId}
+                  conversationId={conversationId}
                   artifacts={artifactRows.get(message.id)!}
                   onOpen={openArtifact}
                   onQuote={
@@ -3668,11 +3768,7 @@ export function ChatView({
                       ? () => quoteMessage({ mode: 'message', messageId: message.id })
                       : undefined
                   }
-                  onAddFile={
-                    chat?.canSend && !attachmentBusy
-                      ? (path) => void addFileFromMessage(path)
-                      : undefined
-                  }
+                  onAddFile={chat?.canSend && !attachmentBusy ? addFileFromMessage : undefined}
                 />
               )}
               {message.role === 'user' && feed}
@@ -3764,12 +3860,17 @@ export function ChatView({
           const computerUseApp = computerUseDetails?.appName;
           return (
             <div
-              className="runtime-approval"
+              className={
+                pending.kind === 'resource'
+                  ? 'runtime-approval resource-approval'
+                  : 'runtime-approval'
+              }
               key={pending.id}
               data-chat-approval={pending.id}
               tabIndex={-1}
             >
               <strong>
+                {pending.kind === 'resource' && <Icon name="shield-alert" />}
                 {computerUseApp
                   ? t('desktop.chat.allowCodexApp', { app: String(computerUseApp) })
                   : {
@@ -3928,7 +4029,10 @@ export function ChatView({
                 onPreview={sessionRefs.preview}
                 {...sessionRefs.inputProps}
                 aria-describedby={chat?.writerBlocked ? writerStatusId : undefined}
-                placeholder={composerPlaceholder()}
+                placeholder={
+                  composerPlaceholder() ??
+                  (embedded ? t('desktop.goal.chatPrompt', { name: agentName }) : undefined)
+                }
                 onPaste={(event) => {
                   const files = Array.from(event.clipboardData.files);
                   if (!files.length) {
@@ -4127,7 +4231,7 @@ export function ChatView({
           }}
         >
           <header className="chat-artifact-header">
-            <Icon name="file" />
+            <Icon name={'webUrl' in selectedArtifact ? 'globe' : 'file'} />
             <strong data-ui-tooltip={selectedArtifact.title}>{selectedArtifact.title}</strong>
             <button
               ref={artifactClose}
@@ -4140,7 +4244,7 @@ export function ChatView({
             </button>
           </header>
           <ArtifactPreviewPanel
-            key={chat.conversationId + ':' + selectedArtifact.id}
+            key={chat.conversationId + ':' + chatPreviewKey(selectedArtifact)}
             conversationId={chat.conversationId}
             artifact={selectedArtifact}
           />

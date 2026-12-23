@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createEventService } from '../../packages/events/dist/index.js';
-import { createSchedulerService } from '../../packages/scheduler/dist/index.js';
+import { createSchedulerService, previewSchedule } from '../../packages/scheduler/dist/index.js';
 
 const context = {
   scope: { tenantId: 'scheduler', accountId: 'owner', agentId: 'default' },
@@ -338,4 +338,71 @@ test('deferred Goal parks without reads and only matching wake resumes it; expir
   f.advance(5000);
   await f.scheduler.processDue(context);
   assert.equal(calls, 2);
+});
+
+test('multi-time edits keep one identity, skip cross-products and coalesce missed times on restart', async (t) => {
+  const f = await fixture(t);
+  const initial = await f.scheduler.create(context, {
+    ...fields,
+    operationId: 'times',
+    startWindowSeconds: 3600,
+  });
+  const rule = {
+    kind: 'cron',
+    expression: '30 11 * * *',
+    additionalExpressions: ['15 18 * * *', '30 11 * * 0'],
+  };
+  const timing = { rule, timezone: 'Asia/Shanghai' };
+  const projected = previewSchedule(initial, timing, f.now());
+  assert.deepEqual(projected.upcoming, [
+    '2026-11-01T03:30:00.000Z',
+    '2026-11-01T10:15:00.000Z',
+    '2026-11-02T03:30:00.000Z',
+  ]);
+  await assert.rejects(
+    f.scheduler.update(context, initial.scheduleId, initial.version, {
+      rule: { ...rule, additionalExpressions: ['not-a-rule'] },
+    }),
+    { code: 'invalid_request' },
+  );
+  const saved = await f.scheduler.update(context, initial.scheduleId, initial.version, timing);
+  assert.equal(saved.nextFireAt, projected.upcoming[0]);
+  f.advance(210 * 60000);
+  await f.scheduler.processDue(context);
+  assert.deepEqual(
+    f.deliveries.map((d) => d.plannedAt),
+    projected.upcoming.slice(0, 1),
+  );
+  assert.equal(
+    (await f.scheduler.get(context, saved.scheduleId)).nextFireAt,
+    projected.upcoming[1],
+  );
+  await f.scheduler.close();
+  const restarted = f.make();
+  f.advance(24 * 3600000 + 60000);
+  await restarted.processDue(context);
+  assert.deepEqual(
+    f.deliveries.map((d) => d.plannedAt),
+    [projected.upcoming[0], projected.upcoming[2]],
+  );
+  assert.equal(
+    (await restarted.get(context, saved.scheduleId)).nextFireAt,
+    '2026-11-02T10:15:00.000Z',
+  );
+});
+
+test('an interval preview keeps the active phase and starts fresh when resumed or edited', async (t) => {
+  const f = await fixture(t);
+  const current = await f.scheduler.create(context, { ...fields, operationId: 'interval-preview' });
+  f.advance(1700);
+  assert.equal(previewSchedule(current, current, f.now()).upcoming[0], current.nextFireAt);
+  assert.equal(
+    previewSchedule({ ...current, state: 'paused' }, current, f.now()).upcoming[0],
+    new Date(f.now() + 10000).toISOString(),
+  );
+  assert.equal(
+    previewSchedule(current, { ...current, rule: { kind: 'interval', seconds: 7 } }, f.now())
+      .upcoming[0],
+    new Date(f.now() + 7000).toISOString(),
+  );
 });

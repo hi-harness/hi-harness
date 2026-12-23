@@ -126,13 +126,33 @@ In **Tasks**, use an agent named Nova and check that the filter, task cards, and
 
 On a fresh public install, **Settings → Pets** should list only hi. Import another pet and select it. In the session list, hover over the Main Chat portrait and click it. The portrait stays still while the floating pet and the chat header can animate.
 
-On macOS or Windows, click the desktop pet and send a message from the bottom of the panel. Press Enter or click the send button. Check that Main Chat receives one message and the field clears. Send a second message without reopening the panel. Switch to another window and check that the panel closes. An unconfirmed send keeps the draft. With an empty list and again with a pending item, click **Open Main Chat** under the pet name. Check that Main Chat opens even when another conversation was active. Reopen the panel to check that an unsent draft remains. The chat icon next to the input opens the same destination. With the main window in the background, check that a single Main Chat reply shows just the excerpt in the bubble. Side chats and goals show their title before the excerpt. Both layouts use up to two lines. Turn off reply details in the pet menu and check that both the title and excerpt disappear. On macOS, verify that the system notification preview setting is unchanged. Dismiss a bubble without reading the message, then open the conversation from a new bubble.
+On macOS and Windows, hover over the pet. Check that the pencil and bell appear, with an unread count on the bell only when there are unread items. Click the bell to see all messages and pending requests. When connected with no messages, pending requests, or work, check that the bell opens Main Chat directly without an empty popup. A seen approval that still needs action should remain in the list. Right-click the pet to check usage and notification settings.
+
+Click the pencil or the pet to open the input bar. While a task is running, check that the status and input bar fit on the same display without covering the pet or each other. Press Enter or click Send. Check that Main Chat receives one message, the field clears and you can send another message immediately. Switch windows and check that the input bar closes. An unconfirmed send keeps the draft. Choose **Open Main Chat** from the pet’s context menu or the **+** menu. Check that an unsent draft is still there when you reopen the input bar.
+
+Let two replies arrive while an unrelated request is pending. Click the folded preview. Only the two replies should expand, newest first. Check that the unread count stays the same until you read a message. Click a reply to open its conversation.
+
+On a small display, enlarge the pet and expand a long group of replies near the bottom edge. When another reply arrives, check that you can scroll the list and close the new bubble without moving the pet. Repeat this with the usage list open.
+
+Keep the main window visible and leave a draft in the pet input bar. Receive three replies. Check that the bubble shows the latest reply and the input bar keeps the draft and keyboard focus.
+
+Open Manage Pets over a chat with an unread reply and approval. Verify that both stay unread until you return to the chat.
+
+On macOS and Windows, leave chat A in the background with an unread reply and a pending approval. Open chat B from the pet. Delay the lookup for B, let it fail, then retry. Only B should be marked as read after it opens. Both items in A should stay unread.
+
+Open a reminder for side chat A, then select an uncached side chat B in the sidebar. Complete the requests in both orders and repeat with A failing. Only B should open and send a read receipt. Reverse the clicks and confirm the newer reminder wins.
+
+Repeat with a side chat link in the main conversation. Open a reminder while a new side chat is being saved, renamed, or archived. Verify the list reflects the change and the reminder stays open. Open search with Ctrl+K or Command+K, then follow a reminder. Search should close before any messages are marked as read.
+
+On Windows, focus the main WebView2 chat first, then type in the pet composer. With the main window still visible, verify new replies show bubbles and stay unread until you return to the conversation.
+
+With the main window in the background, check that a single Main Chat reply shows just the excerpt in the bubble. Side chats and goals show their title above the excerpt. Both layouts use up to two lines. Turn off reply details in the pet menu and check that both the title and excerpt disappear. On macOS, verify that the system notification preview setting is unchanged. Dismiss a bubble without reading the message, then open the conversation from a new bubble.
 
 On macOS, the reply details switch stays disabled until the account preferences load. On Windows, hide and reopen the pet during a send. Check that the new panel reflects the receipt and keeps an unconfirmed draft. Also test a standalone Windows client with only a service URL and token. Changing notification sources should preserve the draft. On both macOS and Windows, interrupt the connection and reconnect. A reply received during the outage should appear in the list without a bubble. The next new reply should trigger one bubble.
 
 Delay a reply claim while an approval arrives. The approval should appear immediately and disappear when resolved. If one receipt fails, the list and other replies should remain available. Check that a failed Main Chat lookup and a rejected message keep the draft. Only a missing send confirmation should prompt you to check Main Chat.
 
-Switch agents while the app is in the background. The first snapshot should update the list without replaying old alerts. Read a queued reply on another device and verify that its bubble stays hidden. If only notification sync fails, send a Main Chat message from the pet panel. If the original send was unconfirmed and looking up Main Chat fails on retry, the prompt to check Main Chat should remain visible.
+Switch agents while the app is in the background. The first snapshot should update the list without replaying old alerts. Read a queued reply on another device and verify that its bubble stays hidden. If only notification sync fails, send a Main Chat message from the pet input bar. If the original send was unconfirmed and looking up Main Chat fails on retry, the prompt to check Main Chat should remain visible.
 
 Restart during a notification cooldown. A saved reply should stay unread in Main Chat or its Goal without showing a bubble. Read it before cooldown ends and verify that it stays silent. Leave another reply unread and verify that it alerts once when eligible.
 
