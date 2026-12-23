@@ -16,6 +16,37 @@ const loginCookieName = 'hh_desktop_login';
 const revision = (identity) => createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 const error = (code, status = 400) => Object.assign(new Error(code), { status });
 
+// Keep the SDK's unread page and single optional cursor in sync with DesktopLocation.
+function isPagedChatRoute(method, target) {
+  if (
+    method !== 'GET' ||
+    !target.startsWith('/v1/chat/conversations/') ||
+    target.length > 300 + 9 * 4096
+  )
+    return false;
+  const [page, second, third, extra] = target.split('&', 4);
+  if (
+    extra !== undefined ||
+    !/^\/v1\/chat\/conversations\/[A-Za-z0-9_-]{1,200}\?limit=200$/.test(page)
+  )
+    return false;
+  if (third === undefined) return second === 'paged=1';
+  const sequence = /^beforeSeq=([1-9][0-9]{0,15})$/.exec(second);
+  if (sequence) return third === 'paged=1' && Number.isSafeInteger(Number(sequence[1]));
+  const native = second === 'paged=1';
+  if (!native && third !== 'paged=1') return false;
+  const field = native ? third : second;
+  const prefix = native ? 'nativeCursor=' : 'beforeMessageId=';
+  if (!field.startsWith(prefix)) return false;
+  const encoded = field.slice(prefix.length);
+  if (!/^[A-Za-z0-9*_.+%-]+$/.test(encoded)) return false;
+  try {
+    return decodeURIComponent(encoded).length <= (native ? 4096 : 1024);
+  } catch {
+    return false;
+  }
+}
+
 function chatImageRequest(method, path) {
   if (method !== 'GET') return false;
   const attachment = /^\/v1\/chat\/attachments\/([^/]+)\/content$/.exec(path);
@@ -800,6 +831,7 @@ export function desktopAccounts(
             ) &&
             !receiptRoute &&
             !approvalLookup &&
+            !isPagedChatRoute(request.method, target) &&
             !goalActionRoute &&
             !tasksRoute &&
             !skillsRoute &&
