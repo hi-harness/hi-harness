@@ -3640,3 +3640,52 @@ test(
     assert.equal(runtimes.calls.length, 1);
   },
 );
+
+for (const initial of ['empty', 'partial', 'progress']) {
+  test(
+    `a status-only lookup frees the sole slot and completes the original reply (initial text: ${initial})`,
+    { timeout: 6000 },
+    async (t) => {
+      const { queue, adapter, runtimes, finish, start, chat } = await timedConversation(t, {
+        maxConcurrentRuns: 1,
+        runTimeoutMs: 600,
+      });
+      const observe = adapter.observe;
+      adapter.observe = async function* (handle) {
+        if (handle.runId !== runtimes.calls[0].runId) return yield* observe(handle);
+        const { nativeRunId } = handle;
+        const part = { type: 'text', itemId: 'answer', mode: 'append', nativeRunId };
+        if (initial === 'partial') yield { ...part, sequence: 1, text: 'Saved ' };
+        if (initial === 'progress')
+          yield { ...part, itemId: 'progress', sequence: 1, text: 'Working' };
+        await finish.promise;
+        yield { ...part, sequence: 2, text: initial === 'partial' ? 'once' : 'Saved once' };
+        yield { type: 'terminal', sequence: 3, nativeRunId, state: 'succeeded' };
+      };
+      const { conversationId, turn, read, snapshot } = await start();
+      await eventually(async () => (await read()).outcomeUnconfirmed);
+      adapter.reconcile = async () => ({ state: 'succeeded' });
+      await queue.reconcileTurn(owner, conversationId, turn.turnId);
+      await eventually(async () => (await read()).state === 'succeeded');
+      const other = await queue.goal(owner, { goalId: 'next', title: 'Next' });
+      await queue.send(owner, {
+        conversationId: other.conversationId,
+        clientMessageId: 'two',
+        text: 'Next',
+      });
+      await eventually(
+        async () => (await chat.get(owner, other.conversationId)).status === 'succeeded',
+      );
+      finish.resolve();
+      const replies = async () =>
+        (await chat.get(owner, conversationId)).messages
+          .filter((m) => m.role === 'assistant')
+          .map((m) => m.text);
+      await eventually(async () => (await replies()).includes('Saved once'), 1800);
+      assert.deepEqual(await replies(), ['Saved once']);
+      const detail = (await snapshot()).runtimeRuns[0];
+      assert.equal(detail.run.messages.filter((m) => m.phase === 'final_answer').length, 1);
+      assert.equal(runtimes.calls.length, 2);
+    },
+  );
+}

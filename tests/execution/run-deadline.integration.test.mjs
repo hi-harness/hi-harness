@@ -537,3 +537,82 @@ test('a disconnected stream retries one failed read of its own handle without re
   );
   assert.equal((await service.get(context, runId)).state, 'succeeded');
 });
+
+for (const prefix of ['', 'Saved ']) {
+  test(
+    `status-only success before the ${prefix ? 'remaining' : 'first'} text keeps the whole answer`,
+    { timeout: 4000 },
+    async (t) => {
+      const { service, adapter, release, events, calls } = await fixture(t);
+      const waiting = Promise.withResolvers();
+      const tail = Promise.withResolvers();
+      adapter.observe = async function* ({ nativeRunId }) {
+        const part = { type: 'text', mode: 'append', itemId: 'answer', nativeRunId };
+        await release.promise;
+        if (prefix) yield { ...part, sequence: 1, text: prefix };
+        waiting.resolve();
+        await tail.promise;
+        yield { ...part, sequence: 2, text: 'Saved once'.slice(prefix.length) };
+        yield { type: 'terminal', sequence: 3, nativeRunId, state: 'succeeded' };
+      };
+      adapter.reconcile = async () => ({ state: 'succeeded' });
+      const { runId } = await service.submit(context, input);
+      await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+      release.resolve();
+      await waiting.promise;
+      assert.equal((await service.reconcile(context, runId)).state, 'succeeded');
+      tail.resolve();
+      await until(() => service.isIdle());
+      assert.deepEqual(
+        events.filter((e) => e.type === 'text').map((e) => e.text),
+        ['Saved once'],
+      );
+      assert.deepEqual(
+        events.filter((e) => e.type === 'terminal').map((e) => e.state),
+        ['unknown_outcome', 'succeeded'],
+      );
+      assert.equal(calls.length, 1);
+    },
+  );
+}
+
+for (const stop of ['timeout', 'shutdown']) {
+  test(
+    `a stalled reply after status-only success flushes buffered text on ${stop}`,
+    { timeout: 4000 },
+    async (t) => {
+      const { service, adapter, release, events } = await fixture(t);
+      const waiting = Promise.withResolvers();
+      const tail = Promise.withResolvers();
+      const ended = Promise.withResolvers();
+      adapter.observe = async function* ({ nativeRunId }) {
+        const part = { type: 'text', mode: 'append', itemId: 'answer', nativeRunId };
+        try {
+          await release.promise;
+          yield { ...part, sequence: 1, text: 'Saved' };
+          waiting.resolve();
+          await tail.promise;
+          yield { ...part, sequence: 2, text: ' too late' };
+        } finally {
+          ended.resolve();
+        }
+      };
+      adapter.reconcile = async () => ({ state: 'succeeded' });
+      const { runId } = await service.submit(context, input);
+      await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+      release.resolve();
+      await waiting.promise;
+      await service.reconcile(context, runId);
+      assert.equal(service.isIdle(), false);
+      if (stop === 'shutdown') await service.close();
+      else await until(() => service.isIdle());
+      assert.equal(service.isIdle(), true);
+      tail.resolve();
+      await ended.promise;
+      assert.deepEqual(
+        events.filter((e) => e.type === 'text').map((e) => e.text),
+        ['Saved'],
+      );
+    },
+  );
+}

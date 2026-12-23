@@ -59,6 +59,7 @@ interface Job {
     saving?: Promise<void>;
     reply?: TextEvent;
     streamSucceeded?: boolean;
+    finishText?: () => void;
     steering?: Promise<void>;
   };
   interruption?: Promise<RuntimeControlReceipt>;
@@ -120,6 +121,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     { completion: Promise<Run>; poll: Promise<Run | undefined> }
   >();
   const writing = new Map<string, Promise<Run>>();
+  const lateReplies = new Map<Job, Promise<void>>();
   let closed = false;
   let acceptingHandles = true;
   const key = (context: RequestContext, id: string) =>
@@ -148,9 +150,27 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
   }
   function stopRecovery(job: Job) {
     const recovery = job.recovery;
+    recovery?.finishText?.();
     if (!recovery?.iterator) return;
     void finishObservation(recovery.iterator, false);
     delete recovery.iterator;
+  }
+
+  // A lookup may confirm success while the last text is still in flight.
+  // Only the reply waits for the original stream. The queue can move on.
+  async function finishReply(context: RequestContext, run: Run, job: Job) {
+    const recovery = job.recovery!;
+    if (!closed && recovery.iterator) {
+      await bounded(
+        controlTimeoutMs,
+        () =>
+          new Promise<void>((done) => {
+            recovery.finishText = done;
+          }),
+      );
+    }
+    stopRecovery(job);
+    if (recovery.reply) await options.onEvent(context, run.owner, run.runId, recovery.reply);
   }
 
   function publishAnswer(
@@ -212,10 +232,11 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       if (recovery?.steering) await recovery.steering;
       // A native answer is complete. A status-only lookup needs the stream's
       // last text item, including its original append/replace semantics.
-      if (state === 'succeeded' && recovery?.reply && !result.text)
-        await options.onEvent(context, run.owner, id, recovery.reply);
-      else if (state === 'succeeded' && result.text !== undefined)
+      const awaitingText = state === 'succeeded' && !result.text && !!recovery?.iterator;
+      if (state === 'succeeded' && result.text)
         await publishAnswer(context, run, handle, result.text);
+      else if (state === 'succeeded' && !awaitingText && recovery?.reply)
+        await options.onEvent(context, run.owner, id, recovery.reply);
       await options.onEvent(context, run.owner, id, {
         sequence: 0,
         nativeRunId: handle.nativeRunId,
@@ -234,7 +255,13 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       if (job) {
         release(job);
         job.recovery?.resolve(confirmed);
-        stopRecovery(job);
+        if (awaitingText) {
+          const reply = finishReply(context, run, job).finally(() => lateReplies.delete(job));
+          lateReplies.set(job, reply);
+          void reply.catch(() => {
+            // A delivery failure cannot undo a confirmed native result.
+          });
+        } else stopRecovery(job);
       }
       return confirmed;
     })().finally(() => writing.delete(k));
@@ -287,6 +314,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             if (closed || !recovery.iterator) return;
             if (done) break;
             if (event.type === 'steer_updated') {
+              if (!job.release) continue;
               recovery.steering = options.onEvent(context, run.owner, run.runId, event);
               try {
                 await recovery.steering;
@@ -307,6 +335,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             if (event.type !== 'terminal') continue;
             delete recovery.iterator;
             void finishObservation(iterator, true);
+            if (!job.release) return;
             if (event.state === 'unknown_outcome') break;
             if (event.state === 'succeeded') {
               // A stream terminal carries no answer. Give the original lookup
@@ -667,7 +696,11 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     },
     isIdle() {
       return (
-        jobs.size === 0 && unresolved.size === 0 && reconciling.size === 0 && writing.size === 0
+        jobs.size === 0 &&
+        unresolved.size === 0 &&
+        reconciling.size === 0 &&
+        writing.size === 0 &&
+        lateReplies.size === 0
       );
     },
     async close() {
@@ -685,6 +718,8 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
         [...unresolved.values()].flatMap(({ recovery }) => [recovery?.saving, recovery?.steering]),
       );
       await Promise.allSettled(writing.values());
+      for (const job of lateReplies.keys()) stopRecovery(job);
+      await Promise.allSettled(lateReplies.values());
       // Wake readers without claiming that shutdown cancelled native work.
       for (const job of unresolved.values()) job.recovery?.abandon();
       reconciling.clear();
