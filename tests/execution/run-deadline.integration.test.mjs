@@ -394,6 +394,65 @@ test(
   },
 );
 
+test(
+  'a status-only first check after reopening SQLite leaves the original reply recoverable',
+  { timeout: 5000 },
+  async (t) => {
+    const { dataRoot, options, adapter, service, calls, events } = await fixture(t);
+    const { runId } = await service.submit(context, input);
+    await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+    await service.close();
+    await options.storage.close();
+
+    const checks = [];
+    const final = Promise.withResolvers();
+    adapter.reconcilePersisted = async (handle) => {
+      checks.push(handle);
+      if (checks.length === 1) return { state: 'succeeded' };
+      if (checks.length === 2) return { state: 'succeeded', text: '  \n' };
+      return final.promise;
+    };
+    async function reopen(check) {
+      const storage = await openSqliteStorage({ dataRoot });
+      const reopened = createExecutionService({ ...options, storage });
+      try {
+        await check(reopened);
+      } finally {
+        await reopened.close();
+        await storage.close();
+      }
+    }
+    await reopen(async (reopened) => {
+      assert.equal((await reopened.reconcile(context, runId)).state, 'succeeded');
+      assert.equal(await reopened.hasPendingReply(context, runId), true);
+      assert.equal(reopened.isIdle(), true);
+    });
+    await reopen(async (reopened) => {
+      assert.equal(await reopened.hasPendingReply(context, runId), true);
+      await reopened.reconcile(context, runId);
+      assert.equal(await reopened.hasPendingReply(context, runId), true);
+      const readers = Array.from({ length: 8 }, () => reopened.reconcile(context, runId));
+      await until(() => checks.length >= 3);
+      final.resolve({ state: 'succeeded', text: 'Saved once' });
+      await Promise.all(readers);
+      await until(() => reopened.isIdle());
+      assert.equal(await reopened.hasPendingReply(context, runId), false);
+      await reopened.reconcile(context, runId);
+      assert.equal((await reopened.submit(context, input)).runId, runId);
+      assert.deepEqual(checks, [calls[0], calls[0], calls[0]]);
+      assert.equal(calls.length, 1);
+      assert.deepEqual(
+        events.filter((e) => e.type === 'text').map((e) => e.text),
+        ['Saved once'],
+      );
+      assert.deepEqual(
+        events.filter((e) => e.type === 'terminal').map((e) => e.state),
+        ['unknown_outcome', 'succeeded'],
+      );
+    });
+  },
+);
+
 for (const first of ['stream', 'lookup']) {
   test(
     `timeout recovery keeps the final answer when ${first} reports success first`,

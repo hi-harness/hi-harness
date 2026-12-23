@@ -290,6 +290,9 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
         answer ??
         (success && !awaitingText && recovery?.reply?.text.trim() ? recovery.reply : undefined);
       const unsaved = reply && (await deliverReply(context, run, reply)) === 'failed';
+      // With only the persisted handle, success cannot promote earlier
+      // progress to a final answer. A later check can still supply the text.
+      const awaitingReply = awaitingText || !!unsaved || (!job && success && !answer);
       const incomplete =
         success &&
         !answer &&
@@ -307,12 +310,12 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
           ...(result.failureReason ? { failureReason: result.failureReason } : {}),
           ...(result.failureDetails ? { failureDetails: result.failureDetails } : {}),
         },
-        awaitingText || !!unsaved,
+        awaitingReply,
       );
       const record = await update(context, id, (r) => {
         r.native ??= handle;
         r.run.state = state;
-        if (awaitingText || incomplete || unsaved) r.replyPending = true;
+        if (awaitingReply || incomplete) r.replyPending = true;
         if (unsaved) r.unsavedReply = { event: reply, complete: !incomplete };
       });
       unresolved.delete(k);

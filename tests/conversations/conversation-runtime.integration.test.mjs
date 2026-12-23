@@ -1406,15 +1406,17 @@ test('reuse background turns continue without re-injecting prompt and keep first
   assert.match(humanCall.context.instruction, /You are Assistant, the user/);
 });
 
-for (const [shutdown, persisted] of [
+for (const [shutdown, persisted, retryDelivery] of [
   ['unknown_outcome', { state: 'succeeded', text: 'original reply' }],
   ['unknown_outcome', { state: 'succeeded', text: 'slow original reply' }],
   ['unknown_outcome', { state: 'succeeded', text: '' }],
+  ['unknown_outcome', { state: 'succeeded', text: '' }, true],
   ['unknown_outcome', { state: 'unknown_outcome' }],
   ['cancelled', undefined],
 ]) {
   test(
-    'restart recovers a user reply once: ' + (persisted?.text || persisted?.state || shutdown),
+    'restart recovers a user reply once: ' +
+      (retryDelivery ? 'delivery retry' : persisted?.text || persisted?.state || shutdown),
     async (t) => {
       const dataRoot = await directory(t);
       const storage = await openSqliteStorage({ dataRoot });
@@ -1450,28 +1452,57 @@ for (const [shutdown, persisted] of [
         };
       }
       const db = await openSqliteStorage({ dataRoot });
+      let deliveries = 0;
+      async function deliverReplyFallback(ctx, text, origin) {
+        if (++deliveries === 1) throw new Error('Output unavailable');
+        await restored.conversations.appendExternalMessage(ctx, {
+          conversationId,
+          messageKey: 'fallback',
+          sourceRef: `speak:${conversationId}:${origin.runId}`,
+          text,
+        });
+      }
       const restored = createRuntimeConversationService({
         storage: db,
         runtimes: after,
         runtimeProfileId: 'codex',
         pollIntervalMs: 10,
         ...(slow && { runTimeoutMs: 80 }),
+        ...(retryDelivery && { deliverReplyFallback }),
       });
       t.after(async () => {
         await restored.close();
         await db.close();
       });
-      await restored.conversations.resume(owner);
-      await eventually(
-        async () => (await restored.chat.get(owner, conversationId)).status === 'succeeded',
+      const queue = restored.conversations;
+      const replies = async () =>
+        (await restored.chat.get(owner, conversationId)).messages
+          .filter((m) => m.role === 'assistant')
+          .map((m) => m.text);
+      await queue.resume(owner);
+      await eventually(async () =>
+        retryDelivery
+          ? deliveries === 1
+          : (await restored.chat.get(owner, conversationId)).status === 'succeeded',
       );
-      await restored.conversations.resume(owner);
       const snapshot = await restored.chat.get(owner, conversationId);
-      assert.deepEqual(
-        snapshot.messages.filter((m) => m.role === 'assistant').map((m) => m.text),
-        [persisted?.text || 'answer'],
-      );
-      assert.equal(after.calls.length, persisted?.text ? 0 : 1);
+      const expected = persisted?.text || 'answer';
+      const attempts = persisted?.text ? 0 : 1;
+      assert.deepEqual(await replies(), retryDelivery ? [] : [expected]);
+      if (persisted && !persisted.text) {
+        // The original can finish while a continuation is waiting for delivery.
+        Object.assign(persisted, { state: 'succeeded', text: 'Delayed original' });
+        await queue.send(owner, {
+          conversationId,
+          clientMessageId: 'original',
+          text: 'finish the task',
+        });
+        assert.deepEqual(await replies(), [retryDelivery ? 'Delayed original' : 'answer']);
+      }
+      await queue.resume(owner);
+      assert.deepEqual(await replies(), [expected]);
+      if (retryDelivery) assert.equal(deliveries, 2);
+      assert.equal(after.calls.length, attempts);
       if (slow) assert.equal(reads, 1);
       assert.equal(snapshot.messages.filter((m) => m.role === 'user').length, 1);
     },
@@ -2974,63 +3005,112 @@ test('a human turn passes an older background turn waiting on another account', 
   );
 });
 
-test(
-  'restart between a run deadline and the next poll does not replay an uncertain action',
-  { timeout: 6000 },
-  async (t) => {
-    const dataRoot = await directory(t);
-    const storage = await openSqliteStorage({ dataRoot });
-    const before = fakeRuntimes({ shutdown: 'unknown_outcome' });
-    const expired = Promise.withResolvers();
-    const original = createRuntimeConversationService({
-      storage,
-      runtimes: before,
-      runtimeProfileId: 'codex',
-      pollIntervalMs: 750,
-      runTimeoutMs: 100,
-      onRunEvent(_ctx, _id, event) {
-        if (event.type === 'terminal' && event.failureReason === 'runtime_timeout')
-          expired.resolve();
-      },
-    });
-    const { conversationId } = await original.chat.main(owner, 'codex');
-    const input = {
-      conversationId,
-      clientMessageId: 'one-action',
-      text: 'Submit the request once',
-    };
-    try {
-      await original.conversations.send(owner, input);
-      await expired.promise;
-    } finally {
-      await original.close();
-      await storage.close();
-    }
-    const after = fakeRuntimes({ persisted: { state: 'unknown_outcome' } });
-    const db = await openSqliteStorage({ dataRoot });
-    const restored = createRuntimeConversationService({
-      storage: db,
-      runtimes: after,
-      runtimeProfileId: 'codex',
-      pollIntervalMs: 10,
-    });
-    t.after(async () => {
-      await restored.close();
-      await db.close();
-    });
-    await restored.conversations.resume(owner);
-    await eventually(
-      async () =>
-        (await restored.conversations.snapshot(owner, conversationId)).turns[0]?.outcomeUnconfirmed,
-    );
-    const duplicate = await restored.conversations.send(owner, input);
-    assert.equal(duplicate.turn.outcomeUnconfirmed, true);
-    const snapshot = await restored.conversations.snapshot(owner, conversationId);
-    assert.equal(snapshot.turns.length, 1);
-    assert.equal(before.calls.length, 1);
-    assert.equal(after.calls.length, 0);
-  },
-);
+for (const outcome of ['unknown', 'native reply', 'output tool'])
+  test(
+    `restart between a run deadline and the next poll preserves one action and its delivery mode (${outcome})`,
+    { timeout: 6000 },
+    async (t) => {
+      const dataRoot = await directory(t);
+      const storage = await openSqliteStorage({ dataRoot });
+      const before = fakeRuntimes({ shutdown: 'unknown_outcome' });
+      if (outcome === 'output tool') {
+        before.definition = async () => ({
+          systemPrompt: '',
+          version: '2',
+          tools: [{ name: 'request_output', inputSchema: { type: 'object' } }],
+        });
+      }
+      if (outcome === 'native reply') {
+        const adapter = await before.acquire();
+        adapter.observe = async function* ({ nativeRunId }) {
+          yield { type: 'started', nativeRunId, sequence: 1 };
+          yield {
+            type: 'text',
+            nativeRunId,
+            sequence: 2,
+            itemId: 'progress',
+            mode: 'append',
+            text: 'Working',
+          };
+          await before.approval.promise;
+        };
+      }
+      const expired = Promise.withResolvers();
+      const original = createRuntimeConversationService({
+        storage,
+        runtimes: before,
+        runtimeProfileId: 'codex',
+        pollIntervalMs: 750,
+        runTimeoutMs: 100,
+        onRunEvent(_ctx, _id, event) {
+          if (event.type === 'terminal' && event.failureReason === 'runtime_timeout')
+            expired.resolve();
+        },
+      });
+      const { conversationId } = await original.chat.main(owner, 'codex');
+      const input = {
+        conversationId,
+        clientMessageId: 'one-action',
+        text: 'Submit the request once',
+      };
+      try {
+        await original.conversations.send(owner, input);
+        await expired.promise;
+      } finally {
+        await original.close();
+        await storage.close();
+      }
+      const persisted = { state: outcome === 'unknown' ? 'unknown_outcome' : 'succeeded' };
+      const after = fakeRuntimes({ persisted });
+      const db = await openSqliteStorage({ dataRoot });
+      const restored = createRuntimeConversationService({
+        storage: db,
+        runtimes: after,
+        runtimeProfileId: 'codex',
+        pollIntervalMs: 10,
+      });
+      t.after(async () => {
+        await restored.close();
+        await db.close();
+      });
+      await restored.conversations.resume(owner);
+      const queue = restored.conversations;
+      const replies = async () =>
+        (await restored.chat.get(owner, conversationId)).messages
+          .filter((m) => m.role === 'assistant')
+          .map((m) => m.text);
+      await eventually(async () => {
+        const [turn] = (await queue.snapshot(owner, conversationId)).turns;
+        return outcome === 'unknown' ? turn?.outcomeUnconfirmed : turn?.state === 'succeeded';
+      });
+      assert.deepEqual(await replies(), []);
+      if (outcome !== 'unknown') persisted.text = 'Saved once';
+      const duplicate = await queue.send(owner, input);
+      assert.equal(duplicate.duplicate, true);
+      if (outcome === 'unknown') assert.equal(duplicate.turn.outcomeUnconfirmed, true);
+      if (outcome === 'output tool') {
+        assert.deepEqual(await replies(), []);
+        await queue.appendExternalMessage(owner, {
+          conversationId,
+          messageKey: 'delivered',
+          sourceRef: `speak:${conversationId}:${duplicate.turn.runId}`,
+          text: 'Delivered',
+        });
+        assert.deepEqual(await replies(), ['Delivered']);
+      }
+      if (outcome === 'native reply') assert.deepEqual(await replies(), ['Saved once']);
+      const snapshot = await queue.snapshot(owner, conversationId);
+      if (outcome !== 'unknown')
+        assert.equal(
+          snapshot.runtimeRuns[0].events.filter((e) => e.type === 'text' && e.text === 'Saved once')
+            .length,
+          1,
+        );
+      assert.equal(snapshot.turns.length, 1);
+      assert.equal(before.calls.length, 1);
+      assert.equal(after.calls.length, 0);
+    },
+  );
 
 test(
   'a timed-out scheduled check leaves the next human request free to run without replaying the check',

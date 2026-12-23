@@ -791,6 +791,16 @@ export function createManagedConversationService(
     text: string;
     origin: import('@hi-harness/contracts').ToolOrigin;
   };
+  // A continuation can replace an interrupted reply only after delivery.
+  // Keep the original visible if the continuation fails or has no output.
+  async function recordContinuationReply(
+    state: ConversationRows,
+    conversationId: string,
+    runId: string,
+  ) {
+    const [original] = await state.work({ conversationId, runIds: [runId], limit: 1 });
+    if (original?.recoveringAfterRestart) original.hideRecoveredFinal = true;
+  }
   async function deliverReplyFallbacks(context: RequestContext) {
     if (!deps.deliverReplyFallback) return;
     let cursor: string | undefined;
@@ -815,7 +825,20 @@ export function createManagedConversationService(
         };
       });
       for (const row of page.items) {
-        await deps.deliverReplyFallback(row.value.context, row.value.text, row.value.origin);
+        const { origin } = row.value;
+        await deps.deliverReplyFallback(row.value.context, row.value.text, origin);
+        const original = origin.replyToRunId;
+        if (
+          original &&
+          origin.trigger?.kind === 'platform' &&
+          origin.trigger.sourceId === 'hh.wake-continue'
+        ) {
+          await transaction(context, async (state) => {
+            await recordContinuationReply(state, origin.conversationId, original);
+            await state.tx.delete('conversation-reply-fallbacks', row.id);
+          });
+          continue;
+        }
         await deps.storage.transaction(context, (tx) =>
           tx.delete('conversation-reply-fallbacks', row.id),
         );
@@ -1010,10 +1033,22 @@ export function createManagedConversationService(
       // A deadline can land between the last queue poll and shutdown. Even
       // after restart, an unanswered interrupt is not permission to run again.
       const deadlineElapsed =
-        (recoverUserReply || result.reason === 'runtime_wake_interrupted') &&
+        (work.recoveringAfterRestart || result.reason === 'runtime_wake_interrupted') &&
         result.detail?.events.some(
           (e) => e.type === 'terminal' && e.sequence === 0 && e.failureReason === 'runtime_timeout',
         );
+      // The queue may have stopped before it recorded the timeout. The output
+      // tool can still deliver, so never ask the model for a replacement here.
+      if (
+        deadlineElapsed &&
+        result.state === 'succeeded' &&
+        !work.background &&
+        conversation.purpose !== 'history' &&
+        (work.requestRef.usesOutputTool || outputAttempted || spoken)
+      ) {
+        work.hideRecoveredFinal = true;
+        return;
+      }
       const restartInterrupted =
         recoverUserReply &&
         !deadlineElapsed &&
@@ -1136,6 +1171,11 @@ export function createManagedConversationService(
           work.outputIds.push(output.outputItemId);
         }
       if (result.state !== 'succeeded' || work.cancelRequested || !work.requestRef) return;
+      if (
+        continuedRunId &&
+        (spoken || outputs.some((output) => (output.displayText ?? output.text).trim()))
+      )
+        await recordContinuationReply(state, conversation.conversationId, continuedRunId);
       if (work.background || conversation.purpose === 'history' || trigger.replyToRunId) return;
       const humanMessages = await humanInputsForTurn(state, work, trigger, result.runId);
       if (!humanMessages.length || spoken || (recoveredReply && fallback)) return;
