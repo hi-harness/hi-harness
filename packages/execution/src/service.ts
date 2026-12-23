@@ -18,6 +18,10 @@ interface RecordValue {
   principalId: string;
   run: Run;
   native?: RuntimeRunHandle;
+  /** Only the original answer can still change. Never reopen a finished run. */
+  replyPending?: true;
+  /** Only retained if both writes to the conversation failed. */
+  unsavedReply?: { event: TextEvent; complete: boolean };
   /** Absent only in records written before persisted native reconciliation. */
   runtimeProfileId?: string;
   requestHash: string;
@@ -59,8 +63,9 @@ interface Job {
     saving?: Promise<void>;
     reply?: TextEvent;
     streamSucceeded?: boolean;
+    lastItem?: string;
     finishText?: () => void;
-    steering?: Promise<void>;
+    receipt?: Promise<unknown>;
   };
   interruption?: Promise<RuntimeControlReceipt>;
   adapter?: RuntimeAdapter;
@@ -121,7 +126,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     { completion: Promise<Run>; poll: Promise<Run | undefined> }
   >();
   const writing = new Map<string, Promise<Run>>();
-  const lateReplies = new Map<Job, Promise<void>>();
+  const lateReplies = new Map<string, { job: Job; done: Promise<void> }>();
   let closed = false;
   let acceptingHandles = true;
   const key = (context: RequestContext, id: string) =>
@@ -156,6 +161,42 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     delete recovery.iterator;
   }
 
+  async function deliverReply(context: RequestContext, run: Run, event: TextEvent) {
+    // Retry the same idempotent event once, never the task.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const status = await options.onEvent(context, run.owner, run.runId, event);
+        return status === 'stale' ? 'stale' : 'saved';
+      } catch (error) {
+        options.onReplyError?.(context, run, error);
+      }
+    }
+    return 'failed';
+  }
+
+  async function saveReply(context: RequestContext, run: Run, event: TextEvent, complete: boolean) {
+    const status = await deliverReply(context, run, event);
+    if (status === 'stale') return;
+    await update(context, run.runId, (r) => {
+      if (status === 'failed') {
+        r.replyPending = true;
+        r.unsavedReply = { event, complete };
+      } else {
+        delete r.unsavedReply;
+        if (complete) delete r.replyPending;
+      }
+    });
+  }
+
+  function patchReply(context: RequestContext, run: Run, event: TextEvent, complete: boolean) {
+    const k = key(context, run.runId);
+    const patch = saveReply(context, run, event, complete)
+      .then(() => run)
+      .finally(() => writing.delete(k));
+    writing.set(k, patch);
+    return patch;
+  }
+
   // A lookup may confirm success while the last text is still in flight.
   // Only the reply waits for the original stream. The queue can move on.
   async function finishReply(context: RequestContext, run: Run, job: Job) {
@@ -170,23 +211,36 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       );
     }
     stopRecovery(job);
-    if (recovery.reply) await options.onEvent(context, run.owner, run.runId, recovery.reply);
+    if (recovery.receipt) await recovery.receipt;
+    if (recovery.reply?.text.trim()) {
+      await saveReply(context, run, recovery.reply, !!recovery.streamSucceeded);
+    } else if (!recovery.reply && recovery.streamSucceeded && recovery.lastItem) {
+      // The complete item may already be in the transcript from before expiry.
+      await saveReply(
+        context,
+        run,
+        {
+          type: 'text',
+          sequence: 0,
+          nativeRunId: job.handle!.nativeRunId,
+          itemId: recovery.lastItem,
+          mode: 'append',
+          text: '',
+        },
+        true,
+      );
+    }
   }
 
-  function publishAnswer(
-    context: RequestContext,
-    run: Run,
-    handle: RuntimeRunHandle,
-    text: string,
-  ) {
-    return options.onEvent(context, run.owner, run.runId, {
+  function nativeAnswer(run: Run, handle: RuntimeRunHandle, text: string): TextEvent {
+    return {
       sequence: 0,
       nativeRunId: handle.nativeRunId,
       type: 'text',
       itemId: 'reconciled-' + run.runId,
       mode: 'replace',
       text,
-    });
+    };
   }
 
   // Native observation and a manual check may confirm the same attempt in
@@ -212,14 +266,10 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
         recovery?.streamSucceeded &&
         prior.state === 'succeeded' &&
         state === 'succeeded' &&
-        result.text
+        result.text?.trim()
       ) {
         delete recovery.streamSucceeded;
-        const patch = publishAnswer(context, run, handle, result.text)
-          .then(() => prior)
-          .finally(() => writing.delete(k));
-        writing.set(k, patch);
-        return patch;
+        return patchReply(context, prior, nativeAnswer(run, handle, result.text), true);
       }
       return prior;
     }
@@ -229,25 +279,41 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     if (recovery?.streamSucceeded && state !== 'succeeded') return run;
     const write = (async () => {
       if (recovery?.saving) await recovery.saving;
-      if (recovery?.steering) await recovery.steering;
+      if (recovery?.receipt) await recovery.receipt;
       // A native answer is complete. A status-only lookup needs the stream's
       // last text item, including its original append/replace semantics.
-      const awaitingText = state === 'succeeded' && !result.text && !!recovery?.iterator;
-      if (state === 'succeeded' && result.text)
-        await publishAnswer(context, run, handle, result.text);
-      else if (state === 'succeeded' && !awaitingText && recovery?.reply)
-        await options.onEvent(context, run.owner, id, recovery.reply);
-      await options.onEvent(context, run.owner, id, {
-        sequence: 0,
-        nativeRunId: handle.nativeRunId,
-        type: 'terminal',
-        state,
-        ...(result.failureReason ? { failureReason: result.failureReason } : {}),
-        ...(result.failureDetails ? { failureDetails: result.failureDetails } : {}),
-      });
+      const success = state === 'succeeded';
+      const answer =
+        success && result.text?.trim() ? nativeAnswer(run, handle, result.text) : undefined;
+      const awaitingText = success && !answer && !!recovery?.iterator;
+      const reply =
+        answer ??
+        (success && !awaitingText && recovery?.reply?.text.trim() ? recovery.reply : undefined);
+      const unsaved = reply && (await deliverReply(context, run, reply)) === 'failed';
+      const incomplete =
+        success &&
+        !answer &&
+        !!recovery &&
+        (!recovery.streamSucceeded || (!reply && !recovery.lastItem));
+      await options.onEvent(
+        context,
+        run.owner,
+        id,
+        {
+          sequence: 0,
+          nativeRunId: handle.nativeRunId,
+          type: 'terminal',
+          state,
+          ...(result.failureReason ? { failureReason: result.failureReason } : {}),
+          ...(result.failureDetails ? { failureDetails: result.failureDetails } : {}),
+        },
+        awaitingText || !!unsaved,
+      );
       const record = await update(context, id, (r) => {
         r.native ??= handle;
         r.run.state = state;
+        if (awaitingText || incomplete || unsaved) r.replyPending = true;
+        if (unsaved) r.unsavedReply = { event: reply, complete: !incomplete };
       });
       unresolved.delete(k);
       reconciling.delete(k);
@@ -256,11 +322,10 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
         release(job);
         job.recovery?.resolve(confirmed);
         if (awaitingText) {
-          const reply = finishReply(context, run, job).finally(() => lateReplies.delete(job));
-          lateReplies.set(job, reply);
-          void reply.catch(() => {
-            // A delivery failure cannot undo a confirmed native result.
-          });
+          const done = finishReply(context, run, job)
+            .catch((error) => options.onReplyError?.(context, run, error))
+            .finally(() => lateReplies.delete(k));
+          lateReplies.set(k, { job, done });
         } else stopRecovery(job);
       }
       return confirmed;
@@ -287,6 +352,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       resolve,
       abandon: () => resolve({ ...run, state: 'unknown_outcome' }),
       ...(activeStream && { iterator: activeStream.iterator }),
+      ...(activeStream?.latest && { lastItem: activeStream.latest }),
     };
     job.recovery = recovery;
     void sending
@@ -313,13 +379,15 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             stream.reading = undefined;
             if (closed || !recovery.iterator) return;
             if (done) break;
-            if (event.type === 'steer_updated') {
-              if (!job.release) continue;
-              recovery.steering = options.onEvent(context, run.owner, run.runId, event);
+            if (
+              event.type === 'steer_updated' ||
+              (event.type === 'tool_started' && event.name === 'request_output')
+            ) {
+              recovery.receipt = options.onEvent(context, run.owner, run.runId, event);
               try {
-                await recovery.steering;
+                await recovery.receipt;
               } finally {
-                delete recovery.steering;
+                delete recovery.receipt;
               }
               continue;
             }
@@ -335,16 +403,16 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             if (event.type !== 'terminal') continue;
             delete recovery.iterator;
             void finishObservation(iterator, true);
+            if (event.state === 'succeeded') recovery.streamSucceeded = true;
             if (!job.release) return;
             if (event.state === 'unknown_outcome') break;
             if (event.state === 'succeeded') {
               // A stream terminal carries no answer. Give the original lookup
               // priority over partial text even when its caller has stopped waiting.
-              recovery.streamSucceeded = true;
               const k = key(context, run.runId);
               const pending = reconciling.get(k);
               if (pending) await bounded(controlTimeoutMs, () => pending.completion);
-              else if (!recovery.reply) await service.reconcile(context, run.runId);
+              else if (!recovery.reply?.text.trim()) await service.reconcile(context, run.runId);
             }
             await settle(context, run, handle, event, job);
             return;
@@ -612,12 +680,17 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       }
       return service.reconcile(context, id);
     },
+    async hasPendingReply(context, id) {
+      return !!(await read(context, id))?.value.replyPending;
+    },
     async reconcile(context, id, profileId, onPending) {
       const run = await service.get(context, id);
       if (!run) throw new Error('execution_not_found');
       const k = key(context, id);
       const job = unresolved.get(k) ?? jobs.get(k);
-      if (!closed && run.state === 'unknown_outcome') {
+      const replyOnly = run.state === 'succeeded';
+      if (replyOnly && (job || lateReplies.has(k))) return run;
+      if (!closed && (run.state === 'unknown_outcome' || replyOnly)) {
         const settling = writing.get(k);
         if (settling) return settling;
         if (job?.recovery && !job.handle) {
@@ -633,8 +706,13 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
               inspect = () => job.adapter!.reconcile(handle!);
             } else {
               const record = (await read(context, id))!.value;
+              if (closed || (replyOnly && !record.replyPending)) return run;
               if (record.runtimeProfileId && profileId && record.runtimeProfileId !== profileId)
                 throw new Error('execution_profile_mismatch');
+              if (replyOnly && record.unsavedReply) {
+                const { event, complete } = record.unsavedReply;
+                return patchReply(context, run, event, complete);
+              }
               const selected = record.runtimeProfileId ?? profileId;
               if (!record.native?.nativeRunId || !selected) return run;
               const profile = options.runtimes.list(context).find((p) => p.profileId === selected);
@@ -662,6 +740,11 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
               } catch {
                 return run;
               }
+            }
+            if (replyOnly) {
+              // A persisted read may only fill the missing answer, not reverse success.
+              if (closed || result.state !== 'succeeded' || !result.text?.trim()) return run;
+              return patchReply(context, run, nativeAnswer(run, handle, result.text), true);
             }
             return settle(context, run, handle, result, job);
           })().finally(() => {
@@ -715,11 +798,11 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       acceptingHandles = false;
       for (const job of unresolved.values()) stopRecovery(job);
       await Promise.allSettled(
-        [...unresolved.values()].flatMap(({ recovery }) => [recovery?.saving, recovery?.steering]),
+        [...unresolved.values()].flatMap(({ recovery }) => [recovery?.saving, recovery?.receipt]),
       );
       await Promise.allSettled(writing.values());
-      for (const job of lateReplies.keys()) stopRecovery(job);
-      await Promise.allSettled(lateReplies.values());
+      for (const { job } of lateReplies.values()) stopRecovery(job);
+      await Promise.allSettled([...lateReplies.values()].map(({ done }) => done));
       // Wake readers without claiming that shutdown cancelled native work.
       for (const job of unresolved.values()) job.recovery?.abandon();
       reconciling.clear();

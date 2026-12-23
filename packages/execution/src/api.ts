@@ -48,6 +48,8 @@ export interface ExecutionService {
     approvalId: string,
     decision: 'allow' | 'deny' | 'allow-always',
   ): Promise<void>;
+  /** True only for confirmed success with a reply still to recover. */
+  hasPendingReply?(context: RequestContext, runId: string): Promise<boolean>;
   isIdle(): boolean;
   close(): Promise<void>;
 }
@@ -58,10 +60,13 @@ export interface ExecutionServiceOptions {
   maxConcurrentRuns?: number;
   storage: import('@hi-harness/storage').StorageService;
   runtimes: import('@hi-harness/runtime').ConfiguredRuntimeHost;
+  /** Keep progress provisional while awaitingReply. Return stale for an older text snapshot. */
   onEvent(
     context: RequestContext,
     owner: RunOwner,
     runId: string,
     event: RuntimeEvent,
-  ): Promise<void>;
+    awaitingReply?: boolean,
+  ): Promise<void | 'stale'>;
+  onReplyError?(context: RequestContext, run: Run, error: unknown): void;
 }

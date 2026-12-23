@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { createExecutionService } from '../../packages/execution/dist/index.js';
+import {
+  createExecutionService,
+  createHarnessRuntime,
+} from '../../packages/execution/dist/index.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
@@ -616,3 +619,115 @@ for (const stop of ['timeout', 'shutdown']) {
     },
   );
 }
+
+test(
+  'failed reply writes survive reopening SQLite even without native history',
+  { timeout: 5000 },
+  async (t) => {
+    const { service, adapter, release, events, calls, options, dataRoot } = await fixture(t);
+    const consume = options.onEvent;
+    const failures = [];
+    options.onReplyError = (_context, run, error) => failures.push([run.runId, error.message]);
+    options.onEvent = async (...args) => {
+      if (args[3].type === 'text') throw new Error('write unavailable');
+      await consume(...args);
+    };
+    adapter.observe = async function* ({ nativeRunId }) {
+      await release.promise;
+      yield {
+        type: 'text',
+        nativeRunId,
+        itemId: 'first',
+        mode: 'append',
+        text: 'Saved once',
+        sequence: 1,
+      };
+      yield { type: 'terminal', nativeRunId, sequence: 2, state: 'succeeded' };
+    };
+    adapter.reconcile = async () => ({ state: 'succeeded' });
+    const { runId } = await service.submit(context, input);
+    await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+    assert.equal((await service.reconcile(context, runId)).state, 'succeeded');
+    release.resolve();
+    await until(() => service.isIdle());
+    assert.deepEqual(failures, [
+      [runId, 'write unavailable'],
+      [runId, 'write unavailable'],
+    ]);
+    await service.close();
+    await options.storage.close();
+    const storage = await openSqliteStorage({ dataRoot });
+    const reopened = createExecutionService({ ...options, storage, onEvent: consume });
+    try {
+      await reopened.reconcile(context, runId);
+      await reopened.reconcile(context, runId);
+      assert.deepEqual(
+        events.filter((e) => e.type === 'text').map((e) => e.text),
+        ['Saved once'],
+      );
+      assert.deepEqual(
+        events.filter((e) => e.type === 'terminal').map((e) => e.state),
+        ['unknown_outcome', 'succeeded'],
+      );
+      assert.equal(calls.length, 1);
+    } finally {
+      await reopened.close();
+      await storage.close();
+    }
+  },
+);
+
+test('persisted read can fill an empty cached success while the adapter remains live', async () => {
+  const reads = [];
+  const { adapter } = await createHarnessRuntime({
+    context,
+    profile: { profileId: 'codex', kind: 'codex', hostId: 'local' },
+    extension: { tools: [] },
+    product: {},
+    activeToolNames: async () => [],
+    bindSession() {},
+    bindRun() {},
+    harness: {
+      describeCapabilities: async () => ({
+        configuration: [],
+        capabilities: {
+          'session.updateModel': { status: 'unsupported' },
+          'session.updateInstructions': { status: 'unsupported' },
+          'turn.reconcile': { status: 'supported' },
+          'turn.reconcilePersisted': { status: 'supported' },
+        },
+      }),
+      subscribeSubagents: () => () => {},
+      sessionVersion: () => undefined,
+      describe: async () => ({ availability: 'ready', capabilities: { imageInput: true } }),
+      createConversation: async () => ({ id: 'session', nativeId: 'native-session' }),
+      startRun(sessionId) {
+        return {
+          id: 'live',
+          sessionId,
+          accepted: Promise.resolve({ nativeRunId: 'native-run' }),
+          result: Promise.resolve({ status: 'completed', nativeId: 'native-run', text: '' }),
+        };
+      },
+      async reconcilePersisted(s, r) {
+        reads.push([s, r]);
+        return { status: 'completed', nativeId: r, text: 'FINAL' };
+      },
+    },
+  });
+  const { runtimeSessionId } = await adapter.createSession({
+    context: input.context,
+    tools: [],
+    sessionBindingId: 'binding',
+  });
+  const handle = await adapter.send({
+    context: input.context,
+    runtimeSessionId,
+    runId: 'one',
+    attemptId: 'a',
+  });
+  assert.equal((await adapter.reconcile(handle)).text, '');
+  await assert.rejects(adapter.reconcilePersisted({ ...handle, attemptId: 'other' }), /not_owned/);
+  assert.equal((await adapter.reconcilePersisted(handle)).text, 'FINAL');
+  assert.deepEqual(reads, [['native-session', 'native-run']]);
+});

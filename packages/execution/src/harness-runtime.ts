@@ -759,12 +759,18 @@ export async function createHarnessRuntime(
       };
     },
     async reconcilePersisted(handle) {
-      if (runs.has(handle.runId) || expiredRuns.has(handle.runId)) return adapter.reconcile(handle);
-      if (!handle.nativeRunId) return { state: 'unknown_outcome' };
+      const cached =
+        runs.has(handle.runId) || expiredRuns.has(handle.runId)
+          ? await adapter.reconcile(handle)
+          : undefined;
+      // An empty success can be cached before the native history contains the answer.
+      if (cached && (cached.state !== 'succeeded' || cached.text?.trim())) return cached;
+      if (!handle.nativeRunId) return cached ?? { state: 'unknown_outcome' };
       // Only inspect the stored native identity; do not resume or dispatch a turn.
       const result = await sdk.reconcilePersisted(handle.nativeSessionId, handle.nativeRunId);
-      if (!result) return { state: 'unknown_outcome' };
+      if (!result) return cached ?? { state: 'unknown_outcome' };
       if (result.nativeId !== handle.nativeRunId) throw new Error('runtime_run_identity_mismatch');
+      if (cached && (result.status !== 'completed' || !result.text?.trim())) return cached;
       return {
         state: state(result.status),
         ...(result.status === 'completed' ? { text: result.text } : {}),

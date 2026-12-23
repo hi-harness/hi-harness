@@ -46,6 +46,7 @@ export function applyEvent(
   event: RuntimeEvent,
   nextSeq: () => number,
   now: string,
+  awaitingReply = false,
 ): void {
   const run = record.run;
   const terminal = ['succeeded', 'failed', 'cancelled'].includes(run.status);
@@ -70,9 +71,8 @@ export function applyEvent(
     // Text can arrive from either source after status-only success. Correct
     // the recorded final in place, keeping its identity and transcript order.
     const corrected = run.status === 'succeeded' && event.sequence === 0;
-    let message = corrected
-      ? run.messages.find((m) => m.phase === 'final_answer')
-      : run.messages.find((m) => m.id === record.items[event.itemId]);
+    let message = run.messages.find((m) => m.id === record.items[event.itemId]);
+    if (corrected && !message) message = run.messages.find((m) => m.phase === 'final_answer');
     if (!message) {
       message = push('assistant', [{ type: 'text', text: '' }], 'agent');
       record.items[event.itemId] = message.id;
@@ -145,7 +145,8 @@ export function applyEvent(
       (m) => m.role === 'assistant' && m.content.some((part) => part.type === 'text'),
     );
     for (const m of texts) m.phase = 'commentary';
-    if (event.state === 'succeeded' && texts.length) texts.at(-1)!.phase = 'final_answer';
+    if (event.state === 'succeeded' && !awaitingReply && texts.length)
+      texts.at(-1)!.phase = 'final_answer';
   }
   const summary = summarize(run);
   const runs = (snapshot.runs ??= []);

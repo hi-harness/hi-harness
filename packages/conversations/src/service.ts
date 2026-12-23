@@ -447,8 +447,10 @@ export function createManagedConversationService(
     if (
       receipt.duplicate &&
       'turn' in receipt &&
-      receipt.turn.outcomeUnconfirmed &&
-      receipt.turn.runId
+      receipt.turn.runId &&
+      (receipt.turn.outcomeUnconfirmed ||
+        (receipt.turn.state === 'succeeded' &&
+          (await deps.execution?.hasPendingReply?.(context, receipt.turn.runId))))
     ) {
       const { conversationId, turnId } = receipt.turn;
       try {
@@ -3286,7 +3288,10 @@ export function createManagedConversationService(
             latest: true,
             limit: 1,
           });
-          if (!work) throw new ApplicationError('conflict', 'No unknown execution');
+          if (!work && deps.execution?.hasPendingReply)
+            [work] = await state.work({ conversationId, latest: true, limit: 1 });
+          if (!work || (!work.outcomeUnconfirmed && work.view.state !== 'succeeded'))
+            throw new ApplicationError('conflict', 'No unknown execution');
         } else {
           work = await state.get('conversation-work', turnId);
         }
@@ -3304,6 +3309,17 @@ export function createManagedConversationService(
         return { view: work.view, origin: work.origin };
       });
       if (!view.outcomeUnconfirmed) {
+        if (
+          view.state === 'succeeded' &&
+          view.runId &&
+          deps.execution &&
+          (await deps.execution.hasPendingReply?.(origin, view.runId))
+        ) {
+          await deps.authorizeDispatch(origin);
+          await deps.execution.reconcile(origin, view.runId);
+          return view;
+        }
+        if (turnId === undefined) throw new ApplicationError('conflict', 'No unknown execution');
         wake(context);
         return view;
       }
@@ -3334,7 +3350,11 @@ export function createManagedConversationService(
             (event) => event.type === 'tool_started' && event.name === 'request_output',
           );
           const sourceRef = `speak:${conversationId}:${result.runId}`;
-          if (requested || (await state.messages({ conversationId, sourceRef, limit: 1 })).length)
+          if (
+            work.requestRef?.usesOutputTool ||
+            requested ||
+            (await state.messages({ conversationId, sourceRef, limit: 1 })).length
+          )
             work.hideRecoveredFinal = true;
         }
         // No requeue, output delivery or binding change, even for a late receipt.

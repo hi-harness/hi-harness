@@ -917,7 +917,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     }),
     storage: options.storage,
     runtimes: options.runtimes,
-    async onEvent(context, owner, runId, event) {
+    onReplyError(context, run, error) {
+      const runtime =
+        run.owner.kind === 'conversation'
+          ? live.get(runSessionKey(context, run.owner.conversationId, run.runId))?.session.kind
+          : undefined;
+      reportError(context, runtime ?? '', 'conversation.recover_reply', error);
+    },
+    async onEvent(context, owner, runId, event, awaitingReply) {
       if (event.type === 'steer_updated' && owner.kind === 'conversation') {
         // Persist delivery before recording the event's sequence. A replay can safely apply
         // the same receipt again if the transcript write was interrupted.
@@ -933,6 +940,17 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         const found = await readRun(tx, context, runId);
         if (!found) throw new Error('run_record_missing');
         const { ledger, detail } = found;
+        // Native history may still be catching up with the buffered stream.
+        if (
+          event.type === 'text' &&
+          event.sequence === 0 &&
+          event.mode === 'replace' &&
+          detail.run.status === 'succeeded'
+        ) {
+          const current = finalText(detail.run);
+          if (current.length > event.text.length && current.startsWith(event.text))
+            return 'stale' as const;
+        }
         // Real sequences are monotonic. Synthetic reconciliation events use sequence 0.
         if (event.sequence > 0 && detail.events.some((e) => e.sequence >= event.sequence)) return;
         if (
@@ -1053,6 +1071,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           event,
           () => ++seq,
           now(),
+          awaitingReply,
         );
         await tx.put('conversation-record-sequence', {
           id: detail.run.conversationId,
@@ -1072,6 +1091,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         };
       });
       if (!recorded) return;
+      if (recorded === 'stale') return recorded;
       if (recorded.correctedAnswer && owner.kind === 'conversation')
         await conversations.notifyRunUpdated(context, owner.conversationId, runId);
       if (event.type === 'terminal') cancelledByCaller.delete(runId);
@@ -1527,6 +1547,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       );
       return update(context, id);
     },
+    ...(execution.hasPendingReply && { hasPendingReply: execution.hasPendingReply }),
     reconcile: update,
     canSteerCurrent: (context, runId) => execution.canSteerCurrent(context, runId),
     async steer(context, runId, instruction, pack, steerOptions) {

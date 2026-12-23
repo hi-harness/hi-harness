@@ -58,6 +58,7 @@ export interface ConversationRunUpdate {
 export interface ConversationExecutionPort {
   /** Durable idempotency: same key and payload returns the original execution. */
   submit(context: RequestContext, request: ConversationRunRequest): Promise<ConversationRunUpdate>;
+  hasPendingReply?(context: RequestContext, runId: string): Promise<boolean>;
   reconcile(context: RequestContext, runId: string): Promise<ConversationRunUpdate>;
   cancel(context: RequestContext, runId: string): Promise<ConversationRunUpdate>;
   canSteerCurrent?(context: RequestContext, runId: string): Promise<boolean>;
