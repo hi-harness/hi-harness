@@ -36,3 +36,30 @@ test('progress bubble collapses older steps and keeps a plain label without step
   assert.match(plain, /正在处理/);
   assert.doesNotMatch(plain, /processing-steps|第 .* 步/);
 });
+
+test('progress keeps stable ordinals when the event window only holds recent steps', () => {
+  const html = renderToStaticMarkup(
+    <RunProgressBubble
+      label="正在执行操作"
+      totalSteps={50}
+      steps={[
+        { id: 401, label: '步骤 48', state: 'done' },
+        { id: 402, label: '步骤 49', state: 'done' },
+        { id: 403, label: '步骤 50', state: 'active' },
+      ]}
+    />,
+  );
+  assert.match(html, /第 50 步 \/ 共 50 步/);
+  assert.match(html, /前 47 步/);
+  assert.match(html, /48\..*步骤 48/);
+  assert.match(html, /49\..*步骤 49/);
+  assert.match(html, /50\..*步骤 50/);
+  assert.doesNotMatch(html, /第 [123] 步/);
+
+  const rolled = renderToStaticMarkup(
+    <RunProgressBubble label="正在组织回复" totalSteps={47} steps={[]} />,
+  );
+  assert.match(rolled, /第 47 步 \/ 共 47 步/);
+  assert.match(rolled, /前 47 步/);
+  assert.match(rolled, /正在组织回复/);
+});

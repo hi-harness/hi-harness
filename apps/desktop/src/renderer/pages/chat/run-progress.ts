@@ -156,7 +156,7 @@ export type RunProgressStep = {
   warning?: string;
 };
 
-/** Tool steps observed so far in the current run, in execution order. */
+/** Recent tool steps observed in the bounded event window, in execution order. */
 export function currentRunSteps(
   events: ChatSnapshot['events'] | undefined,
   runId: string | undefined,

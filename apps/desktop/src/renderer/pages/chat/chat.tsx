@@ -1654,12 +1654,12 @@ export function ChatView({
     () => currentRunProgress(chat?.events, chat?.runId, replyVisible),
     [chat?.events, chat?.runId, replyVisible],
   );
+  const toolNotice = chat && runToolNotice(chat, runToolLabel);
+  const currentRun = chat?.runs?.find((run) => run.runId === chat.runId);
   const progressSteps = useMemo(
     () => currentRunSteps(chat?.events, chat?.runId),
     [chat?.events, chat?.runId],
   );
-  const toolNotice = chat && runToolNotice(chat, runToolLabel);
-  const currentRun = chat?.runs?.find((run) => run.runId === chat.runId);
   const submittedId = submittedForChat.filter((item) => item.pendingTurn).at(-1)?.clientMessageId;
   const { sidechatRunRows, pendingMessage, replies, hasCurrentFeed, failedTools } = useMemo(
     () =>
@@ -3664,6 +3664,7 @@ export function ChatView({
               key={JSON.stringify([chat.conversationId, chat.runId, desktopLanguage()])}
               label={loadingLabel}
               steps={progressSteps}
+              {...(currentRun && { totalSteps: currentRun.toolCalls })}
               {...(progressRunId && { onOpen: () => openRun(progressRunId) })}
             />
           )}
