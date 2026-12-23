@@ -30,6 +30,26 @@ test('clearing a draft with a message and quotes leaves other chats intact', () 
   assert.equal(drafts.get('b'), quoteDraft);
 });
 
+test('a late quote check cannot restore over a cleared edit or a newer submission', () => {
+  const drafts = new ConversationDrafts();
+  drafts.set('a', quoteDraft);
+  const first = drafts.clearForQuoteCheck('a');
+  drafts.set('a', { ...emptyComposerDraft, text: 'New text' });
+  drafts.set('a', emptyComposerDraft);
+  first(true);
+  assert.equal(drafts.get('a'), emptyComposerDraft);
+
+  drafts.set('a', quoteDraft);
+  const second = drafts.clearForQuoteCheck('a');
+  const newer = { ...quoteDraft, text: 'New request' };
+  drafts.set('a', newer);
+  const third = drafts.clearForQuoteCheck('a');
+  second(true);
+  assert.deepEqual(drafts.get('a'), emptyComposerDraft);
+  third(true);
+  assert.equal(drafts.get('a'), newer);
+});
+
 test('legacy notices describe omitted quotes and comments', () => {
   const first = { ...item, comment: 'Explain' };
   assert.equal(legacyQuoteNotice(quoteDraft.quotes, true), 'firstOnly');

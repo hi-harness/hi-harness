@@ -2208,6 +2208,7 @@ export function ChatView({
     setSendPending(true);
     setError('');
     let shownId: string | undefined;
+    let finishQuoteCheck: ((restore: boolean) => boolean) | undefined;
     try {
       await beforeSubmit.current?.();
       if (!current()) return;
@@ -2251,7 +2252,8 @@ export function ChatView({
         { conversationId, clientMessageId: submittedId, message: localMessage, status },
       ]);
       shownId = submittedId;
-      drafts.set(key, emptyComposerDraft);
+      if (hasQuotes) finishQuoteCheck = drafts.clearForQuoteCheck(key);
+      else drafts.set(key, emptyComposerDraft);
       if (requestRef.current?.expectedDraft === composer) changeRequest();
       sessionRefs.clear();
       setQuoteFocus(undefined);
@@ -2296,7 +2298,9 @@ export function ChatView({
       );
       subscription.current?.refresh();
     } catch (cause) {
-      if (mounted.current && version === viewVersion.current) {
+      // The shared draft outlives this view. Only a failed status GET rules out a POST.
+      const restored = cause instanceof QuoteStatusError && finishQuoteCheck?.(true);
+      if (current()) {
         const code = cause instanceof Error ? cause.message : '';
         const detail =
           cause instanceof QuoteStatusError
@@ -2310,9 +2314,7 @@ export function ChatView({
           if (clientMessageId && requestRef.current?.submitId === clientMessageId)
             invalidatePendingSubmit();
           if (readDraft() !== composer) return;
-        } else if (cause instanceof QuoteStatusError && readDraft() === emptyComposerDraft) {
-          // The status GET failed before any POST. Leave a newer draft untouched.
-          drafts.set(key, composer);
+        } else if (restored) {
           setSubmittedMessages((previous) =>
             previous.filter((item) => item.clientMessageId !== shownId),
           );
@@ -2333,6 +2335,7 @@ export function ChatView({
         subscription.current?.refresh();
       }
     } finally {
+      finishQuoteCheck?.(false);
       sending.current = false;
       if (current()) {
         setSendPending(false);

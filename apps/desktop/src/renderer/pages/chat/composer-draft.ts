@@ -92,6 +92,19 @@ export class ConversationDrafts {
     return false;
   }
 
+  clearForQuoteCheck(id: string) {
+    const draft = this.get(id);
+    // A new edit, even one subsequently erased, replaces this submission's empty slot.
+    const cleared = { ...emptyComposerDraft };
+    this.entries.set(id, cleared);
+    for (const notify of this.listeners) notify();
+    return (restore: boolean) => {
+      if (this.get(id) !== cleared) return false;
+      this.set(id, restore ? draft : emptyComposerDraft);
+      return true;
+    };
+  }
+
   set(id: string, draft: ComposerDraft) {
     if (draft.text || draft.quotes?.length || draft.attachments.length || draft.references.length) {
       // A cleared message must not lend its hidden material to the next one.

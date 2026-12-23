@@ -326,13 +326,13 @@ function verifyRepeatedSelections() {
     throw Error('The unique history selection lost its highlight');
 }
 
-async function verifyFailedQuoteCheck(language, editWhilePending = false) {
+async function verifyFailedQuoteCheck(language, { switchChats = false, edit = false } = {}) {
   await saveDesktopLanguage(language);
   const chat = {
     conversationId: 'chat',
     profileId: 'fixture',
     kind: 'dsh',
-    purpose: 'main',
+    purpose: switchChats ? 'history' : 'main',
     model: { id: 'fixture' },
     messages: [source],
     events: [],
@@ -340,10 +340,11 @@ async function verifyFailedQuoteCheck(language, editWhilePending = false) {
     status: 'succeeded',
     canSend: true,
   };
+  const other = { ...chat, conversationId: 'other' };
   Object.assign(client, {
     profiles: async () => [{ profileId: chat.profileId, kind: chat.kind, availability: 'ready' }],
     models: async () => [{ id: 'fixture', name: 'Fixture' }],
-    get: async () => chat,
+    get: async (id) => (id === other.conversationId ? other : chat),
     watch: () => ({ close() {}, refresh() {} }),
     referenceSources: async () => [],
   });
@@ -377,13 +378,13 @@ async function verifyFailedQuoteCheck(language, editWhilePending = false) {
     requests.push(options.method + ' ' + url);
     return status.promise;
   };
-  try {
+  function openChat(snapshot) {
     flushSync(() =>
       root.render(
-        <div key={language + editWhilePending} style={{ height: 680 }}>
+        <div key={language + switchChats + edit + snapshot.conversationId} style={{ height: 680 }}>
           <DesktopToastLayer />
           <ChatView
-            initialChat={chat}
+            initialChat={snapshot}
             composerDrafts={drafts}
             agentName="Fixture"
             harnessRevision={0}
@@ -393,23 +394,44 @@ async function verifyFailedQuoteCheck(language, editWhilePending = false) {
         </div>,
       ),
     );
+    return query('.composer .reference-composer');
+  }
+  try {
+    let editor = openChat(chat);
     await waitFor(() => query('button.send:not(:disabled)'), 'Send unavailable');
     query('button.send').click();
     await waitFor(() => requests.length, 'Missing capability check');
-    const editor = query('.composer .reference-composer');
-    if (editWhilePending) {
+    if (switchChats) {
+      editor = openChat(other);
+      if (edit) editor = openChat(chat);
+    }
+    if (edit) {
       editor.textContent = 'New draft';
       editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
     }
     status.reject(Error('offline'));
-    await waitFor(
-      () => document.body.textContent.includes(t('desktop.chat.quoteStatusFailed')),
-      language + ' missing status failure',
-    );
+    if (switchChats) {
+      await frame();
+      if (document.body.textContent.includes(t('desktop.chat.quoteStatusFailed')))
+        throw Error('Failure leaked to a different view');
+      if (!edit) {
+        if (editor.textContent) throw Error('Draft leaked to another chat');
+        editor = openChat(chat);
+      }
+    } else {
+      await waitFor(
+        () => document.body.textContent.includes(t('desktop.chat.quoteStatusFailed')),
+        language + ' missing status failure',
+      );
+    }
     if (requests.join() !== 'GET /hh-api/v1/status')
       throw Error('Unexpected requests: ' + requests);
-    if (editWhilePending) {
-      if (editor.textContent !== 'New draft') throw Error('Newer draft was overwritten');
+    if (edit) {
+      if (
+        editor.textContent !== 'New draft' ||
+        drafts.get(chat.conversationId).text !== 'New draft'
+      )
+        throw Error('Newer draft was overwritten');
       return;
     }
     if (
@@ -445,6 +467,9 @@ for (const covered of [true, false]) {
 }
 await verifyCommentComposition();
 verifyRepeatedSelections();
-await verifyFailedQuoteCheck('zh-CN');
-await verifyFailedQuoteCheck('en');
-await verifyFailedQuoteCheck('en', true);
+for (const language of ['zh-CN', 'en']) {
+  await verifyFailedQuoteCheck(language);
+  await verifyFailedQuoteCheck(language, { edit: true });
+  await verifyFailedQuoteCheck(language, { switchChats: true });
+  await verifyFailedQuoteCheck(language, { switchChats: true, edit: true });
+}
