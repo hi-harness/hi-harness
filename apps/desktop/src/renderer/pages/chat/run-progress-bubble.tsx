@@ -1,11 +1,40 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { t } from '../../i18n/locale.js';
 import { Icon } from '../../ui/components.js';
+import { LoadingSpinner } from '../../ui/loading.js';
+import type { RunProgressStep } from './run-progress.js';
 
 const debounceMs = 420;
 const maxWaitMs = 900;
+const maxVisibleSteps = 5;
 
-export function RunProgressBubble({ label, onOpen }: { label: string; onOpen?: () => void }) {
+function StepMarker({ state }: { state: RunProgressStep['state'] }) {
+  if (state === 'active') return <LoadingSpinner />;
+  if (state === 'failed')
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        aria-hidden="true"
+      >
+        <circle cx="8" cy="8" r="6.5" />
+        <path d="M8 4v5m0 1.5V12" />
+      </svg>
+    );
+  return <Icon name="check" />;
+}
+
+export function RunProgressBubble({
+  label,
+  steps = [],
+  onOpen,
+}: {
+  label: string;
+  steps?: readonly RunProgressStep[];
+  onOpen?: () => void;
+}) {
   const [shown, setShown] = useState(label);
   const pendingSince = useRef<number | undefined>(undefined);
 
@@ -25,10 +54,21 @@ export function RunProgressBubble({ label, onOpen }: { label: string; onOpen?: (
     return () => window.clearTimeout(timer);
   }, [label, shown]);
 
+  const activeIndex = steps.findIndex((step) => step.state === 'active');
+  const current = activeIndex >= 0 ? activeIndex + 1 : steps.length;
+  const stepProgress =
+    steps.length > 0 ? t('desktop.chat.stepProgress', { current, total: steps.length }) : '';
+  const firstVisible = Math.max(0, steps.length - maxVisibleSteps);
+  const bubbleLabel = [shown, stepProgress, t('desktop.chat.viewTrace')]
+    .filter(Boolean)
+    .join(' · ');
   const content = (
-    <span className="processing-text" title={shown}>
-      {shown}
-    </span>
+    <>
+      <span className="processing-text" title={shown}>
+        {shown}
+      </span>
+      {stepProgress && <span className="processing-step-progress">{stepProgress}</span>}
+    </>
   );
   return (
     <div className="message-group assistant processing-message" role="status">
@@ -37,7 +77,7 @@ export function RunProgressBubble({ label, onOpen }: { label: string; onOpen?: (
           type="button"
           className="processing-bubble"
           aria-haspopup="dialog"
-          aria-label={shown + ' · ' + t('desktop.chat.viewTrace')}
+          aria-label={bubbleLabel}
           data-ui-tooltip={t('desktop.chat.viewTrace')}
           onClick={(event) => {
             event.currentTarget.focus({ preventScroll: true });
@@ -48,7 +88,34 @@ export function RunProgressBubble({ label, onOpen }: { label: string; onOpen?: (
           <Icon name="chevron" />
         </button>
       ) : (
-        content
+        <span className="processing-bubble">{content}</span>
+      )}
+      {steps.length > 0 && (
+        <ol className="processing-steps" aria-label={t('desktop.timeline.steps')}>
+          {firstVisible > 0 && (
+            <li className="processing-step-earlier">
+              {t('desktop.chat.stepsEarlier', { count: firstVisible })}
+            </li>
+          )}
+          {steps.slice(firstVisible).map((step, offset) => {
+            const number = firstVisible + offset + 1;
+            return (
+              <li
+                key={step.id}
+                data-state={step.state}
+                aria-current={step.state === 'active' ? 'step' : undefined}
+              >
+                <span className="processing-step-number">{number}.</span>
+                <span className="processing-step-marker" aria-hidden="true">
+                  <StepMarker state={step.state} />
+                </span>
+                <span className="processing-step-label" title={step.warning ?? step.label}>
+                  {step.label}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
       )}
     </div>
   );

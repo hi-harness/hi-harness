@@ -2632,9 +2632,9 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   overflow-wrap: anywhere;
 }
 .message-group.processing-message {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
 }
 .processing-bubble {
   display: flex;
@@ -2653,7 +2653,7 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.processing-bubble:is(:hover, :focus-visible) .processing-text {
+button.processing-bubble:is(:hover, :focus-visible) .processing-text {
   color: var(--ink);
 }
 .processing-bubble svg {
@@ -2676,6 +2676,63 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
       background-position: 0 0;
     }
   }
+}
+.processing-step-progress {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.processing-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.processing-steps > li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.processing-steps > li[data-state='active'] {
+  color: var(--ink);
+}
+.processing-steps > li[data-state='failed'] {
+  color: var(--danger);
+}
+.processing-step-number {
+  flex: none;
+  min-width: 1.4em;
+  text-align: right;
+}
+.processing-step-marker {
+  display: inline-flex;
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.processing-step-marker svg {
+  width: 12px;
+  height: 12px;
+}
+.processing-step-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.processing-steps > .processing-step-earlier {
+  padding-left: 1.4em;
 }
 .composer .stop-execution {
   --hh-hover-base: var(--hh-primary-background);

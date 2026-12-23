@@ -2,7 +2,7 @@ import type { ChatSnapshot, RuntimeEvent } from '@hi-harness/contracts';
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import { t } from '../../i18n/locale.js';
 import { skillName } from '../diagnostics/tool-diagnostics.js';
-import { stepKind } from './sidechat-run-steps.js';
+import { buildRunSteps, stepKind } from './sidechat-run-steps.js';
 
 const kindLabels = {
   command: 'desktop.chat.runCommand',
@@ -147,4 +147,26 @@ function activityLabel(activity: Exclude<Activity, { type: 'retrying' }>) {
     case 'context_compacted':
       return t('desktop.chat.compactedContext');
   }
+}
+
+export type RunProgressStep = {
+  id: number;
+  label: string;
+  state: 'done' | 'active' | 'failed';
+  warning?: string;
+};
+
+/** Tool steps observed so far in the current run, in execution order. */
+export function currentRunSteps(
+  events: ChatSnapshot['events'] | undefined,
+  runId: string | undefined,
+): RunProgressStep[] {
+  if (!runId) return [];
+  const { steps } = buildRunSteps(events, runId);
+  return steps.map((step) => ({
+    id: step.id,
+    label: runToolLabel(step.name, step.input),
+    state: step.pending ? 'active' : step.warning !== undefined ? 'failed' : 'done',
+    ...(step.warning !== undefined ? { warning: step.warning } : {}),
+  }));
 }

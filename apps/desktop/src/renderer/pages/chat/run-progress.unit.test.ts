@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ChatSnapshot, RuntimeEvent } from '@hi-harness/contracts';
-import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
+import {
+  currentRunProgress,
+  currentRunSteps,
+  progressLabel,
+  runToolLabel,
+} from './run-progress.js';
 import { runToolNotice } from '../diagnostics/tool-diagnostics.js';
 
 type Payload<T> = T extends RuntimeEvent ? Omit<T, 'sequence' | 'nativeRunId'> : never;
@@ -139,4 +144,35 @@ test('progress and inline failures use localized labels without tool identifiers
   }
   assert.equal(notice(base.name), '执行操作：调用失败');
   assert.equal(notice('CommandExecution'), '执行命令：调用失败');
+});
+
+test('current run steps list tool steps with active, done and failed states', () => {
+  const events: ChatSnapshot['events'] = [];
+  function add(payload: Payload<RuntimeEvent>, runId = 'current') {
+    events.push({ runId, event: { ...payload, nativeRunId: runId, sequence: events.length + 1 } });
+  }
+  add({ type: 'tool_started', callId: 'a', name: 'read' });
+  assert.deepEqual(currentRunSteps(events, 'current'), [
+    { id: 1, label: '读取文件', state: 'active' },
+  ]);
+  add({ type: 'tool_completed', callId: 'a', name: 'read', failed: false });
+  add({ type: 'tool_started', callId: 'b', name: 'mcp__browser__open' });
+  assert.deepEqual(currentRunSteps(events, 'current'), [
+    { id: 1, label: '读取文件', state: 'done' },
+    { id: 3, label: '执行操作', state: 'active' },
+  ]);
+  add({
+    type: 'tool_completed',
+    callId: 'b',
+    name: 'mcp__browser__open',
+    failed: true,
+    output: 'blocked\nstack',
+  });
+  assert.deepEqual(currentRunSteps(events, 'current'), [
+    { id: 1, label: '读取文件', state: 'done' },
+    { id: 3, label: '执行操作', state: 'failed', warning: 'blocked' },
+  ]);
+  add({ type: 'tool_started', callId: 'c', name: 'webSearch' }, 'another-run');
+  assert.equal(currentRunSteps(events, 'current').length, 2);
+  assert.deepEqual(currentRunSteps(events, undefined), []);
 });

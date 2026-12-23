@@ -40,7 +40,12 @@ import {
 } from './sidechat-run-summary.js';
 import { projectMonogram, projectTone } from './project-picker.js';
 import { runtimeIcons } from '../harnesses/harness-settings.js';
-import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
+import {
+  currentRunProgress,
+  currentRunSteps,
+  progressLabel,
+  runToolLabel,
+} from './run-progress.js';
 import { toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
 import {
   AttachmentDrafts,
@@ -1648,6 +1653,10 @@ export function ChatView({
   } = useMemo(
     () => currentRunProgress(chat?.events, chat?.runId, replyVisible),
     [chat?.events, chat?.runId, replyVisible],
+  );
+  const progressSteps = useMemo(
+    () => currentRunSteps(chat?.events, chat?.runId),
+    [chat?.events, chat?.runId],
   );
   const toolNotice = chat && runToolNotice(chat, runToolLabel);
   const currentRun = chat?.runs?.find((run) => run.runId === chat.runId);
@@ -3654,6 +3663,7 @@ export function ChatView({
             <RunProgressBubble
               key={JSON.stringify([chat.conversationId, chat.runId, desktopLanguage()])}
               label={loadingLabel}
+              steps={progressSteps}
               {...(progressRunId && { onOpen: () => openRun(progressRunId) })}
             />
           )}
