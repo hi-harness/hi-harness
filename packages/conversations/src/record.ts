@@ -67,11 +67,18 @@ export function applyEvent(
   };
   if (event.type === 'token_usage') run.tokenUsage = structuredClone(event.usage);
   else if (event.type === 'text') {
-    let message = run.messages.find((m) => m.id === record.items[event.itemId]);
+    // A slow native lookup may complete after status-only success. Correct
+    // the recorded final in place, keeping its identity and transcript order.
+    const corrected =
+      run.status === 'succeeded' && event.sequence === 0 && event.mode === 'replace';
+    let message = corrected
+      ? run.messages.find((m) => m.phase === 'final_answer')
+      : run.messages.find((m) => m.id === record.items[event.itemId]);
     if (!message) {
       message = push('assistant', [{ type: 'text', text: '' }], 'agent');
       record.items[event.itemId] = message.id;
     }
+    if (corrected) message.phase = 'final_answer';
     const part = message.content[0] as { type: 'text'; text: string };
     part.text = event.mode === 'append' ? part.text + event.text : event.text;
     if (run.trigger.kind === 'human') {

@@ -8,6 +8,8 @@
 
 Main/Goal 新产生的普通 final 保留原始 text，以 `displayText: ''` 隐藏；补齐检查未过滤的输出记录，并等待 Turn 成功结算，避免终态详情先落库时闪现正文。旧消息沿用原有展示规则，history 旁聊保持原行为。用户请求或当前 Run 已接纳用户追加、正常结束且完全漏调 request_output 时，若冻结工具目录包含 request_output，在结算事务内入队一次隐藏 platform 补答；取消、失败、未知结果及已尝试 request_output 不自动补发。补答仍漏用 request_output 时，Runtime 通过 deliverReplyFallback 将该轮 final 交统一输出；Conversations 保存待交付记录，恢复使用相同身份，不再递归。未装配此宿主端口的独立服务保留原展示行为。工具集和 steer 保持原样。关联由宿主保存并冻结到 ToolOrigin，Goal 补答按平台触发处理。模板与验证见 [验收记录](../../evals/20261115-speak-delivery-prompt.md)。
 
+超时后核对原任务时，沿用发起该轮请求的授权。主聊和 Goal 已调用 request_output 或已记录该轮输出时，恢复成功会同时保存隐藏内部 final 的决定，翻页和重启后仍然生效。迟到的完整答案只更新原回复，不重新发送任务。
+
 同一 Run 的多个审批按 approvalRef 分别记录；只答复其中一个时仍保持 awaiting_approval，后到的 started 事件也不会清除其他待审批。全部结清后恢复 running，终态仍以原执行回执为准。
 
 普通聊天交付保存客户端提交 ID，并通过聊天快照返回，供桌面合并本地气泡和已入库消息。确认原执行结束且追加未交给执行器时，同一条消息按原 wake 策略入队或留存。

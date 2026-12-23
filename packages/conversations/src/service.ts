@@ -870,6 +870,7 @@ export function createManagedConversationService(
   }
   async function accept(context: RequestContext, turnId: string, receipt: ConversationRunUpdate) {
     const { pendingInspection, ...result } = receipt;
+    let origin: RequestContext | undefined;
     if (dataScopeKey(result.scope) !== dataScopeKey(context.scope))
       throw new ApplicationError('conflict', 'Result scope does not match submitted work');
     await transaction(context, async (state) => {
@@ -880,6 +881,7 @@ export function createManagedConversationService(
         result.owner.conversationId !== work.view.conversationId
       )
         throw new ApplicationError('conflict', 'Result owner does not match submitted work');
+      origin = work.origin;
       identifier(result.resultId);
       identifier(result.runId);
       identifier(result.attemptId);
@@ -1182,8 +1184,8 @@ export function createManagedConversationService(
         message,
       );
     });
-    if (pendingInspection)
-      watchInspection(context, result.owner.conversationId, turnId, pendingInspection);
+    if (pendingInspection && origin)
+      watchInspection(origin, result.owner.conversationId, turnId, pendingInspection);
     await deliverReplyFallbacks(context);
   }
   async function expireQueued(context: RequestContext, conversationId: string) {
@@ -3125,9 +3127,11 @@ export function createManagedConversationService(
             ).map((view) => withRuntimeSelection(state, view)),
           ),
           messages,
-          ...(historical && {
+          ...((historical || work.some((w) => w.hideRecoveredFinal)) && {
             recordedOutputRunIds: work.flatMap((w) =>
-              w.view.runId && w.outputIds.length ? [w.view.runId] : [],
+              w.view.runId && (w.hideRecoveredFinal || (historical && w.outputIds.length))
+                ? [w.view.runId]
+                : [],
             ),
           }),
           cardResponses: responseMessages.flatMap((m) => (m.cardResponse ? [m.cardResponse] : [])),
@@ -3272,7 +3276,7 @@ export function createManagedConversationService(
       return read(context, async (state) => (await state.get('conversation-work', turnId))!.view);
     },
     async reconcileTurn(context, conversationId, turnId) {
-      const view = await transaction(context, async (state) => {
+      const { view, origin } = await transaction(context, async (state) => {
         let work: Work | undefined;
         if (turnId === undefined) {
           await requireConversation(state, conversationId);
@@ -3297,7 +3301,7 @@ export function createManagedConversationService(
           );
         if (work.phase === 'blocked' && !work.outcomeUnconfirmed)
           work.phase = work.requestRef ? 'dispatching' : 'queued';
-        return work.view;
+        return { view: work.view, origin: work.origin };
       });
       if (!view.outcomeUnconfirmed) {
         wake(context);
@@ -3305,10 +3309,10 @@ export function createManagedConversationService(
       }
       // The queue closed this turn to allow independent inputs. Only inspect its original run.
       if (!view.runId || !deps.execution) return view;
-      await deps.authorizeDispatch(context);
-      const result = await deps.execution.reconcile(context, view.runId);
+      await deps.authorizeDispatch(origin);
+      const result = await deps.execution.reconcile(origin, view.runId);
       if (result.pendingInspection)
-        watchInspection(context, conversationId, view.turnId, result.pendingInspection);
+        watchInspection(origin, conversationId, view.turnId, result.pendingInspection);
       if (!terminal(result.state)) return view;
       return transaction(context, async (state) => {
         const work = (await state.get('conversation-work', view.turnId))!;
@@ -3320,6 +3324,19 @@ export function createManagedConversationService(
           dataScopeKey(result.scope) !== dataScopeKey(context.scope)
         )
           throw new ApplicationError('conflict', 'Result execution does not match');
+        // The tool reply may be on another page or still committing. Store
+        // the visibility decision with success, even if native text arrives later.
+        if (
+          result.state === 'succeeded' &&
+          (await requireConversation(state, conversationId)).purpose !== 'history'
+        ) {
+          const requested = result.detail?.events.some(
+            (event) => event.type === 'tool_started' && event.name === 'request_output',
+          );
+          const sourceRef = `speak:${conversationId}:${result.runId}`;
+          if (requested || (await state.messages({ conversationId, sourceRef, limit: 1 })).length)
+            work.hideRecoveredFinal = true;
+        }
         // No requeue, output delivery or binding change, even for a late receipt.
         delete work.outcomeUnconfirmed;
         delete work.view.outcomeUnconfirmed;

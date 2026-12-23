@@ -57,6 +57,9 @@ interface Job {
     abandon: () => void;
     iterator?: AsyncIterator<RuntimeEvent>;
     saving?: Promise<void>;
+    reply?: TextEvent;
+    streamSucceeded?: boolean;
+    steering?: Promise<void>;
   };
   interruption?: Promise<RuntimeControlReceipt>;
   adapter?: RuntimeAdapter;
@@ -118,6 +121,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
   >();
   const writing = new Map<string, Promise<Run>>();
   let closed = false;
+  let acceptingHandles = true;
   const key = (context: RequestContext, id: string) =>
     JSON.stringify([dataScopeKey(context.scope), context.principalId, id]);
   async function read(context: RequestContext, id: string) {
@@ -149,6 +153,22 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     delete recovery.iterator;
   }
 
+  function publishAnswer(
+    context: RequestContext,
+    run: Run,
+    handle: RuntimeRunHandle,
+    text: string,
+  ) {
+    return options.onEvent(context, run.owner, run.runId, {
+      sequence: 0,
+      nativeRunId: handle.nativeRunId,
+      type: 'text',
+      itemId: 'reconciled-' + run.runId,
+      mode: 'replace',
+      text,
+    });
+  }
+
   // Native observation and a manual check may confirm the same attempt in
   // either order. Only the winner publishes events and returns the slot.
   async function settle(
@@ -157,27 +177,45 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     handle: RuntimeRunHandle,
     result: Inspection,
     job?: Job,
-    reply?: TextEvent,
   ): Promise<Run> {
     const id = run.runId;
     const k = key(context, id);
-    const pending = writing.get(k);
-    if (pending) return pending;
-    if (job?.recovery && !job.release) return job.recovery.completion;
+    const recovery = job?.recovery;
+    const pending = writing.get(k) ?? (job?.release ? undefined : recovery?.completion);
     const { state } = result;
+    if (pending) {
+      // A read can outlive even the final wait for text. Amend the same
+      // answer without publishing another terminal or releasing another slot.
+      const prior = await pending;
+      if (
+        !closed &&
+        recovery?.streamSucceeded &&
+        prior.state === 'succeeded' &&
+        state === 'succeeded' &&
+        result.text
+      ) {
+        delete recovery.streamSucceeded;
+        const patch = publishAnswer(context, run, handle, result.text)
+          .then(() => prior)
+          .finally(() => writing.delete(k));
+        writing.set(k, patch);
+        return patch;
+      }
+      return prior;
+    }
     if (closed || state === 'running' || state === 'unknown_outcome') return run;
+    // Once the stream confirms success, an older inspection can only supply
+    // its answer. It cannot turn that success into a failure or cancellation.
+    if (recovery?.streamSucceeded && state !== 'succeeded') return run;
     const write = (async () => {
-      if (job?.recovery?.saving) await job.recovery.saving;
-      if (state === 'succeeded' && reply) await options.onEvent(context, run.owner, id, reply);
+      if (recovery?.saving) await recovery.saving;
+      if (recovery?.steering) await recovery.steering;
+      // A native answer is complete. A status-only lookup needs the stream's
+      // last text item, including its original append/replace semantics.
+      if (state === 'succeeded' && recovery?.reply && !result.text)
+        await options.onEvent(context, run.owner, id, recovery.reply);
       else if (state === 'succeeded' && result.text !== undefined)
-        await options.onEvent(context, run.owner, id, {
-          sequence: 0,
-          nativeRunId: handle.nativeRunId,
-          type: 'text',
-          itemId: 'reconciled-' + id,
-          mode: 'replace',
-          text: result.text,
-        });
+        await publishAnswer(context, run, handle, result.text);
       await options.onEvent(context, run.owner, id, {
         sequence: 0,
         nativeRunId: handle.nativeRunId,
@@ -228,46 +266,75 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       .then(async (handle) => {
         job.handle = handle;
         void interrupt(job);
-        // A fast cancellation must not be overwritten by the timeout record.
-        await job.work;
-        if (closed || !job.release) return stopRecovery(job);
-        if (!activeStream)
+        // Closing stops new work, but storage stays open while timeout writes drain.
+        // Register this write before yielding so close() can join it.
+        if (!activeStream && acceptingHandles)
           recovery.saving = remember(handle).catch(() => {
             // Settlement can persist the handle with the result.
           });
+        // A fast cancellation must not be overwritten by the timeout record.
+        await job.work;
+        if (closed || !job.release) return stopRecovery(job);
         const stream = activeStream ?? observe(job.adapter!, handle);
         const { iterator } = stream;
         recovery.iterator = iterator;
         try {
           // Do not issue a second next() or lose the event already in flight.
           // Only publish text received after expiry if the attempt succeeds.
-          let reply: TextEvent | undefined;
           while (!closed && recovery.iterator) {
             const { done, value: event } = await (stream.reading ?? iterator.next());
             stream.reading = undefined;
-            if (done || closed || !recovery.iterator) return;
+            if (closed || !recovery.iterator) return;
+            if (done) break;
+            if (event.type === 'steer_updated') {
+              recovery.steering = options.onEvent(context, run.owner, run.runId, event);
+              try {
+                await recovery.steering;
+              } finally {
+                delete recovery.steering;
+              }
+              continue;
+            }
             if (event.type === 'text') {
               trackText(stream, event);
               if (stream.latest !== event.itemId) continue;
+              const reply = recovery.reply;
               if (reply?.itemId === event.itemId && event.mode === 'append')
                 reply.text += event.text;
-              else reply = { ...event, sequence: 0 };
+              else recovery.reply = { ...event, sequence: 0 };
               continue;
             }
             if (event.type !== 'terminal') continue;
             delete recovery.iterator;
             void finishObservation(iterator, true);
-            if (event.state === 'unknown_outcome') return;
-            await settle(context, run, handle, event, job, reply);
+            if (event.state === 'unknown_outcome') break;
+            if (event.state === 'succeeded') {
+              // A stream terminal carries no answer. Give the original lookup
+              // priority over partial text even when its caller has stopped waiting.
+              recovery.streamSucceeded = true;
+              const k = key(context, run.runId);
+              const pending = reconciling.get(k);
+              if (pending) await bounded(controlTimeoutMs, () => pending.completion);
+              else if (!recovery.reply) await service.reconcile(context, run.runId);
+            }
+            await settle(context, run, handle, event, job);
             return;
           }
         } finally {
           stopRecovery(job);
         }
+        await checkDisconnected();
       })
-      .catch(() => {
-        // A missing receipt or disconnected stream cannot establish cancellation.
+      .catch(checkDisconnected);
+
+    async function checkDisconnected() {
+      if (closed || !job.handle || !job.release) return;
+      // A dropped stream is not a cancellation. Check this attempt once,
+      // sharing any lookup already in flight. Never send a replacement.
+      await service.reconcile(context, run.runId).catch(() => {
+        // The stored handle remains available to an explicit check.
       });
+    }
   }
 
   const service: ExecutionService = {
@@ -494,7 +561,11 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
         await job.work;
         return service.reconcile(context, id);
       }
-      if (!job) throw new Error('execution_control_unavailable');
+      if (!job) {
+        const current = await service.get(context, id);
+        if (current && !active(current)) return current;
+        throw new Error('execution_control_unavailable');
+      }
       if (!job.handle) {
         // send() has started, but the adapter has not returned its handle yet.
         job.cancelOnSend = true;
@@ -504,7 +575,12 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
         return structuredClone(record.run);
       }
       const receipt = await bounded(controlTimeoutMs, () => interrupt(job));
-      if (receipt?.status !== 'accepted') throw new Error('execution_control_unconfirmed');
+      if (receipt?.status !== 'accepted') {
+        // The stream can confirm cancellation before the control RPC returns.
+        const current = await service.get(context, id);
+        if (current && (!active(current) || !receipt)) return current;
+        throw new Error('execution_control_unconfirmed');
+      }
       return service.reconcile(context, id);
     },
     async reconcile(context, id, profileId, onPending) {
@@ -542,7 +618,22 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
               };
             }
             if (closed) return run;
-            const result = await inspect();
+            let result: Inspection;
+            try {
+              result = await inspect();
+            } catch (error) {
+              // A failed native read must not detach the conversation from
+              // its recovery observer. Leave other errors visible to callers.
+              if (!job?.recovery) throw error;
+              if (closed || job.recovery.iterator || !job.release) return run;
+              // Once disconnected there may be no other wake-up. Retry the
+              // read once on the same adapter and handle, never the dispatch.
+              try {
+                result = await inspect();
+              } catch {
+                return run;
+              }
+            }
             return settle(context, run, handle, result, job);
           })().finally(() => {
             reconciling.delete(k);
@@ -575,7 +666,9 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       await job.adapter.respondApproval(job.handle, approvalId, decision);
     },
     isIdle() {
-      return jobs.size === 0 && unresolved.size === 0 && reconciling.size === 0;
+      return (
+        jobs.size === 0 && unresolved.size === 0 && reconciling.size === 0 && writing.size === 0
+      );
     },
     async close() {
       closed = true;
@@ -586,8 +679,11 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       }
       await Promise.allSettled([...jobs.values()].map((j) => j.work));
       // Drain writes already in progress, never a disconnected native reader.
+      acceptingHandles = false;
       for (const job of unresolved.values()) stopRecovery(job);
-      await Promise.allSettled([...unresolved.values()].map((job) => job.recovery?.saving));
+      await Promise.allSettled(
+        [...unresolved.values()].flatMap(({ recovery }) => [recovery?.saving, recovery?.steering]),
+      );
       await Promise.allSettled(writing.values());
       // Wake readers without claiming that shutdown cancelled native work.
       for (const job of unresolved.values()) job.recovery?.abandon();

@@ -342,3 +342,198 @@ test('the pending stream read can finish a partial reply after a fast unknown lo
     ['unknown_outcome', 'succeeded'],
   );
 });
+
+test(
+  'shutdown saves a late handle while the timeout write is draining',
+  { timeout: 4000 },
+  async (t) => {
+    const { dataRoot, options, service, adapter, release, calls } = await fixture(t);
+    const blocked = Promise.withResolvers();
+    const drain = Promise.withResolvers();
+    const send = adapter.send;
+    adapter.send = async (request) => {
+      await release.promise;
+      return send(request);
+    };
+    options.onEvent = async (_ctx, _owner, _id, event) => {
+      if (event.failureReason === 'runtime_timeout') {
+        blocked.resolve();
+        await drain.promise;
+      }
+    };
+    const { runId } = await service.submit(context, input);
+    await blocked.promise;
+    const closing = service.close();
+    release.resolve();
+    try {
+      await until(() => calls.length);
+    } finally {
+      drain.resolve();
+    }
+    await closing;
+    await options.storage.close();
+    const storage = await openSqliteStorage({ dataRoot });
+    const checked = [];
+    adapter.reconcilePersisted = async (handle) => {
+      checked.push(handle);
+      return { state: 'succeeded', text: 'saved' };
+    };
+    const after = createExecutionService({ ...options, storage });
+    try {
+      assert.equal((await after.reconcile(context, runId)).state, 'succeeded');
+      assert.deepEqual(checked, calls);
+      assert.equal((await after.submit(context, input)).runId, runId);
+      assert.equal(calls.length, 1);
+    } finally {
+      await after.close();
+      await storage.close();
+    }
+  },
+);
+
+for (const first of ['stream', 'lookup']) {
+  test(
+    `timeout recovery keeps the final answer when ${first} reports success first`,
+    { timeout: 4000 },
+    async (t) => {
+      const { service, adapter, release, events, calls } = await fixture(t);
+      const buffered = Promise.withResolvers();
+      const finish = Promise.withResolvers();
+      const inspect = Promise.withResolvers();
+      const reading = Promise.withResolvers();
+      const ended = Promise.withResolvers();
+      adapter.observe = async function* ({ nativeRunId }) {
+        await release.promise;
+        yield {
+          type: 'text',
+          itemId: 'answer',
+          mode: 'replace',
+          sequence: 1,
+          nativeRunId,
+          text: 'buffered',
+        };
+        buffered.resolve();
+        await finish.promise;
+        yield { type: 'terminal', sequence: 2, nativeRunId, state: 'succeeded' };
+        ended.resolve();
+      };
+      adapter.reconcile = async (handle) => {
+        reading.resolve(handle);
+        return inspect.promise;
+      };
+      const { runId } = await service.submit(context, input);
+      await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+      release.resolve();
+      await buffered.promise;
+      const poll = service.reconcile(context, runId);
+      assert.deepEqual(await reading.promise, calls[0]);
+      if (first === 'stream') {
+        finish.resolve();
+        await ended.promise;
+        await sleep(10);
+        inspect.resolve({ state: 'succeeded', text: 'complete native answer' });
+      } else {
+        inspect.resolve({ state: 'succeeded' });
+        await poll;
+        finish.resolve();
+      }
+      await poll;
+      await until(() => service.isIdle());
+      assert.deepEqual(
+        events.filter((e) => e.type === 'text').map((e) => e.text),
+        [first === 'stream' ? 'complete native answer' : 'buffered'],
+      );
+      assert.deepEqual(
+        events.filter((e) => e.type === 'terminal').map((e) => e.state),
+        ['unknown_outcome', 'succeeded'],
+      );
+      assert.equal(calls.length, 1);
+    },
+  );
+}
+
+test(
+  'a late steering receipt survives timeout and a disconnected observer checks the original handle',
+  { timeout: 4000 },
+  async (t) => {
+    const { service, adapter, release, calls, events } = await fixture(t);
+    const checked = [];
+    adapter.observe = async function* ({ nativeRunId }) {
+      await release.promise;
+      yield {
+        type: 'steer_updated',
+        nativeRunId,
+        sequence: 1,
+        inputId: 'second',
+        attemptId: 'steer-attempt',
+        receipt: { status: 'accepted' },
+      };
+      throw new Error('stream disconnected');
+    };
+    adapter.reconcile = async (handle) => {
+      checked.push(handle);
+      return { state: 'cancelled' };
+    };
+    const { runId } = await service.submit(context, input);
+    await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+    release.resolve();
+    await until(() => service.isIdle());
+    assert.deepEqual(checked, calls);
+    assert.equal(calls.length, 1);
+    assert.equal((await service.get(context, runId)).state, 'cancelled');
+    assert.deepEqual(
+      events
+        .filter((e) => e.type === 'steer_updated')
+        .map((e) => [e.inputId, e.attemptId, e.receipt.status]),
+      [['second', 'steer-attempt', 'accepted']],
+    );
+  },
+);
+
+test('a transient lookup failure keeps the original late confirmation observable', async (t) => {
+  const { service, adapter, release, calls } = await fixture(t);
+  adapter.reconcile = async () => {
+    throw new Error('temporarily offline');
+  };
+  adapter.observe = async function* ({ nativeRunId }) {
+    await release.promise;
+    yield { type: 'terminal', nativeRunId, sequence: 1, state: 'cancelled' };
+  };
+  const { runId } = await service.submit(context, input);
+  await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+  let pending;
+  const result = await service.reconcile(context, runId, undefined, (p) => {
+    pending = p;
+  });
+  assert.equal(result.state, 'unknown_outcome');
+  assert.ok(pending);
+  release.resolve();
+  await until(() => service.isIdle());
+  assert.equal((await pending).state, 'cancelled');
+  assert.equal(calls.length, 1);
+});
+
+test('a disconnected stream retries one failed read of its own handle without resending', async (t) => {
+  const { service, adapter, release, calls, events } = await fixture(t);
+  const checks = [];
+  adapter.observe = async function* ({ nativeRunId }) {
+    await release.promise;
+    yield { type: 'terminal', nativeRunId, sequence: 1, state: 'unknown_outcome' };
+  };
+  adapter.reconcile = async (handle) => {
+    checks.push(handle);
+    if (checks.length === 1) throw new Error('temporary disconnect');
+    return { state: 'succeeded', text: 'original answer' };
+  };
+  const { runId } = await service.submit(context, input);
+  await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+  release.resolve();
+  await until(() => service.isIdle());
+  assert.equal(calls.length, 1);
+  assert.deepEqual(checks, [calls[0], calls[0]]);
+  assert.deepEqual(
+    events.filter((e) => e.type === 'text').map((e) => e.text),
+    ['original answer'],
+  );
+  assert.equal((await service.get(context, runId)).state, 'succeeded');
+});

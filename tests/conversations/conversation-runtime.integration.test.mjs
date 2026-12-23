@@ -3328,3 +3328,315 @@ test('closing a replaced session cannot dispatch an expired request or evict its
   assert.equal(runtimes.sessions.length, 2);
   assert.equal(runtimes.calls.length, 2);
 });
+
+for (const [purpose, delivery] of [
+  ['main', 'before'],
+  ['goal', 'before'],
+  ['main', 'after'],
+]) {
+  test(
+    `one visible ${purpose} reply across restart when output arrives ${delivery} late success`,
+    { timeout: 7000 },
+    async (t) => {
+      const dataRoot = await directory(t);
+      let storage = await openSqliteStorage({ dataRoot });
+      const runtimes = fakeRuntimes();
+      const adapter = await runtimes.acquire();
+      const finish = Promise.withResolvers();
+      adapter.observe = async function* ({ nativeRunId }) {
+        yield { type: 'started', sequence: 1, nativeRunId };
+        yield {
+          type: 'tool_started',
+          sequence: 2,
+          nativeRunId,
+          callId: 'out',
+          name: purpose === 'goal' ? 'goals_list' : 'request_output',
+        };
+        await finish.promise;
+        yield {
+          type: 'text',
+          sequence: 3,
+          nativeRunId,
+          itemId: 'final',
+          mode: 'replace',
+          text: 'internal final',
+        };
+        yield { type: 'terminal', sequence: 4, nativeRunId, state: 'succeeded' };
+      };
+      adapter.reconcile = async () => ({ state: 'unknown_outcome' });
+      const open = () =>
+        createRuntimeConversationService({
+          storage,
+          runtimes,
+          runtimeProfileId: 'codex',
+          pollIntervalMs: 10,
+          runTimeoutMs: 200,
+        });
+      let bundle = open();
+      t.after(async () => {
+        finish.resolve();
+        await bundle.close();
+        await storage.close();
+      });
+      const queue = bundle.conversations;
+      const { conversationId } =
+        purpose === 'main'
+          ? await queue.main(owner)
+          : await queue.goal(owner, { goalId: 'demo', title: 'Demo' });
+      const input = { conversationId, clientMessageId: 'save', text: 'Save the chart' };
+      const { turn } = await queue.send(owner, input);
+      const read = async () =>
+        (await queue.snapshot(owner, conversationId)).turns.find(
+          (row) => row.turnId === turn.turnId,
+        );
+      const runId = await eventually(async () => (await read())?.runId);
+      const deliver = () =>
+        queue.appendExternalMessage(owner, {
+          conversationId,
+          messageKey: 'out',
+          sourceRef: 'speak:' + conversationId + ':' + runId,
+          text: 'Chart saved',
+        });
+      if (delivery === 'before') await deliver();
+      await eventually(async () => (await read()).outcomeUnconfirmed);
+      finish.resolve();
+      await eventually(async () => (await read()).state === 'succeeded');
+      if (delivery === 'after') {
+        const beforeDelivery = await bundle.chat.get(owner, conversationId);
+        assert.deepEqual(
+          beforeDelivery.messages.map((m) => m.text),
+          [input.text],
+        );
+        await deliver();
+      }
+      const check = async () => {
+        const receipt = await bundle.conversations.send(owner, input);
+        assert.equal(receipt.duplicate, true);
+        assert.equal(receipt.turn.state, 'succeeded');
+        const snapshot = await bundle.chat.get(owner, conversationId);
+        assert.deepEqual(
+          snapshot.messages.filter((m) => m.role === 'assistant').map((m) => m.text),
+          ['Chart saved'],
+        );
+        const history = await bundle.chat.get(owner, conversationId, 1, {
+          beforeSeq: 2,
+          paged: true,
+          source: 'conversation',
+        });
+        assert.deepEqual(
+          history.messages.map((m) => m.text),
+          [input.text],
+        );
+        assert.equal(runtimes.calls.length, 1);
+      };
+      await check();
+      await check();
+      await bundle.close();
+      await storage.close();
+      storage = await openSqliteStorage({ dataRoot });
+      bundle = open();
+      await check();
+    },
+  );
+}
+
+async function timedConversation(t, options = {}) {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const adapter = await runtimes.acquire();
+  const finish = Promise.withResolvers();
+  const observe = adapter.observe;
+  adapter.observe = async function* (handle) {
+    if (handle.runId !== runtimes.calls[0].runId) return yield* observe(handle);
+    const { nativeRunId } = handle;
+    yield { type: 'started', sequence: 1, nativeRunId };
+    await finish.promise;
+    yield { type: 'terminal', sequence: 2, nativeRunId, state: 'cancelled' };
+  };
+  adapter.reconcile = async () => ({ state: 'unknown_outcome' });
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    runTimeoutMs: 350,
+    ...options,
+  });
+  t.after(async () => {
+    finish.resolve();
+    await bundle.close();
+    await storage.close();
+  });
+  const queue = bundle.conversations;
+  async function start(origin = owner) {
+    const { conversationId } = await queue.main(origin);
+    const { turn } = await queue.send(origin, {
+      conversationId,
+      clientMessageId: 'initial',
+      text: 'Save the chart',
+    });
+    const snapshot = () => queue.snapshot(origin, conversationId);
+    const read = async () => (await snapshot()).turns.find((row) => row.turnId === turn.turnId);
+    return { conversationId, turn, read, snapshot };
+  }
+  return { queue, adapter, runtimes, finish, start, chat: bundle.chat };
+}
+
+for (const first of ['event', 'acknowledgement']) {
+  test(`cancellation converges when the ${first} arrives first`, { timeout: 7000 }, async (t) => {
+    const { queue, adapter, runtimes, finish, start } = await timedConversation(t);
+    const ack = Promise.withResolvers();
+    const interrupted = Promise.withResolvers();
+    adapter.interrupt = async () => {
+      interrupted.resolve();
+      return ack.promise;
+    };
+    const { conversationId, turn, read } = await start();
+    const runId = await eventually(async () => {
+      const row = await read();
+      return row?.state === 'running' && row.runId;
+    });
+    await queue.cancelTurn(owner, conversationId, turn.turnId);
+    await interrupted.promise;
+    if (first === 'acknowledgement') {
+      ack.resolve({ status: 'accepted' });
+      await eventually(async () => (await read()).outcomeUnconfirmed);
+    }
+    finish.resolve();
+    await eventually(async () => (await read()).state === 'cancelled', 1800);
+    assert.equal((await read()).outcomeUnconfirmed, undefined);
+    ack.resolve({ status: 'accepted' });
+    assert.equal((await read()).state, 'cancelled');
+    const snapshot = await queue.snapshot(owner, conversationId);
+    assert.equal(snapshot.runtimeRuns.find((d) => d.run.runId === runId).run.status, 'cancelled');
+    assert.equal(runtimes.calls.length, 1);
+  });
+}
+
+test(
+  'a late lookup uses the turn delegation even when another request wakes the scheduler',
+  { timeout: 6000 },
+  async (t) => {
+    const checked = [];
+    const { queue, runtimes, finish, start } = await timedConversation(t, {
+      authorizeDispatch: async (ctx) => {
+        checked.push(ctx.delegationRef);
+      },
+    });
+    const { conversationId, turn, read } = await start({ ...owner, delegationRef: 'original' });
+    await eventually(async () => (await read())?.state === 'running');
+    await queue.resume({ ...owner, delegationRef: 'another' });
+    await eventually(async () => (await read()).outcomeUnconfirmed);
+    await assert.rejects(queue.reconcileTurn(owner, conversationId, turn.turnId), {
+      code: 'forbidden',
+    });
+    checked.length = 0;
+    finish.resolve();
+    await eventually(async () => (await read()).state === 'cancelled', 1800);
+    assert.deepEqual(checked, ['original']);
+    assert.equal(runtimes.calls.length, 1);
+  },
+);
+
+test(
+  'a stuck lookup cannot block the next run or lose a later native answer',
+  { timeout: 6000 },
+  async (t) => {
+    const lookup = Promise.withResolvers();
+    const terminals = [];
+    const { queue, adapter, runtimes, finish, start, chat } = await timedConversation(t, {
+      runTimeoutMs: 150,
+      maxConcurrentRuns: 1,
+      onRunEvent: (_ctx, id, event) => {
+        if (event.type === 'terminal' && event.state === 'succeeded') terminals.push(id);
+      },
+    });
+    const observe = adapter.observe;
+    adapter.observe = async function* (handle) {
+      if (handle.runId !== runtimes.calls[0].runId) return yield* observe(handle);
+      await finish.promise;
+      yield {
+        type: 'text',
+        itemId: 'answer',
+        sequence: 1,
+        nativeRunId: handle.nativeRunId,
+        text: 'partial',
+        mode: 'replace',
+      };
+      yield { type: 'terminal', sequence: 2, nativeRunId: handle.nativeRunId, state: 'succeeded' };
+    };
+    adapter.reconcile = async () => lookup.promise;
+    const { conversationId, read } = await start();
+    const id = await eventually(async () => {
+      const row = await read();
+      return row?.outcomeUnconfirmed && row.runId;
+    });
+    const other = await queue.goal(owner, { goalId: 'independent', title: 'Independent' });
+    await queue.send(owner, {
+      conversationId: other.conversationId,
+      clientMessageId: 'two',
+      text: 'Next',
+    });
+    finish.resolve();
+    await eventually(
+      async () => (await chat.get(owner, other.conversationId)).status === 'succeeded',
+      1800,
+    );
+    await eventually(async () => (await read()).state === 'succeeded');
+    lookup.resolve({ state: 'succeeded', text: 'complete native answer' });
+    const replies = async () =>
+      (await chat.get(owner, conversationId)).messages
+        .filter((m) => m.role === 'assistant')
+        .map((m) => m.text);
+    await eventually(async () => (await replies()).includes('complete native answer'), 1800);
+    assert.deepEqual(await replies(), ['complete native answer']);
+    assert.deepEqual(
+      terminals.filter((run) => run === id),
+      [id],
+    );
+    assert.equal(runtimes.calls.length, 2);
+  },
+);
+
+test(
+  'late steering updates the original message after timeout without dispatching again',
+  { timeout: 6000 },
+  async (t) => {
+    const { adapter, runtimes, queue, finish, start } = await timedConversation(t);
+    const steers = [];
+    adapter.steer = async (_handle, _instruction, options) => {
+      steers.push(options);
+      return { status: 'unknown' };
+    };
+    adapter.observe = async function* ({ nativeRunId }) {
+      yield { type: 'started', sequence: 1, nativeRunId };
+      await finish.promise;
+      yield {
+        type: 'steer_updated',
+        sequence: 2,
+        nativeRunId,
+        ...steers[0],
+        receipt: { status: 'accepted' },
+      };
+      yield { type: 'terminal', sequence: 3, nativeRunId, state: 'cancelled' };
+    };
+    const { conversationId, snapshot } = await start();
+    const runId = await eventually(async () => {
+      const row = (await snapshot()).turns[0];
+      return row?.state === 'running' && row.runId;
+    });
+    const input = { conversationId, clientMessageId: 'edit', runId, text: 'Use blue' };
+    const original = await queue.steer(owner, input);
+    assert.equal(original.steering.receipt.status, 'unknown');
+    await eventually(async () => (await snapshot()).turns[0].outcomeUnconfirmed);
+    finish.resolve();
+    await eventually(async () => (await snapshot()).turns[0].state === 'cancelled');
+    const messages = (await snapshot()).messages.filter((m) => m.steering);
+    assert.deepEqual(
+      messages.map((m) => [m.messageId, m.steering.receipt.status]),
+      [[original.messageId, 'accepted']],
+    );
+    assert.equal(steers.length, 1);
+    assert.equal(runtimes.calls.length, 1);
+  },
+);

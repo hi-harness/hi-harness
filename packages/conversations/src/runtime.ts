@@ -1066,10 +1066,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           runtime: detail.session.kind,
           sessionId: detail.session.sessionId,
           compactionCount: ledger.compactionCount ?? 0,
+          correctedAnswer:
+            event.type === 'text' && event.sequence === 0 && detail.run.status === 'succeeded',
           error,
         };
       });
       if (!recorded) return;
+      if (recorded.correctedAnswer && owner.kind === 'conversation')
+        await conversations.notifyRunUpdated(context, owner.conversationId, runId);
       if (event.type === 'terminal') cancelledByCaller.delete(runId);
       if (recorded.error)
         reportError(
@@ -1964,6 +1968,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           ...(m.cardResponse ? { cardResponse: m.cardResponse } : {}),
         };
       });
+    const recordedOutputs = new Set(state.recordedOutputRunIds);
     for (const detail of details) {
       const turn = turns.find((t) => t.runId === detail.run.runId);
       const trigger = messages.find((m) => m.id === turn?.messageId);
@@ -1979,7 +1984,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         !silent &&
         (!turn || turn.state === 'succeeded') &&
         (trigger || (!state.hasEarlier && !before)) &&
-        !state.recordedOutputRunIds?.includes(detail.run.runId) &&
+        !recordedOutputs.has(detail.run.runId) &&
         !state.messages.some(
           (m) =>
             m.conversationId === id &&
