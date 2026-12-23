@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ChatMessage, ConversationRunSummary } from '@hi-harness/contracts';
 import {
+  assistantRepliesByRun,
   chatNavigationTurns,
   unreadQuestion,
   retainOpeningPage,
   chatTimeline,
+  mergeSubmissions,
   sidechatDisplayMessages,
   sidechatRunPresentation,
 } from './chat-timeline.js';
@@ -31,6 +33,26 @@ const reply = (id: string) =>
   message(id, {
     source: { kind: 'speak', conversationId: 'main-chat', runId: mainRun.runId },
   });
+
+test('run previews use the last visible reply of the originating run', () => {
+  const messages = [
+    message('prompt', { role: 'user', runId: 'a' }),
+    message('working', { runId: 'a' }),
+    message('final', { runId: 'a' }),
+    message('internal', { runId: 'a', origin: 'platform' }),
+    message('question', { runId: 'a', userInputRequest: { runId: 'a', requestId: 'q' } }),
+    message('prompt only', { role: 'user', runId: 'b' }),
+    message('unlinked'),
+    { ...reply('spoken'), runId: 'delivery' },
+  ];
+  assert.deepEqual(
+    [...assistantRepliesByRun(messages.map((message) => ({ message })))],
+    [
+      ['a', 'final'],
+      [mainRun.runId, 'spoken'],
+    ],
+  );
+});
 
 test('native history matches partially linked messages within the current question', () => {
   const question = (id: string, runId?: string) =>
@@ -248,4 +270,53 @@ test('live updates retain a question from a short older page without duplicating
     ['q', 'updated', 'next'],
   );
   assert.equal(result.hasEarlier, false);
+});
+
+test('failed and uncertain submissions stay at their original boundary across refreshes', () => {
+  const local = (
+    id: string,
+    status: 'desktop.chat.sendRateLimited' | 'desktop.chat.deliveryUnconfirmed',
+  ) => ({
+    conversationId: 'main',
+    clientMessageId: id,
+    afterId: 'previous',
+    message: message(id, { role: 'user', clientMessageId: id }),
+    status,
+  });
+  const failed = local('first', 'desktop.chat.sendRateLimited');
+  const uncertain = local('second', 'desktop.chat.deliveryUnconfirmed');
+  const other = { ...uncertain, conversationId: 'other' };
+  const submitted = [failed, uncertain, other];
+  const later = [message('question', { role: 'user' }), message('reply')];
+  const history = [message('previous'), ...later];
+  const result = mergeSubmissions(history, 'main', submitted);
+  assert.deepEqual(result.messages, [history[0], failed.message, uncertain.message, ...later]);
+  assert.equal(result.remaining, submitted);
+  const confirmed = message('server', { role: 'user', clientMessageId: 'second' });
+  const synced = mergeSubmissions([...history, confirmed], 'main', result.remaining);
+  assert.deepEqual(synced.messages, [history[0], failed.message, ...later, confirmed]);
+  assert.deepEqual(synced.remaining, [failed, other]);
+  assert.deepEqual(mergeSubmissions(later, 'main', synced.remaining).messages, [
+    failed.message,
+    ...later,
+  ]);
+});
+
+test('a synced plugin command retains progress until its operation completes', () => {
+  const command = message('stored', { role: 'user', clientMessageId: 'command' });
+  const entry = {
+    conversationId: 'main',
+    clientMessageId: 'command',
+    message: command,
+    status: { pluginProgress: 'plugins.installing' as const },
+  };
+  const progress = mergeSubmissions([command], 'main', [entry]);
+  assert.deepEqual(progress.messages, [command]);
+  assert.deepEqual(progress.remaining, [entry]);
+  const failed = { ...entry, status: { pluginError: 'desktop.chat.pluginCommandError' as const } };
+  assert.deepEqual(mergeSubmissions([command], 'main', [failed]).remaining, [failed]);
+  assert.deepEqual(
+    mergeSubmissions([command], 'main', [{ ...entry, status: undefined }]).remaining,
+    [],
+  );
 });

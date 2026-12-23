@@ -12,6 +12,7 @@ import { useRuntimeCatalogs } from '../models/use-runtime-catalogs.js';
 import { Icon } from '../../ui/components.js';
 import { projectMonogram, projectTone } from './project-picker.js';
 import { t } from '../../i18n/locale.js';
+import type { NavigationIntentGuard } from './conversation-search.js';
 import './new-sidechat-page.css';
 
 type Client = ReturnType<typeof createChatClient>;
@@ -23,6 +24,7 @@ function queryToTitle(text: string): string {
 
 export function NewSidechatPage({
   client,
+  navigationGuard,
   scopeKey,
   agentName,
   projectId,
@@ -35,6 +37,7 @@ export function NewSidechatPage({
   onOpenSettings,
 }: {
   client: Client;
+  navigationGuard: NavigationIntentGuard;
   scopeKey: string;
   agentName: string;
   projectId?: string | null | undefined;
@@ -138,6 +141,7 @@ export function NewSidechatPage({
             clientMessageId: crypto.randomUUID(),
           });
     const { clientConversationId, clientMessageId } = submission;
+    const intent = navigationGuard.advance();
     try {
       const draft = await client.createHistoryDraft(activeProfileId, clientConversationId);
       if (effectiveModel) {
@@ -180,7 +184,12 @@ export function NewSidechatPage({
           },
         ],
       };
-      onCreated(snapshot);
+      // The send succeeded even if another destination now owns the window.
+      if (navigationGuard.isCurrent(intent)) onCreated(snapshot);
+      else {
+        setText('');
+        setSubmitting(false);
+      }
     } catch {
       setError(t('desktop.sidechats.createUnconfirmed'));
       setSubmitting(false);

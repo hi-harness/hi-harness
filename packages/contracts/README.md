@@ -117,6 +117,8 @@ ChannelAdapter 的可选 updateHttp 接收可与采集并发的 POST 更新；�
 
 ChannelPresentation.sources 可用 eventApp 明确关联 Event.client.app；来源展示 ID 不隐含事件映射。ChannelConnectionView 的 sourcePolling 保存最近成功轮询时间，sourceLatestEventAt 独立提供各来源已入库事件中最新的发生时间，空轮询不会改变事件时间。
 
+桌面端和服务端通过 `stripSidechatSystemText` 去除旁聊中的系统上下文，按同一段可见 Markdown 定位文件链接。
+
 SidechatCommandSchema 定义 hi harness 旁聊改名、移动、归档及逻辑文件夹创建、改名、移动、删除的严格输入。SidechatWorkspace 返回 hi harness 会话、含父级关系的文件夹、可创建来源和待核验旧绑定数量。见 [旁聊 API](../../docs/api/sidechats.md)。
 
 PluginPrompt.recallInput 是宿主选定的外层会话输入（messageId、text），涵盖主聊/旁聊用户文本与按目标过滤后的事件正文；Goal/任务会话和 runtime.system 不提供。ContextPack.nativeInstruction 保留旁聊经过插件转换的本轮输入，避免原生续聊覆盖召回内容。

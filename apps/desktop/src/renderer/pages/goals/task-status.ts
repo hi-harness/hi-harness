@@ -32,6 +32,11 @@ export function taskDisplayState(state: Task['state']) {
   return state === 'in_progress' ? 'open' : state;
 }
 
+export function orderedGoalTasks(tasks: readonly Task[]) {
+  const rank = (task: Task) => taskStatusOrder.indexOf(taskDisplayState(task.state));
+  return [...tasks].sort((a, b) => rank(a) - rank(b));
+}
+
 export const taskFilters = [
   { id: 'needs_me', labelKey: 'desktop.task.needsMe' },
   { id: 'human', labelKey: 'desktop.task.mine' },
@@ -39,12 +44,6 @@ export const taskFilters = [
   { id: 'all', labelKey: 'desktop.task.all' },
 ] as const;
 export type TaskFilter = (typeof taskFilters)[number]['id'];
-export const itemTaskGroups = ['open', 'done', 'closed'] as const;
-
-export function itemTaskGroup(state: Task['state']) {
-  return state === 'in_progress' || state === 'awaiting_confirmation' ? 'open' : state;
-}
-
 export function matchesTaskFilter(task: Pick<Task, 'worker' | 'state'>, filter: TaskFilter) {
   if (filter === 'needs_me') {
     return (
@@ -53,4 +52,34 @@ export function matchesTaskFilter(task: Pick<Task, 'worker' | 'state'>, filter: 
     );
   }
   return filter === 'all' || task.worker === filter;
+}
+
+export function itemSections(
+  filter: TaskFilter,
+  totals?: readonly (Pick<Task, 'worker' | 'state'> & { count: number })[],
+) {
+  const states: Task['state'][] = [
+    'awaiting_confirmation',
+    'open',
+    'in_progress',
+    'done',
+    'closed',
+  ];
+  const counts = states.map((state) => ({
+    state,
+    count: totals?.reduce(
+      (total, row) =>
+        row.state === state && matchesTaskFilter(row, filter) ? total + row.count : total,
+      0,
+    ),
+  }));
+  return counts.filter(({ state, count }) => {
+    if (filter === 'needs_me')
+      return (
+        state === 'awaiting_confirmation' ||
+        state === 'open' ||
+        (state === 'in_progress' && count !== 0)
+      );
+    return filter !== 'human' || state !== 'awaiting_confirmation' || count !== 0;
+  });
 }

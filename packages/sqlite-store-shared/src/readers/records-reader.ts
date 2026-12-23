@@ -276,6 +276,17 @@ function queryConversationRows(
           query.historyExceptionsAfter,
         );
       }
+      if (query.schedule) {
+        const key = "json_extract(value,'$.clientMessageId')";
+        const prefix = 'schedule:' + query.schedule.id + ':';
+        index = 'records_chat_work_client';
+        order = key;
+        add(key + '>=? AND ' + key + '<?', prefix, prefix + (query.schedule.before ?? '~'));
+        add(
+          "json_extract(value,'$.background') IS NOT NULL AND json_extract(value,'$.trigger.kind')='platform' AND json_extract(value,'$.trigger.sourceId')=" +
+            key,
+        );
+      }
       if (query.clientMessageId !== undefined) {
         add("json_extract(value,'$.clientMessageId')=?", query.clientMessageId);
       }
@@ -523,7 +534,16 @@ export function createSqliteRecordsReader(
       ${timing ? '' : "AND coalesce(json_extract(value, '$.deleted'), 0)=0"}
       ${query.cursor ? `AND ${afterCursor}` : ''}
       ${query.state && query.state !== 'all' ? "AND json_extract(value, '$.state')=?" : ''}
-      ${query.goalId ? "AND json_extract(value, '$.source.goalId')=?" : ''}
+      ${
+        query.goalId
+          ? grouped
+            ? `AND CASE json_extract(value,'$.target.type')
+            WHEN 'goal_session' THEN (SELECT goal_id FROM goal_sessions WHERE goal_session_id=json_extract(value,'$.target.id'))
+            ELSE CASE WHEN json_extract(value,'$.target.type') IS NULL THEN json_extract(value,'$.source.goalId') END
+          END = ?`
+            : "AND json_extract(value, '$.source.goalId')=?"
+          : ''
+      }
       ORDER BY ${grouped ? 'schedule_group DESC, ' : ''}${timing ? 'id' : `${createdAt} DESC, id DESC`} LIMIT ?`,
     ).all(
       ...ownerArgs,

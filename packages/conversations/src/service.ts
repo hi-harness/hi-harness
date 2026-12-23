@@ -15,6 +15,7 @@ import { recordWait, tracedSpan, traceServiceObject, traceScope } from './spans.
 import { createHash, randomUUID } from 'node:crypto';
 import { createPromptService } from '@hi-harness/prompts';
 import {
+  goalTitleLimit,
   ApplicationError,
   backgroundPauseChanged,
   backgroundPauseFor,
@@ -107,6 +108,28 @@ async function requireConversation(state: ConversationRows, id: string) {
   const item = await state.get('conversation-views', id);
   if (!item) throw new ApplicationError('not_found', 'Conversation not found');
   return item;
+}
+async function readAuthorizedArtifact(
+  state: ConversationRows,
+  context: RequestContext,
+  conversationId: string,
+  artifactId: string,
+  progress: boolean,
+) {
+  const view = await requireConversation(state, conversationId);
+  const row = await readArtifactRecord(state.tx, artifactId, progress);
+  if (
+    !row ||
+    row.value.conversationId !== conversationId ||
+    row.value.principalId !== context.principalId
+  )
+    return null;
+  if (view.purpose === 'history') {
+    const { runId } = row.value;
+    if (!runId) return null;
+    await requireSidechatOwner(state.tx, context, { runId });
+  }
+  return row.value;
 }
 function dispatchWork(work: Work | undefined) {
   if (!work) return null;
@@ -2032,7 +2055,6 @@ export function createManagedConversationService(
     },
     async goal(context, input) {
       identifier(input.goalId);
-      textInput(input.title, 120);
       const existing = await read(context, async (state) => {
         const found = (await state.views({ goalId: input.goalId, limit: 1 }))[0];
         return found && withRuntimeSelection(state, found);
@@ -2041,6 +2063,7 @@ export function createManagedConversationService(
       return transaction(context, async (state) => {
         const existing = (await state.views({ goalId: input.goalId, limit: 1 }))[0];
         if (existing) return withRuntimeSelection(state, existing);
+        textInput(input.title, goalTitleLimit);
         const conversation: ConversationView = {
           accountId: context.scope.accountId,
           agentId: context.scope.agentId,
@@ -2436,36 +2459,34 @@ export function createManagedConversationService(
     },
     getArtifactSource(context, conversationId, artifactId) {
       return read(context, async (state) => {
-        await requireConversation(state, conversationId);
-        const row = await readArtifactRecord(state.tx, artifactId, true);
-        if (
-          !row ||
-          row.value.conversationId !== conversationId ||
-          row.value.principalId !== context.principalId
-        ) {
-          return null;
-        }
+        const artifact = await readAuthorizedArtifact(
+          state,
+          context,
+          conversationId,
+          artifactId,
+          true,
+        );
+        if (!artifact) return null;
         return {
-          id: row.value.id,
-          conversationId: row.value.conversationId,
-          ...(row.value.title !== undefined ? { title: row.value.title } : {}),
-          ...(row.value.path !== undefined ? { path: row.value.path } : {}),
-          ...(row.value.subtype !== undefined ? { subtype: row.value.subtype } : {}),
-          ...(row.value.fileRoot !== undefined ? { fileRoot: row.value.fileRoot } : {}),
+          id: artifact.id,
+          conversationId: artifact.conversationId,
+          ...(artifact.title !== undefined ? { title: artifact.title } : {}),
+          ...(artifact.path !== undefined ? { path: artifact.path } : {}),
+          ...(artifact.subtype !== undefined ? { subtype: artifact.subtype } : {}),
+          ...(artifact.fileRoot !== undefined ? { fileRoot: artifact.fileRoot } : {}),
         };
       });
     },
     async previewArtifact(context, conversationId, artifactId, purpose) {
       const { artifact, session } = await read(context, async (state) => {
-        await requireConversation(state, conversationId);
-        const row = await readArtifactRecord(state.tx, artifactId, purpose === 'progress');
-        if (
-          !row ||
-          row.value.conversationId !== conversationId ||
-          row.value.principalId !== context.principalId
-        )
-          throw new ApplicationError('not_found', 'Artifact not found');
-        const artifact = row.value;
+        const artifact = await readAuthorizedArtifact(
+          state,
+          context,
+          conversationId,
+          artifactId,
+          purpose === 'progress',
+        );
+        if (!artifact) throw new ApplicationError('not_found', 'Artifact not found');
         const detail =
           artifact.path && artifact.fileRoot && artifact.runId
             ? (await getRunDetail(state.tx, artifact.runId))?.value

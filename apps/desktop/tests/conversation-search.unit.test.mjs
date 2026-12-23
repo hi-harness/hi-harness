@@ -174,7 +174,12 @@ test('changing query from A to B ignores stale remote hits from query A before B
   assert.equal(fused[0].conversationId, 'beta-chat');
 });
 
-test('NewSidechatPage reuses clientConversationId and clientMessageId on unconfirmed retry', async () => {
+test('NewSidechatPage reuses both IDs on an unconfirmed retry', () => retryNewSidechat(false));
+test('NewSidechatPage saves a retry without leaving a newer selection', () =>
+  retryNewSidechat(true));
+
+async function retryNewSidechat(superseded) {
+  const navigationGuard = createNavigationIntentGuard();
   const source = readFileSync(
     new URL('../src/renderer/pages/chat/new-sidechat-page.tsx', import.meta.url),
     'utf8',
@@ -247,6 +252,7 @@ test('NewSidechatPage reuses clientConversationId and clientMessageId on unconfi
       };
       walk(
         exp.NewSidechatPage({
+          navigationGuard,
           client: {
             async createHistoryDraft(profileId, clientConversationId) {
               drafts.push({ profileId, clientConversationId });
@@ -285,8 +291,13 @@ test('NewSidechatPage reuses clientConversationId and clientMessageId on unconfi
 
     // Retry the same submission: both IDs must be reused verbatim.
     render().form.onSubmit({ preventDefault() {} });
+    if (superseded) navigationGuard.advance();
     await flush();
-    assert.equal(created.length, 1);
+    assert.equal(created.length, superseded ? 0 : 1);
+    if (superseded) {
+      assert.equal(render().textarea.value, '');
+      assert.equal(render().textarea.disabled, false);
+    }
     assert.equal(drafts.length, 2);
     assert.equal(sends.length, 2);
     assert.equal(drafts[1].clientConversationId, drafts[0].clientConversationId);
@@ -294,7 +305,7 @@ test('NewSidechatPage reuses clientConversationId and clientMessageId on unconfi
   } finally {
     globalThis.window = prevWindow;
   }
-});
+}
 
 test('ConversationSearchPalette pressing Enter after changing query A to B ignores stale A remote hits before B resolves', async () => {
   const source = readFileSync(
@@ -525,4 +536,15 @@ test('navigation intent guard discards delayed open of A after B is selected', a
   const applied = await openA;
   assert.equal(applied, false);
   assert.equal(active, 'sidechat-B');
+});
+
+test('only the current search or main-chat sidechat link can report a failed lookup', async () => {
+  const guard = createNavigationIntentGuard();
+  const fail = async () => {
+    throw new Error('not_found');
+  };
+  const stale = guard.openLatest(fail, assert.fail);
+  guard.advance();
+  assert.equal(await stale, false);
+  await assert.rejects(guard.openLatest(fail, assert.fail), /not_found/);
 });

@@ -1,3 +1,6 @@
+import { scheduleForm } from './schedule-form.js';
+import { scheduleZone, timing, frequency } from './schedule-calendar.js';
+import { ScheduleEditor } from './schedule-editor.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { ScrollLoader } from '../../ui/scroll-loader.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
@@ -8,11 +11,10 @@ import { UiEmptyState } from '../../ui/ui-empty-state.js';
 import { useEffect, useRef, useState } from 'react';
 import { Tabs } from '@heroui/react/tabs';
 import type { Schedule } from '@hi-harness/contracts';
-import cronstrue from 'cronstrue';
-import 'cronstrue/locales/zh_CN.js';
 import { client } from '../../host/chat-client.js';
 import { Drawer, Icon } from '../../ui/components.js';
-import { scheduleDisplayState } from './schedule-status.js';
+import { ScheduleRuns } from './schedule-runs.js';
+import { defaultScheduleLabel, scheduleDisplayState } from './schedule-status.js';
 
 const stateLabels = {
   get active() {
@@ -44,44 +46,6 @@ function scheduleTime(value: string, timeZone: string) {
   });
 }
 
-function frequency(rule: Schedule['rule']) {
-  if (rule.kind === 'once') return t('settings.schedules.oneTime');
-  if (rule.kind === 'cron') {
-    // cron-parser also supports these aliases; cRonstrue does not.
-    const aliases: Record<string, string> = {
-      '@minutely': t('settings.schedules.everyMinute'),
-      '@secondly': t('settings.schedules.everySecond'),
-      '@weekdays': t('settings.schedules.weekdaysAtMidnight'),
-      '@weekends': t('settings.schedules.weekendsAtMidnight'),
-    };
-    if (aliases[rule.expression]) return aliases[rule.expression];
-    const expression = rule.expression.trim().replace(/\s+/g, ' ').replace(/\?/g, '*');
-    try {
-      // Six fields always include seconds in our scheduler, never a year field.
-      return cronstrue.toString(
-        expression.split(' ').length === 6 ? expression + ' *' : expression,
-        {
-          locale: desktopLanguage() === 'en' ? 'en' : 'zh_CN',
-          use24HourTimeFormat: true,
-          verbose: true,
-        },
-      );
-    } catch {
-      // Valid scheduler extensions such as H have no cRonstrue description.
-      return t('settings.schedules.customSchedule', { expression: rule.expression });
-    }
-  }
-  for (const [seconds, unit] of [
-    [86400, t('settings.schedules.days')],
-    [3600, t('settings.schedules.hours')],
-    [60, t('settings.schedules.minutes')],
-  ] as const) {
-    if (rule.seconds % seconds === 0)
-      return t('settings.schedules.every', { value: rule.seconds / seconds, unit: unit });
-  }
-  return t('settings.schedules.everySeconds', { seconds: rule.seconds });
-}
-
 function deliveryLabel(schedule: Schedule) {
   if (schedule.target?.type === 'decision')
     return t('settings.schedules.eventRoutingDeliveryMayVary');
@@ -94,17 +58,31 @@ function deliveryLabel(schedule: Schedule) {
   return `${target} · ${schedule.sessionPolicy === 'fresh' ? t('settings.schedules.separateSession') : t('settings.schedules.reuseSession')}`;
 }
 
+function workspaceTiming(schedule: Schedule) {
+  const form = scheduleForm(schedule);
+  const label =
+    form.frequency === 'custom' || form.frequency === 'interval'
+      ? frequency(schedule.rule)
+      : timing(form);
+  return label + ' · ' + scheduleZone(schedule.timezone);
+}
+
 function ScheduleItem({
+  workspace,
   schedule,
   onOpen,
 }: {
+  workspace?: boolean;
   schedule: Schedule;
   onOpen(scheduleId: string, button: HTMLButtonElement): void;
 }) {
-  const title = schedule.instruction
-    .trim()
-    .split('\n')[0]!
-    .replace(/^#{1,6}\s+/, '');
+  const label = workspace && defaultScheduleLabel(schedule.instruction);
+  const title = label
+    ? t(label)
+    : schedule.instruction
+        .trim()
+        .split('\n')[0]!
+        .replace(/^#{1,6}\s+/, '');
   const state = scheduleDisplayState(schedule);
   const next = schedule.state === 'active' ? schedule.nextFireAt : null;
   const pause =
@@ -115,14 +93,15 @@ function ScheduleItem({
       <button
         className="tab-card"
         type="button"
-        aria-haspopup="dialog"
+        aria-haspopup={workspace ? undefined : 'dialog'}
         onClick={(event) => onOpen(schedule.scheduleId, event.currentTarget)}
       >
+        {workspace && <Icon name="calendar" />}
         <span className="schedule-item-text">
           <strong>{title}</strong>
           <span className="schedule-item-meta">
-            <span>{frequency(schedule.rule)}</span>
-            {next && (
+            <span>{workspace ? workspaceTiming(schedule) : frequency(schedule.rule)}</span>
+            {next && (!workspace || schedule.rule.kind === 'once') && (
               <time dateTime={next}>
                 {t('settings.schedules.next')} {scheduleTime(next, schedule.timezone)}
               </time>
@@ -132,95 +111,250 @@ function ScheduleItem({
                 {scheduleTime(schedule.lastFiredAt, schedule.timezone)}
               </time>
             )}
-            {(state === 'missed' || state === 'cancelled') && <span>{stateLabels[state]}</span>}
+            {!workspace && (state === 'missed' || state === 'cancelled') && (
+              <span>{stateLabels[state]}</span>
+            )}
           </span>
         </span>
+        {workspace && (
+          <>
+            <span className="schedule-list-state">{stateLabels[state]}</span>
+            <Icon name="chevron" />
+          </>
+        )}
       </button>
       {pause && <BackgroundBudgetNotice pause={pause} />}
     </div>
   );
 }
 
-function ScheduleDetails({ schedule, onClose }: { schedule: Schedule; onClose(): void }) {
+function ScheduleInstruction({ text }: { text: string }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const node = heading.current;
+    if (!node || expanded) return;
+    const measure = () => setLong(node.scrollHeight > node.clientHeight + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    measure();
+    return () => observer.disconnect();
+  }, [expanded, text]);
+  return (
+    <>
+      <h3 ref={heading} className={expanded ? undefined : 'schedule-summary'}>
+        {text}
+      </h3>
+      {long && (
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {t(expanded ? 'settings.App.collapse' : 'desktop.goal.fullDescription')}
+        </button>
+      )}
+    </>
+  );
+}
+
+function ScheduleDetails({
+  active,
+  inline,
+  schedule,
+  onClose,
+  onUpdate,
+}: {
+  active: boolean;
+  inline: boolean;
+  schedule: Schedule;
+  onClose(): void;
+  onUpdate(schedule: Schedule): void;
+}) {
+  const [editing, setEditing] = useState<Schedule>();
+  const [notice, setNotice] = useState<{ warning: boolean }>();
   const pause =
     schedule.backgroundPause ??
     (schedule.pauseReason ? { reason: schedule.pauseReason } : undefined);
   const state = scheduleDisplayState(schedule);
+  const label = inline && defaultScheduleLabel(schedule.instruction);
   const [title, ...instruction] = schedule.instruction.trim().split('\n');
-  return (
-    <Drawer
-      title={t('settings.schedules.scheduleDetails')}
-      className="prd-dialog schedule-detail-dialog"
-      onClose={onClose}
-    >
-      <div className="schedule-detail">
-        <div className="schedule-detail-heading">
-          <h3>{title?.replace(/^#{1,6}\s+/, '')}</h3>
-          <span className={'schedule-state ' + state}>{stateLabels[state]}</span>
+  const hasGoal = schedule.target
+    ? schedule.target.type === 'goal_session'
+    : !!schedule.source.goalId;
+  const canEdit = hasGoal && (schedule.state === 'active' || schedule.state === 'paused');
+  function startEditing() {
+    setEditing(schedule);
+    setNotice(undefined);
+  }
+  const metadata = !inline && (
+    <dl>
+      <div>
+        <dt>{t('settings.schedules.deliveryAndSession')}</dt>
+        <dd>{deliveryLabel(schedule)}</dd>
+      </div>
+      <div>
+        <dt>{t('settings.schedules.scheduleTimeZone')}</dt>
+        <dd>{schedule.timezone}</dd>
+      </div>
+      {schedule.rule.kind === 'cron' && (
+        <div>
+          <dt>{t('settings.schedules.triggerRule')}</dt>
+          <dd>
+            <code>
+              {[schedule.rule.expression, ...(schedule.rule.additionalExpressions ?? [])].join(
+                '\n',
+              )}
+            </code>
+          </dd>
         </div>
-        <div className="schedule-timing">
-          <span>
-            <span className="schedule-timing-label">{t('settings.refinement.frequency')}</span>
-            {frequency(schedule.rule)}
-          </span>
-          {schedule.state === 'active' && schedule.nextFireAt && (
-            <span className="schedule-next">
-              <span className="schedule-timing-label">{t('settings.refinement.nextRun')}</span>
-              <time dateTime={schedule.nextFireAt}>
-                {scheduleTime(schedule.nextFireAt, schedule.timezone)}
-              </time>
-            </span>
+      )}
+      {schedule.rule.kind === 'once' && (
+        <div>
+          <dt>{t('settings.schedules.scheduledTime')}</dt>
+          <dd>{scheduleTime(schedule.rule.at, schedule.timezone)}</dd>
+        </div>
+      )}
+      {schedule.lastFiredAt && (
+        <div>
+          <dt>{t('settings.schedules.lastTriggered')}</dt>
+          <dd>{scheduleTime(schedule.lastFiredAt, schedule.timezone)}</dd>
+        </div>
+      )}
+    </dl>
+  );
+  const content = (
+    <>
+      {notice && (
+        <FeedbackToast event={notice} onDismiss={() => setNotice(undefined)}>
+          {t(
+            notice.warning
+              ? 'settings.scheduleEdit.deliveryPending'
+              : 'settings.scheduleEdit.saved',
+          )}
+        </FeedbackToast>
+      )}
+      {editing ? (
+        <ScheduleEditor
+          inline={inline}
+          schedule={editing}
+          onCancel={() => setEditing(undefined)}
+          onSaved={(next, warning) => {
+            setEditing(undefined);
+            setNotice({ warning });
+            onUpdate(next);
+          }}
+        />
+      ) : (
+        <div className="schedule-detail">
+          <div className="schedule-detail-heading">
+            {inline ? (
+              <ScheduleInstruction
+                key={schedule.instruction}
+                text={label ? t(label) : schedule.instruction.trim().replace(/^#{1,6}\s+/, '')}
+              />
+            ) : (
+              <h3>{title?.replace(/^#{1,6}\s+/, '')}</h3>
+            )}
+            {!inline && <span className={'schedule-state ' + state}>{stateLabels[state]}</span>}
+            {!inline && canEdit && (
+              <button type="button" className="pill" onClick={startEditing}>
+                {t('settings.scheduleEdit.edit')}
+              </button>
+            )}
+          </div>
+          <div className="schedule-timing">
+            {inline ? (
+              <span className="workspace-timing">
+                <Icon name="calendar" />
+                {workspaceTiming(schedule)}
+                <span className={'workspace-schedule-state ' + state}>{stateLabels[state]}</span>
+              </span>
+            ) : (
+              <span>
+                <span className="schedule-timing-label">{t('settings.refinement.frequency')}</span>
+                {frequency(schedule.rule)}
+              </span>
+            )}
+            {schedule.state === 'active' && schedule.nextFireAt && (
+              <span className="schedule-next">
+                <span className="schedule-timing-label">{t('settings.refinement.nextRun')}</span>
+                <time dateTime={schedule.nextFireAt}>
+                  {scheduleTime(schedule.nextFireAt, schedule.timezone)}
+                </time>
+              </span>
+            )}
+          </div>
+          {!inline && instruction.join('\n').trim() && (
+            <section className="schedule-detail-section schedule-instructions">
+              <h4>{t('settings.refinement.instructions')}</h4>
+              <div>{instruction.join('\n').trim()}</div>
+            </section>
+          )}
+          {pause && <BackgroundBudgetNotice pause={pause} onOpen={onClose} />}
+          {!inline && (
+            <section className="schedule-detail-section">
+              <h4>{t('settings.refinement.scheduleRule')}</h4>
+              {metadata}
+            </section>
+          )}
+          {hasGoal && (
+            <ScheduleRuns
+              active={active}
+              key={
+                schedule.scheduleId +
+                ':' +
+                (schedule.target?.type === 'goal_session'
+                  ? schedule.target.id
+                  : schedule.source.goalId)
+              }
+              schedule={schedule}
+              formatTime={scheduleTime}
+            />
           )}
         </div>
-        {instruction.join('\n').trim() && (
-          <section className="schedule-detail-section schedule-instructions">
-            <h4>{t('settings.refinement.instructions')}</h4>
-            <div>{instruction.join('\n').trim()}</div>
-          </section>
+      )}
+    </>
+  );
+  if (!inline)
+    return (
+      <Drawer
+        title={t(editing ? 'settings.scheduleEdit.edit' : 'settings.schedules.scheduleDetails')}
+        className="prd-dialog schedule-detail-dialog"
+        onClose={onClose}
+      >
+        {content}
+      </Drawer>
+    );
+  return (
+    <section className="workspace-schedule" aria-label={t('settings.schedules.scheduleDetails')}>
+      <header className="sheet-nav">
+        <button
+          type="button"
+          autoFocus
+          className="workspace-return"
+          onClick={editing ? () => setEditing(undefined) : onClose}
+        >
+          <Icon name="back" />
+          {t(editing ? 'settings.schedules.scheduleDetails' : 'desktop.task.list')}
+        </button>
+        {!editing && canEdit && (
+          <button type="button" className="sheet-actions workspace-return" onClick={startEditing}>
+            <Icon name="edit" />
+            {t('desktop.action.edit')}
+          </button>
         )}
-        {pause && <BackgroundBudgetNotice pause={pause} onOpen={onClose} />}
-        <section className="schedule-detail-section">
-          <h4>{t('settings.refinement.scheduleRule')}</h4>
-          <dl>
-            <div>
-              <dt>{t('settings.schedules.deliveryAndSession')}</dt>
-              <dd>{deliveryLabel(schedule)}</dd>
-            </div>
-            <div>
-              <dt>{t('settings.schedules.scheduleTimeZone')}</dt>
-              <dd>{schedule.timezone}</dd>
-            </div>
-            {schedule.rule.kind === 'cron' && (
-              <div>
-                <dt>{t('settings.schedules.triggerRule')}</dt>
-                <dd>
-                  <code>{schedule.rule.expression}</code>
-                </dd>
-              </div>
-            )}
-            {schedule.rule.kind === 'once' && (
-              <div>
-                <dt>{t('settings.schedules.scheduledTime')}</dt>
-                <dd>{scheduleTime(schedule.rule.at, schedule.timezone)}</dd>
-              </div>
-            )}
-            {schedule.lastFiredAt && (
-              <div>
-                <dt>{t('settings.schedules.lastTriggered')}</dt>
-                <dd>{scheduleTime(schedule.lastFiredAt, schedule.timezone)}</dd>
-              </div>
-            )}
-          </dl>
-        </section>
-      </div>
-    </Drawer>
+      </header>
+      {content}
+    </section>
   );
 }
 
 export function SchedulesPanel({
+  active = true,
+  goalOnly = false,
   goalId,
   conversationId,
 }: {
+  active?: boolean;
+  goalOnly?: boolean;
   goalId?: string | undefined;
   conversationId?: string | undefined;
 }) {
@@ -236,16 +370,29 @@ export function SchedulesPanel({
   const [selectedId, setSelectedId] = useState<string>();
   const list = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
+  const lastScroll = useRef(0);
   function openDetails(scheduleId: string, button: HTMLButtonElement) {
     opener.current = button;
+    const panel = goalOnly && button.closest('[role="tabpanel"]');
+    if (panel) {
+      lastScroll.current = panel.scrollTop;
+      panel.scrollTop = 0;
+    }
     setSelectedId(scheduleId);
   }
   function closeDetails() {
     const lostOpener = opener.current?.isConnected === false;
     setSelectedId(undefined);
-    if (lostOpener) requestAnimationFrame(() => list.current?.focus());
+    if (goalOnly) {
+      requestAnimationFrame(() => {
+        const panel = list.current?.closest('[role="tabpanel"]');
+        if (panel) panel.scrollTop = lastScroll.current;
+        (lostOpener ? list.current : opener.current)?.focus({ preventScroll: true });
+      });
+    } else if (lostOpener) requestAnimationFrame(() => list.current?.focus());
   }
   useEffect(() => {
+    if (!active) return;
     let stopped = false;
     if (previousScope.current !== filterGoalId) {
       previousScope.current = filterGoalId;
@@ -286,17 +433,17 @@ export function SchedulesPanel({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [refresh, filterGoalId, pages]);
+  }, [active, refresh, filterGoalId, pages]);
 
-  const schedules = showAll
-    ? loaded
-    : loaded?.filter((schedule) =>
-        goalId
-          ? schedule.source.goalId === goalId
-          : schedule.source.conversationId === conversationId ||
+  const schedules =
+    showAll || goalId
+      ? loaded
+      : loaded?.filter(
+          (schedule) =>
+            schedule.source.conversationId === conversationId ||
             !schedule.target ||
             schedule.target.type === 'decision',
-      );
+        );
   const groups = [
     {
       label: t('settings.schedules.oneTime'),
@@ -355,9 +502,14 @@ export function SchedulesPanel({
         .filter((group) => group.items.length)
         .map((group) => (
           <section key={group.label} className="schedule-group" aria-label={group.label}>
-            <h3>{group.label}</h3>
+            {!goalOnly && <h3>{group.label}</h3>}
             {group.items.map((schedule) => (
-              <ScheduleItem key={schedule.scheduleId} schedule={schedule} onOpen={openDetails} />
+              <ScheduleItem
+                workspace={goalOnly}
+                key={schedule.scheduleId}
+                schedule={schedule}
+                onOpen={openDetails}
+              />
             ))}
           </section>
         ))}
@@ -369,7 +521,12 @@ export function SchedulesPanel({
             <Icon name="chevron" />
           </summary>
           {history.map((schedule) => (
-            <ScheduleItem key={schedule.scheduleId} schedule={schedule} onOpen={openDetails} />
+            <ScheduleItem
+              workspace={goalOnly}
+              key={schedule.scheduleId}
+              schedule={schedule}
+              onOpen={openDetails}
+            />
           ))}
         </details>
       )}
@@ -382,6 +539,22 @@ export function SchedulesPanel({
       )}
     </>
   );
+  if (goalOnly && !error && schedules?.length === 0) return null;
+  const details = selected && (
+    <ScheduleDetails
+      active={active}
+      inline={goalOnly}
+      key={selected.scheduleId}
+      schedule={selected}
+      onClose={closeDetails}
+      onUpdate={(next) => {
+        setSchedules((current) =>
+          current?.map((item) => (item.scheduleId === next.scheduleId ? next : item)),
+        );
+        setRefresh((current) => current + 1);
+      }}
+    />
+  );
   return (
     <div
       ref={list}
@@ -392,33 +565,38 @@ export function SchedulesPanel({
         if (selected && event.key === 'Escape') event.stopPropagation();
       }}
     >
-      <Tabs
-        className="hh-underline-tabs"
-        variant="secondary"
-        selectedKey={scope}
-        onSelectionChange={(key: string | number) => setShowAll(key === 'all')}
-      >
-        <Tabs.ListContainer>
-          <Tabs.List aria-label={t('settings.schedules.schedules')}>
-            <Tabs.Tab id="current" data-ui-tooltip={currentScopeHint}>
-              <span className="assistant-scope-label">
-                {t('settings.refinement.currentChat')}
-                <Tabs.Indicator />
-              </span>
-            </Tabs.Tab>
-            <Tabs.Tab id="all">
-              <span className="assistant-scope-label">
-                {t('settings.refinement.allSchedules')}
-                <Tabs.Indicator />
-              </span>
-            </Tabs.Tab>
-          </Tabs.List>
-        </Tabs.ListContainer>
-        <Tabs.Panel id={scope}>{scheduleContent}</Tabs.Panel>
-      </Tabs>
-      <OverlayPresence>
-        {selected && <ScheduleDetails schedule={selected} onClose={closeDetails} />}
-      </OverlayPresence>
+      {goalOnly ? (
+        <div className="goal-schedules" hidden={!!selected}>
+          <h3>{t('settings.App.schedules')}</h3>
+          {scheduleContent}
+        </div>
+      ) : (
+        <Tabs
+          className="hh-underline-tabs"
+          variant="secondary"
+          selectedKey={scope}
+          onSelectionChange={(key: string | number) => setShowAll(key === 'all')}
+        >
+          <Tabs.ListContainer>
+            <Tabs.List aria-label={t('settings.schedules.schedules')}>
+              <Tabs.Tab id="current" data-ui-tooltip={currentScopeHint}>
+                <span className="assistant-scope-label">
+                  {t('settings.refinement.currentChat')}
+                  <Tabs.Indicator />
+                </span>
+              </Tabs.Tab>
+              <Tabs.Tab id="all">
+                <span className="assistant-scope-label">
+                  {t('settings.refinement.allSchedules')}
+                  <Tabs.Indicator />
+                </span>
+              </Tabs.Tab>
+            </Tabs.List>
+          </Tabs.ListContainer>
+          <Tabs.Panel id={scope}>{scheduleContent}</Tabs.Panel>
+        </Tabs>
+      )}
+      {goalOnly ? details : <OverlayPresence>{details}</OverlayPresence>}
     </div>
   );
 }
