@@ -1,11 +1,11 @@
-apps/desktop/README.md
-  s_d040bfccbcf61d::t_311ac978d47ba2 55,135,137,221,254,275,335,375,377,453
 .agentdocs/index.md
   s_d040bfccbcf61d::t_e586bed4b885c6 3-4
-packages/harness-adapter/control/README.md
-  s_d040bfccbcf61d::t_e586bed4b885c6 58,62,101,109,111,113-116,118
 packages/harness-adapter/observability/README.md
   s_d040bfccbcf61d::t_e586bed4b885c6 70,72-76
+packages/harness-adapter/control/README.md
+  s_d040bfccbcf61d::t_e586bed4b885c6 58,62,101,109,111,113-116,118
+apps/desktop/README.md
+  s_d040bfccbcf61d::t_311ac978d47ba2 55,135,137,221,254,275,335,375,377,453
 ---
 {
   "schema_version": "authorship/3.0.0",
