@@ -121,6 +121,7 @@ import {
   latestAssistantReply,
   sidechatDisplayMessages,
 } from './chat-timeline.js';
+import { ChatSubmissions } from './chat-submissions.js';
 import type { ChatSubscription, SyncState } from '@hi-harness/client-sdk';
 import type {
   AttentionItem,
@@ -888,6 +889,7 @@ export function ChatView({
   harnessRevision,
   initialDraft,
   composerDrafts,
+  chatSubmissions,
   draftAddition,
   onDraftAdditionConsumed,
   onDraftChange,
@@ -944,6 +946,7 @@ export function ChatView({
   initialUnreadId?: string | undefined;
   seenMessages?: Map<string, SeenMessage>;
   composerDrafts?: ConversationDrafts;
+  chatSubmissions?: ChatSubmissions;
   initialDraft?: MainDraftRequest | undefined;
   draftAddition?: { text: string } | undefined;
   onDraftAdditionConsumed?(addition: { text: string }): void;
@@ -1035,8 +1038,7 @@ export function ChatView({
   }, [chat?.conversationId, allRuns]);
   const [speechActive, setSpeechActive] = useState(false);
   const sending = useRef(false);
-  const [submittedMessages, setSubmittedMessages] = useState<SubmittedMessage[]>([]);
-  const [sendPending, setSendPending] = useState(false);
+  const [preparingSend, setPreparingSend] = useState(false);
   const selectedProfile = profiles.find((profile) => profile.profileId === profileId);
   const identity = desktopIdentity();
   const favorites = useModelFavorites(identity);
@@ -1187,6 +1189,21 @@ export function ChatView({
     drafts.set(key, { ...current, references: next });
   }
   const subscription = useRef<ChatSubscription | undefined>(undefined);
+  const [localSubmissions] = useState(() => new ChatSubmissions());
+  const submissions = chatSubmissions ?? localSubmissions;
+  const subscribeToSubmissions = useCallback(
+    (notify: () => void) =>
+      submissions.subscribe(key, (settled) => {
+        notify();
+        if (settled) subscription.current?.refresh();
+      }),
+    [submissions, key],
+  );
+  const { messages: submittedMessages, pending } = useSyncExternalStore(
+    subscribeToSubmissions,
+    () => submissions.get(key),
+  );
+  const sendPending = preparingSend || pending;
   const writerStatusId = useId();
   const goalStatusId = useId();
   const pendingInput = useRef<
@@ -1669,9 +1686,6 @@ export function ChatView({
       document.removeEventListener('visibilitychange', refreshWriterState);
     };
   }, [chat?.conversationId, chat?.purpose, chat?.kind, chat?.nativeSessionId, hidden]);
-  const submittedForChat = submittedMessages.filter(
-    (item) => item.conversationId === chat?.conversationId,
-  );
   const lastMessage = chat?.messages.at(-1);
   useLayoutEffect(() => {
     if (!messagesHidden && chat?.conversationId && lastMessage && seenMessages) {
@@ -1694,9 +1708,8 @@ export function ChatView({
     return { messages: historyKind ? sidechatDisplayMessages(messages) : messages, remaining };
   }, [chat?.conversationId, chat?.messages, historyKind, submittedMessages]);
   useEffect(() => {
-    if (remaining !== submittedMessages)
-      setSubmittedMessages((previous) => (previous === submittedMessages ? remaining : previous));
-  }, [remaining, submittedMessages]);
+    submissions.reconcile(key, submittedMessages, remaining);
+  }, [submissions, key, remaining, submittedMessages]);
   const { rows, mergedRuns } = useMemo(
     () => chatTimeline(displayMessages, chat?.runs ?? [], purpose),
     [displayMessages, chat?.runs, purpose],
@@ -1708,7 +1721,7 @@ export function ChatView({
   } = useMemo(() => currentRunProgress(chat?.events, chat?.runId), [chat?.events, chat?.runId]);
   const toolNotice = chat && runToolNotice(chat, runToolLabel);
   const currentRun = chat?.runs?.find((run) => run.runId === chat.runId);
-  const submittedId = submittedForChat.filter((item) => item.pendingTurn).at(-1)?.clientMessageId;
+  const submittedId = submittedMessages.filter((item) => item.pendingTurn).at(-1)?.clientMessageId;
   const { sidechatRunRows, pendingMessage, replies, hasCurrentFeed, failedTools } = useMemo(
     () =>
       sidechatRunPresentation(
@@ -2223,6 +2236,7 @@ export function ChatView({
       !visibleText ||
       attachmentBusy ||
       sending.current ||
+      submissions.get(key).pending ||
       selectionPending.current ||
       !chat.canSend ||
       cardInputLocked ||
@@ -2254,7 +2268,7 @@ export function ChatView({
     const version = viewVersion.current;
     const current = () => mounted.current && version === viewVersion.current;
     sending.current = true;
-    setSendPending(true);
+    setPreparingSend(true);
     setError('');
     let shownId: string | undefined;
     try {
@@ -2298,17 +2312,15 @@ export function ChatView({
           ? 'desktop.chat.appending'
           : 'desktop.chat.sending';
       const afterId = chatRef.current.messages.at(-1)?.id;
-      setSubmittedMessages((previous) => [
-        ...previous.filter((item) => item.clientMessageId !== submittedId),
-        {
-          conversationId,
-          clientMessageId: submittedId,
-          message: localMessage,
-          afterId,
-          status,
-          pendingTurn: !active(chat) && !packageCommand,
-        },
-      ]);
+      submissions.start({
+        conversationId,
+        clientMessageId: submittedId,
+        message: localMessage,
+        afterId,
+        status,
+        pendingTurn: !active(chat) && !packageCommand,
+      });
+      setPreparingSend(false);
       shownId = submittedId;
       drafts.set(key, emptyComposerDraft);
       if (requestRef.current?.expectedDraft === composer) changeRequest();
@@ -2334,20 +2346,10 @@ export function ChatView({
           );
       if (mounted.current && packageCommand) window.dispatchEvent(new Event('hh-plugins-changed'));
       if (mounted.current && historyKind) window.dispatchEvent(new Event('hh-sidechats-changed'));
-      if (!current()) return;
       const confirmed = result.messages.find((message) => message.clientMessageId === submittedId);
-      setSubmittedMessages((previous) =>
-        confirmed
-          ? previous.map((item) =>
-              item.clientMessageId === submittedId
-                ? { ...item, message: confirmed, status: undefined }
-                : item,
-            )
-          : previous.filter((item) => item.clientMessageId !== submittedId),
-      );
-      subscription.current?.refresh();
+      submissions.finish(conversationId, submittedId, { confirmed });
     } catch (cause) {
-      if (mounted.current && version === viewVersion.current) {
+      if (shownId || current()) {
         const code = cause instanceof Error ? cause.message : '';
         const failure = Object.hasOwn(deliveryErrors, code)
           ? deliveryErrors[code]!
@@ -2361,25 +2363,17 @@ export function ChatView({
             invalidatePendingSubmit();
           if (readDraft() !== composer) return;
           setError({ key: failure });
+          subscription.current?.refresh();
         } else {
-          setSubmittedMessages((previous) =>
-            previous.map((item) =>
-              item.clientMessageId === shownId
-                ? {
-                    ...item,
-                    pendingTurn: false,
-                    status: packageCommand ? { pluginError: failure } : failure,
-                  }
-                : item,
-            ),
-          );
+          submissions.finish(submission.conversationId, shownId, {
+            failure: packageCommand ? { pluginError: failure } : failure,
+          });
         }
-        subscription.current?.refresh();
       }
     } finally {
       sending.current = false;
       if (current()) {
-        setSendPending(false);
+        setPreparingSend(false);
       }
     }
   }
@@ -3540,7 +3534,7 @@ export function ChatView({
           </div>
         )}
         {rows.map(({ message, showSource, goalReply }) => {
-          const submitted = submittedForChat.find(
+          const submitted = submittedMessages.find(
             (item) => item.clientMessageId === message.clientMessageId,
           );
           const isLocal = Boolean(submitted && !persistedMessageIds.has(message.id));
