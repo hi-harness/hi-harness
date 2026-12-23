@@ -33,6 +33,8 @@ type DesktopClient = ReturnType<typeof createChatClient>;
 export interface DesktopPresentation {
   petGalleryUrl?: string;
   workbenchPluginId?: string;
+  /** Connected channels that open their plugin detail tabs directly. */
+  tabbedConnectionDetails?: readonly string[];
   startup?: {
     reportReady(client: Pick<DesktopClient, 'pluginRequest'>, duration: number): Promise<unknown>;
     reportPage(

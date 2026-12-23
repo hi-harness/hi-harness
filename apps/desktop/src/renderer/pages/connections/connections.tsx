@@ -1103,9 +1103,16 @@ export function ConnectionsPanel({
           ? 'warning'
           : 'default';
   const connectedApp = selected?.state === 'connected' && !selected.presentation.deviceCapability;
+  const pluginDetailTabs = detailTabs.items.filter(
+    (item) => item.plugin && item.id !== 'core.connection',
+  );
+  const directTabs =
+    connectedApp &&
+    presentation?.tabbedConnectionDetails?.includes(selected.pluginId) &&
+    pluginDetailTabs.length > 0;
   const contributions = [
     ...(management ? [management] : []),
-    ...detailTabs.items.filter((item) => item.plugin && item.id !== 'core.connection'),
+    ...(directTabs ? [] : pluginDetailTabs),
   ];
   const currentPanel = contributions.find((item) => item.id === pluginPage);
   const emptyAccounts = Boolean(items && !catalogError && !accountRows?.length);
@@ -1421,7 +1428,9 @@ export function ConnectionsPanel({
                       {...detailTabs}
                       {...(connectedApp
                         ? {
-                            items: detailTabs.items.filter((item) => item.id === 'core.connection'),
+                            items: directTabs
+                              ? pluginDetailTabs
+                              : detailTabs.items.filter((item) => item.id === 'core.connection'),
                           }
                         : {})}
                       session={session}

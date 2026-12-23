@@ -10,6 +10,15 @@ Start with the bundled debug tools extension. Its status endpoint lets you check
 | Registration | The definition and its factory, `create(context)`.                                                  | Grants, initial enablement and any writable storage collections. Declaring a capability does not grant it. |
 | Runtime      | Registered handlers or tools. A plugin with background work supplies a lifecycle with `stop()`.     | The scoped context, cancellation and the lifetime of the instance.                                         |
 
+## Install a signed organization package
+
+An organization can distribute login, account models, channels and workspace tools together in a `.hhpack`. The installed desktop activates one package in a separate workspace. It can run code with your OS user permissions. Only proceed if you trust the publisher.
+
+1. Open **Organization plugins** on the welcome page or in **Settings → Plugins** and choose **Install package**. A remote client or chat command cannot install it.
+2. If the device lacks a trusted key, select the Ed25519 public key supplied by your administrator. Verify the SHA-256 of the public key file through an independent channel before accepting it.
+3. Choose the package for this machine, for example `team-1.0.0-darwin-arm64.hhpack`. Review the version and permissions. Finish any running tasks, quit and reopen the desktop.
+4. Use the same menu to return to your personal workspace, install a newer version or roll back to the previous package. Uninstalling retains workspace data and cached packages. Rolling back code does not undo data changes.
+
 ## Install a trusted npm plugin without restarting
 
 Set `HH_URL` and `HH_API_TOKEN` as described in [Run from source](source-dev.md). Use `HH_AGENT_ID` to select an assistant. The caller needs both plugin management and Runtime installation privileges (`manageHarnesses: true` for a provisioned account). On an owned desktop the device can authorize installation for the signed-in assistant.

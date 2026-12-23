@@ -128,3 +128,9 @@ export {
   type VerifyAndCleanupPrivateFileOptions,
   type PrivateDirectoryCleanupResult,
 } from './private-cleanup.js';
+export {
+  checkPackagePaths,
+  publishPackageTree,
+  verifyPackageTree,
+  type PackageFile,
+} from './package-tree.js';

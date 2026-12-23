@@ -19,3 +19,7 @@ export { startConfiguredIngestionService } from './bootstrap/events/local-ingest
 export { readRuntimeState } from './bootstrap/runtime-state.js';
 
 export { createDecisionModelSettings } from './bootstrap/decisions/decision-settings.js';
+export {
+  composeOrganizationRuntime,
+  type OrganizationRuntimeContribution,
+} from './organization.js';

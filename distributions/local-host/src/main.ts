@@ -1,3 +1,9 @@
+import { organizationCommand } from './organization.js';
+import {
+  finishOrganizationStartup,
+  organizationBase,
+  organizationState,
+} from '@hi-harness/plugin-sdk';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { HarnessInstallationStatus } from '@hi-harness/contracts';
@@ -48,6 +54,12 @@ async function main(
 ) {
   const [command, directory, resources, nonce, port] = process.argv.slice(2);
   if (!directory || !resources) throw new Error('desktop_host_arguments_required');
+  if (command === 'organization') {
+    process.stdout.write(
+      JSON.stringify(await organizationCommand(directory, await input())) + '\n',
+    );
+    return;
+  }
   if (command === 'inspect-onboarding-harnesses') {
     const { claudeCodeLoginCommand, createHarnessInstallations, harnessKinds } = await import(
       '@hi-harness/runtime-service/harness-installations'
@@ -99,21 +111,37 @@ async function main(
     const startedAt = Number(process.env['HH_DESKTOP_START_STARTED_AT']);
     delete process.env['HH_STORAGE_STARTUP_OPERATION_ID'];
     delete process.env['HH_DESKTOP_START_STARTED_AT'];
-    const exitCode = await superviseRuntime({
-      directory,
-      resources,
-      setup: command === 'serve-setup',
-      ...(command === 'serve' && isStorageStartupOperationId(operationId)
-        ? { storageStartupOperationId: operationId }
-        : {}),
-      ...(Number.isSafeInteger(startedAt) && startedAt > 0 && startedAt <= Date.now()
-        ? { startedAt }
-        : {}),
-      monitoringWorker,
-      entry: join(dirname(process.argv[1]!), 'runtime.js'),
-      prepare: (setup) => prepareLocalLaunch(directory, resources, nonce, setup, port),
-      publishStartup: (state) => publishLocalStartup(directory, nonce, state),
-    });
+    const base = organizationBase(directory);
+    const generation = base !== directory ? (await organizationState(base)).generation : undefined;
+    let exitCode: number;
+    try {
+      exitCode = await superviseRuntime({
+        directory,
+        resources,
+        setup: command === 'serve-setup',
+        ...(command === 'serve' && isStorageStartupOperationId(operationId)
+          ? { storageStartupOperationId: operationId }
+          : {}),
+        ...(Number.isSafeInteger(startedAt) && startedAt > 0 && startedAt <= Date.now()
+          ? { startedAt }
+          : {}),
+        monitoringWorker,
+        entry: join(dirname(process.argv[1]!), 'runtime.js'),
+        prepare: async (setup) => {
+          const launch = await prepareLocalLaunch(directory, resources, nonce, setup, port);
+          return {
+            ...launch,
+            async ready(info, pid) {
+              await launch.ready(info, pid);
+              if (generation) await finishOrganizationStartup(directory, generation, true);
+            },
+          };
+        },
+        publishStartup: (state) => publishLocalStartup(directory, nonce, state),
+      });
+    } finally {
+      if (generation) await finishOrganizationStartup(directory, generation, false);
+    }
     if (exitCode === storageStartupTimeoutExitCode) {
       await new Promise<void>((resolve) => process.stderr.write('', () => resolve()));
       process.exit(exitCode);

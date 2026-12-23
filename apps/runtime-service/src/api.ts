@@ -266,6 +266,7 @@ export interface RuntimeServiceDependencies {
     registration: PluginRegistration,
     dataRoot: string,
     services: {
+      workspace?(context: RequestContext): Promise<string>;
       channels(): import('@hi-harness/channel-host').ChannelHost | undefined;
       browserConnection?():
         | Pick<ReturnType<LocalBrowserContribution['open']>, 'paired' | 'invoke'>

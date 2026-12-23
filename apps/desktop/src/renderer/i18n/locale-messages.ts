@@ -1,4 +1,13 @@
 export const zhCN = {
+  'organization.title': '组织插件',
+  'organization.install': '安装插件包',
+  'organization.upgrade': '更新插件包',
+  'organization.personal': '切换到个人空间',
+  'organization.enable': '进入组织空间',
+  'organization.rollback': '回退到',
+  'organization.uninstall': '卸载并保留数据',
+  'organization.restart': '退出并重新打开应用后生效。',
+  'organization.failed': '操作失败。请核对发布方公钥、平台、版本和签名。',
   'desktop.speech.inputMode': '语音输入模式',
   'desktop.speech.realtimeShort': '实时',
   'desktop.speech.realtimeHint': '实时转写：说话时同步显示文字',
@@ -2318,6 +2327,10 @@ export const zhCN = {
   'settings.diagnostics.working': '正在处理…',
   'settings.diagnostics.workingInTheBackground': '正在后台处理…',
   'settings.diagnostics.uploadFeedback': '上传反馈',
+  'settings.diagnostics.confirmUploadTitle': '确认上传问题反馈？',
+  'settings.diagnostics.confirmUploadDescription':
+    '将上传所选时间段内的日志，其中可能包含你与{agent}的对话原文，以及{agent}执行任务的详细过程。',
+  'settings.diagnostics.confirmUpload': '确认上传',
   'settings.diagnostics.openLogs': '打开日志目录',
   'settings.diagnostics.couldNotOpenLogs': '无法打开日志目录。',
   'settings.diagnostics.exportArchive': '导出压缩包',
@@ -3683,6 +3696,15 @@ export function isMessageKey(key: string): key is MessageKey {
 }
 
 export const en = {
+  'organization.title': 'Organization plugins',
+  'organization.install': 'Install package',
+  'organization.upgrade': 'Update package',
+  'organization.personal': 'Use personal workspace',
+  'organization.enable': 'Use organization workspace',
+  'organization.rollback': 'Roll back to',
+  'organization.uninstall': 'Uninstall and keep data',
+  'organization.restart': 'Quit and reopen the app to apply changes.',
+  'organization.failed': 'Action failed. Check the publisher key, platform, version and signature.',
   'desktop.speech.inputMode': 'Voice input mode',
   'desktop.speech.realtimeShort': 'Live',
   'desktop.speech.realtimeHint': 'Live transcription: text appears as you speak',
@@ -6231,6 +6253,10 @@ export const en = {
   'settings.diagnostics.working': 'Working…',
   'settings.diagnostics.workingInTheBackground': 'Working in the background…',
   'settings.diagnostics.uploadFeedback': 'Upload feedback',
+  'settings.diagnostics.confirmUploadTitle': 'Upload this feedback?',
+  'settings.diagnostics.confirmUploadDescription':
+    'Logs from the selected time range may include your conversations with {agent} and details of how {agent} carried out your tasks.',
+  'settings.diagnostics.confirmUpload': 'Confirm upload',
   'settings.diagnostics.openLogs': 'Open log folder',
   'settings.diagnostics.couldNotOpenLogs': 'Could not open the log folder.',
   'settings.diagnostics.exportArchive': 'Export archive',

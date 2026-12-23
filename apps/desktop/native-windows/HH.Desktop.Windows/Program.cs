@@ -90,6 +90,7 @@ internal static class Program
             return 0;
         }
         var installedData = PrivateStorage.PrepareWorkspace(profileId, installed: true);
+        if (descriptor == null) installedData = OrganizationPackage.SelectDirectory(installedData);
         var log = new RuntimeLog(installedData);
         log.Event("desktop.starting");
         try { PrivateStorage.EnsureProcessTempEnvironment(); }
@@ -571,11 +572,13 @@ internal sealed class DesktopWindow : Window
                 }
                 if (!args.Cancel) { petPageReady = false; pageActions.OnNavigation(); transport?.Reset(); }
             };
+            var organizationScript = await OrganizationPackage.Desktop(runtime);
             await core.AddScriptToExecuteOnDocumentCreatedAsync($$"""
                 if (window === window.top && location.origin === {{JsonSerializer.Serialize(entry.GetLeftPart(UriPartial.Authority))}} &&
                     ['/', '/index.html'].includes(location.pathname))
                     {
                     Object.defineProperty(window, '__hhWindowsHost', { value: true });
+                    {{organizationScript}}
                     window.addEventListener('keydown', event => {
                         if (!event.isTrusted || event.code !== 'KeyW' || !event.ctrlKey ||
                             event.altKey || event.shiftKey || event.metaKey) return;

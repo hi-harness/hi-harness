@@ -198,6 +198,14 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or HttpRequestException or
                     JsonException or FormatException or Win32Exception) { error = "diagnostic_action_failed"; }
                 break;
+            case "organization" when runtime != null && runtime.OwnsLocalRuntime && value != null && !choosing:
+                choosing = true;
+                try { result = await OrganizationPackage.Manage(owner, runtime, value, Current); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
+                    InvalidDataException or Win32Exception or JsonException or FormatException or OperationCanceledException)
+                { error = "organization_failed"; }
+                finally { choosing = false; }
+                break;
             case "storageInstances":
                 if (runtime == null || !runtime.OwnsLocalRuntime)
                 {

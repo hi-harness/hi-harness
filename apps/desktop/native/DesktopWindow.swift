@@ -103,6 +103,8 @@ private final class DesktopTitlebarDragView: NSView {
     var onLaunchContentReady: ((NSWindow) -> Void)?
     var ownsManagementTarget: ((CollectorConfig) -> Bool)?
     var onSettings: (() -> Void)?
+    var organizationScript: String?
+    var onOrganization: ((String) async throws -> Any)?
     var storageDirectory: URL?
     var onStorageInstances: (([String: Any], @escaping () -> Bool) async throws -> [String: Any])?
     private let speechCapture = DesktopSpeechCapture()
@@ -302,6 +304,9 @@ private final class DesktopTitlebarDragView: NSView {
         let settings = WKWebViewConfiguration()
         settings.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
         DesktopLanguage.install(in: settings)
+        if let script = organizationScript {
+            settings.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         if PetAppLinkSource.registeredScheme != nil {
             settings.userContentController.addUserScript(WKUserScript(
                 source: "window.__hhChatPetImport = true;",
@@ -1108,6 +1113,10 @@ private final class DesktopTitlebarDragView: NSView {
             updatePetButtonLabel()
             if let webView { DesktopLanguage.install(in: webView.configuration) }
             return NSNull()
+        }
+        if method == "organization" {
+            guard let onOrganization, ownsManagementTarget?(config) == true, let action = input["action"] as? String else { throw BridgeError(code: "unavailable") }
+            return try await onOrganization(action)
         }
         if method == "account" { return try await account(input) }
         if ["chatSyncClose", "chatSyncPing"].contains(method) == false {

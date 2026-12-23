@@ -1,3 +1,4 @@
+import { OrganizationManager } from '../../app/organization-manager.js';
 import {
   Fragment,
   createContext,
@@ -178,6 +179,7 @@ export function WelcomeStory({
           {t('settings.onboarding.workWithYourAgentTo')}
         </p>
       </div>
+      {intro && <OrganizationManager />}
     </aside>
   );
 }

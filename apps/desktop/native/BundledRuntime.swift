@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import AppKit
 import Foundation
@@ -131,8 +132,92 @@ enum InstalledError: LocalizedError {
                 reason: "desktop_temp_dir_unavailable")
         }
     }
+    static func organizationDirectory(_ supplied: URL) throws -> URL {
+        func isProfile(_ name: String) -> Bool {
+            name.range(of: #"^org-[a-f0-9]{32}$"#, options: .regularExpression) != nil
+        }
+        let base = isProfile(supplied.lastPathComponent) ? supplied.deletingLastPathComponent() : supplied
+        let file = base.appendingPathComponent("organization-state.json")
+        if !FileManager.default.fileExists(atPath: file.path) { return base }
+        guard let state = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any],
+              let personal = state["personal"] as? Bool else { throw BridgeError(code: "invalid_state") }
+        if personal { return base }
+        guard let profile = (state["active"] as? [String: Any])?["profile"] as? String, isProfile(profile) else {
+            throw BridgeError(code: "invalid_profile")
+        }
+        let target = base.appendingPathComponent(profile)
+        // On first launch the directory does not exist. Resolve it without following links.
+        guard mkdir(target.path, 0o700) == 0 || errno == EEXIST else { throw BridgeError(code: "profile_create_failed") }
+        var info = stat()
+        guard lstat(target.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR,
+              info.st_uid == getuid(), (info.st_mode & 0o077) == 0 else {
+            throw BridgeError(code: "invalid_profile")
+        }
+        return target
+    }
+    private var organizationProfile: Bool {
+        directory.lastPathComponent.range(of: #"^org-[a-f0-9]{32}$"#, options: .regularExpression) != nil
+    }
+    private var defaultsFile: URL {
+        organizationProfile ? directory.appendingPathComponent("organization-desktop.json") : resources.appendingPathComponent("desktop-defaults.json")
+    }
+    private(set) var organizationScript = "window.__hhOrganizationManager=true;\n"
+    private func organizationCommand(_ request: [String: Any]) async throws -> [String: Any] {
+        let data = try await host("organization", input: JSONSerialization.data(withJSONObject: request), timeoutSeconds: 120)
+        guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw BridgeError(code: "invalid_response") }
+        return value
+    }
+    func loadOrganization() async throws {
+        if organizationProfile {
+            guard let script = try await organizationCommand(["action": "desktop"])["script"] as? String, !script.isEmpty else { throw BridgeError(code: "invalid_presentation") }
+            organizationScript += script
+        }
+    }
+    private var organizationBusy = false
+    func manageOrganization(_ action: String) async throws -> Any {
+        guard !organizationBusy, ["status", "install", "rollback", "enable", "personal", "uninstall"].contains(action) else { throw BridgeError(code: "invalid_request") }
+        organizationBusy = true
+        defer { organizationBusy = false }
+        func confirm(_ text: String) -> Bool {
+            let alert = NSAlert()
+            alert.messageText = DesktopLanguage.text("组织插件", "Organization plugin")
+            alert.informativeText = text
+            alert.addButton(withTitle: DesktopLanguage.text("取消", "Cancel"))
+            alert.addButton(withTitle: DesktopLanguage.text("继续", "Continue"))
+            return alert.runModal() == .alertSecondButtonReturn
+        }
+        let state = try await organizationCommand(["action": "status"])
+        if action == "status" { return state }
+        guard let generation = state["generation"] as? String else { throw BridgeError(code: "invalid_response") }
+        var command: [String: Any] = ["action": action, "generation": generation]
+        var prompt = DesktopLanguage.text("重启后执行以下操作，保留工作区数据。", "Apply this action on restart and keep workspace data.") + "\n" + action
+        if action == "install" {
+            let base = organizationProfile ? directory.deletingLastPathComponent() : directory
+            let trust = base.appendingPathComponent("organization.pub")
+            if !FileManager.default.fileExists(atPath: trust.path) {
+                let picker = NSOpenPanel()
+                picker.message = DesktopLanguage.text("请选择管理员单独提供的发布公钥 (.pub)", "Select the publisher key (.pub) provided separately by your administrator.")
+                guard picker.runModal() == .OK, let url = picker.url, url.pathExtension == "pub" else { return NSNull() }
+                let bytes = try Data(contentsOf: url)
+                guard bytes.count <= 8192, String(decoding: bytes, as: UTF8.self).hasPrefix("-----BEGIN PUBLIC KEY-----") else { throw BridgeError(code: "invalid_key") }
+                let fingerprint = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+                guard confirm(DesktopLanguage.text("请与管理员核对公钥文件 SHA-256。信任后该发布者可在本机运行代码。", "Verify the public key file SHA-256 with your administrator. This publisher can run code on your device.") + "\n" + fingerprint) else { return NSNull() }
+                try bytes.write(to: trust, options: .withoutOverwriting)
+            }
+            let panel = NSOpenPanel()
+            panel.message = DesktopLanguage.text("选择组织插件包 (.hhpack)", "Choose an organization package (.hhpack)")
+            guard panel.runModal() == .OK, let archive = panel.url, archive.pathExtension == "hhpack" else { return NSNull() }
+            let info = try await organizationCommand(["action":"inspect", "archive":archive.path])
+            guard let revision = info["revision"] as? String, let name = info["name"] as? String, let version = info["version"] as? String, let permissions = info["permissions"] as? [String] else { throw BridgeError(code: "invalid_package") }
+            command["revision"] = revision
+            command["archive"] = archive.path
+            prompt = "\(name) \(version)\n\(permissions.joined(separator: ", "))\n\(revision)\n" + DesktopLanguage.text("插件以当前用户权限执行代码。安装后请退出并重启。", "The plugin runs code with your user privileges. Quit and restart after installation.")
+        }
+        guard confirm(prompt) else { return NSNull() }
+        return try await organizationCommand(command)
+    }
     func decisionProviders() throws -> Any {
-        let data = try Data(contentsOf: resources.appendingPathComponent("desktop-defaults.json"))
+        let data = try Data(contentsOf: defaultsFile)
         guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any], let providers = value["decisionProviders"] as? [[String: Any]] else {
             throw InstalledError.message(DesktopLanguage.text("安装包缺少判断服务目录，请重新安装。", "The installer is missing decision service files. Reinstall hi harness."))
         }
@@ -322,7 +407,7 @@ enum InstalledError: LocalizedError {
     }
 
     func decisionDefaults() throws -> InstalledSettings.Decision {
-        try JSONDecoder().decode(DesktopDefaults.self, from: Data(contentsOf: resources.appendingPathComponent("desktop-defaults.json"))).decision
+        try JSONDecoder().decode(DesktopDefaults.self, from: Data(contentsOf: defaultsFile)).decision
     }
     private func validatedCompileCachePath() -> String? {
         let runtimeDir = directory.appendingPathComponent(".runtime")

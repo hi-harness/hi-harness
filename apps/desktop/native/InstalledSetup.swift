@@ -61,6 +61,7 @@ private struct InstalledSetupSave: Decodable {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
         DesktopLanguage.install(in: configuration)
+        configuration.userContentController.addUserScript(WKUserScript(source: runtime.organizationScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         configuration.setURLSchemeHandler(self, forURLScheme: "hh")
         web = SystemAppearanceWebView(frame: .zero, configuration: configuration); web.navigationDelegate = self
         window.contentView = web
@@ -163,6 +164,13 @@ private struct InstalledSetupSave: Decodable {
                 replyHandler(NSNull(), nil)
                 Task { await installed.restartForLanguage() }
             } catch { replyHandler(nil, "restart_failed") }
+            return
+        }
+        if body["method"] as? String == "organization", let action = body["action"] as? String {
+            Task {
+                do { replyHandler(try await runtime.manageOrganization(action), nil) }
+                catch { replyHandler(nil, "organization_failed") }
+            }
             return
         }
         guard body["method"] as? String == "installedSetup", let action = body["action"] as? String else {
@@ -370,6 +378,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         Task { [weak self] in
             guard let self else { return }
             do {
+                try await runtime.loadOrganization()
                 let settings = try runtime.launchSettings()
                 if settings == nil || settings?.firstRunSetupPending == true {
                     updateStartupStatus(DesktopLanguage.startupPreparingSetup, progress: .indeterminate)
@@ -695,6 +704,8 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         window.onDiagnosticSessionChanged = { [runtime] credential in runtime.updateDiagnosticSession(url: config.url, credential: credential) }
         window.onSettings = { [weak self] in Task { await self?.openSettings() } }
         window.storageDirectory = runtime.directory
+        window.organizationScript = runtime.organizationScript
+        window.onOrganization = { [runtime] action in try await runtime.manageOrganization(action) }
         window.onStorageInstances = { [runtime] command, current in
             try await runtime.storageInstances(command, stillCurrent: current)
         }

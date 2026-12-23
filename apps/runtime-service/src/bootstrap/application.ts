@@ -473,6 +473,7 @@ async function startWithProvider(
     ...installedExtensions.map((registration) =>
       dependencies.configurePlugin
         ? dependencies.configurePlugin(registration, config.storage.dataRoot, {
+            workspace: async (context) => (await agents.getDefinition(context)).workspace,
             channels: () => ingestion?.channels,
             opening: () => opening,
             browserConnection: () => browserConnection,

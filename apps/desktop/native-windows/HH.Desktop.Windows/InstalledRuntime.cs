@@ -68,7 +68,7 @@ internal sealed partial class InstalledRuntime : IDisposable
         }
         Data = data;
         Log = log;
-        var preference = Path.Combine(Data, "desktop-language");
+        var preference = Path.Combine(OrganizationPackage.BaseDirectory(Data), "desktop-language");
         var savedLanguage = File.Exists(preference) ? File.ReadAllText(preference) : null;
         Language = savedLanguage is "zh-CN" or "en" ? savedLanguage :
             System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "zh-CN" : "en";
@@ -218,7 +218,7 @@ internal sealed partial class InstalledRuntime : IDisposable
 
     internal void SaveLanguage(string language)
     {
-        var preference = Path.Combine(Data, "desktop-language");
+        var preference = Path.Combine(OrganizationPackage.BaseDirectory(Data), "desktop-language");
         File.WriteAllText(preference + ".tmp", language);
         File.Move(preference + ".tmp", preference, true);
         Language = language;
