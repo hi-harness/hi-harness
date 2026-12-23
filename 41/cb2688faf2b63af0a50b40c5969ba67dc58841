@@ -1,85 +1,85 @@
-apps/web/src/ui/components/chat.tsx
-  s_84d74b5a68653e::t_c5e0fcb8b18ecc 42,45-50,60-63,145
-docs/assets/multi-device/routes-en.svg
-  s_84d74b5a68653e::t_0019e25613217a 1-30
-distributions/public/BUILD.md
-  s_84d74b5a68653e::t_154f98a6c0e037 40-57
-docs/zh/developers/source-dev.md
-  s_84d74b5a68653e::t_f890322e7b778f 31-32,39
-apps/hub/src/server.js
-  s_84d74b5a68653e::t_abbd820694f6bd 4,9,43,84-105,109,120-123,143-144,265-268,278-286,422-444,458,467,469,550,569,664-668,670,695
-apps/web/src/Shell.tsx
-  s_84d74b5a68653e::t_66cd5700562354 7,30,33,171,179-186,208,238-251,598,601-614,633,638,642-666,668-675,679-681,685
-README.zh-CN.md
-  s_84d74b5a68653e::t_c42dd03d3d4b10 90-99
-scripts/release/asset-names.json
-  s_84d74b5a68653e::t_f6614733f6ba06 1-5
-apps/hub/README.zh-CN.md
-  s_84d74b5a68653e::t_bb060e3601c5d7 18,29-36,72-73,89-96,104,110-111
-apps/hub/README.md
-  s_84d74b5a68653e::t_012c3169fd6351 18,29-36,72-73,89-96,104,110-111
-docs/developers/source-dev.md
-  s_84d74b5a68653e::t_7e62c36124469b 31-32,39
-docs/zh/guides/install.md
-  s_84d74b5a68653e::t_2fd006f4150bf7 1,3,5,7,9-11,13,15,17-19,23,25,27-59
-apps/web/src/ui/primitives/base.tsx
-  s_84d74b5a68653e::t_d6b1ff7fe5a7d2 3,11,23,161-163,166,177,217-224,226-232,267,269-275,278-279,311,323,339-340,347-352,356,393-402,404
-apps/web/src/ui/primitives/Icon.tsx
-  s_84d74b5a68653e::t_3f84bf2a9fb7b5 3-4,6-111,119-120,122-135
-docs/guides/install.md
-  s_84d74b5a68653e::t_a8bce7c9923d4c 1,3,5,7,9-11,13,15,17-19,23,25,27-59
-apps/web/src/style.css
-  s_84d74b5a68653e::t_49a69cf517b557 6,8,11-14,17-19,41-42,44,49,52,56-58,72-79,94-100,103-107,117-121,123-126,143,154-158,166-170,175-195,199,202-211,213-214,216-220,254-255,264-267,284,287-288,292-293,295-296,298,301-305,308-313,315-323,330-333,339,341,344-345,354,356,361,367-368,372-373,375,378,381,384,389,397,402-403,412-417,422-427,429,433-434,437-464,474-477,485,493-498,502-515,524,536-538,541-543,545,547-550,553-565,607-608
-apps/web/src/ui/components/workspace.tsx
-  s_84d74b5a68653e::t_4df3a33e560f49 7,37,42-50,52-59,63-65,176,181
-apps/web/src/AttachmentView.tsx
-  s_84d74b5a68653e::t_6be0b86bb3579a 3,71-72,82-84
-website/assets/home.css
-  s_84d74b5a68653e::t_abe9501acad2a6 1365-1376,1379,1408,1412,1427-1429,1623-1626
-website/README.md
-  s_84d74b5a68653e::t_ee8b6e1996cfe5 17-21
-docs/site/strings.json
-  s_84d74b5a68653e::t_b64f5a24dad873 51-52,70-77
-apps/web/src/main.tsx
-  s_84d74b5a68653e::t_ed5b9925b59283 151
-website/copy.json
-  s_84d74b5a68653e::t_0096196357dee8 267-268,294-324,334-340,342-344,346-348
-apps/hub/admin.html
-  s_84d74b5a68653e::t_2e065eb8997f76 415-474,593-596,623-714,852,1160-1371,1375-1378,1381,1387-1391,1413-1419,1441-1442,1448-1449,1453-1456,1460
-docs/README.md
-  s_84d74b5a68653e::t_fcb3ad64050422 7,13,45-46
 docs/guides/multi-device.md
   s_84d74b5a68653e::t_f1ffc033c8fc97 1-56
-apps/hub/tests/service.integration.test.mjs
-  s_84d74b5a68653e::t_461e395769c861 11-12,20-47,263-405
-docs/zh/guides/multi-device.md
-  s_84d74b5a68653e::t_d7626c9f0f3b26 1-56
-apps/web/index.html
-  s_84d74b5a68653e::t_4d3080b5b0968d 11
-docs/assets/multi-device/routes-zh.svg
-  s_84d74b5a68653e::t_2541910b56bd27 1-28
-apps/web/src/ui/components/ApprovalCard.tsx
-  s_84d74b5a68653e::t_738bb32623754d 31,33-35,38-40
-docs/site/navigation.json
-  s_84d74b5a68653e::t_a9f3100153df70 4
-website/index.html
-  s_84d74b5a68653e::t_92cf1c238d6f75 266,282,284,289-291,294-295,297-302,304-328,331,334-340
-docs/site/overview.html
-  s_84d74b5a68653e::t_1f2e76bc260b98 39-45
-scripts/release/prepare-assets.mjs
-  s_84d74b5a68653e::t_ba56273c744f42 1-33
-apps/hub/src/host-tokens.js
-  s_84d74b5a68653e::t_11e390714112a9 1-200
-website/build.mjs
-  s_84d74b5a68653e::t_e2c3baabb5782a 6,39,48,58-61
+apps/web/src/ui/components/chat.tsx
+  s_84d74b5a68653e::t_c5e0fcb8b18ecc 42,45-50,60-63,145
+apps/web/src/main.tsx
+  s_84d74b5a68653e::t_ed5b9925b59283 151
 apps/web/src/PairingScanner.tsx
   s_84d74b5a68653e::t_64ec9bd223faaa 154,160
-website/assets/home.js
-  s_84d74b5a68653e::t_2ead6f1ad8bb56 71-83,86,89,94
-README.md
-  s_84d74b5a68653e::t_0a53a032db7708 90-99
+apps/web/src/AttachmentView.tsx
+  s_84d74b5a68653e::t_6be0b86bb3579a 3,71-72,82-84
+apps/web/src/ui/components/ApprovalCard.tsx
+  s_84d74b5a68653e::t_738bb32623754d 31,33-35,38-40
+docs/README.md
+  s_84d74b5a68653e::t_fcb3ad64050422 7,13,45-46
+README.zh-CN.md
+  s_84d74b5a68653e::t_c42dd03d3d4b10 90-99
+docs/zh/guides/multi-device.md
+  s_84d74b5a68653e::t_d7626c9f0f3b26 1-56
+apps/web/src/ui/primitives/Icon.tsx
+  s_84d74b5a68653e::t_3f84bf2a9fb7b5 3-4,6-111,119-120,122-135
+website/README.md
+  s_84d74b5a68653e::t_ee8b6e1996cfe5 17-21
 docs/site/build.mjs
   s_84d74b5a68653e::t_d6fe84839d3756 13-23,81-82
+apps/hub/src/server.js
+  s_84d74b5a68653e::t_abbd820694f6bd 4,9,43,84-105,109,120-123,143-144,265-268,278-286,422-444,458,467,469,550,569,664-668,670,695
+website/assets/home.js
+  s_84d74b5a68653e::t_2ead6f1ad8bb56 71-83,86,89,94
+scripts/release/prepare-assets.mjs
+  s_84d74b5a68653e::t_ba56273c744f42 1-33
+docs/site/overview.html
+  s_84d74b5a68653e::t_1f2e76bc260b98 39-45
+apps/hub/README.md
+  s_84d74b5a68653e::t_012c3169fd6351 18,29-36,72-73,89-96,104,110-111
+apps/web/index.html
+  s_84d74b5a68653e::t_4d3080b5b0968d 11
+scripts/release/asset-names.json
+  s_84d74b5a68653e::t_f6614733f6ba06 1-5
+docs/assets/multi-device/routes-en.svg
+  s_84d74b5a68653e::t_0019e25613217a 1-30
+docs/site/navigation.json
+  s_84d74b5a68653e::t_a9f3100153df70 4
+apps/web/src/ui/components/workspace.tsx
+  s_84d74b5a68653e::t_4df3a33e560f49 7,37,42-50,52-59,63-65,176,181
+apps/hub/README.zh-CN.md
+  s_84d74b5a68653e::t_bb060e3601c5d7 18,29-36,72-73,89-96,104,110-111
+docs/guides/install.md
+  s_84d74b5a68653e::t_a8bce7c9923d4c 1,3,5,7,9-11,13,15,17-19,23,25,27-59
+docs/zh/developers/source-dev.md
+  s_84d74b5a68653e::t_f890322e7b778f 31-32,39
+distributions/public/BUILD.md
+  s_84d74b5a68653e::t_154f98a6c0e037 40-57
+apps/web/src/Shell.tsx
+  s_84d74b5a68653e::t_66cd5700562354 7,30,33,171,179-186,208,238-251,598,601-614,633,638,642-666,668-675,679-681,685
+apps/hub/src/host-tokens.js
+  s_84d74b5a68653e::t_11e390714112a9 1-200
+apps/web/src/ui/primitives/base.tsx
+  s_84d74b5a68653e::t_d6b1ff7fe5a7d2 3,11,23,161-163,166,177,217-224,226-232,267,269-275,278-279,311,323,339-340,347-352,356,393-402,404
+docs/developers/source-dev.md
+  s_84d74b5a68653e::t_7e62c36124469b 31-32,39
+website/build.mjs
+  s_84d74b5a68653e::t_e2c3baabb5782a 6,39,48,58-61
+apps/hub/admin.html
+  s_84d74b5a68653e::t_2e065eb8997f76 415-474,593-596,623-714,852,1160-1371,1375-1378,1381,1387-1391,1413-1419,1441-1442,1448-1449,1453-1456,1460
+apps/hub/tests/service.integration.test.mjs
+  s_84d74b5a68653e::t_461e395769c861 11-12,20-47,263-405
+apps/web/src/style.css
+  s_84d74b5a68653e::t_49a69cf517b557 6,8,11-14,17-19,41-42,44,49,52,56-58,72-79,94-100,103-107,117-121,123-126,143,154-158,166-170,175-195,199,202-211,213-214,216-220,254-255,264-267,284,287-288,292-293,295-296,298,301-305,308-313,315-323,330-333,339,341,344-345,354,356,361,367-368,372-373,375,378,381,384,389,397,402-403,412-417,422-427,429,433-434,437-464,474-477,485,493-498,502-515,524,536-538,541-543,545,547-550,553-565,607-608
+README.md
+  s_84d74b5a68653e::t_0a53a032db7708 90-99
+website/copy.json
+  s_84d74b5a68653e::t_0096196357dee8 267-268,294-324,334-340,342-344,346-348
+docs/zh/guides/install.md
+  s_84d74b5a68653e::t_2fd006f4150bf7 1,3,5,7,9-11,13,15,17-19,23,25,27-59
+website/assets/home.css
+  s_84d74b5a68653e::t_abe9501acad2a6 1365-1376,1379,1408,1412,1427-1429,1623-1626
+docs/assets/multi-device/routes-zh.svg
+  s_84d74b5a68653e::t_2541910b56bd27 1-28
+docs/site/strings.json
+  s_84d74b5a68653e::t_b64f5a24dad873 51-52,70-77
+website/index.html
+  s_84d74b5a68653e::t_92cf1c238d6f75 266,282,284,289-291,294-295,297-302,304-328,331,334-340
 ---
 {
   "schema_version": "authorship/3.0.0",
