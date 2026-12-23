@@ -238,7 +238,7 @@ test('Kimi CLI discovery verifies ACP initialize without prompting and rejects i
     await kimiDiscoveryPeer('other-cli', '2.10.2', impostorTrace),
     { mode: 0o700 },
   );
-  useEnv(t, { PATH: impostorDir, HOME: root });
+  process.env.PATH = impostorDir;
   const impostorManager = createHarnessInstallations(
     root,
     root,

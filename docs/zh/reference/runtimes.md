@@ -41,7 +41,7 @@ Antigravity 在临时目录中验证密钥，聊天时沿用主机上的权限�
 **开发版**（`main` 分支）新增基于 ACP v1 stdio JSON-RPC（`kimi acp`）的 Kimi Code CLI 驱动（`packages/harness-driver-kimi`）。该功能不包含在 v1.2.0 中，且尚未完成全部真实付费账号验收项。
 
 - **仅支持外部安装**：请按[官方入门指南](https://moonshotai.github.io/kimi-code/en/guides/getting-started.html)在 Runtime 主机上自行安装 Kimi Code CLI。hi harness 不内置副本，也不提供托管**安装**按钮。
-- **可执行文件发现**：Runtime Service 会检测服务主机 `PATH` 上的 `kimi` 或配置中显式指定的 `command`，并通过 ACP `initialize` 握手校验（`agentInfo.name === "Kimi Code CLI"`、协议版本 `1`），不会发送 Prompt。缺少可执行文件时返回 `harness_cli_missing`。
+- **可执行文件发现**：Runtime Service 默认在服务主机的 `PATH` 中查找 `kimi`。自动发现失败时，模型列表请求返回 HTTP 503，错误码为 `harness_cli_missing`。如果在配置中显式指定 `command`，服务会跳过自动发现。指定的命令不存在时，模型列表请求返回 HTTP 503，错误码为 `unavailable`。服务通过 ACP `initialize` 握手校验 CLI 身份和协议版本（`agentInfo.name === "Kimi Code CLI"`、协议版本 `1`），不会发送 Prompt。
 - **登录与授权**：请在 Runtime 主机执行 `kimi login`。模型发现成功不代表订阅或推理已授权；`AUTH_REQUIRED`（`-32000`）可能出现在 `session/new`、`session/resume`、`session/load` 或首次 `session/prompt` 阶段，在 Prompt 执行阶段映射为 `model_authorization_failed`。请勿向 hi harness 提供凭据文件或 API Key。
 - **模型与思考强度**：动态发现模型以及按模型区分的 `thought_level` 选项（如 `low`/`high`/`max` 或 `on`/`off`）。切换时先应用模型再应用思考强度，并核对返回的 `configOptions`。
 - **附件、审批与取消**：图片块受 `agentCapabilities.promptCapabilities.image` 能力门控；文本附件使用 `resource_link`。工具审批默认采用 `ask` 单次决定（`allow_once` / `reject_once`）。取消会终止当前回合且保持会话后续可用。当前未启用 `session/fork`。
