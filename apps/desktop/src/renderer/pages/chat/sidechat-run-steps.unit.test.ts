@@ -101,6 +101,9 @@ test('group aliases by first appearance and include only unclassified calls in t
   assert.equal(runToolLabel('pwsh'), '运行 PowerShell');
   assert.equal(runToolLabel('read_image'), '查看图片');
   assert.equal(runToolLabel('custom'), '执行操作');
+  assert.equal(stepKind(''), 'other');
+  assert.equal(stepKind('__'), 'other');
+  assert.equal(runToolLabel(''), '执行操作');
 });
 
 test('show interim text and first-line warnings without repeating a delivered or final reply', () => {

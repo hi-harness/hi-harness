@@ -10,7 +10,7 @@ export function stepKind(name: string) {
     .toLowerCase()
     .split(/__|[.:/]/)
     .filter(Boolean);
-  const key = parts.at(-1)!.replace(/[_-]/g, '');
+  const key = (parts.at(-1) ?? '').replace(/[_-]/g, '');
   const server = parts.length >= 3 ? parts.at(-2)! : '';
   const builtin = !server || server === 'hh';
   if (builtin) {
