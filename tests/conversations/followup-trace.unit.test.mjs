@@ -43,6 +43,13 @@ test('a missing observation cannot pass', () => {
   ]);
 });
 
+test('valid snapshots cannot pass if confirmation precedes the distractor', () => {
+  const [request, distractor, confirmation, replay] = observations();
+  assert.deepEqual(gradeFollowup([request, confirmation, distractor, replay]), [
+    'missing or out-of-order observations',
+  ]);
+});
+
 test('replay must preserve the visible result and its delivery id', () => {
   const trace = observations();
   trace[3].replies = [];

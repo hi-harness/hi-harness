@@ -239,6 +239,7 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
   let createdTaskId;
   let createdTaskRevision;
   const trace = [];
+  const request = 'Tell me once the GMV_NET metric definition is decided.';
   const confirmation = 'Finance finalized GMV_NET: gross GMV minus cancellations and refunds.';
   const distractor = 'Finance finalized GMV_GROSS only. GMV_NET is still pending.';
   let completedByTool = false;
@@ -339,10 +340,7 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
     return { items, messages };
   }
 
-  await harness.sendAndWait(
-    'Tell me once the GMV_NET metric definition is decided.',
-    'ask-followup-gmv-net',
-  );
+  await harness.sendAndWait(request, 'ask-followup-gmv-net');
 
   assert.ok(toolsSeen.has('tasks_create'), [...toolsSeen].join(','));
   assert.ok(toolsSeen.has('tasks_edit'), [...toolsSeen].join(','));
@@ -379,7 +377,11 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
 
   // A second client message with the same evidence must not produce a second result.
   await harness.sendAndWait(confirmation, 'repeat-finance-update');
-  await record('replay');
+  const replay = await record('replay');
+  assert.deepEqual(
+    replay.messages.filter((m) => m.role === 'user').map((m) => m.text),
+    [request, distractor, confirmation, confirmation],
+  );
   assert.deepEqual(gradeFollowup(trace), []);
 
   await t.waitFor(async () => assert.equal(await harness.service.tryPauseForRestart(), true), {
