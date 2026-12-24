@@ -144,7 +144,12 @@ export function readTranscript(
   context: RequestContext,
   profileId: string,
   nativeSessionId: string,
-  page?: { sidechatId: string; cursor?: string; limit?: number },
+  page?: {
+    sidechatId: string;
+    cursor?: string;
+    limit?: number;
+    include?: (message: MessageView) => boolean;
+  },
 ) {
   return storage.transaction(context, async (tx) => {
     const id = key(profileId, nativeSessionId);
@@ -186,6 +191,7 @@ export function readTranscript(
         throw new ApplicationError('unavailable', 'Conversation transcript is incomplete');
       chunks.push(
         rows.reverse().flatMap(({ value }) => {
+          if (page?.include && !page.include(value)) return [];
           const item = visible(value, page ? 'display' : 'reference');
           return item ? [{ ...item, id: value.messageId, createdAt: value.createdAt }] : [];
         }),
@@ -200,6 +206,10 @@ export function readTranscript(
     result.messages = chunks.reverse().flat();
     // Sequence numbers are local to each conversation. Stable sorting preserves local ties.
     if (!page) result.messages.sort((a, b) => a.createdAt!.localeCompare(b.createdAt!));
-    return { ...result, external: source.external };
+    return {
+      ...result,
+      external: source.external,
+      transcriptConversationId: source.conversationId,
+    };
   });
 }

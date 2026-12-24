@@ -56,6 +56,8 @@ export interface ChatMessage {
   /** Only the final inherited reply links to the immediate parent side chat. */
   forkedFromConversationId?: string;
   text: string;
+  /** On Desktop, map local Markdown targets to the original reply's local image indices without changing the text. */
+  inlineFileImages?: readonly { url: string; index: number }[];
   attachments?: import('./chat-attachment.js').ChatAttachmentView[];
   references?: import('./session-reference.js').MessageReference[];
   quote?: import('./message-quote.js').MessageQuote;
@@ -111,6 +113,8 @@ export interface ChatSnapshot {
   nativeSessionId: string;
   /** True when the resumed native session only provides summaries and does not import earlier transcript messages. */
   historySummaryOnly?: true;
+  /** Authorized destinations for in-place sidechat switches. Absent for locked histories. */
+  sidechatRuntimeIds?: string[];
   /** Server-authorized local roots for files referenced by this native history session. */
   fileRoots?: readonly string[];
   model?: import('./model.js').RuntimeModelSelection;

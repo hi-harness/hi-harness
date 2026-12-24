@@ -14,7 +14,12 @@ import {
 import { createPortal } from 'react-dom';
 import { Icon } from '../../ui/components.js';
 import { UiTooltip } from '../../ui/ui-tooltip.js';
-import { chatReadingArea, chatTargetScrollTop, forwardRailWheel } from './chat-scroll.js';
+import {
+  chatReadingArea,
+  chatTargetScrollTop,
+  forwardRailWheel,
+  openingScroll,
+} from './chat-scroll.js';
 import { useChatPetOverlap } from './chat-pet-overlap.js';
 import type { ChatNavigationTurn } from './chat-timeline.js';
 import './chat-messages.css';
@@ -27,6 +32,7 @@ export function ChatMessages({
   ref,
   composerActions,
   conversationId,
+  initialUnreadId,
   panelOpen,
   turns,
   lastMessageText,
@@ -38,6 +44,7 @@ export function ChatMessages({
   ref: Ref<ChatMessagesHandle>;
   composerActions: HTMLDivElement | null;
   conversationId: string | undefined;
+  initialUnreadId?: string | undefined;
   panelOpen: boolean;
   turns: ChatNavigationTurn[];
   lastMessageText: string | undefined;
@@ -55,6 +62,7 @@ export function ChatMessages({
   useChatPetOverlap(scroller, track, petOverlapComposer);
   const navigation = useRef<HTMLElement>(null);
   const followBottom = useRef(true);
+  const openingTop = useRef<number | undefined>(undefined);
   const jumpFrame = useRef(0);
   const scrollSize = useRef({ viewport: 0, content: 0 });
   /** 加载更早消息前距底部的距离，渲染后据此恢复位置。 */
@@ -101,7 +109,15 @@ export function ChatMessages({
   }, [hasTurns]);
 
   useLayoutEffect(() => {
-    followBottom.current = true;
+    const anchor = initialUnreadId ? findMessage(initialUnreadId) : null;
+    const element = scroller.current;
+    followBottom.current =
+      openingScroll(initialUnreadId, !!anchor && !!element?.clientHeight) === 'bottom';
+    openingTop.current = undefined;
+    if (!followBottom.current && anchor && element) {
+      element.scrollTop = chatTargetScrollTop(element, anchor, 'start');
+      openingTop.current = element.scrollTop;
+    }
     earlierAnchor.current = undefined;
     hidePreview();
     previewReady.current = false;
@@ -171,6 +187,8 @@ export function ChatMessages({
       const viewport = element.clientHeight;
       if (!viewport) return;
       const content = element.scrollHeight;
+      if (openingTop.current === element.scrollTop) return;
+      openingTop.current = undefined;
       if (!jumpFrame.current) {
         // 布局变化可能先于 ResizeObserver 触发滚动，保留用户原来的跟随状态。
         if (viewport === scrollSize.current.viewport && content === scrollSize.current.content)
@@ -245,14 +263,15 @@ export function ChatMessages({
   ) {
     const element = scroller.current!;
     stopJump();
+    openingTop.current = undefined;
     followBottom.current = false;
     const from = element.scrollTop;
     const started = performance.now();
     const duration = 300;
-    function destination() {
-      if (!anchor) return Math.max(0, element.scrollHeight - element.clientHeight);
-      return chatTargetScrollTop(element, anchor, block);
-    }
+    const target = () =>
+      anchor
+        ? chatTargetScrollTop(element, anchor, block)
+        : Math.max(0, element.scrollHeight - element.clientHeight);
     function step(now: number) {
       if (!element.clientHeight || (anchor && !anchor.isConnected)) {
         stopJump();
@@ -261,7 +280,7 @@ export function ChatMessages({
       const progress = Math.max(0, Math.min(1, (now - started) / duration));
       const eased = progress * progress * (3 - 2 * progress);
       // 动画期间回复可能继续增长，每帧对准此刻的消息或底部。
-      element.scrollTop = from + (destination() - from) * eased;
+      element.scrollTop = from + (target() - from) * eased;
       if (earlierAnchor.current !== undefined)
         earlierAnchor.current = element.scrollHeight - element.scrollTop;
       if (progress < 1) {
@@ -276,7 +295,7 @@ export function ChatMessages({
     if (
       behavior === 'instant' ||
       window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
-      Math.abs(destination() - from) < 1
+      Math.abs(target() - from) < 1
     )
       step(started + duration);
     else jumpFrame.current = requestAnimationFrame(step);

@@ -1,6 +1,6 @@
 import { t } from '../../../i18n/locale.js';
 import type { ChatMessage, MessageQuote, SessionReferenceSource } from '@hi-harness/contracts';
-import { stripSidechatSystemText } from '../chat-timeline.js';
+import { stripSidechatSystemText } from '@hi-harness/contracts';
 import { referenceClipboardText } from '../references/reference-draft.js';
 
 /** Strip only the reference footer written by the composer; preserve the user's message. */
