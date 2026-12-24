@@ -357,6 +357,44 @@ test('PowerShell arguments stay out of live and replayed rows at the 512-charact
   }
 });
 
+test('task, goal, and unknown-provider rows never render private descriptions or paths', () => {
+  const sentinel = 'PRIVATE_BUSINESS_DESCRIPTION';
+  for (const [name, label] of [
+    ['tasks_create', '添加待办'],
+    ['goals_create', '创建目标'],
+    ['mcp__hh__tasks_create', '添加待办'],
+    ['mcp__hh__goals_create', '创建目标'],
+    ['mcp__calendar__read', '执行操作'],
+    ['billing.exec', '执行操作'],
+  ] as const) {
+    const step = buildRunSteps(
+      [
+        {
+          runId: 'r',
+          event: {
+            nativeRunId: 'r',
+            sequence: 1,
+            type: 'tool_started',
+            name,
+            callId: 'a',
+            input: JSON.stringify({
+              title: 'Private item',
+              description: sentinel,
+              file_path: '/private/confidential-plan.txt',
+            }),
+          },
+        },
+      ],
+      'r',
+    ).steps[0];
+    assert.ok(step);
+    const html = renderToStaticMarkup(createElement(RunStepRow, { step, running: true }));
+    assert.match(html, new RegExp(label));
+    assert.doesNotMatch(html, new RegExp(sentinel));
+    assert.doesNotMatch(html, /confidential-plan\.txt|Private item/);
+  }
+});
+
 test('summarize Codex native and namespaced web calls together', () => {
   const steps = ['webSearch', 'mcp__browser__web_search', 'web_fetch'].map(
     (name) =>
