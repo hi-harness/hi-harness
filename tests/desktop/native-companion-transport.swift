@@ -39,6 +39,12 @@ enum CollectorApp {
             model.show()
             precondition(model.petVisible && app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
             precondition(model.petVisibilityMenuTitle == DesktopLanguage.text("隐藏宠物", "Hide pet"))
+            let pet = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") }!
+            let expandedFrame = pet.frame
+            model.setPetCompacted(true)
+            precondition(model.petVisible && !pet.isVisible)
+            model.setPetCompacted(false)
+            precondition(pet.isVisible && pet.frame == expandedFrame)
             model.setPetVisible(false)
             precondition(!model.petVisible && !app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
             model.togglePanel()
@@ -99,9 +105,18 @@ enum CollectorApp {
                 // A newly selected PA never inherits the old PA's live items or responses.
                 let revision = accounts.identity.revision
                 _ = try await accounts.perform(["action": "selectAgent", "identity": revision, "input": ["agentId": "second"]])
+                model.hideForIdentityChange()
                 model.resetIdentity()
                 precondition(model.items.isEmpty && model.unreadCount == 0 && model.activeWork.isEmpty)
                 precondition(unreadChanges.last == CompanionUnread(main: false, goalIds: []))
+                try await until { !pet.isVisible && pet.alphaValue == 0 }
+                // The new chat can dock the pet synchronously as it is revealed.
+                model.onPetVisibilityChanged = { [weak model] visible in model?.setPetCompacted(visible) }
+                model.revealPet()
+                model.onPetVisibilityChanged = nil
+                precondition(model.petVisible && !pet.isVisible)
+                model.setPetCompacted(false)
+                precondition(pet.isVisible && pet.alphaValue == 1 && pet.frame == expandedFrame)
                 try await until { model.pendingCount == 1 && model.items.first?.key == "second-approval" }
                 precondition(model.items.allSatisfy { $0.conversationId == "second-chat" })
                 precondition(model.activeWork.isEmpty && model.runningCount == 0)
@@ -188,6 +203,40 @@ enum CollectorApp {
                 model.resetIdentity()
                 try await until { model.connection == "connected" && model.pendingCount == 3 }
                 precondition(model.unreadCount == 0 && !model.items.contains { $0.canDismiss })
+                let request = model.items.first { $0.key == "second-approval" }!
+                let reviewOnly: [String: Any] = ["id": "a2", "source": "native", "scope": "run", "continuation": "same-run", "kind": "command", "details": ["command": "pwd", "grantRoot": "/"]]
+                precondition(request.confirmationContext(reviewOnly) == nil)
+                precondition(model.confirmationContexts.isEmpty)
+                model.togglePanel()
+                try await until { model.confirmationContexts[request.key] != nil }
+                precondition(model.confirmationContexts[request.key] == (english ? "Run command: pwd\nDirectory: /tmp" : "执行命令：pwd\n目录：/tmp"))
+                let previous = opened
+                model.confirmOnce(request)
+                model.confirmOnce(request)
+                try await until { model.pendingCount == 2 && model.confirming == nil }
+                precondition(!model.items.contains(request) && opened == previous)
+                let usage = model.usage
+                precondition(usage.mode == .closed && usage.profiles == nil)
+                usage.hover(true)
+                try await until { usage.updatedAt != nil }
+                precondition(usage.mode == .preview && usage.profiles?.last?.limits.isEmpty == true)
+                let weekly = usage.profiles!.first!.limits[1]
+                precondition(weekly.remainingPercent == 12 && weekly.title == (english ? "Weekly" : "每周"))
+                precondition(weekly.resetText(at: Date(timeIntervalSince1970: 1893451200)) == (english ? "Resets in 1h 20m" : "1 小时 20 分钟后重置"))
+                usage.hover(false)
+                usage.hover(true)
+                usage.toggle()
+                usage.hover(false)
+                try await Task.sleep(for: .milliseconds(240))
+                precondition(usage.mode == .pinned)
+                model.dismissUsageOrPanel()
+                precondition(usage.mode == .closed && usage.profiles == nil)
+                precondition(app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages") && $0.isVisible })
+                usage.toggle()
+                try await until { usage.updatedAt != nil }
+                model.dismissPanel()
+                model.togglePanel()
+                precondition(usage.mode == .closed && usage.profiles == nil)
                 model.close()
                 print("native companion transport passed (\(DesktopLanguage.languageTag))")
                 exit(0)

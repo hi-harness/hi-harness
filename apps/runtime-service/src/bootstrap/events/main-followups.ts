@@ -11,6 +11,7 @@ type RelatedInput = {
   text: string;
   messageId?: string;
   memoryId?: string;
+  checkScope?: string;
 };
 const horizon = 14 * 24 * 60 * 60 * 1000;
 
@@ -67,39 +68,57 @@ export async function relatedMainInputs(
     .filter(
       ({ createdAt, text }) => Date.parse(createdAt) >= since && Array.from(text).length <= 160,
     )
-    .map(({ sourceId, memoryId, createdAt, text }) => ({
+    .map(({ sourceId, memoryId, checkScope, createdAt, text }) => ({
+      checkScope,
+      scope: checkScope?.normalize('NFKC').toLowerCase(),
       sourceId,
       memoryId,
       createdAt,
       text,
-      ...features(text),
+      ...features(checkScope ? checkScope + ' ' + text : text),
     }));
   if (!inputs.length) return [];
 
   const best = new Map<string, { score: number; input: RelatedInput }>();
   for (const { event } of events) {
-    const terms = new Set(tokenizeMemoryText(bodyText(event.decision_preview?.body ?? event.body)));
+    const body = bodyText(event.decision_preview?.body ?? event.body);
+    const terms = new Set(tokenizeMemoryText(body));
+    const normalized = body.normalize('NFKC').toLowerCase();
     const before = Date.parse(event.timestamp);
-    for (const { sourceId, memoryId, text, createdAt, identifiers, words, pairs } of inputs) {
-      if (Date.parse(createdAt) >= before) continue;
+    const matches = [];
+    const scopedTexts = new Set<string>();
+    for (const input of inputs) {
+      const { scope, identifiers, words, pairs } = input;
+      if (Date.parse(input.createdAt) >= before) continue;
+      if (scope && (/^[a-z0-9]+$/.test(scope) ? !terms.has(scope) : !normalized.includes(scope)))
+        continue;
       const matchedCode = [...identifiers].some((id) => terms.has(id));
       if (!matchedCode && [...identifiers].some((id) => /\d/.test(id))) continue;
       const score =
         (matchedCode ? 6 : 0) +
         3 * words.filter((term) => terms.has(term)).length +
         2 * pairs.filter((term) => terms.has(term)).length;
-      if (score < 6 || score <= (best.get(text)?.score ?? 0)) continue;
-      best.set(text, {
+      if (score < 6) continue;
+      if (scope) scopedTexts.add(input.text);
+      matches.push({ input, score });
+    }
+    // Prefer a project check for this event. The same message may still match another event.
+    for (const { input, score } of matches) {
+      const { sourceId, memoryId, checkScope, scope, text, createdAt } = input;
+      if (!scope && scopedTexts.has(text)) continue;
+      // An identical criterion can apply to two different subjects in the same update.
+      const key = JSON.stringify([scope, text]);
+      if (score <= (best.get(key)?.score ?? 0)) continue;
+      best.set(key, {
         score,
         input: {
           request_id: event.request_id,
           createdAt,
           text,
-          ...(memoryId
-            ? { memoryId }
-            : sourceId.startsWith('message:')
-              ? { messageId: sourceId.slice('message:'.length) }
-              : {}),
+          ...(sourceId.startsWith('message:')
+            ? { messageId: sourceId.slice('message:'.length) }
+            : {}),
+          ...(checkScope ? { checkScope } : memoryId ? { memoryId } : {}),
         },
       });
     }
@@ -128,10 +147,15 @@ export async function mainEventFollowup(
     actions,
   );
   if (!related.length) return;
-  const reminder = await createPromptService().render({
+  const prompts = createPromptService();
+  const checks = related.some((item) => item.checkScope)
+    ? await prompts.render({ id: 'conversation.event-checks', version: '1.0.0', variables: {} })
+    : undefined;
+  const reminder = await prompts.render({
     id: 'conversation.event-followups',
-    version: '1.0.0',
+    version: '1.1.0',
     variables: {
+      checks: checks?.text.trim() ?? '',
       evidence: JSON.stringify(related).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e'),
     },
   });

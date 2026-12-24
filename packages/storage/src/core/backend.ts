@@ -50,7 +50,9 @@ import type {
   OutputIndexQuery,
   ScheduleTiming,
   StoredAccount,
+  StoredDeviceGrant,
   StoredRecord,
+  StoredSessionLookup,
   StoredScheduleQuery,
   TaskTiming,
 } from '../api.js';
@@ -196,6 +198,13 @@ export interface AccountBackendReader {
   displayName(tenantId: string, accountId: string): Promise<string | null>;
   avatarDataUrl(tenantId: string, accountId: string): Promise<string | null>;
   session(tokenHash: string, now: string): Promise<StoredAccount | null>;
+  sessionWithDevice(tokenHash: string, now: string): Promise<StoredSessionLookup | null>;
+  listDeviceGrants(tenantId: string, accountId: string): Promise<StoredDeviceGrant[]>;
+  getDeviceGrant(
+    tenantId: string,
+    accountId: string,
+    deviceId: string,
+  ): Promise<StoredDeviceGrant | null>;
   /** Narrow pre-write check for `claimGuest` to verify whether an email account owns local data. */
   hasLocalData(tenantId: string, accountId: string): Promise<boolean>;
 }
@@ -217,6 +226,11 @@ export interface PlanningBackendReader {
   getTask(scope: GoalStorageScope, taskId: string): Promise<Task | null>;
   listTasks(scope: GoalStorageScope, goalId: string, query: PageQuery): Promise<Page<Task>>;
   listAllTasks(scope: GoalStorageScope, query: ListStoredTasksQuery): Promise<Page<Task>>;
+  /** Read the completion facts without loading every task body or resolving its dependencies. */
+  goalTaskStatus?(
+    scope: GoalStorageScope,
+    goalId: string,
+  ): Promise<{ unfinished: boolean; lastChange: string | null }>;
   listGoalTasksAll(scope: GoalStorageScope, goalId: string): Promise<Task[]>;
   listTaskTiming(
     scope: GoalStorageScope,
@@ -354,6 +368,8 @@ export interface BackendMemorySearchFilter {
   goalId?: string;
   sourceKinds?: readonly string[];
   excludeSourceKinds?: readonly string[];
+  sourceIds?: readonly string[];
+  conversationIds?: readonly string[];
   tags?: readonly string[];
   types?: readonly string[];
 }

@@ -14,6 +14,7 @@ export interface ChannelHostDependencies {
   registry?: import('@hi-harness/plugin-sdk').PluginRegistry;
   storage: StorageService;
   loadIngressKey?(context: RequestContext, connectionId: string): Promise<string>;
+  deleteIngressKey?(context: RequestContext, connectionId: string): Promise<void>;
   deployments?: readonly import('@hi-harness/plugin-sdk').ChannelDeployment[];
   channels: readonly ChannelRegistration[];
   ingest(context: RequestContext, event: Event): Promise<EventReceipt>;

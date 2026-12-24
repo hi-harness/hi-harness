@@ -29,6 +29,10 @@ test('assistant Markdown renders readable structure with inert source HTML and w
     '  keep_indentation',
     '```',
     '',
+    '```',
+    'plain block',
+    '```',
+    '',
     '| 事项 | 时间 |',
     '| --- | --- |',
     '| 整理 | 周五 |',
@@ -49,10 +53,17 @@ test('assistant Markdown renders readable structure with inert source HTML and w
   assert.match(html, /本地文件.*命令/);
   assert.match(html, /行程示意/);
   assert.doesNotMatch(html, /<img|target=|javascript:|route\.png/);
-  assert.match(
-    html,
-    /<pre><code class="language-sh">printf &quot;&lt;计划&gt;&quot;\n  keep_indentation\n<\/code><\/pre>/,
-  );
+  // Fenced blocks render a header with the language label and a copy action,
+  // and highlighted spans for a registered language.
+  assert.match(html, /<span class="code-block-language">sh<\/span>/);
+  assert.match(html, /<span class="code-block-language">text<\/span>/);
+  assert.match(html, /class="code-block-copy"/);
+  assert.match(html, /复制代码/);
+  assert.match(html, /class="hljs language-sh"/);
+  assert.match(html, /<span class="hljs-built_in">printf<\/span>/);
+  assert.match(html, /keep_indentation/);
+  assert.match(html, /plain block/);
+  assert.doesNotMatch(html, /class="hljs language-plain"/);
   assert.match(html, /class="markdown-table"><table>/);
   assert.match(html, /<td>周五<\/td>/);
   assert.match(html, /&lt;script&gt;/);
@@ -92,4 +103,109 @@ test('local attachment paths survive spaces and Markdown delimiters without form
     <MessageMarkdown text="![bad](file:///etc/password) ![remote](https://example.com/a.png)" />,
   );
   assert.doesNotMatch(untrusted, /data-image-path=|<img/);
+});
+
+test('CJK punctuation supports emphasis without changing code or link destinations', () => {
+  const text =
+    '中国古代律学称之为**“往而不返”**。也称*「示例」*。 `**“原文”**` [示例](https://example.org/a_b)';
+  const html = renderToStaticMarkup(<MessageMarkdown text={text} />);
+  assert.ok(html.includes('称之为<strong>“往而不返”</strong>。'));
+  assert.ok(html.includes('也称<em>「示例」</em>。'));
+  assert.ok(html.includes('<code>**“原文”**</code>'));
+  assert.ok(html.includes('href="https://example.org/a_b"'));
+});
+
+test('inline and display math coexist with prices, literal code and footnotes', () => {
+  const text = [
+    'Pay $5 and $10. Ratio $2:1$.[^note]',
+    '$$\\frac{3}{2}$$',
+    '$$\nx^2\n$$',
+    '`$x$`',
+    '```ts\nconst cost = "$5 and $10";\n```',
+    '[^note]: Details',
+  ].join('\n\n');
+  const html = renderToStaticMarkup(<MessageMarkdown text={text} />);
+  assert.equal((html.match(/class="katex"/g) ?? []).length, 3);
+  assert.equal((html.match(/class="katex-display"/g) ?? []).length, 2);
+  assert.ok(html.includes('$5 and $10'));
+  assert.ok(html.includes('<code>$x$</code>'));
+  // Highlighting wraps tokens in spans, so compare the code text without markup.
+  const code = html.slice(html.indexOf('<pre>'), html.indexOf('</pre>')).replace(/<[^>]+>/g, '');
+  assert.ok(code.includes('const cost = &quot;$5 and $10&quot;'));
+  assert.ok(html.includes('data-footnote-ref'));
+});
+
+test('malformed math stays visible and untrusted TeX cannot create links or images', () => {
+  const text = String.raw`$\frac{$ and $\href{https://example.org}{click}$ and $\includegraphics{https://example.org/x}$`;
+  const html = renderToStaticMarkup(<MessageMarkdown text={text} />);
+  assert.ok(html.includes('katex-error'));
+  assert.doesNotMatch(html, /<a |<img/);
+});
+
+test('escaped prices and fenced math examples remain literal alongside real math', () => {
+  const text = ['\\$5 and \\$10. $x^2$', '```math\n$x+y$\n```'].join('\n\n');
+  const html = renderToStaticMarkup(<MessageMarkdown text={text} />);
+  assert.equal((html.match(/class="katex"/g) ?? []).length, 1);
+  assert.ok(html.includes('$5 and $10'));
+  assert.ok(html.includes('<pre><code>$x+y$'));
+});
+
+for (const formula of ['2 x + 1', '3 y - 2', '2 + 3 = 5']) {
+  test(`digit-leading formula renders as math: ${formula}`, () => {
+    const html = renderToStaticMarkup(<MessageMarkdown text={`$${formula}$`} />);
+    assert.ok(
+      html.includes('<annotation encoding="application/x-tex">' + formula + '</annotation>'),
+    );
+  });
+}
+
+test('prices stay literal beside other prices, emphasis, inline code and escaped dollars', () => {
+  for (const [source, rendered] of [
+    ['$5 and $10', '$5 and $10'],
+    ['$5、$10，合计$15。', '$5、$10，合计$15。'],
+    ['$5 **or** $10', '$5 <strong>or</strong> $10'],
+    ['Pay $5 with `fee$code$`', 'Pay $5 with <code>fee$code$</code>'],
+    [String.raw`$5 and \$ in prose`, '$5 and $ in prose'],
+  ] as const) {
+    const html = renderToStaticMarkup(<MessageMarkdown text={source} />);
+    assert.ok(html.includes('<p>' + rendered + '</p>'), source);
+    assert.doesNotMatch(html, /katex/, source);
+  }
+});
+
+test('a price before a formula keeps its dollar and leaves the whole formula intact', () => {
+  for (const formula of ['x^2', '2 x + 1']) {
+    const html = renderToStaticMarkup(<MessageMarkdown text={`$5 and $${formula}$`} />);
+    assert.match(html, /<p>\$5 and <span class="katex">/);
+    assert.ok(
+      html.includes('<annotation encoding="application/x-tex">' + formula + '</annotation>'),
+    );
+    assert.equal((html.match(/class="katex"/g) ?? []).length, 1);
+  }
+});
+
+test('Chinese prose keeps prices literal and adjacent formulas intact', () => {
+  for (const [prefix, formula] of [
+    ['$5，公式', 'x^2'],
+    ['$5。', 'x^2'],
+    ['$5：', '2 x + 1'],
+    ['$5、$10；公式：', '3 y - 2'],
+    ['$12.50，', 'x^2'],
+    ['$5与', 'x^2'],
+  ] as const) {
+    const html = renderToStaticMarkup(<MessageMarkdown text={`${prefix}$${formula}$`} />);
+    assert.ok(html.includes('<p>' + prefix + '<span class="katex">'), prefix);
+    assert.ok(
+      html.includes('<annotation encoding="application/x-tex">' + formula + '</annotation>'),
+    );
+    assert.equal((html.match(/class="katex"/g) ?? []).length, 1);
+    assert.match(html, /<\/span><\/p>/);
+  }
+});
+
+test('a price before wrapped math preserves Markdown emphasis and parentheses', () => {
+  const html = renderToStaticMarkup(<MessageMarkdown text="$5 and (**$x^2$**)" />);
+  assert.match(html, /<p>\$5 and \(<strong><span class="katex">/);
+  assert.match(html, /<annotation encoding="application\/x-tex">x\^2<\/annotation>/);
+  assert.match(html, /<\/strong>\)<\/p>/);
 });

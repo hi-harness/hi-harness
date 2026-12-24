@@ -12,17 +12,24 @@ import type {
 import type { StorageService } from '@hi-harness/storage';
 
 export interface PluginHostDependencies {
+  validateActivation?(manifest: import('@hi-harness/contracts').PluginManifest): void;
   /** Trusted installation authority on the Runtime machine. The host chooses the target. */
   packages?: {
     root: string;
     install(spec: string, target: string): Promise<void>;
-    latestVersion?(name: string): Promise<string>;
+    latestVersion?(
+      name: string,
+    ): Promise<string | { version: string; runtimeApi?: string | undefined }>;
   };
   mountChannel?(
     context: RequestContext,
     plugin: import('./api.js').PackageChannel,
     restore: boolean,
+    trial?: import('./trial.js').PluginTrial,
+    dataId?: string,
   ): Promise<import('./api.js').PluginLifecycle>;
+  purgeChannel?(context: RequestContext, dataId: string): Promise<void>;
+  purgeSecrets?(context: RequestContext, dataId: string): Promise<void>;
   displayLanguage?(): Promise<IdeaLocale>;
   ideaBindings?(
     pluginId: string,
@@ -41,7 +48,7 @@ export interface PluginHostDependencies {
   };
   secrets?(
     context: RequestContext,
-    pluginId: string,
+    dataId: string,
   ): import('./api.js').PluginHostContext['secrets'];
   registry?: import('./registry.js').PluginRegistry;
   /** Unintercepted authority for plugin configuration and desired state. */

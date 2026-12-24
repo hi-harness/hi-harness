@@ -33,6 +33,9 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
     var onPetVisibilityChanged: ((Bool) -> Void)?
+    var onPetFrameChanged: (() -> Void)?
+    private var petCompacted = false
+    var visiblePetFrame: NSRect? { petVisible ? pet?.frame : nil }
     var petVisibilityMenuTitle: String {
         petVisible ? DesktopLanguage.text("隐藏宠物", "Hide pet") : DesktopLanguage.text("展示宠物", "Show pet")
     }
@@ -52,11 +55,21 @@ private final class CompanionSpeechPanel: NSPanel {
             didMove()
         }
     }
-    @Published var items: [CompanionItem] = [] { didSet { updateStatusItem(); onUnreadChanged?() } }
+    @Published var items: [CompanionItem] = [] { didSet { updateStatusItem(); onUnreadChanged?(); loadApprovalContexts() } }
+    @Published private(set) var confirmationContexts: [String: String] = [:]
+    @Published private(set) var confirming: String?
+    @Published private(set) var confirmationFailures = Set<String>()
+    @Published private(set) var submittedApprovals = Set<String>()
+    private var approvalLookup: Task<Void, Never>?
+    private var approvalDecision: Task<Void, Never>?
+    private var approvalItems: [CompanionItem]?
+    private var approvalIdentity: String?
     @Published var runningCount = 0
     @Published var queuedCount = 0
     @Published var activeWork: [CompanionWork] = []
-    @Published var connection = "connecting"
+    @Published var connection = "connecting" {
+        didSet { if connection == "signed-out" { usage.dismiss() } }
+    }
     @Published var agentName = DesktopLanguage.defaultAgentName
     @Published var notificationsEnabled = false
     @Published var notificationError = ""
@@ -76,6 +89,7 @@ private final class CompanionSpeechPanel: NSPanel {
     var isViewing: ((CompanionItem) -> Bool)?
     var isForeground: (() -> Bool)?
     private let accounts: DesktopAccounts?
+    lazy var usage = CompanionUsage(accounts: accounts)
     private let config: CollectorConfig?
     private let transport = LocalTransport()
     private lazy var sync = DesktopSync(session: transport.session)
@@ -193,6 +207,7 @@ private final class CompanionSpeechPanel: NSPanel {
     @objc func openHH() { open() }
     func close() {
         isClosed = true
+        resetApprovals()
         dismissSpeech(); speechPanel?.close(); speechPanel = nil
         budgetTask?.cancel(); budgetTask = nil
         generation = UUID(); refreshTask?.cancel(); reconnectTask?.cancel(); resultTask?.cancel(); pendingResults = []; sync.close()
@@ -228,6 +243,7 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
     func resetIdentity() {
+        resetApprovals()
         guard !isClosed else { return }
         dismissSpeech()
         budgetTask?.cancel(); budgetTask = nil
@@ -273,9 +289,13 @@ private final class CompanionSpeechPanel: NSPanel {
                 let raw = try await accounts.request("/v1/notifications")
                 let snapshot = try JSONDecoder().decode(CompanionSnapshot.self, from: JSONSerialization.data(withJSONObject: raw))
                 guard self.generation == current, !Task.isCancelled else { return }
+                if self.connection != "connected" { self.clearApprovalContexts() }
                 self.connection = "connected"; self.retry = 0
                 self.runningCount = snapshot.runningCount; self.queuedCount = snapshot.queuedCount
                 self.activeWork = snapshot.activeWork ?? []
+                let keys = Set(snapshot.items.map(\.key))
+                self.confirmationFailures.formIntersection(keys)
+                self.submittedApprovals.formIntersection(keys)
                 self.allItems = snapshot.items
                 let fresh = self.ledger.receive(snapshot.items)
                 for item in snapshot.items where self.isViewing?(item) == true {
@@ -623,6 +643,89 @@ private final class CompanionSpeechPanel: NSPanel {
             completionHandler()
         }
     }
+    private func resetApprovals() {
+        approvalDecision?.cancel(); approvalDecision = nil
+        confirming = nil; confirmationFailures = []; submittedApprovals = []
+        clearApprovalContexts()
+    }
+
+    private func clearApprovalContexts() {
+        approvalLookup?.cancel(); approvalLookup = nil
+        approvalItems = nil; approvalIdentity = nil; confirmationContexts = [:]
+    }
+
+    // Only the open panel needs details. Keep them out of the ledger and notification previews.
+    private func loadApprovalContexts() {
+        guard panel?.isVisible == true, !preview, let accounts else { return }
+        guard connection == "connected" else { clearApprovalContexts(); return }
+        let pending = items.filter { $0.approvalPath != nil }
+        if let approvalItems, approvalIdentity == accounts.identity.revision,
+           pending.elementsEqual(approvalItems, by: { $0.matchesApproval($1) }) { return }
+        clearApprovalContexts()
+        guard !pending.isEmpty else { return }
+        approvalItems = pending
+        let identity = accounts.identity.revision
+        approvalIdentity = identity
+        approvalLookup = Task { [weak self] in
+            var loaded = Set<String>()
+            var retryOnRefresh = false
+            for item in pending {
+                guard !Task.isCancelled, identity == accounts.identity.revision,
+                      let path = item.approvalPath, let runId = item.runId else { return }
+                let url = path + "?runId=" + runId
+                guard loaded.insert(url).inserted else { continue }
+                let result: [String: Any]?
+                do {
+                    result = try await accounts.request(url, timeout: 8) as? [String: Any]
+                } catch let error as BridgeError where ["not_found", "not_implemented", "gateway_http_404"].contains(error.code) {
+                    continue // Older gateways retain the review-only action.
+                } catch {
+                    retryOnRefresh = true
+                    continue
+                }
+                guard !Task.isCancelled, identity == accounts.identity.revision else { return }
+                guard result?["runId"] as? String == runId,
+                      let requests = result?["requests"] as? [[String: Any]] else { continue }
+                for row in pending where row.runId == runId && row.conversationId == item.conversationId {
+                    if let request = requests.first(where: { $0["id"] as? String == row.approvalId }),
+                       let context = row.confirmationContext(request) {
+                        self?.confirmationContexts[row.key] = context
+                    }
+                }
+            }
+            // A transient GET failure must not cache a missing context across snapshots.
+            if retryOnRefresh, !Task.isCancelled, identity == accounts.identity.revision {
+                self?.approvalItems = nil
+            }
+        }
+    }
+
+    func confirmOnce(_ item: CompanionItem) {
+        guard !isClosed, connection == "connected", let accounts, confirming == nil,
+              let path = item.approvalPath, let runId = item.runId, let approvalId = item.approvalId,
+              let identity = approvalIdentity, accounts.identity.revision == identity,
+              !submittedApprovals.contains(item.key), !confirmationFailures.contains(item.key),
+              items.contains(where: { $0.matchesApproval(item) }), confirmationContexts[item.key] != nil else { return }
+        confirming = item.key
+        let current = generation
+        approvalDecision = Task { [weak self] in
+            guard let self, !Task.isCancelled, self.generation == current else { return }
+            defer {
+                if self.generation == current { self.confirming = nil; self.approvalDecision = nil }
+            }
+            guard accounts.identity.revision == identity, self.items.contains(where: { $0.matchesApproval(item) }) else { return }
+            let body = ["runId": runId, "approvalId": approvalId, "decision": "allow"]
+            let result = try? await accounts.request(path, post: true, body: body, timeout: 8) as? [String: Any]
+            guard !Task.isCancelled, self.generation == current, accounts.identity.revision == identity else { return }
+            if self.items.contains(where: { $0.matchesApproval(item) }) {
+                if result?["status"] as? String == "accepted" { self.submittedApprovals.insert(item.key) }
+                else { self.confirmationFailures.insert(item.key) }
+            }
+            // Let the server resolve the item without holding the submit lock through a refresh.
+            if self.refreshTask == nil { self.refresh() } else { self.scheduleRefresh() }
+        }
+    }
+
     @objc func togglePanel() {
         guard !isClosed else { return }
         dismissSpeech()
@@ -641,16 +744,22 @@ private final class CompanionSpeechPanel: NSPanel {
         guard let pet, let panel else { return }
         let target = NSPoint(x: pet.frame.maxX - panel.frame.width - 10, y: pet.frame.maxY + 8)
         panel.setFrameOrigin(clamped(target, size: panel.frame.size)); panel.makeKeyAndOrderFront(nil)
+        loadApprovalContexts()
         let mouseDown: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: mouseDown, handler: { [weak self] event in
-            if let self, event.window !== self.panel, event.window !== self.pet { self.dismissPanel() }
+            if let self, event.window !== self.panel, event.window !== self.pet { self.dismissUsageOrPanel() }
             return event
         }) { panelClickMonitors.append(monitor) }
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mouseDown, handler: { [weak self] _ in
-            self?.dismissPanel()
+            self?.dismissUsageOrPanel()
         }) { panelClickMonitors.append(monitor) }
     }
+    func dismissUsageOrPanel() {
+        if usage.mode != .closed { usage.dismiss() } else { dismissPanel() }
+    }
     func dismissPanel() {
+        usage.dismiss()
+        clearApprovalContexts()
         for monitor in panelClickMonitors { NSEvent.removeMonitor(monitor) }
         panelClickMonitors.removeAll()
         panel?.orderOut(nil)
@@ -664,6 +773,7 @@ private final class CompanionSpeechPanel: NSPanel {
         guard let pet else { return }
         let wasVisible = petVisible
         petVisible = true
+        guard !petCompacted else { return }
         if !wasVisible { pet.alphaValue = 0 }
         pet.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in
@@ -672,6 +782,18 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
     func hidePet() { dismissSpeech(); pet?.orderOut(nil); petVisible = false; dismissPanel() }
+    func setPetCompacted(_ compacted: Bool) {
+        guard compacted != petCompacted else { return }
+        petCompacted = compacted
+        if compacted {
+            dismissSpeech()
+            dismissPanel()
+            pet?.orderOut(nil)
+        } else if petVisible {
+            pet?.alphaValue = 1
+            pet?.orderFrontRegardless()
+        }
+    }
     private func clamped(_ point: NSPoint, size: NSSize) -> NSPoint {
         let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(NSRect(origin: point, size: size)) }) ?? NSScreen.main ?? NSScreen.screens[0]
         let frame = screen.visibleFrame
@@ -681,6 +803,7 @@ private final class CompanionSpeechPanel: NSPanel {
         guard let pet else { return }
         defaults.set(NSStringFromPoint(pet.frame.origin), forKey: "companion.position")
         if speech != nil { positionSpeech() }
+        onPetFrameChanged?()
     }
     @discardableResult private func showSpeech(_ candidates: [CompanionItem]) -> Bool {
         guard !candidates.isEmpty, !isMuted, isForeground?() != true, pet?.isVisible == true, panel?.isVisible != true,

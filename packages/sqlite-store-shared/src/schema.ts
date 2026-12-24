@@ -7,7 +7,7 @@ export function assertSqlIdentifier(name: string, label = 'SQL identifier'): str
   return name;
 }
 
-export const SQLITE_V2_SCHEMA_VERSION = 1;
+export const SQLITE_V2_SCHEMA_VERSION = 2;
 
 const OUTPUT_INDEX_COLUMNS =
   'tenant,account,agent,id,principal,fingerprint,run,merged,status,item,created,reserved,text,outstanding';
@@ -110,6 +110,24 @@ export const MIGRATION_QUARANTINE_TABLE_SQL = `CREATE TABLE IF NOT EXISTS migrat
   quarantined_at TEXT NOT NULL
 ) STRICT;`;
 
+export const DEVICE_GRANTS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS device_grants (
+  device_id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  platform TEXT NOT NULL CHECK (platform IN ('desktop', 'ios', 'android', 'web')),
+  device_name TEXT NOT NULL,
+  grant_source TEXT NOT NULL CHECK (grant_source IN ('pairing', 'password')),
+  created_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  revoked_at TEXT,
+  FOREIGN KEY (tenant_id, account_id) REFERENCES accounts(tenant_id, account_id)
+) STRICT;`;
+
+export const DEVICE_GRANTS_INDEX_STATEMENTS: readonly string[] = [
+  'CREATE INDEX IF NOT EXISTS device_grants_account ON device_grants(tenant_id, account_id);',
+  'CREATE INDEX IF NOT EXISTS account_sessions_device ON account_sessions(device_id) WHERE device_id IS NOT NULL;',
+];
+
 /**
  * Table-only DDL for `shared.sqlite` (global singleton file, `agentId === ''`).
  */
@@ -123,9 +141,11 @@ CREATE TABLE IF NOT EXISTS accounts (
   CHECK ((password_hash IS NOT NULL AND external_provider IS NULL AND external_subject IS NULL)
     OR (password_hash IS NULL AND external_provider IS NOT NULL AND external_subject IS NOT NULL))
 ) STRICT;
+${DEVICE_GRANTS_TABLE_SQL}
 CREATE TABLE IF NOT EXISTS account_sessions (
   token_hash TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, account_id TEXT NOT NULL,
   expires_at TEXT NOT NULL,
+  device_id TEXT REFERENCES device_grants(device_id),
   FOREIGN KEY (tenant_id, account_id) REFERENCES accounts(tenant_id, account_id)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS account_profiles (
@@ -143,6 +163,7 @@ ${MIGRATION_QUARANTINE_TABLE_SQL}`;
 
 export const SHARED_INDEX_STATEMENTS: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS account_sessions_expiry ON account_sessions(expires_at);',
+  ...DEVICE_GRANTS_INDEX_STATEMENTS,
 ];
 
 export const SHARED_INDEXES_SQL = SHARED_INDEX_STATEMENTS.join('\n');

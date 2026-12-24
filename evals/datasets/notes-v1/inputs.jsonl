@@ -1,0 +1,2 @@
+{"id":"hit","input":{"query":"juniper","mode":"keyword","topK":1}}
+{"id":"empty","input":{"query":"pomegranate","mode":"keyword","topK":1}}

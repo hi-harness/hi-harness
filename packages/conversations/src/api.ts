@@ -20,12 +20,23 @@ import type {
 import type { ConversationRunUpdate } from './ports.js';
 
 export interface ExternalMessageInput {
+  /** Host-only reservation check. Runs atomically with a new external message, never on replay. */
+  beforeCommit?: (tx: import('@hi-harness/storage').StorageTransaction) => Promise<void>;
   conversationId: string;
   messageKey: string;
   text: string;
   sourceRef: string;
+  transcriptOnly?: true;
 }
 export interface DeliverMessageInput {
+  /** Trusted host operations that neither wake nor steer the model. */
+  transcriptOnly?: true;
+  /** Host-only. Identify the external receipt of a command stored before transcriptOnly. */
+  legacyTranscriptReceipt?: (
+    messageId: string,
+  ) => Pick<ExternalMessageInput, 'messageKey' | 'sourceRef'>;
+  /** Host-only. Commit attachment ownership in the message transaction, before dispatch. */
+  bindAttachments?: (tx: import('@hi-harness/storage').StorageTransaction) => Promise<void>;
   /** Trusted Event receiver's admission token, revalidated atomically before enqueuing. */
   eventAdmission?: { runId: string | null };
   /** 仅控制聊天展示：省略显示 text，非空替换文案，空串隐藏无引用消息；模型仍使用 text。 */
@@ -67,7 +78,7 @@ export interface ConversationModelUpgrade {
 export interface ConversationService {
   sidechatConversations(
     context: RequestContext,
-    page?: { limit: number; before?: string; onlyId?: string },
+    page?: { limit: number; before?: string; onlyId?: string; archived?: boolean },
   ): Promise<ConversationView[]>;
   setSidechatOrigin(
     context: RequestContext,
@@ -77,6 +88,12 @@ export interface ConversationService {
   sidechatFolders(
     context: RequestContext,
   ): Promise<import('@hi-harness/contracts').SidechatFolder[]>;
+  saveSidechatFork(
+    context: RequestContext,
+    input: import('@hi-harness/contracts').ForkSidechatInput & { messageId: string },
+    creationKey: string,
+    nativeSessionId: string,
+  ): Promise<string>;
   manageSidechats(
     context: RequestContext,
     command: import('@hi-harness/contracts').SidechatCommand,
@@ -103,7 +120,11 @@ export interface ConversationService {
     context: RequestContext,
     input: import('@hi-harness/contracts').CardResponse & { conversationId: string },
   ): Promise<DeliveryReceipt>;
-  deliver(context: RequestContext, input: DeliverMessageInput): Promise<DeliveryReceipt>;
+  deliver(
+    context: RequestContext,
+    input: DeliverMessageInput,
+    dispatchPermission?: import('@hi-harness/contracts').RuntimePermission | null,
+  ): Promise<DeliveryReceipt>;
   /** Atomically returns/creates the unique main conversation of the selected Agent. */
   main(context: RequestContext): Promise<ConversationView>;
   goal(
@@ -118,10 +139,16 @@ export interface ConversationService {
     permission?: import('@hi-harness/contracts').RuntimePermission | null,
     sidechatDefault?: import('@hi-harness/contracts').RuntimeModelSelection,
   ): Promise<void>;
-  /** Compatibility entry: creates the main conversation only when absent; never a second one. */
+  /** Create a conversation once per client key. A draft can resolve its initial model before writing. */
   create(
     context: RequestContext,
-    input: { clientConversationId: string; title: string; historyProfileId?: string },
+    input: {
+      clientConversationId: string;
+      title: string;
+      historyProfileId?: string;
+      dispatchPermission?: import('@hi-harness/contracts').RuntimePermission | null;
+      prepareHistoryModel?: () => Promise<import('@hi-harness/contracts').RuntimeModelSelection>;
+    },
   ): Promise<ConversationView>;
   /** One-time, trusted upgrade of saved model preferences under the existing Runtime profiles. */
   upgradeModels(
@@ -196,6 +223,16 @@ export interface ConversationService {
     },
   ): Promise<MessageView>;
   steer(context: RequestContext, input: SendMessageInput & { runId: string }): Promise<MessageView>;
+  applySteerReceipt?(
+    context: RequestContext,
+    input: {
+      conversationId: string;
+      runId: string;
+      inputId: string;
+      attemptId?: string;
+      receipt: import('@hi-harness/contracts').RuntimeControlReceipt;
+    },
+  ): Promise<void>;
   /** Consistent notification facts: all on a cold read, affected turns on an available cursor. */
   attentionInput(
     context: RequestContext,
@@ -260,7 +297,12 @@ export interface ConversationService {
   changes(context: RequestContext, cursor: string, limit?: number): Promise<ConversationChanges>;
   getRun(context: RequestContext, runId: string): Promise<TurnView>;
   cancelTurn(context: RequestContext, conversationId: string, turnId: string): Promise<TurnView>;
-  reconcileTurn(context: RequestContext, conversationId: string, turnId: string): Promise<TurnView>;
+  /** Without a turn ID, reconcile the latest unresolved outcome in this conversation. */
+  reconcileTurn(
+    context: RequestContext,
+    conversationId: string,
+    turnId?: string,
+  ): Promise<TurnView>;
   acceptRunResult(
     context: RequestContext,
     turnId: string,

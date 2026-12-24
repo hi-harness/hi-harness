@@ -4,6 +4,12 @@ import type {
   RuntimeCapabilities,
   RuntimeKind,
 } from '@hi-harness/contracts';
+export type ReadConversationTranscript = (
+  nativeSessionId: string,
+) => Promise<
+  (import('@hi-harness/contracts').RuntimeHistoryPage & { external: boolean }) | undefined
+>;
+
 export interface RuntimeProfile {
   profileId: string;
   kind: RuntimeKind;
@@ -11,6 +17,12 @@ export interface RuntimeProfile {
   /** Set to false when the native protocol has no hi harness tool bridge. */
   hostTools?: boolean;
 
+  /** Opening a session may require credentials that are unavailable at selection time. */
+  deferSessionCreation?: boolean;
+  permissionModes?: readonly import('@hi-harness/contracts').RuntimePermission[];
+  reportsChildSessions?: boolean;
+  /** Native history can list both product conversations and external sessions. */
+  useConversationTranscript?: boolean;
   modelProtocols?: readonly import('@hi-harness/contracts').RuntimeModelProtocol[];
   /** Derived product default; omitted preserves an explicit native profile policy. */
   defaultPermission?: import('@hi-harness/contracts').RuntimePermission;
@@ -62,6 +74,8 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
   cardTools?: 'host' | 'native';
   /** Whether this trusted Profile supports creating and continuing hi harness sidechats. */
   sidechat?: boolean;
+  /** Driver-declared native sidechat forks available without opening a connection. */
+  sidechatForks?: import('@hi-harness/harness-adapter').SidechatForkCapabilities;
   /** Whether this trusted Profile supports browsing and reading external native history. */
   nativeHistory?: boolean;
   /**
@@ -82,10 +96,13 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
       | Promise<import('@hi-harness/harness-adapter').Harness>;
     provider?(
       resource: () => Promise<import('@hi-harness/harness-adapter').Harness>,
+      readTranscript?: ReadConversationTranscript,
     ): import('@hi-harness/contracts').SessionReferenceProvider;
   };
   resourceEndpoint?: string;
   managedEntry?: boolean;
+  /** This profile consumes Runtime-managed credentials even with an explicit command. */
+  managedCredentials?: boolean;
   artifactRoot?: string;
   /** Isolated one-shot transport using this profile's native sidechat credentials. */
   sidechatTitleInference?(
@@ -218,6 +235,10 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
   ): Promise<string>;
   referenceProviders(
     context: RequestContext,
+    readTranscript?: (
+      profileId: string,
+      nativeId: string,
+    ) => ReturnType<ReadConversationTranscript>,
   ): import('@hi-harness/contracts').SessionReferenceProvider[];
   workspace(
     context: RequestContext,
@@ -225,6 +246,10 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
   ): ReturnType<import('@hi-harness/harness-adapter').Harness['workspace']>;
   /** Authorized profiles that support creating and continuing hi harness sidechats. */
   sidechatSources?(context: RequestContext): Pick<RuntimeProfile, 'profileId' | 'kind'>[];
+  sidechatForkCapabilities?(
+    context: RequestContext,
+    profileId: string,
+  ): RuntimeProfileConfiguration['sidechatForks'];
   /** Authorized profiles that expose external native history browsing and reading. */
   historySources(context: RequestContext): Pick<RuntimeProfile, 'profileId' | 'kind'>[];
   historyRoute?(
@@ -241,6 +266,16 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
       cursor?: string;
     },
   ): Promise<import('@hi-harness/contracts').RuntimeHistorySessionPage>;
+  forkSidechat?(
+    context: RequestContext,
+    session: Pick<
+      import('@hi-harness/contracts').ConversationSession,
+      'nativeSessionId' | 'nativeSessionVersion' | 'profileId' | 'kind'
+    >,
+    lastTurnId: string | undefined,
+    beforeDispatch: () => Promise<void>,
+    verifyHistory?: (nativeTurnIds: readonly string[]) => Promise<string>,
+  ): Promise<string>;
   readHistorySession(
     context: RequestContext,
     profileId: string,
@@ -260,14 +295,22 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
     childThreadId: string,
     options?: { nativeSession?: boolean; parentThreadId?: string },
   ): Promise<import('@hi-harness/harness-adapter').RunResult | null>;
-  /** Register a trusted host-owned profile without restarting conversations. */
+  invalidateManagedCredentials(kind: RuntimeProfile['kind']): Promise<void>;
   invalidateManagedEntry(
     kind: RuntimeProfile['kind'],
     discoveredIdentity?: string | null,
   ): Promise<void>;
   defaultEntryPath(context: RequestContext, kind: RuntimeProfile['kind']): string | undefined;
+  /** Register a trusted host-owned profile without restarting conversations. */
   registerProfile(profile: RuntimeProfileConfiguration): void;
   list(context: RequestContext): RuntimeProfile[];
+  quotas(context: RequestContext): Promise<
+    {
+      profileId: string;
+      kind: RuntimeKind;
+      limits: readonly import('@hi-harness/harness-adapter').HarnessRateLimit[];
+    }[]
+  >;
   /** Cached desktop status. Undefined means the profile follows ordinary readiness checks. */
   desktopDefaultStatus?(
     context: RequestContext,

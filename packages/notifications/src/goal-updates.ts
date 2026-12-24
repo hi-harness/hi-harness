@@ -33,7 +33,7 @@ import {
   scanProgressInlineImages,
 } from './progress-inline-images.js';
 
-const INLINE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+export const INLINE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
 /** Legacy feed contract. */
 function toUpdate(progress: GoalProgress): GoalUpdate {
@@ -61,7 +61,7 @@ function toClientAttachment(att: ProgressAttachmentMeta): GoalUpdateV2Attachment
   };
 }
 
-async function resolveAuthorizedPathPair(
+export async function resolveAuthorizedPathPair(
   root: string,
   candidate: string,
 ): Promise<{ root: string; relative: string } | null> {

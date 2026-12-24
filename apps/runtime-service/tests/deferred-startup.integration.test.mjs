@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -271,11 +271,22 @@ test('createManagedHarnesses registerSaved gates waitUntilReady until startSaved
     join(root, 'desktop-harnesses.json'),
     JSON.stringify([{ kind: 'opencode', scope, port }]),
   );
+  const original = process.env;
+  t.after(() => {
+    process.env = original;
+  });
+  const configFile = join(root, 'user.json');
+  const configDirectory = join(root, 'user-config');
+  const configTrace = join(root, 'opencode-paths.json');
+  process.env = { ...original, OPENCODE_CONFIG: configFile, OPENCODE_CONFIG_DIR: configDirectory };
+  await writeFile(configFile, '{"model":"user/model"}');
   const fakeServer = join(root, 'fake-opencode.mjs');
   await writeFile(
     fakeServer,
     [
       "import { createServer } from 'node:http';",
+      "import { writeFileSync } from 'node:fs';",
+      `writeFileSync(${JSON.stringify(configTrace)}, JSON.stringify([process.env.OPENCODE_CONFIG, process.env.OPENCODE_CONFIG_DIR]));`,
       "const port = Number(process.argv[process.argv.indexOf('--port') + 1]);",
       'const server = createServer((req, res) => {',
       "  res.writeHead(200, { 'content-type': 'application/json' });",
@@ -289,6 +300,7 @@ test('createManagedHarnesses registerSaved gates waitUntilReady until startSaved
   const registered = [];
   const control = {
     register: (profile) => registered.push(profile),
+    useHostOpenCode: async () => true,
     connection: async () => connFile,
   };
   const harnesses = createManagedHarnesses(root, root, {
@@ -312,6 +324,13 @@ test('createManagedHarnesses registerSaved gates waitUntilReady until startSaved
   await readyPromise;
   assert.equal(readyResolved, true);
   assert.equal(registered[0].isStarting(), false);
+  assert.deepEqual(JSON.parse(await readFile(configTrace, 'utf8')), [configFile, configDirectory]);
+  const { directory, writeProviders } = registered[0].driver.options;
+  await writeProviders({ 'hh-local': { name: 'Local' } });
+  const overlay = JSON.parse(await readFile(join(directory, '..', 'opencode.json'), 'utf8'));
+  assert.equal(overlay.provider['hh-local'].name, 'Local');
+  assert.equal(overlay.plugin.length, 1);
+  assert.equal(await readFile(configFile, 'utf8'), '{"model":"user/model"}');
   harnesses.close();
 
   // 2) Abort path: beginClose rejects pending waitUntilReady with harness_start_aborted.
@@ -323,6 +342,7 @@ test('createManagedHarnesses registerSaved gates waitUntilReady until startSaved
 
   await abortedHarnesses.registerSaved({
     register: (profile) => abortedRegistered.push(profile),
+    useHostOpenCode: async () => false,
     connection: async () => connFile,
   });
   assert.equal(abortedRegistered[0].isStarting(), true);
@@ -330,4 +350,40 @@ test('createManagedHarnesses registerSaved gates waitUntilReady until startSaved
   abortedHarnesses.beginClose();
   await assert.rejects(waitAbort, /harness_start_aborted/);
   assert.equal(abortedRegistered[0].isStarting(), false);
+});
+
+test('createManagedHarnesses registers a managed OpenClaw profile as a side chat source', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-managed-openclaw-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const port = await allocateFreePort();
+  const scope = { tenantId: 'default', accountId: 'alice', agentId: 'default' };
+  const connFile = join(root, 'native-connection.json');
+  await writeFile(connFile, JSON.stringify({ definition: { tools: [] }, registeredTools: [] }));
+  await writeFile(
+    join(root, 'desktop-harnesses.json'),
+    JSON.stringify([{ kind: 'openclaw', scope, port }]),
+  );
+  // The managed OpenClaw launch copies this plugin resource and rewrites its tool contracts.
+  await mkdir(join(root, 'harness-plugins', 'openclaw'), { recursive: true });
+  await writeFile(
+    join(root, 'harness-plugins', 'openclaw', 'openclaw.plugin.json'),
+    JSON.stringify({ contracts: { tools: [] } }),
+  );
+
+  // registerSaved only prepares and registers the profile; nothing is spawned here.
+  const registered = [];
+  const harnesses = createManagedHarnesses(root, root, {
+    discover: async () => ({ command: process.execPath, args: [join(root, 'unused.mjs')] }),
+  });
+  t.after(() => harnesses.close());
+
+  await harnesses.registerSaved({
+    register: (profile) => registered.push(profile),
+    connection: async () => connFile,
+  });
+  assert.equal(registered.length, 1);
+  assert.equal(registered[0].kind, 'openclaw');
+  // Managed OpenClaw must be side chat eligible like managed OpenCode, with history still gated.
+  assert.equal(registered[0].sidechat, true);
+  assert.equal(registered[0].nativeHistory, undefined);
 });

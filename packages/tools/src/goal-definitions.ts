@@ -136,7 +136,7 @@ export const goalToolInputs = {
         state: goalStates
           .optional()
           .describe(
-            '仅在用户明确要求暂停、恢复或取消，或已有完成依据时设置。paused 可改回 active；achieved、cancelled 不可再改。标记 achieved 前先用 goals_publish_progress 汇报依据。',
+            '仅在用户明确要求暂停、恢复或取消，或已有完成依据时设置。paused 可改回 active；achieved、cancelled 不可再改。标记 achieved 前先核实目标验收条件及全部未结束任务，仍有待办、进行中或待确认事项时保持跟进。最后一次任务或目标变更后，用 goals_publish_progress 发布 kind=update 的完成依据，再单独设置 achieved。',
           ),
       })
       .refine(nonEmpty, 'patch 不能为空')
@@ -289,7 +289,7 @@ export const goalToolInputs = {
           description: text
             .optional()
             .describe(
-              '维护定义、当前有效业务节点、相容批次范围、每单办理事实与必要 Markdown 入口，不追加执行流水或汇报历史。',
+              '维护定义、当前有效业务节点、相容批次范围、每单办理事实与必要 Markdown 入口，不追加执行流水或汇报历史。因外部材料待核实时，首行写明线索及所等原文，核实后用结果替换该行。仅当 worker=agent 且当前状态为 open 或 in_progress 时，才为此将 state 设为 in_progress；人工任务和 awaiting_confirmation 任务只更新描述，省略 state。',
             ),
           doneWhen: listEdit.optional().describe('修改可核实的验收条件，不用于记录进度。'),
           dependsOn: dependsOn.optional().describe(`整体替换前置任务列表。${dependsOnHint}`),
@@ -302,7 +302,7 @@ export const goalToolInputs = {
             .enum(['open', 'in_progress', 'awaiting_confirmation', 'done', 'closed'])
             .optional()
             .describe(
-              'done 表示该 Task 已完成。仅当 Task 的 worker=human 时，标记 done 前须取得用户对该事项的明确完成确认。仅在误标完成时重新打开。',
+              'done 表示该 Task 已完成。仅当 Task 的 worker=human 时，标记 done 前须取得用户对该事项的明确完成确认。若原任务在等原文，重读同一条通知预览不能作为核实依据。仅在误标完成时重新打开。',
             ),
         })
         .refine(nonEmpty, 'patch 不能为空')

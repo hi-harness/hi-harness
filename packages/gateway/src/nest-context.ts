@@ -8,6 +8,7 @@ export interface GatewayRequest extends IncomingMessage {
   routeTemplate?: string;
   requestId: string;
   context: RequestContext;
+  deviceSession?: boolean;
   httpError?: unknown;
   httpErrorCode?: string;
   runtimeConnection?: {
@@ -27,4 +28,6 @@ export interface GatewayContext {
   active: Set<Promise<void>>;
   draining: boolean;
   allowRegistration: boolean;
+  surface: 'default' | 'direct_access';
+  isLocalRequest(request: IncomingMessage): boolean;
 }

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
-import { access, readFile } from 'node:fs/promises';
+import { access, glob, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
+import {
+  checkAuthorDependencies,
+  checkAuthorImport,
+} from '../../packages/plugin-sdk/src/author-boundary.ts';
 import { findWorkspaces, root, sourceFiles } from './workspaces.mjs';
 
 const workspaces = await findWorkspaces();
@@ -11,7 +15,7 @@ const solution = JSON.parse(await readFile(path.join(root, 'tsconfig.json'), 'ut
 assert.deepEqual(
   solution.references.map(({ path: value }) => path.resolve(root, value)).sort(),
   workspaces
-    .filter(({ manifest }) => manifest.hhPlugin?.kind !== 'pet')
+    .filter(({ manifest }) => !['pet', 'theme'].includes(manifest.hhPlugin?.kind))
     .flatMap(({ directory, manifest }) =>
       manifest.hhPlugin?.ui?.bundleDesktop
         ? [path.resolve(root, directory), path.resolve(root, directory, 'tsconfig.browser.json')]
@@ -21,9 +25,58 @@ assert.deepEqual(
   'Root TypeScript references must cover every workspace',
 );
 
+const sdkPackage = JSON.parse(
+  await readFile(path.join(root, 'packages/plugin-sdk/npm/package.json'), 'utf8'),
+);
+checkAuthorDependencies(sdkPackage);
+assert.deepEqual(
+  Object.keys(sdkPackage.exports).sort(),
+  ['.', './browser'],
+  'Unexpected public plugin SDK entry',
+);
+const example = JSON.parse(
+  await readFile(path.join(root, 'tests/fixtures/clock/package.json'), 'utf8'),
+);
+checkAuthorDependencies(example);
+
+// Bundled integrations already use these private adapters. Do not silently extend that
+// exception to new plugins or to packages meant for npm.
+const bundledAdapters = {
+  'channels/composio': ['fs'],
+  'channels/dingtalk': ['fs'],
+  'channels/feishu': ['fs', 'credentials'],
+  'decisions/jev': ['jev-client'],
+  'decisions/llm': ['prompts', 'model-usage'],
+  'decisions/openai': ['openai-decisions-client'],
+  'extensions/hi-harness-chrome': [
+    'client-sdk',
+    'events',
+    'fs',
+    'prompts',
+    'storage',
+    'credentials',
+  ],
+  'models/openai-asr': ['fs'],
+  'models/openai-images': ['fs'],
+  'models/openai-tts': ['fs'],
+  'storage/sqlite': ['fs', 'sqlite-store-shared', 'storage'],
+};
 const graph = new Map();
 for (const { directory, manifest } of workspaces) {
   const label = manifest.name;
+  const authorPackage = Boolean(manifest.hhPlugin?.entry);
+  if (authorPackage) checkAuthorDependencies(manifest, ['@hi-harness/plugin-sdk']);
+  else if (directory.startsWith('plugins/')) {
+    const allowed = [
+      'plugin-sdk',
+      'contracts',
+      ...(bundledAdapters[directory.slice('plugins/'.length)] ?? []),
+    ];
+    checkAuthorDependencies(
+      manifest,
+      allowed.map((name) => '@hi-harness/' + name),
+    );
+  }
   const isHarnessSdk = directory === 'packages/harness-adapter';
   assert.ok(label.startsWith('@hi-harness/'), `${directory}: expected @hi-harness scope`);
   if (isHarnessSdk)
@@ -67,24 +120,28 @@ for (const { directory, manifest } of workspaces) {
   }
   if (label === '@hi-harness/contracts')
     assert.equal(internal.length, 0, 'contracts must be independent');
-  if (manifest.hhPlugin?.kind === 'pet') {
-    assert.ok(directory.startsWith('plugins/pets/'), `${label}: Pet assets belong in plugins/pets`);
-    assert.equal(internal.length, 0, `${label}: declarative Pets have no runtime dependencies`);
+  if (['pet', 'theme'].includes(manifest.hhPlugin?.kind)) {
+    const kind = manifest.hhPlugin.kind;
+    assert.ok(
+      directory.startsWith('plugins/' + kind + 's/'),
+      `${label}: incorrect asset plugin directory`,
+    );
+    assert.equal(internal.length, 0, `${label}: declarative plugins have no runtime dependencies`);
     assert.equal(
       Object.keys(dependencies).length,
       0,
-      `${label}: declarative Pets cannot execute code`,
+      `${label}: declarative plugins cannot execute code`,
     );
-    assert.equal(manifest.exports['./manifest'], './pet.json');
-    assert.equal(manifest.exports['.'], './pet.json');
-    await access(path.join(root, directory, 'pet.json'));
+    assert.equal(manifest.exports['./manifest'], './' + kind + '.json');
+    assert.equal(manifest.exports['.'], './' + kind + '.json');
+    await access(path.join(root, directory, kind + '.json'));
     continue;
   }
   const config = JSON.parse(await readFile(path.join(root, directory, 'tsconfig.json'), 'utf8'));
   assert.deepEqual(
     (config.references ?? []).map(({ path: value }) => path.resolve(root, directory, value)).sort(),
     internal
-      .filter((name) => byName.get(name).manifest.hhPlugin?.kind !== 'pet')
+      .filter((name) => !['pet', 'theme'].includes(byName.get(name).manifest.hhPlugin?.kind))
       .map((name) => path.resolve(root, byName.get(name).directory))
       .sort(),
     `${label}: dependencies and TypeScript references disagree`,
@@ -155,11 +212,13 @@ for (const { directory, manifest } of workspaces) {
     }
     visit(source);
     for (const specifier of specifiers) {
+      if (authorPackage) checkAuthorImport(specifier);
       if (/^(node:)?fs(?:\/promises)?$/.test(specifier)) {
         // SDK fingerprints and native Driver metadata/output stay independent of product file APIs.
         const harnessFile = [
           'packages/harness-adapter/src/session-bindings.ts',
           // Private CLI lifetime directories and native session paths belong to the standalone Driver.
+          'packages/harness-driver-antigravity/src/adapters/antigravity-settings.ts',
           'packages/harness-driver-pi/src/adapters/pi-rpc.ts',
           'packages/harness-driver-pi/src/adapters/pi.ts',
           'packages/harness-driver-pi/src/pi-extension.ts',
@@ -218,6 +277,34 @@ for (const { directory, manifest } of workspaces) {
         );
       }
     }
+  }
+}
+
+// The root eval CLI composes public packages as dev dependencies. Its dynamic
+// loaders resolve local, hash-checked modules. Check literal imports here.
+const evalRoot = path.join(root, 'evals');
+const { devDependencies } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+for await (const file of glob(
+  ['run.mjs', '{core,adapters,environments,graders,trajectories}/**/*.mjs'],
+  { cwd: evalRoot, exclude: ['**/node_modules/**'] },
+)) {
+  const full = path.join(evalRoot, file);
+  const { importedFiles } = ts.preProcessFile(await readFile(full, 'utf8'), true, true);
+  for (const { fileName: ref } of importedFiles) {
+    if (ref.startsWith('node:')) continue;
+    if (ref.startsWith('.')) {
+      assert.ok(
+        path.resolve(path.dirname(full), ref).startsWith(evalRoot + path.sep),
+        `${full}: relative import crosses eval boundary`,
+      );
+      continue;
+    }
+    const name = ref.split('/').slice(0, 2).join('/');
+    const subpath = ref === name ? '.' : '.' + ref.slice(name.length);
+    assert.ok(
+      devDependencies[name] === 'workspace:*' && byName.get(name)?.manifest.exports?.[subpath],
+      `${full}: undeclared or private eval import ${ref}`,
+    );
   }
 }
 

@@ -25,6 +25,7 @@
     "@hi-harness/plugin-hi-harness-chrome": "workspace:*",
     "@hi-harness/plugin-devtools": "workspace:*",
     "@hi-harness/decision-openai": "workspace:*",
+    "@hi-harness/decision-gemini": "workspace:*",
     "@hi-harness/channel-feishu": "workspace:*",
     "@hi-harness/channel-dingtalk": "workspace:*",
     "@hi-harness/channel-composio": "workspace:*",
@@ -34,7 +35,8 @@
     "@hi-harness/model-openai-tts": "workspace:*",
     "@hi-harness/storage-sqlite": "workspace:*",
     "@hi-harness/contracts": "workspace:*",
-    "@hi-harness/fs": "workspace:*"
+    "@hi-harness/fs": "workspace:*",
+    "@hi-harness/plugin-sdk": "workspace:*"
   },
   "hhDesktopAnalytics": {
     "entry": "./src/desktop-analytics.ts",
@@ -49,6 +51,7 @@
     "@hi-harness/pet-blue-cat": "workspace:*",
     "@hi-harness/pet-classic": "workspace:*",
     "@hi-harness/pet-fox-homie": "workspace:*",
+    "@hi-harness/theme-default": "workspace:*",
     "@hi-harness/pet-hi": "workspace:*",
     "@hi-harness/local-runtime-host": "workspace:*"
   }

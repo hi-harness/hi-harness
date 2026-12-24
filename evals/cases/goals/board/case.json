@@ -1,0 +1,26 @@
+{
+  "id": "goals.board",
+  "revision": 1,
+  "suites": ["goals", "offline"],
+  "scope": "e2e",
+  "adapter": "goal-board",
+  "environment": "./environment.json",
+  "dataset": {
+    "id": "goals.board",
+    "revision": 1,
+    "inputs": "./inputs.jsonl",
+    "labels": "./labels.jsonl"
+  },
+  "grader": {
+    "ref": "goal-board",
+    "revision": 1,
+    "params": {
+      "title": "R-42 release review",
+      "description": "Track missing pages for the R-42 release."
+    }
+  },
+  "window": {
+    "deadlineMs": 15000,
+    "observeUntilMs": 15000
+  }
+}

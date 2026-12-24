@@ -16,12 +16,15 @@ import type { GatewayOptions } from '@hi-harness/gateway';
 import type { LogThreshold } from '@hi-harness/observability';
 import type {
   AgentDefineProviderPlugin,
+  PluginHostDependencies,
   PluginRegistration,
   PluginStaticConfiguration,
 } from '@hi-harness/plugin-sdk';
 import type { StorageService } from '@hi-harness/storage';
 
 export interface RuntimeServiceHandle {
+  /** In-process control only. */
+  hubAccess?: Pick<import('./bootstrap/remote-access.js').RemoteAccessManager, 'getStatus'>;
   url: string;
   storage?: Pick<
     import('@hi-harness/storage').SqliteStorageHandle,
@@ -35,6 +38,7 @@ export interface RuntimeServiceHandle {
   /** Trusted, in-process desktop host control. Never exposed through the gateway. */
   localRuntimes?: {
     connection(scope: DataScope): Promise<string>;
+    useHostOpenCode?(scope: DataScope): Promise<boolean>;
     register(profile: RuntimeProfileConfiguration): void;
   };
 }
@@ -122,8 +126,11 @@ export interface RuntimeServiceDependencies {
   /** Optional distribution installer for trusted registry packages. */
   installPluginPackage?(spec: string, target: string): Promise<void>;
   /** A custom installer must supply its own registry lookup to enable plugin updates. */
-  latestPluginVersion?(name: string): Promise<string>;
+  latestPluginVersion?: NonNullable<PluginHostDependencies['packages']>['latestVersion'];
   canManageHarnesses?(context: RequestContext): Promise<boolean>;
+  openCodeSetup?: ReturnType<
+    typeof import('./launch/managed-harnesses.js').createManagedHarnesses
+  >['openCodeSetup'];
   connectManagedHarness?: ReturnType<
     typeof import('./launch/managed-harnesses.js').createManagedHarnesses
   >['connect'];
@@ -163,6 +170,8 @@ export interface RuntimeServiceDependencies {
       readSource(name: string, input: JsonValue): Promise<ToolResult>;
     },
   ): Promise<Record<string, JsonValue> | undefined>;
+  /** Optional override for local NIC IP discovery (primarily for deterministic IP-change tests). */
+  discoverLocalIps?: () => readonly string[];
   /** Install conversation tools and projections supplied by the distribution. */
   createConversationIntegration?(ports: {
     storage: StorageService;
@@ -346,6 +355,20 @@ export interface ModelProviderFileConfig {
   timeoutMs?: number;
   parameters?: Readonly<Record<string, JsonValue>>;
 }
+export interface HubAccessFileConfig {
+  enabled?: boolean;
+  relayUrl?: string;
+  relayToken?: string;
+  allowInsecureLoopbackHttp?: boolean;
+}
+export interface DirectAccessFileConfig {
+  enabled?: boolean;
+  host?: string;
+  port?: number;
+  advertisedEndpoints?: readonly string[];
+  tls?: { certFile: string; keyFile: string };
+}
+
 export interface HhConfigFile {
   version: 1;
   /** Validated and resolved by @hi-harness/memory at the configuration boundary. */
@@ -358,7 +381,10 @@ export interface HhConfigFile {
     ignoreUnknownIngestionChannels?: boolean;
   };
   logLevel?: LogThreshold;
-  gateway?: Partial<GatewayOptions>;
+  gateway?: Partial<GatewayOptions> & {
+    directAccess?: DirectAccessFileConfig;
+    hubAccess?: HubAccessFileConfig;
+  };
   databasePath?: string;
   runtimeConfigPath?: string;
   ingestionConfigPath?: string;
@@ -383,7 +409,10 @@ export interface HhConfigFile {
 export interface RuntimeServiceConfig {
   memory?: import('@hi-harness/memory').MemoryConfiguration;
   eventMaxAgeSeconds: number;
-  gateway: GatewayOptions;
+  gateway: GatewayOptions & {
+    directAccess?: DirectAccessFileConfig;
+    hubAccess?: HubAccessFileConfig;
+  };
   apiToken?: string;
   accounts: readonly LocalAccount[];
   logLevel: LogThreshold;

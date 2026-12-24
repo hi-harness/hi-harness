@@ -332,6 +332,7 @@ async function main(
         deferBackgroundStartup,
         bundledResources,
         harnessInstallations: installations,
+        openCodeSetup: harnesses.openCodeSetup,
         connectManagedHarness: harnesses.connect,
         ...dependencies,
         ...(storageControlToken ? { storageControlToken } : {}),

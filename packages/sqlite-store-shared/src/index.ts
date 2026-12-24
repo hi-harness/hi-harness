@@ -6,6 +6,8 @@ export {
 } from './pragma.js';
 export {
   assertSqlIdentifier,
+  DEVICE_GRANTS_INDEX_STATEMENTS,
+  DEVICE_GRANTS_TABLE_SQL,
   diagnosticPredicatesFor,
   dropOutputIndexTriggersSql,
   MIGRATION_QUARANTINE_TABLE_SQL,

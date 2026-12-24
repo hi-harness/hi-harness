@@ -21,10 +21,12 @@ test(
     const { WebSocketServer } = require('ws');
     const requests = [];
     let phase = 0;
+    let approved = false;
     const locale = process.env.HH_NATIVE_COMPANION_LOCALE === 'en' ? 'en' : 'zh-CN';
     const item = (key, action = false, conversationId = 'first-chat') => ({
       key,
       kind: action ? 'approval' : 'result',
+      ...(key === 'second-approval' && { runId: 'r2', approvalId: 'a2' }),
       conversationId,
       title: 'fixture',
       summary: '外部原文 / R&D',
@@ -53,7 +55,48 @@ test(
             agent: { agentId: req.headers['x-agent-id'], name: 'hi bot' },
           }),
         );
-      else if (req.url === '/v1/outputs/quick-output/claim')
+      else if (req.url === '/v1/runtime-profiles/quotas') {
+        res.end(
+          JSON.stringify([
+            {
+              profileId: 'local',
+              kind: 'codex',
+              limits: [
+                { windowMinutes: 300, remainingPercent: 83 },
+                { windowMinutes: 10080, remainingPercent: 12, resetsAt: 1893456000 },
+              ],
+            },
+            { profileId: 'other', kind: 'claude-code', limits: [] },
+          ]),
+        );
+      } else if (req.url === '/v1/chat/conversations/second-chat/approvals?runId=r2') {
+        res.end(
+          JSON.stringify({
+            runId: 'r2',
+            requests: [
+              {
+                id: 'a2',
+                source: 'native',
+                scope: 'run',
+                continuation: 'same-run',
+                kind: 'command',
+                details: { command: 'pwd', cwd: '/tmp' },
+              },
+            ],
+          }),
+        );
+      } else if (req.url === '/v1/chat/conversations/second-chat/approvals') {
+        assert.equal(req.headers['x-agent-id'], 'second');
+        assert.equal(req.method, 'POST');
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          assert.deepEqual(JSON.parse(body), { runId: 'r2', approvalId: 'a2', decision: 'allow' });
+          assert.equal(approved, false);
+          approved = true;
+          res.end(JSON.stringify({ status: 'accepted' }));
+        });
+      } else if (req.url === '/v1/outputs/quick-output/claim')
         res.end(JSON.stringify({ deliveryId: 'quick-delivery' }));
       else if (req.url === '/v1/outputs/quick-output/receipt') {
         let body = '';
@@ -86,7 +129,7 @@ test(
             items:
               req.headers['x-agent-id'] === 'second'
                 ? [
-                    item('second-approval', true, 'second-chat'),
+                    ...(approved ? [] : [item('second-approval', true, 'second-chat')]),
                     ...errors('second-chat'),
                     ...(phase >= 4 ? [item('second-fresh-approval', true, 'second-chat')] : []),
                     ...(phase >= 5 ? [item('second-next-approval', true, 'second-chat')] : []),
@@ -186,6 +229,7 @@ test(
           'DesktopEdition',
           'RuntimeLog',
           'CompanionState',
+          'CompanionUsage',
           'CompanionView',
           'CompanionSprite',
           'PetDefinition',
@@ -221,6 +265,11 @@ test(
       1,
     );
     assert.ok(requests.some((r) => r.path === '/v1/notifications' && r.agent === 'second'));
+    assert.ok(approved);
+    assert.deepEqual(
+      requests.filter((r) => r.path === '/v1/runtime-profiles/quotas').map((r) => r.agent),
+      ['second', 'second'],
+    );
     // Includes conversation reads and restoring dismissed errors across identity switches.
     assert.ok(
       requests.filter((r) => r.path === '/v1/notifications').length <= 20,

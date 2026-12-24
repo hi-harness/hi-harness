@@ -283,6 +283,53 @@ function createManagerWithBackends(primary, peers = [], extraOptions = {}) {
 }
 
 describe('@hi-harness/sqlite-store-shared', () => {
+  it('checks the verified report again inside the primary goal write transaction', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const manager = createManagerWithBackends(primary);
+    try {
+      const goal = await manager.goals.create(scopeA, {
+        ownerPrincipalId: 'user-1',
+        homeConversationId: 'main',
+        title: 'Report',
+        description: 'Verify',
+        kind: 'outcome',
+      });
+      const { progress } = await manager.goalProgress.append(scopeA, {
+        subject: { type: 'goal', id: goal.goalId },
+        operationId: 'release',
+        summary: 'Published',
+        content: 'Report',
+        meta: { version: 1, kind: 'update' },
+        actor: { type: 'agent', id: 'user-1' },
+      });
+      const apply = primary.writer.apply.bind(primary.writer);
+      primary.writer.apply = async (batch, options) => {
+        const db = primary.paDbs.get(paKey(scopeA)).main;
+        // Keep the replacement's evidence valid so only the report ID differs.
+        db.prepare(
+          "UPDATE records SET id='replacement' WHERE collection='progress-meta' AND id=?",
+        ).run(progress.progressId);
+        db.prepare("UPDATE progress SET progress_id='replacement' WHERE progress_id=?").run(
+          progress.progressId,
+        );
+        return apply(batch, options);
+      };
+      await assert.rejects(
+        manager.goals.update(scopeA, {
+          goalId: goal.goalId,
+          expectedRevision: goal.revision,
+          patch: { state: 'achieved' },
+          requireCompletionEvidence: true,
+          checkedReport: progress.progressId,
+        }),
+        { code: 'conflict' },
+      );
+      assert.equal((await manager.goals.get(scopeA, goal.goalId)).state, 'active');
+    } finally {
+      await manager.close();
+    }
+  });
+
   it('configures PRAGMAs strictly and passes quick_check on all 1+3N and unified schemas', () => {
     for (const [label, ddl] of [
       ['shared', SHARED_SCHEMA_SQL],
@@ -569,6 +616,121 @@ describe('@hi-harness/sqlite-store-shared', () => {
     }
   });
 
+  it('requires a fresh report when a goal changes within the same clock tick', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const manager = createManagerWithBackends(primary, [], {
+      now: () => new Date(1750000000000).toISOString(),
+    });
+    try {
+      const goal = await manager.goals.create(scopeA, {
+        ownerPrincipalId: 'user-1',
+        homeConversationId: 'main',
+        title: 'Release',
+        description: 'Verify the desktop build',
+        kind: 'outcome',
+      });
+      const publish = (operationId) =>
+        manager.goalProgress.append(scopeA, {
+          subject: { type: 'goal', id: goal.goalId },
+          operationId,
+          summary: 'Verified',
+          content: 'Release report',
+          actor: { type: 'agent', id: 'user-1' },
+          meta: { version: 1, kind: 'update' },
+        });
+      const { progress } = await publish('desktop');
+      const revised = await manager.goals.update(scopeA, {
+        goalId: goal.goalId,
+        expectedRevision: goal.revision,
+        patch: { description: 'Verify both desktop and mobile' },
+      });
+      assert.equal(revised.goal.updatedAt, progress.recordedAt);
+      const finish = () =>
+        manager.goals.update(scopeA, {
+          goalId: goal.goalId,
+          expectedRevision: revised.goal.revision,
+          patch: { state: 'achieved' },
+          requireCompletionEvidence: true,
+        });
+      assert.deepEqual(await finish(), { status: 'invalid_transition', reason: 'update_required' });
+      assert.equal((await publish('desktop')).status, 'duplicate');
+      assert.deepEqual(await finish(), { status: 'invalid_transition', reason: 'update_required' });
+      await publish('desktop-and-mobile');
+      assert.equal((await finish()).status, 'updated');
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it('rejects stale completion evidence and work reopened between validation and commit', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const manager = createManagerWithBackends(primary, [], {
+      now: () => new Date(1750000000000).toISOString(),
+    });
+    try {
+      const goal = await manager.goals.create(scopeA, {
+        ownerPrincipalId: 'user-1',
+        homeConversationId: 'main',
+        title: 'Release',
+        description: 'Verify',
+        kind: 'outcome',
+      });
+      const publish = (operationId) =>
+        manager.goalProgress.append(scopeA, {
+          subject: { type: 'goal', id: goal.goalId },
+          operationId,
+          summary: 'Verified',
+          content: 'Release report',
+          actor: { type: 'agent', id: 'user-1' },
+          meta: { version: 1, kind: 'update' },
+        });
+      const finish = () =>
+        manager.goals.update(scopeA, {
+          goalId: goal.goalId,
+          expectedRevision: goal.revision,
+          patch: { state: 'achieved' },
+          requireCompletionEvidence: true,
+        });
+      const { task } = await manager.tasks.create(scopeA, {
+        owner: { goalId: goal.goalId },
+        title: 'Approval',
+        description: 'Publish',
+      });
+      await publish('early');
+      await manager.tasks.update(scopeA, {
+        taskId: task.taskId,
+        expectedRevision: 1,
+        patch: { state: 'closed' },
+      });
+      assert.deepEqual(await finish(), { status: 'invalid_transition', reason: 'update_required' });
+      await publish('current');
+      const apply = primary.writer.apply.bind(primary.writer);
+      primary.writer.apply = async (batch, options) => {
+        primary.paDbs
+          .get(paKey(scopeA))
+          .main.prepare("UPDATE tasks SET state='open', revision=revision+1 WHERE task_id=?")
+          .run(task.taskId);
+        return apply(batch, options);
+      };
+      await assert.rejects(finish(), { code: 'conflict' });
+      assert.equal((await manager.goals.get(scopeA, goal.goalId)).state, 'active');
+      // Deleting the only task leaves neither a blocker nor an updated_at value.
+      const db = primary.paDbs.get(paKey(scopeA)).main;
+      db.prepare("UPDATE tasks SET state='closed' WHERE task_id=?").run(task.taskId);
+      primary.writer.apply = async (batch, options) => {
+        db.prepare('DELETE FROM tasks WHERE task_id=?').run(task.taskId);
+        db.prepare(
+          "UPDATE records SET revision=revision+1, value=json_quote('another-batch') WHERE collection='goal-task-revisions' AND id=?",
+        ).run(goal.goalId);
+        return apply(batch, options);
+      };
+      await assert.rejects(finish(), { code: 'conflict' });
+      assert.equal((await manager.goals.get(scopeA, goal.goalId)).state, 'active');
+    } finally {
+      await manager.close();
+    }
+  });
+
   it('runs accounts, goals, tasks (with cycle check + cascade delete), and goalProgress end-to-end', async () => {
     const primary = createSqliteV2MemoryBackend('v2-primary');
     const peer = createSqliteV1MemoryBackend('v1-peer');
@@ -843,6 +1005,88 @@ describe('@hi-harness/sqlite-store-shared', () => {
       assert.deepEqual(await store.originalNeighbors(scopeA, 'goal', 1), []);
       assert.deepEqual(await store.originalNeighbors(scopeA, 'wrong-kind', 1), []);
       assert.deepEqual(await store.originalNeighbors(scopeA, 'absent', 1), []);
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it('pushes sourceIds and conversationIds filters down to keyword and vector recall', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const peer = createSqliteV1MemoryBackend('v1-peer');
+    const manager = createManagerWithBackends(primary, [peer]);
+    const store = manager.memory.documents;
+    const put = async (memoryId, sourceId, conversationId, vector) => {
+      await store.upsert(ctxA, {
+        memoryId,
+        operationId: 'op-' + memoryId,
+        expectedRevision: null,
+        document: {
+          source: {
+            kind: 'original',
+            id: sourceId,
+            ...(conversationId ? { conversationId } : {}),
+          },
+        },
+        chunks: [
+          {
+            chunkId: 'c1',
+            content: `coding hours note ${memoryId}`,
+            headingPath: [],
+            sourceSpan: { start: 0, end: 20 },
+            searchText: `coding hours note ${memoryId}`,
+          },
+        ],
+        keywordVersion: 'kw',
+        vectorProfile: 'vec-v1',
+        graphProfile: null,
+        graphNotRequested: true,
+      });
+      const job = await store.claimJob('vector', 'vec-v1');
+      assert.ok(job);
+      await store.completeJob(job, { vectors: [{ chunkId: 'c1', vector }] });
+    };
+    try {
+      await put('orig-a', 'src-a', 'conv-1', [1, 0]);
+      await put('orig-b', 'src-b', 'conv-1', [0.9, 0.1]);
+      await put('orig-c', 'src-c', 'conv-2', [1, 0]);
+
+      const kwByConv = await store.keywordSearch(
+        scopeA,
+        ['coding'],
+        { sourceKinds: ['original'], conversationIds: ['conv-1'] },
+        10,
+      );
+      assert.deepEqual(kwByConv.map((h) => h.memoryId).sort(), ['orig-a', 'orig-b']);
+
+      const kwBySrc = await store.keywordSearch(
+        scopeA,
+        ['coding'],
+        { sourceKinds: ['original'], sourceIds: ['src-c'] },
+        10,
+      );
+      assert.deepEqual(
+        kwBySrc.map((h) => h.memoryId),
+        ['orig-c'],
+      );
+
+      const vecByConv = await store.vectorCandidates(
+        scopeA,
+        'vec-v1',
+        { sourceKinds: ['original'], conversationIds: ['conv-1'] },
+        10,
+      );
+      assert.deepEqual(vecByConv.map((h) => h.memoryId).sort(), ['orig-a', 'orig-b']);
+
+      const vecBySrc = await store.vectorCandidates(
+        scopeA,
+        'vec-v1',
+        { sourceKinds: ['original'], sourceIds: ['src-a'] },
+        10,
+      );
+      assert.deepEqual(
+        vecBySrc.map((h) => h.memoryId),
+        ['orig-a'],
+      );
     } finally {
       await manager.close();
     }
@@ -1831,6 +2075,7 @@ describe('@hi-harness/sqlite-store-shared', () => {
           'account_profiles',
           'account_sessions',
           'accounts',
+          'device_grants',
           'local_guest_spaces',
           'migration_quarantine',
           'records',

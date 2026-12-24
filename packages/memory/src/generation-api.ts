@@ -36,6 +36,8 @@ export const inputSchema = z.strictObject({
     z.strictObject({
       conversationId: z.string().min(1),
       messages: z.array(sourceSchema),
+      /** Optional read-only prior turns before this incremental batch for disambiguation only. */
+      contextMessages: z.array(sourceSchema).optional(),
     }),
   ),
 });
@@ -93,6 +95,8 @@ export interface MemoryDocument extends MemoryCandidate {
   updateTime?: string;
   profileReason?: string;
   automaticPreference?: AutomaticPreference;
+  /** Literal subject of a reusable check in the user's own words. */
+  checkScope?: string;
   changes?: { at: string; previousTitle: string; previousContent: string }[];
 }
 export function isMemoryRecallEligible(record: MemoryDocument): boolean {
@@ -142,6 +146,8 @@ export interface MemoryRequest {
   environment: MemoryInput['environment'];
   events: MemorySource[];
   sessions: MemorySource[];
+  /** Read-only prior turns before this incremental session batch (background only, never citable as evidence). */
+  sessionContext?: MemorySource[];
   outputSchema: Record<string, unknown>;
   existingContext?: MemoryExistingContext;
   globalMemories?: {
@@ -236,12 +242,24 @@ export interface MemoryModel {
   }>;
 }
 export interface MemoryService {
+  profileEntries(
+    context: RequestContext,
+    profile: string,
+  ): Promise<Array<{ memoryId: string; title: string; summary: string }>>;
   flushProfileProjections(context: RequestContext, allowOrganization?: boolean): Promise<void>;
-  /** Direct Main inputs and recent confirmed observations with only external event evidence. */
+  /** Direct Main inputs, current personal checks and confirmed external observations. */
   recentFollowupSources(
     context: RequestContext,
     conversationId: string,
-  ): Promise<readonly { sourceId: string; text: string; createdAt: string; memoryId?: string }[]>;
+  ): Promise<
+    readonly {
+      sourceId: string;
+      text: string;
+      createdAt: string;
+      memoryId?: string;
+      checkScope?: string;
+    }[]
+  >;
   scopedPreferences(
     context: RequestContext,
     triggerText: string,
@@ -300,3 +318,47 @@ export interface MemoryExistingContext {
   attentionSources?: MemorySource[];
   ignoreSources?: string[];
 }
+
+export interface MemoryGenerationC4aTrace {
+  stage: 'C4a';
+  batchId: string;
+  preRecallMode: 'keyword' | 'hybrid';
+  preRecallLimit: number;
+  query: string;
+  preRecallIds: string[];
+  snapshotPoolSize: number;
+  snapshotMemoryIds: string[];
+  compactedMemoryIds: string[];
+  compactedBytes: number;
+  compactedElapsedMs: number;
+  droppedByBudgetCount: number;
+  hasForgetting: boolean;
+  sourceIds: string[];
+}
+
+export interface MemoryGenerationC4bTargetTrace {
+  targetMemoryId: string;
+  relation: 'conflict' | 'merge' | 'contradict' | 'correct' | 'support' | 'forget';
+  priorConfidence: number | null;
+  afterConfidence: number | null;
+  deletedByThreshold: boolean;
+  isNewer: boolean;
+  obsolete: boolean;
+}
+
+export interface MemoryGenerationC4bTrace {
+  stage: 'C4b';
+  batchId: string;
+  candidateKey: string;
+  opType: 'add' | 'edit' | 'delete' | 'keep' | 'merge' | 'supersede' | 'conflict' | 'skip';
+  memoryType?: MemoryType;
+  title?: string;
+  content?: string;
+  evidence?: { sourceId: string; quote: string }[];
+  editTarget?: string | null;
+  createdMemoryId?: string | null;
+  targetResults: MemoryGenerationC4bTargetTrace[];
+  deletedIds: string[];
+}
+
+export type MemoryGenerationTraceEvent = MemoryGenerationC4aTrace | MemoryGenerationC4bTrace;

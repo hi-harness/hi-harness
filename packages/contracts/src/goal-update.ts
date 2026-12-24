@@ -20,7 +20,17 @@ export interface GoalUpdate {
 }
 
 export const PROGRESS_EMOJI_MAX_UNITS = 32;
-const RGI_EMOJI_RE = new RegExp('^\\p{RGI_Emoji}$', 'v');
+// Hermes cannot compile Unicode sets. Keep shared imports usable and fall back to the default emoji.
+function progressEmojiPattern(): RegExp | undefined {
+  try {
+    return new RegExp('^\\p{RGI_Emoji}$', 'v');
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+const RGI_EMOJI_RE = progressEmojiPattern();
 
 export function isProgressKind(value: unknown): value is ProgressKind {
   return value === 'update' || value === 'risk' || value === 'insight';
@@ -35,7 +45,7 @@ export function defaultProgressEmoji(kind: ProgressKind | undefined): string {
 export function validateProgressEmoji(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   if (raw.length === 0 || raw.length > PROGRESS_EMOJI_MAX_UNITS) return undefined;
-  return RGI_EMOJI_RE.test(raw) ? raw : undefined;
+  return RGI_EMOJI_RE?.test(raw) ? raw : undefined;
 }
 
 export function resolveProgressEmoji(kind: ProgressKind | undefined, emoji?: unknown): string {
@@ -54,11 +64,15 @@ export interface ProgressAttachmentMeta {
   name: string;
   mediaType?: string;
   sizeBytes?: number;
+  /** Host-computed digest of local bytes at publication. */
+  sha256?: string;
   source: ProgressSourceRef;
 }
 
 export interface ProgressCoverMeta {
   alt?: string;
+  /** Host-computed digest of local bytes at publication. */
+  sha256?: string;
   source: ProgressSourceRef;
 }
 

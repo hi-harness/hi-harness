@@ -176,3 +176,33 @@ dialog.cr-model-dialog {
 .cr-model-dialog .runtime-model-item {
   min-height: 40px;
 }
+.cr-gemini-form {
+  width: 100%;
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cr-gemini-form .settings-form-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+}
+.cr-gemini-form .settings-key-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.cr-gemini-key-guide {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.cr-gemini-form .cr-actions {
+  flex-wrap: wrap;
+}

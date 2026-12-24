@@ -1,5 +1,10 @@
 export type * from './api.js';
-export { prepareLocalDatabaseFile, readPackageText, readLocalConfigText } from './local.js';
+export {
+  prepareLocalDatabaseFile,
+  readPackageText,
+  readLocalConfigText,
+  isInvalidConfigContentError,
+} from './local.js';
 export {
   readOptionalTextFile,
   readOptionalTextFilePrefix,
@@ -23,11 +28,14 @@ export {
   canonicalWorkspaceRoot,
   resolveWorkspaceFile,
   statWorkspaceFile,
+  fingerprintWorkspaceFile,
   readWorkspaceText,
   readWorkspaceBytes,
   readWorkspaceFileWithMeta,
   toAuthorizedRelativePath,
+  inspectSafeImage,
   sniffSafeImageMimeType,
+  type SafeImageInfo,
   WorkspaceReadError,
 } from './workspace-read.js';
 export { readLogWindow, streamLogWindow } from './log-window.js';
@@ -87,6 +95,7 @@ export {
   syncDirectoryCopies,
   removeDirectory,
 } from './local.js';
+export { readNpmArchive } from './npm-archive.js';
 export { readPackageAsset } from './package-asset.js';
 export {
   copyInstallPayload,

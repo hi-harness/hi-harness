@@ -2,13 +2,19 @@
 
 Keep one outcome, its remaining work and its progress together. For example, **Friday release** is a goal. **Verify the installer checksum** is one task inside it.
 
+When the assistant retries the same task creation call after a lost reply, it gets the existing task and its current revision. For example, retrying the original checksum call after an edit keeps the edit. A new call can still create a separate task with the same title.
+
 ## Inspect or add a task
 
 Open **Goals**, select the goal, then use its details menu and choose **View rules, tasks, and schedules**. Under **Tasks**, expand an existing task to inspect its description and completion conditions. Use **Add task** to record another action.
 
+An in-progress assistant task shows its current step below the title. For example, a registration task can show that a template number is waiting for the original notice. Once verified, the assistant updates the same task with the confirmed number.
+
 ![The Tasks section shows Add task and an open task named Verify the installer checksum.](../assets/goals/example.png)
 
 _Expand the row to inspect the work. Use Add task for a separate action._
+
+If you confirmed work before a restart, the assistant can pick up the saved decision in the original conversation. For example, one stalled goal no longer holds up all the other goals waiting for their decisions.
 
 ## Give the assistant an update
 
@@ -18,6 +24,10 @@ In the goal conversation, say what changed and what you want recorded. For examp
 
 For an active message follow-up goal, a new message from a connected source can unblock work you asked the assistant to track. If you were waiting for someone to sign a report before replying, the goal can verify the update, check your earlier request, and save a reply draft with the report link in the goal's updates. It checks that the earlier evidence applies to the current matter and follows your existing reminder preferences. You can review and send the draft yourself.
 
+Before the assistant marks a goal achieved, it checks for open, in-progress and waiting tasks. It must publish an update explaining the outcome after the last goal or task change. Deleting a task also changes the work covered by the report. Retrying the earlier publication returns its original receipt. Publish a fresh update after deletion or when an older report lacks a goal or task revision. A risk report alone cannot close the goal. Review the update against the completion conditions.
+
 ## Pause or finish tracking
 
 Open the goal row’s **…** menu. Choose **Pause tracking** when you plan to return. Pausing holds future goal follow-up; an action already running may still finish. Use **End goal** when you want to stop tracking that goal. For a saved update, open **Tasks** and look under **Updates**. See the [illustrated first goal](first-goal.md).
+
+When the assistant marks a goal achieved, the host reopens local files attached to its latest report, including the cover, and compares their contents with the published versions. If a file is missing, has changed or was published without a fingerprint, restore the original or publish a new update. This check does not fetch external links or evaluate the quality of the work.

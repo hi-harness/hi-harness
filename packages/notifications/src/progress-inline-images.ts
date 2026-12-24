@@ -2,6 +2,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
 import { toAuthorizedRelativePath, sniffSafeImageMimeType } from '@hi-harness/fs';
+import { chatInlineImagePath, extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import type { ProgressInlineImageRef } from '@hi-harness/contracts';
 
 export { toAuthorizedRelativePath, sniffSafeImageMimeType };
@@ -185,11 +186,23 @@ function scanHtmlNodeImages(
 export function scanProgressInlineImages(
   markdown: string,
   parsed?: MdastNode,
-): {
-  localImages: ParsedInlineImageNode[];
-  unsafeSpans: Array<{ start: number; end: number; alt: string }>;
-  localDefinitions: RefDefinition[];
-} {
+): ProgressMarkdownScan {
+  return scanInlineImages(markdown, 'progress', parsed);
+}
+
+export function scanChatInlineImages(markdown: string): ProgressMarkdownScan {
+  if (!markdown.includes('![')) return { localImages: [], unsafeSpans: [], localDefinitions: [] };
+  return scanInlineImages(
+    markdown.includes('/.hh-attachments/') ? extractAttachmentViews(markdown).text : markdown,
+    'chat',
+  );
+}
+
+function scanInlineImages(
+  markdown: string,
+  mode: 'chat' | 'progress',
+  parsed?: MdastNode,
+): ProgressMarkdownScan {
   if (!/[!<\[]/.test(markdown)) return { localImages: [], unsafeSpans: [], localDefinitions: [] };
 
   const root = parsed ?? parseMdast(markdown);
@@ -280,7 +293,12 @@ export function scanProgressInlineImages(
       return;
     }
 
-    if (node.type === 'html' && typeof node.value === 'string' && start !== undefined) {
+    if (
+      mode === 'progress' &&
+      node.type === 'html' &&
+      typeof node.value === 'string' &&
+      start !== undefined
+    ) {
       for (const hit of scanHtmlNodeImages(node.value, start)) {
         const classified = classifyImageTarget(hit.src);
         if (classified.kind === 'local') {
@@ -306,6 +324,7 @@ export function scanProgressInlineImages(
 
   const localDefinitions: RefDefinition[] = [];
   for (const [label, def] of definitions) {
+    if (mode === 'chat' && !referencedLocalDefs.has(label)) continue;
     const classified = classifyImageTarget(def.target);
     if (
       referencedLocalDefs.has(label) ||
@@ -316,6 +335,20 @@ export function scanProgressInlineImages(
     }
   }
 
+  if (mode === 'chat') {
+    // Uploaded files have their own authorization and presentation. Do not expose them through a second route.
+    const images = [];
+    for (const node of localImages) {
+      if (
+        node.candidates.some((candidate) => /(?:^|[\\/])\.hh-attachments[\\/]/i.test(candidate))
+      ) {
+        unsafeSpans.push({ start: node.start, end: node.end, alt: node.alt });
+      } else {
+        images.push({ ...node, index: images.length });
+      }
+    }
+    return { localImages: images, unsafeSpans, localDefinitions };
+  }
   return { localImages, unsafeSpans, localDefinitions };
 }
 
@@ -345,21 +378,42 @@ export function projectProgressMarkdownForClient(
   content: string;
   inlineImages: ProgressInlineImageRef[];
 } {
-  const { localImages, unsafeSpans, localDefinitions } =
-    options.scan ?? scanProgressInlineImages(markdown);
+  return projectInlineImages(
+    markdown,
+    options.scan ?? scanProgressInlineImages(markdown),
+    (node) => ({
+      available:
+        options.hasTrustedSource &&
+        node.candidates.length > 0 &&
+        (options.resolveAuthorized ? options.resolveAuthorized(node.candidates) : true),
+      url: `/v1/goal-updates/v2/items/${encodeURIComponent(options.progressId)}/inline-images/${node.index}`,
+    }),
+  );
+}
+
+export function projectChatInlineImages(
+  markdown: string,
+  conversationId: string,
+  messageId: string,
+): string {
+  return projectInlineImages(markdown, scanChatInlineImages(markdown), (node) => ({
+    url: chatInlineImagePath(conversationId, messageId, node.index),
+    available: true,
+  })).content;
+}
+
+function projectInlineImages(
+  markdown: string,
+  { localImages, unsafeSpans, localDefinitions }: ProgressMarkdownScan,
+  reference: (node: ParsedInlineImageNode) => { url: string; available: boolean },
+) {
   if (localImages.length === 0 && unsafeSpans.length === 0 && localDefinitions.length === 0) {
     return { content: markdown, inlineImages: [] };
   }
-
   const inlineImages: ProgressInlineImageRef[] = [];
   const replacements: TextReplacement[] = [];
-
   for (const node of localImages) {
-    const available =
-      options.hasTrustedSource &&
-      node.candidates.length > 0 &&
-      (options.resolveAuthorized ? options.resolveAuthorized(node.candidates) : true);
-    const url = `/v1/goal-updates/v2/items/${encodeURIComponent(options.progressId)}/inline-images/${node.index}`;
+    const { available, url } = reference(node);
     inlineImages.push({
       index: node.index,
       url,

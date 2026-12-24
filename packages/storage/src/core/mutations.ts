@@ -13,6 +13,7 @@ export const LOGICAL_ENTITY_TYPES = [
   'account',
   'account_profile',
   'account_avatar',
+  'device_grant',
   'account_session',
   'guest_space',
   // Planning: Goals / Tasks / GoalProgress (pa-main.sqlite)
@@ -53,6 +54,7 @@ const ENTITY_STREAM_DOMAINS: Readonly<Record<LogicalEntityType, StorageStreamDom
   account: 'shared',
   account_profile: 'shared',
   account_avatar: 'shared',
+  device_grant: 'shared',
   account_session: 'shared',
   guest_space: 'shared',
   goal: 'planning',

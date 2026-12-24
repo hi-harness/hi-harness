@@ -9,6 +9,7 @@ import type {
 } from '@hi-harness/contracts';
 
 export interface AppendMessageInput {
+  bindAttachments?: import('./api.js').DeliverMessageInput['bindAttachments'];
   quote?: import('@hi-harness/contracts').MessageQuoteInput;
   conversationId: string;
   clientMessageId: string;
@@ -37,8 +38,12 @@ export interface DispatchInput {
 export interface ChatService {
   sidechats(
     context: RequestContext,
-    page?: { limit: number; before?: string; onlyId?: string },
+    page?: { limit: number; before?: string; onlyId?: string; archived?: boolean },
   ): Promise<import('@hi-harness/contracts').SidechatWorkspace>;
+  forkSidechat(
+    context: RequestContext,
+    input: import('@hi-harness/contracts').ForkSidechatInput,
+  ): Promise<ChatSnapshot>;
   manageSidechats(
     context: RequestContext,
     command: import('@hi-harness/contracts').SidechatCommand,
@@ -55,6 +60,7 @@ export interface ChatService {
     context: RequestContext,
     profileId: string,
     clientConversationId: string,
+    dispatchPermission?: import('@hi-harness/contracts').RuntimePermission | null,
   ): Promise<ChatSnapshot>;
   historySessions(
     context: RequestContext,
@@ -77,7 +83,7 @@ export interface ChatService {
     context: RequestContext,
     profileId: string,
   ): Promise<readonly import('@hi-harness/contracts').RuntimeModel[]>;
-  /** Update the PA's runtime/permission selection, Main/Goal's model, or this sidechat's own selection. Prepared Runs stay frozen. */
+  /** Update the PA default, pin a Goal selection, or change a sidechat model or permission. Prepared Runs stay frozen. */
   selectRuntime(
     context: RequestContext,
     conversationId: string,
@@ -144,11 +150,17 @@ export interface ChatService {
   interrupt(context: RequestContext, conversationId: string): Promise<void>;
   /** 核对本会话结果未知的执行；不重新发送，返回当前状态。 */
   reconcile(context: RequestContext, conversationId: string): Promise<ChatSnapshot>;
+  pendingApprovals?(
+    context: RequestContext,
+    conversationId: string,
+    runId: string,
+  ): Promise<import('@hi-harness/contracts').RuntimeApproval[]>;
   respondApproval(
     context: RequestContext,
     conversationId: string,
     approvalId: string,
     decision: 'allow' | 'deny' | 'allow-always',
+    expectedRunId?: string,
   ): Promise<void>;
   close(): Promise<void>;
 }

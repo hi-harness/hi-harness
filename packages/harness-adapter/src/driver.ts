@@ -18,6 +18,7 @@ export type {
   CustomModel,
   CustomModelCompat,
   HarnessModel,
+  HarnessRateLimit,
   ModelSelection,
   HarnessInfo,
   DriverExecution,
@@ -25,6 +26,7 @@ export type {
   RunFailureReason,
   TokenUsage,
   ControlReceipt,
+  SteerOptions,
   ApprovalDecision,
   ApprovalRequest,
   UserInputAnswers,
@@ -53,7 +55,7 @@ export {
   createBridgeToolExtension,
   type BridgeConnection,
 } from './bridge.js';
-export { customModels, customCatalog, nativeModelRef } from './models.js';
+export { customModels, customCatalog, nativeModelRef, ModelSwitchBusyError } from './models.js';
 export { UserInputDeniedError } from './execution.js';
 export { isOrdinaryCommandExit } from './api.js';
 

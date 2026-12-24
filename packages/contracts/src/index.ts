@@ -10,8 +10,13 @@ export {
   pluginLocaleTagSchema,
   pluginInstallCommand,
   pluginInstallOptions,
+  PluginInstallationChangedError,
   PluginPermissionError,
+  PluginInstallError,
   pluginPermissionsSchema,
+  pluginGrantsSchema,
+  isBasicPluginPermission,
+  pluginCommandSchemas,
   pluginPermissionSchema,
   pluginUpdateCommand,
   pluginUninstallOptions,
@@ -20,6 +25,7 @@ export {
   pluginPackageSpec,
 } from './plugin.js';
 export * from './pet.js';
+export * from './theme.js';
 export type * from './conversation.js';
 export * from './conversation-artifact.js';
 export type * from './identity.js';
@@ -34,6 +40,12 @@ export * from './event-search.js';
 export * from './decision.js';
 export type * from './event-record.js';
 export type * from './chat.js';
+export type { ChatAttachmentView } from './chat-attachment.js';
+export {
+  CHAT_ATTACHMENT_MAX_BYTES,
+  CHAT_ATTACHMENT_MAX_PER_MESSAGE,
+  CHAT_ATTACHMENT_ID_PATTERN,
+} from './chat-attachment.js';
 export * from './sidechats.js';
 export type * from './diagnostics.js';
 export type * from './tool.js';
@@ -65,6 +77,7 @@ export * from './model-usage.js';
 export * from './background-budget.js';
 
 export * from './output.js';
+export * from './voice-call.js';
 
 export { isHhHistory } from './harness-history.js';
 export * from './goal-followup.js';

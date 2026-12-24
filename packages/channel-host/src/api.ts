@@ -28,7 +28,11 @@ export interface ChannelHost {
     context: RequestContext,
     plugin: import('@hi-harness/plugin-sdk').PackageChannel,
     restore: boolean,
+    trial?: import('@hi-harness/plugin-sdk').PluginTrial,
+    dataId?: string,
   ): Promise<import('@hi-harness/plugin-sdk').PluginLifecycle>;
+  /** Remove this unmounted package's local connection state, preserving event history. */
+  purgePackage(context: RequestContext, dataId: string): Promise<void>;
   applications(
     context: RequestContext,
     query?: ChannelCatalogQuery,

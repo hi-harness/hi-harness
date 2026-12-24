@@ -30,6 +30,7 @@ private struct InstalledSetupSave: Decodable {
     private let config: CollectorConfig
     private let location: DesktopLocation
     private var web: WKWebView!
+    private let webContentRecovery = DesktopWebContentRecovery()
     private var inspection: Task<[String: Any], Error>?
     var transferredWindow = false
     private var busy = false
@@ -61,7 +62,7 @@ private struct InstalledSetupSave: Decodable {
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
         DesktopLanguage.install(in: configuration)
         configuration.setURLSchemeHandler(self, forURLScheme: "hh")
-        web = WKWebView(frame: .zero, configuration: configuration); web.navigationDelegate = self
+        web = SystemAppearanceWebView(frame: .zero, configuration: configuration); web.navigationDelegate = self
         window.contentView = web
         runtime.onCodexCliProgress = { [weak self] progress in
             guard let self else { return }
@@ -88,6 +89,25 @@ private struct InstalledSetupSave: Decodable {
     func hide() { if !transferredWindow { window.orderOut(nil) } }
     func notifyLanguageRestartFailed() {
         web.evaluateJavaScript("window.dispatchEvent(new Event('hh-language-restart-failed'))", completionHandler: nil)
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === web, !transferredWindow else { return }
+        let entry = location.entry(page: settingsOnly ? "setup-settings" : "setup")
+        webContentRecovery.recover(webView, location: location, entry: entry) { [weak self] in
+            guard let self, !self.transferredWindow else { return }
+            let show = self.onLaunchContentReady
+            self.onLaunchContentReady = nil
+            show?(self.window)
+        }
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        webContentRecovery.finished(navigation, failed: false)
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if !transferredWindow { webContentRecovery.finished(navigation, failed: true) }
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if !transferredWindow { webContentRecovery.finished(navigation, failed: true) }
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(location.allows(navigationAction.request.url) ? .allow : .cancel)
@@ -196,9 +216,14 @@ private struct InstalledSetupSave: Decodable {
         }
         if action == "scanResult", !settingsOnly {
             let input = body["input"] as? [String: Any]
-            let pending = input?["kind"] as? String == "codex" ? runtime.onboardingScan : runtime.onboardingInstallationsScan
+            let codex = input?["kind"] as? String == "codex"
+            let pending = codex ? runtime.onboardingScan : runtime.onboardingInstallationsScan
             guard let pending else { return NSNull() }
-            return try JSONSerialization.jsonObject(with: await pending.value)
+            let result = try JSONSerialization.jsonObject(with: await pending.value)
+            if codex { return result }
+            // The pre-login screen only needs availability, never local executable paths.
+            guard let status = result as? [String: Any] else { return NSNull() }
+            return status.compactMapValues { $0 as? Bool }
         }
         if action == "inspect" { return try await inspectCodex() }
         if action == "loginOptions", !settingsOnly {

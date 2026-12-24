@@ -16,6 +16,7 @@ import {
   type SyncOptions,
   type SyncConnection,
 } from './sync.js';
+import { createRequestId, createTimeoutSignal } from './runtime-compat.js';
 export type { SyncOptions, SyncConnection } from './sync.js';
 
 export class GatewayClientError extends Error {
@@ -33,6 +34,8 @@ export interface GatewayClientOptions {
   token: string;
   /** Omit to select this account's default Agent. Changing identity requires a new client. */
   agentId?: string;
+  /** Optional custom fetch implementation (e.g., pinned TLS adapter on mobile). */
+  fetch?: typeof fetch;
 }
 
 export function createGatewayClient(configuration: GatewayClientOptions) {
@@ -41,58 +44,72 @@ export function createGatewayClient(configuration: GatewayClientOptions) {
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password)
     throw new Error('Expected HTTP service URL');
   const baseUrl = base.origin;
+  const fetchImpl = options.fetch ?? globalThis.fetch;
   async function request<T>(
     method: 'GET' | 'POST',
     path: string,
     body?: unknown,
-    signal = AbortSignal.timeout(
+    signal?: AbortSignal,
+    extraHeaders?: Readonly<Record<string, string>>,
+  ): Promise<T> {
+    if (!path.startsWith('/v1/') && path !== '/healthz')
+      throw new Error('Only product API paths are supported');
+    const timeout = createTimeoutSignal(
       path === '/v1/plugins/install' ||
         path === '/v1/plugins/update' ||
         path === '/v1/plugins/uninstall'
         ? 1_900_000
         : 15_000,
-    ),
-  ): Promise<T> {
-    if (!path.startsWith('/v1/') && path !== '/healthz')
-      throw new Error('Only product API paths are supported');
-    const response = await fetch(baseUrl + path, {
-      method,
-      headers: {
-        Authorization: 'Bearer ' + options.token,
-        ...(options.agentId ? { 'X-Agent-Id': options.agentId } : {}),
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal,
-    });
-    const result = (await response.json()) as {
-      error?: string | { code?: string; message?: string; requestId?: string };
-    };
-    if (!response.ok) {
-      const error = typeof result.error === 'string' ? { code: result.error } : result.error;
-      throw new GatewayClientError(
-        response.status,
-        error?.code ?? 'http_error',
-        error?.message ?? 'Request failed',
-        error?.requestId ?? '',
-      );
+    );
+    try {
+      const response = await fetchImpl(baseUrl + path, {
+        method,
+        headers: {
+          Authorization: 'Bearer ' + options.token,
+          ...(options.agentId ? { 'X-Agent-Id': options.agentId } : {}),
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...extraHeaders,
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: timeout.signal,
+      });
+      const result = (await response.json()) as {
+        error?: string | { code?: string; message?: string; requestId?: string };
+      };
+      if (!response.ok) {
+        const error = typeof result.error === 'string' ? { code: result.error } : result.error;
+        throw new GatewayClientError(
+          response.status,
+          error?.code ?? 'http_error',
+          error?.message ?? 'Request failed',
+          error?.requestId ?? '',
+        );
+      }
+      return result as T;
+    } finally {
+      timeout.cleanup();
     }
-    return result as T;
   }
   return {
     request,
     status: () => request<GatewayStatus>('GET', '/v1/status'),
     me: () => request<AccountScope & { principalId: string }>('GET', '/v1/me'),
     agents: () => request<{ items: readonly AgentView[] }>('GET', '/v1/agents'),
-    createAgent: (name: string, clientAgentId: string = crypto.randomUUID()) =>
+    createAgent: (name: string, clientAgentId: string = createRequestId()) =>
       request<AgentView>('POST', '/v1/agents', { name, clientAgentId }),
     renameAgent: (agentId: string, name: string) =>
       request<AgentView>('POST', '/v1/agents/' + encodeURIComponent(agentId) + '/name', { name }),
     main: () => request<ConversationView>('GET', '/v1/conversations/main'),
-    create: (title: string, clientConversationId: string = crypto.randomUUID()) =>
+    markNotificationsRead: (conversationId: string, messageIds: readonly string[]) =>
+      request<{ ok: boolean }>('POST', '/v1/notifications/read', {
+        conversationId,
+        messageIds: [...messageIds],
+      }),
+    create: (title: string, clientConversationId: string = createRequestId()) =>
       request<ConversationView>('POST', '/v1/conversations', { title, clientConversationId }),
     snapshot: () => request<ConversationSnapshot>('GET', '/v1/sync/snapshot'),
-    send: (conversationId: string, text: string, clientMessageId: string = crypto.randomUUID()) =>
+    send: (conversationId: string, text: string, clientMessageId: string = createRequestId()) =>
       request<MessageReceipt>(
         'POST',
         '/v1/conversations/' + encodeURIComponent(conversationId) + '/messages',

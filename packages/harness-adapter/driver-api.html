@@ -755,11 +755,18 @@ interface CapabilityContext { nativeSessionId?: string }</code></pre>
                 </tr>
                 <tr>
                   <td><code>session.updateModel</code></td>
-                  <td><code>setModel</code></td>
+                  <td><code>setModel</code>, <code>canSetModel?</code></td>
                   <td>
-                    <span data-lang="zh">原身份下一轮更新模型。</span
+                    <span data-lang="zh"
+                      >原身份下一轮更新模型。可选的 canSetModel(nativeId, model)
+                      只读判断该会话能否立即切到目标模型。返回 false
+                      表示需要新会话。若当前回合仍在运行，请抛出
+                      ModelSwitchBusyError。实际切换仍须等待 setModel 确认。</span
                     ><span data-lang="en"
-                      >Update the model for the next turn of the same identity.</span
+                      >Update the model for the next turn. The optional read-only
+                      canSetModel(nativeId, model) checks whether this session can switch to the
+                      target immediately. False requires a new session. Throw ModelSwitchBusyError
+                      for a running turn. Always await setModel to confirm a switch.</span
                     >
                   </td>
                 </tr>
@@ -962,13 +969,15 @@ await driver.describe?() → HarnessInfo</code></pre>
   → Promise&lt;{ session: HistoryItem; messages: Message[]; nextCursor?: string }&gt;</code></pre>
             <p data-lang="zh">
               Message 包含 id、role=user|assistant、text，以及可选 createdAt /
-              nativeRunId。不要把私有推理或工具执行状态伪装为公开消息。读取不
+              nativeRunId。每页消息按时间从早到晚排列，nextCursor
+              指向更早的消息。不要把私有推理或工具执行状态伪装为公开消息。读取不
               create/resume、不启动模型。
             </p>
             <p data-lang="en">
               Message contains id, role=user|assistant, text and optional createdAt / nativeRunId.
-              Do not present private reasoning or tool state as public messages. Reads must not
-              create/resume or start a model.
+              Return messages in chronological order within each page. Use nextCursor for older
+              messages. Do not present private reasoning or tool state as public messages. Reads
+              must not create/resume or start a model.
             </p>
           </div>
           <div class="method">
@@ -1257,15 +1266,17 @@ interface RunResult {
           </div>
           <div class="method">
             <pre><code>interrupt?(nativeSessionId, nativeRunId) → Promise&lt;void&gt;
-steer?(nativeSessionId, nativeRunId, input) → Promise&lt;ControlReceipt | void&gt;</code></pre>
+steer?(nativeSessionId, nativeRunId, input, options?) → Promise&lt;ControlReceipt | void&gt;</code></pre>
             <p data-lang="zh">
               精确保留原生 Run 或 Session 范围，不能以取消重跑代替追加指令。ControlReceipt 的
-              accepted / unknown / not_supported 与原生终态分别判断。
+              accepted / unknown / not_supported 与原生终态分别判断。迟到的明确回执通过
+              steer.updated 发出，并携带原 options 中的 inputId 和 attemptId。
             </p>
             <p data-lang="en">
               Preserve native Run or Session scope. Do not implement steering by cancelling and
               rerunning. ControlReceipt accepted / unknown / not_supported is distinct from a
-              terminal execution outcome.
+              terminal execution outcome. Emit a definitive late receipt as steer.updated with the
+              inputId and attemptId supplied in options.
             </p>
           </div>
           <div class="method">

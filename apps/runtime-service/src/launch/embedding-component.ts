@@ -24,6 +24,7 @@ const onnxLibrary =
   'node_modules/onnxruntime-node/bin/napi-v3/darwin/arm64/libonnxruntime.1.21.0.dylib';
 const onnxMirror =
   'https://registry.npmmirror.com/onnxruntime-node/1.21.0/files/bin/napi-v3/darwin/arm64/libonnxruntime.1.21.0.dylib';
+const hfMirrorHost = 'https://hf-mirror.com';
 
 async function downloadAsset(
   asset: { sha256: string; bytes: number | undefined },
@@ -60,7 +61,7 @@ async function downloadAsset(
         clearTimeout(timeout);
         timeout = armTimeout();
         bytes += value.byteLength;
-        if (bytes > (asset.bytes ?? 40 * 1024 * 1024))
+        if (bytes > (asset.bytes ?? 150 * 1024 * 1024))
           throw new Error('embedding_download_size_mismatch');
         digest.update(value);
         await file.writeFile(value);
@@ -116,8 +117,16 @@ export async function desktopEmbeddingComponent(directory: string) {
     ...Object.entries(model.files).map(([file, sha256]) => ({
       file: join('model', file),
       url: `https://huggingface.co/${model.model}/resolve/${model.revision}/${file}`,
+      mirrorUrl: `${hfMirrorHost}/${model.model}/resolve/${model.revision}/${file}`,
       sha256,
-      bytes: file === 'onnx/model_quantized.onnx' ? 30_468_930 : undefined,
+      bytes:
+        file === 'onnx/model_quantized.onnx'
+          ? 118_308_185
+          : file === 'tokenizer.json'
+            ? 17_082_730
+            : file === 'sentencepiece.bpe.model'
+              ? 5_069_051
+              : undefined,
     })),
   ].sort((left, right) => (right.bytes ?? 0) - (left.bytes ?? 0));
   async function verify(location: string) {
@@ -139,9 +148,9 @@ export async function desktopEmbeddingComponent(directory: string) {
     runtime: pathToFileURL(join(installed, runtimeEntry)),
     artifactPath: join(installed, 'model'),
     model: model.model,
-    // Exact size of the pinned GTE files at the revision above.
+    // Exact size of the pinned multilingual-e5-small files at the revision above.
     downloadBytes:
-      30_839_862 + Object.values(runtimeAssets).reduce((sum, asset) => sum + asset.bytes, 0),
+      140_461_234 + Object.values(runtimeAssets).reduce((sum, asset) => sum + asset.bytes, 0),
     dimensions: model.dimensions,
     ready: () => verify(installed),
     async install(signal: AbortSignal, onProgress: (bytes: number) => void) {
@@ -164,7 +173,12 @@ export async function desktopEmbeddingComponent(directory: string) {
                   transferred += size;
                   onProgress(transferred);
                 };
-                const primary = asset.file === onnxLibrary ? onnxMirror : asset.url;
+                const primary =
+                  asset.file === onnxLibrary
+                    ? onnxMirror
+                    : 'mirrorUrl' in asset && asset.mirrorUrl
+                      ? asset.mirrorUrl
+                      : asset.url;
                 try {
                   await downloadAsset(asset, primary, path, transferSignal, onChunk);
                 } catch (error) {

@@ -15,9 +15,10 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
   const clients = new Set<WebSocket>();
   const tasks = new Set<Promise<void>>();
   let closing = false;
+  const maxConnections = options.maxSyncConnections ?? 100;
   function connect(ws: WebSocket) {
     const requestId = randomUUID();
-    if (closing || clients.size >= 100) {
+    if (closing || clients.size >= maxConnections) {
       log.warn('ws.rejected', {
         connectionId: requestId,
         reason: closing ? 'draining' : 'connection_limit',
@@ -29,6 +30,7 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
     const openedAt = performance.now();
     log.info('ws.connected', { connectionId: requestId, state: 'unauthenticated' });
     let context: RequestContext | undefined;
+    let stopThemeUpdates: (() => void) | undefined;
     let stopReadUpdates: (() => void) | undefined;
     let token = '';
     let cursor = '';
@@ -193,6 +195,8 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
               send({ type: 'snapshot', snapshot });
             }
             context = authenticatedContext;
+            if (invalidateOnly && ws.readyState === WebSocket.OPEN)
+              stopThemeUpdates = deps.themes?.subscribe(context, send);
             if (invalidateOnly && ws.readyState === WebSocket.OPEN && deps.attentionReads) {
               stopReadUpdates = deps.attentionReads.subscribe(context, () =>
                 send({ type: 'invalidate', cursor, conversationIds: [] }),
@@ -217,6 +221,7 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
         durationMs: Math.round(performance.now() - openedAt),
       });
       clients.delete(ws);
+      stopThemeUpdates?.();
       stopReadUpdates?.();
       clearTimeout(authTimeout);
       clearInterval(polling);

@@ -7,7 +7,7 @@ import { testDirectory } from './test-directory.mjs';
 
 export const token = randomUUID();
 export const other = randomUUID();
-export async function runtime(t, installPluginPackage, latestPluginVersion) {
+export async function runtime(t, installPluginPackage, latestPluginVersion, dependencies = {}) {
   const root = await testDirectory('hh-installed-');
   const runtimeConfigPath = join(root, 'runtimes.json');
   await writeFile(
@@ -31,7 +31,11 @@ export async function runtime(t, installPluginPackage, latestPluginVersion) {
   );
   let service;
   async function start() {
-    service = await startRuntimeService(config, { installPluginPackage, latestPluginVersion });
+    service = await startRuntimeService(config, {
+      installPluginPackage,
+      latestPluginVersion,
+      ...dependencies,
+    });
   }
   await start();
   t.after(() => service.stop());

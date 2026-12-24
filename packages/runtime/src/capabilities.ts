@@ -11,6 +11,7 @@ export function runtimeCapabilities(
     kind,
     version: info.version ?? 'unknown',
     supportsResume: actions.driver.capabilities['session.resume'].status === 'supported',
+    supportsTurnStart: actions.driver.capabilities['turn.start'].status === 'supported',
     supportsSteer: info.capabilities.steer,
     supportsCurrentRunSteer: info.capabilities.currentRunSteer === true,
     supportsInterrupt: info.capabilities.interrupt,

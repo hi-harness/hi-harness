@@ -188,14 +188,14 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       if (!job?.adapter || !job.handle) return false;
       return (await job.adapter.capabilities(job.handle)).supportsCurrentRunSteer === true;
     },
-    async steer(context, id, instruction) {
+    async steer(context, id, instruction, options) {
       if (typeof instruction !== 'string' || !instruction.trim())
         throw new Error('execution_instruction_required');
       if (!(await read(context, id))) throw new Error('execution_not_found');
       const job = jobs.get(key(context, id));
       if (!job?.adapter || !job.handle)
         return { status: 'not_supported', reason: 'run_not_active' };
-      return job.adapter.steer(job.handle, instruction);
+      return job.adapter.steer(job.handle, instruction, options);
     },
     async cancel(context, id) {
       await read(context, id);

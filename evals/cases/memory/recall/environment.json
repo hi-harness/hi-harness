@@ -1,0 +1,19 @@
+{
+  "builder": "memory",
+  "notes": [
+    {
+      "id": "release",
+      "content": "The juniper rollout is owned by Alice."
+    },
+    {
+      "id": "budget",
+      "content": "The invoice is owned by Bob."
+    }
+  ],
+  "memory": {
+    "enabled": true,
+    "graph": {
+      "enabled": false
+    }
+  }
+}

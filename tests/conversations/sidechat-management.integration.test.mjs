@@ -118,12 +118,52 @@ test('Gateway exposes only hi harness sidechat management, validates commands, a
   assert.ok(recovered.every((draft) => draft.conversationId === created.conversationId));
   assert.equal((await client.sidechats()).sessions.length, 1);
 
+  const missingModel = await fetch(gateway.url + '/v1/chat/history-sessions/create', {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer isolated-sidechat-test',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ profileId: 'pi', clientConversationId: 'pi-without-model' }),
+  });
+  assert.equal(missingModel.status, 409);
+  assert.equal((await missingModel.json()).error, 'sidechat_model_required');
+  assert.equal((await client.sidechats()).sessions.length, 1);
+
   await client.manageSidechats({
     action: 'move',
     conversationId: created.conversationId,
     folderId: 'folder',
   });
   assert.equal((await client.sidechats()).sessions[0].folderId, 'folder');
+
+  // Paginated first page must include workspace folders (B3), and archived=true lists archived sidechats.
+  const firstPage = await client.sidechats({ limit: 50 });
+  assert.ok(firstPage.folders.some((folder) => folder.id === 'folder'));
+  assert.equal(firstPage.sessions.length, 1);
+  assert.equal(firstPage.sessions[0].folderId, 'folder');
+
+  await client.manageSidechats({
+    action: 'archive',
+    conversationId: created.conversationId,
+    archived: true,
+  });
+  const activeAfterArchive = await client.sidechats({ limit: 50 });
+  assert.equal(activeAfterArchive.sessions.length, 0);
+  assert.ok(activeAfterArchive.folders.some((folder) => folder.id === 'folder'));
+
+  const archivedPage = await client.sidechats({ limit: 50, archived: true });
+  assert.equal(archivedPage.sessions.length, 1);
+  assert.equal(archivedPage.sessions[0].conversationId, created.conversationId);
+  assert.equal(archivedPage.sessions[0].archived, true);
+
+  await client.manageSidechats({
+    action: 'archive',
+    conversationId: created.conversationId,
+    archived: false,
+  });
+  assert.equal((await client.sidechats({ limit: 50 })).sessions.length, 1);
+  assert.equal((await client.sidechats({ limit: 50, archived: true })).sessions.length, 0);
   for (const body of [
     { action: 'folder-create', folderId: 'x', name: ' ' },
     { action: 'folder-create', folderId: 'x', name: 'X', roots: ['/tmp'] },
@@ -153,6 +193,134 @@ test('Gateway exposes only hi harness sidechat management, validates commands, a
     });
     assert.equal(response.status, 404, path);
   }
+});
+
+test('Pi requires a usable model for new drafts and recovers committed drafts by their original key', async (t) => {
+  const model = { id: 'configured', provider: 'hh-pi' };
+  let defaultModel;
+  let catalogReads = 0;
+  const f = await fixture(t, {
+    defaultModel: async () => {
+      catalogReads++;
+      return defaultModel;
+    },
+  });
+  const create = (clientKey) => f.bundle.chat.createHistoryDraft(owner, 'pi', clientKey);
+  const list = () => f.bundle.chat.sidechats(owner);
+  const missing = { code: 'sidechat_model_required' };
+
+  await assert.rejects(create('unwritten'), missing);
+  assert.deepEqual((await list()).sessions, []);
+
+  defaultModel = model;
+  const [draft, concurrent] = await Promise.all([create('committed'), create('committed')]);
+  assert.equal(concurrent.conversationId, draft.conversationId);
+  assert.deepEqual(draft.model, model);
+
+  defaultModel = undefined;
+  await f.restart();
+  const readsBeforeRecovery = catalogReads;
+  assert.equal((await create('committed')).conversationId, draft.conversationId);
+  assert.equal(catalogReads, readsBeforeRecovery);
+  await assert.rejects(create('unwritten'), missing);
+  assert.equal((await list()).sessions.length, 1);
+
+  defaultModel = model;
+  const created = await create('unwritten');
+  assert.notEqual(created.conversationId, draft.conversationId);
+  assert.deepEqual(created.model, model);
+  assert.equal((await list()).sessions.length, 2);
+});
+
+test('Pi recovers a legacy draft without a model when the catalog is offline', async (t) => {
+  const model = { id: 'configured', provider: 'hh-pi' };
+  let catalogOffline = true;
+  const f = await fixture(t, {
+    models: async () => {
+      if (catalogOffline) throw Error('catalog offline');
+      return [model];
+    },
+  });
+  const main = await f.bundle.conversations.main(owner);
+  await f.bundle.conversations.selectProfile(owner, main.conversationId, 'pi', model);
+  const clientConversationId = 'legacy-pi-draft';
+  const draft = await f.bundle.conversations.create(owner, {
+    clientConversationId,
+    title: '',
+    historyProfileId: 'pi',
+  });
+  assert.equal(draft.runtimeModel, undefined);
+  await f.restart();
+
+  const recover = () => f.bundle.chat.createHistoryDraft(owner, 'pi', clientConversationId);
+  const recovered = await recover();
+  assert.equal(recovered.conversationId, draft.conversationId);
+  assert.equal(recovered.profileId, 'pi');
+  assert.equal(recovered.model, undefined);
+  await assert.rejects(
+    f.bundle.chat.createHistoryDraft(owner, 'pi', 'new-draft'),
+    /catalog offline/,
+  );
+  assert.deepEqual(
+    (await f.bundle.chat.sidechats(owner)).sessions.map(({ conversationId }) => conversationId),
+    [draft.conversationId],
+  );
+
+  catalogOffline = false;
+  assert.deepEqual((await recover()).model, model);
+});
+
+test('inline image reads recheck one native history page and its session identity', async (t) => {
+  const calls = [];
+  let version = 'v1';
+  const f = await fixture(t, {
+    async readHistorySession(_context, profileId, id, cursor, limit) {
+      calls.push({ profileId, id, cursor, limit });
+      return {
+        session: {
+          nativeSessionId: id,
+          nativeSessionVersion: version,
+          cwd: '/project',
+          title: 'Test',
+        },
+        messages: [
+          { id: 'one', role: 'assistant', text: '![image](' + id + '.png)' },
+          { id: 'two', role: 'user', text: '![image](user.png)' },
+        ],
+        nextCursor: 'deeper',
+      };
+    },
+  });
+  const bind = async (id) => {
+    const { conversationId } = await f.bundle.conversations.bindConversation(owner, {
+      nativeSessionId: id,
+      nativeSessionVersion: version,
+      profileId: 'codex',
+      title: 'Test',
+    });
+    await f.bundle.chat.get(owner, conversationId, 5, {
+      paged: true,
+      source: 'native',
+      nativeCursor: 'older-' + id,
+    });
+    return conversationId;
+  };
+  const first = await bind('first');
+  await bind('second');
+  calls.length = 0;
+  const source = await f.bundle.chatImageSource(owner, first, 'native:one');
+  assert.equal(source.text, '![image](first.png)');
+  assert.equal(source.root, '/project');
+  assert.deepEqual(calls, [{ profileId: 'codex', id: 'first', cursor: 'older-first', limit: 5 }]);
+  assert.equal(await f.bundle.chatImageSource(owner, first, 'native:two'), null);
+  assert.equal(
+    await f.bundle.chatImageSource({ ...owner, principalId: 'other' }, first, 'native:one'),
+    null,
+  );
+  assert.equal(calls.length, 1);
+  version = 'v2';
+  assert.equal(await f.bundle.chatImageSource(owner, first, 'native:one'), null);
+  assert.equal(calls.length, 2);
 });
 
 test('restoring an unconfigured sidechat commits its native model or the available default without replacing an explicit choice', async (t) => {
@@ -292,4 +460,35 @@ test('decouples sidechat creation from native history browsing for antigravity, 
       },
     );
   }
+});
+
+test('rejects a model switch on a bound OpenClaw side chat', async (t) => {
+  const openclaw = { profileId: 'openclaw', kind: 'openclaw', hostId: 'test' };
+  const f = await fixture(t, {
+    listProfiles: [openclaw],
+    sidechatProfiles: [openclaw],
+    historyProfiles: [],
+  });
+  const bound = (
+    await f.bundle.conversations.bindConversation(owner, {
+      nativeSessionId: 'native-openclaw',
+      nativeSessionVersion: 'native-openclaw',
+      profileId: 'openclaw',
+      title: 'history',
+    })
+  ).conversationId;
+
+  // OpenClaw cannot update a bound session's model in place, and resuming with a different model
+  // fails the native label/fingerprint check, so the switch is rejected up front (issue #312).
+  await assert.rejects(
+    f.bundle.chat.selectRuntime(owner, bound, {
+      profileId: 'openclaw',
+      model: { id: 'other-model', provider: 'other-provider' },
+    }),
+    (error) => {
+      assert.equal(error.code, 'invalid_request');
+      assert.match(error.message, /cannot switch models/i);
+      return true;
+    },
+  );
 });

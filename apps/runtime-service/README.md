@@ -23,11 +23,11 @@ Runtime 在当前执行机上发现、探测和安装 CLI。Pi 的可用性探�
 
 会话准备期间，基础上下文就绪即可开始首轮提示词插件处理。续轮插件沿用首轮之后的顺序，同时用本地召回和首轮插件返回的候选执行一次记忆评估与注入。
 
-开启记忆时，点子列表在每天首次读取后于后台生成 0–2 条「为你推荐」：只用最近 7 天变更过的记忆（少于 3 条不调用模型），每条必须引用输入中的记忆，避开进行中的目标和此前推荐过的标题。模型沿用记忆生成设置，失败或回答不可用时当天不重试。推荐只出现在点子页，不发通知；开始后返回可编辑草稿并隐藏该条。
+开启记忆时，点子列表读取后于后台生成当天 0–2 条「为你推荐」。只用最近 7 天变更过的记忆：不足 3 条不调用模型，也不占用当天次数；至少间隔一分钟后，读取列表时可再次检查。每条必须引用输入中的记忆，避开进行中的目标和此前推荐过的标题。模型沿用记忆生成设置，失败、回答不可用或正常返回空推荐时当天不重试。推荐只出现在点子页，不发通知；开始后返回可编辑草稿并隐藏该条。
 
 自动召回的本地记忆附带发生或被提起的本地日期，注入时按触发消息当天换算成「2 天前」「约 3 个月前」等相对时间。模型据此把一周内的事当作近况带出，把更早的事说成当时的情况，可能已变化时先向用户确认；没有日期的记忆不推测时间。
 
-With local Memory enabled, Main can connect an incoming event to a prior question or a confirmed event observation. Routing and execution independently shortlist up to two short excerpts from the current assistant's bounded SQLite history, at most 14 days old and earlier than the event. The matcher compares body text locally, without an embedding or model request. On a matching Main action, the existing local recall and relevance judge use the matched event body instead of the batch count. No recurring job or new delivery path is installed. Goal, scheduler and ordinary user turns retain their own behavior.
+With local Memory enabled, Main can connect an incoming event to a prior question, a confirmed observation or a check explicitly requested for the same subject. A check must match the subject quoted by the user, then meet the normal relevance threshold. Only matching batches include check instructions. The model evaluates whether a discrepancy is actionable, with normal private output review. Routing and execution independently shortlist up to two short excerpts from the current assistant's bounded SQLite history, at most 14 days old and earlier than the event. The matcher compares body text locally, without an embedding or model request. On a matching Main action, the existing local recall and relevance judge use the matched event body instead of the batch count. No recurring job or new delivery path is installed. Goal, scheduler and ordinary user turns retain their own behavior.
 
 Main chat reserves automatic memory candidates and the three injection slots for durable context. It excludes documents tagged with source kind `original` before ranking and does not append omitted recent messages. Normal conversation history and USER.md are unchanged. To check earlier wording, the agent can search the current conversation with `conversations_history`, look up events with `events_search`, or search indexed originals with `memory_search_originals` and open a returned `readPath` with `memory_get`.
 
@@ -105,7 +105,7 @@ Decision 各候选 Goal 保留完整职责、规则和执行状态，todo 仅提
 
 每次 Decision 快照通过 AgentDirectory 定位当前账号、当前 Agent 的 workspace，复用 Context 的记忆读取接口，将 USER.md 原文追加到 user_profile；原有外部注入的偏好和订阅保持不变。文件修改在下一次判断生效，缺失时沿用记忆模板；不读取其他账号或 Agent 的文件。
 
-内置 Runtime 链支持 Pi / Codex / OpenClaw / OpenCode，复用 hh.json 的 models.providers 或账号模型设置注册自定义执行模型，详见[配置](../../docs/api/configuration.md)。Pi 配置为 `{profileId:"pi",kind:"pi",cwd:"./workspace"}`，不需要 CLI 或原生桥；Prompt、skill 和 memory 沿用 hi harness 原有上下文与工具。其他原生服务器由宿主维护；OpenCode 必须使用 Agent 独占实例及 hi harness 原生桥插件。
+内置 Runtime 链支持 Pi / Codex / OpenClaw / OpenCode，复用 hh.json 的 models.providers 或账号模型设置注册自定义执行模型，详见[配置](../../docs/zh/reference/config.md)。Pi 配置为 `{profileId:"pi",kind:"pi",cwd:"./workspace"}`，通过外部 Pi CLI 的 RPC 和 Extension 运行；Prompt、skill 和 memory 沿用 hi harness 原有上下文与工具。其他原生服务器由宿主维护。OpenCode 1.x 使用 Agent 独占的 HTTP 服务和 hi harness 原生桥插件，2.x 使用 ACP。托管连接优先查找服务主机 `PATH` 里的 `opencode`。本地私有服务的单一设备管理员默认复用服务进程的 OpenCode 登录和配置，共享服务仍按账号和 Agent 隔离。
 
 Runtime Model Settings 由 @hi-harness/runtime 提供，本应用装配 Storage、独立 auth/runtime-models.json SecretStore、账号模型发行贡献和 Conversation 引用校验。模型页面可在未配置 Harness 时管理配置；已有 hh.json 部署级模型继续只读供 Harness 使用。默认无账号模型贡献。
 
@@ -184,7 +184,7 @@ Runtime Service 在 startWithProvider 装配进程内 Debug Trace，并在有/�
 
 发行可为该工具安装 `verifyLocalMemorySource`，根据参数 `currentSource` 和宿主绑定的轮次实时复核当前原文，核实通过时返回规范化后的来源，否则返回 `undefined`。事件来源按真实触发标识查找，仅传入应由本 Goal 执行的事件；普通定时或用户轮次不附事件。发行的来源读取仍使用原轮次身份。缺少可信触发事件、来源验证失败或不可用时返回 `current_source_unverified`，不访问 Memory Store。验证结果不缓存；每次查询重新读源，放行前再核对 Goal 状态和归属。未安装验证器的发行可继续只传 `query`。这项检查仅作用于 `memory_search_local`。
 
-聊天自动召回使用关键词与向量融合后的本地 Top5，查询中识别出时间窗口时开放时间通道。聊天候选查询关闭图谱，缺少向量配置时使用关键词 Top5。向量检索失败时保留其余通道结果和 partial 状态。禁止 Store 内单独重排，候选与远端召回结果合并后按全文去重，再执行统一的相关性判断。主聊沿用所配置的精选模型及 5 秒超时，精选按 `memory.relevance-decision@1.1.0` 保留同一人、项目、事项或场景的前情；精排缺失、超时或报错且没有可用的已评分结果时，主聊按本轮本地 RRF 原顺序取 Top3，标记为 `rrf_fallback`，无需额外向量查询。精排正常返回低分或明确拒绝时不兜底。两条路径共用 Top3 上限、跨轮去重和每 query 3000 token 注入预算。注入说明要求回答确实用上某条时自然带出前情，原文不是用户本人所说时说明出处。公开记忆搜索接口保持原有混合召回能力。
+聊天自动召回使用关键词与向量融合后的本地 Top5，查询中识别出时间窗口时开放时间通道。聊天候选查询关闭图谱，缺少向量配置时使用关键词 Top5。向量检索失败时保留其余通道结果和 partial 状态。禁止 Store 内单独重排，候选与远端召回结果合并后按全文去重，再执行统一的相关性判断。主聊沿用所配置的精选模型及 5 秒超时，精选按 `memory.relevance-decision@1.2.0` 保留同一人、项目、事项或场景的前情；精排缺失、超时或报错且没有可用的已评分结果时，主聊按本轮本地 RRF 原顺序取 Top5，标记为 `rrf_fallback`，无需额外向量查询。精排正常返回低分或明确拒绝时不兜底。两条路径共用 Top5 上限（`confidence >= 0.7`）、命中词居中预览、跨轮去重和每 query 18000 字符注入预算，`memory_search_local` 返回 `fromLine` 行号锚点辅助 `memory_get` 精确定位长会话。注入说明要求回答确实用上某条时自然带出前情，原文不是用户本人所说时说明出处。公开记忆搜索接口保持原有混合召回能力。
 
 事件记忆仅接纳任一目标 do/wait 或独立 record；排除 scheduler 控制信号，旧队列同样复核，重复目标判断不重复入队。Decision 使用当前 USER.md 与企业上下文。保持现有批量和生成模型设置。
 
@@ -225,6 +225,10 @@ resolvePetArchive 由可信发行提供并传给 Gateway，通用服务不实现
 
 `hh install <包名>[@精确版本]` 和主聊直接提交的安装指令共用 Gateway 安装入口。服务端复用执行器安装权限，使用私有暂存目录和隔离的 npm 配置，禁用生命周期脚本。包安装到数据根目录的 `plugins/npm/<UUID>` 下，按账号和 Agent 在插件设置中记录版本与目录标识。仅安装可信代码。示例见[插件指南](../../docs/zh/developers/plugin.md)。
 
-`hh update [包名] [--check]` 仅在收到命令时查询当前助手已安装 npm 插件的 `latest` 版本。`--check` 只检查，默认热更新到更高版本。主聊按包展示结果，重复提交相同消息 ID 不重复执行。发行方注入自定义 `installPluginPackage` 时，需要同时提供 `latestPluginVersion` 才能启用更新，防止私有包名外发到公共 npm。
+安装版找不到本地 npm 时，Runtime 进程按需缓存经过 SHA-512 校验的 npm 安装器压缩包。并发请求共享下载，每次安装仍独立解压并校验目标插件。新安装的插件凭据按助手和插件数据标识存放于 `auth/plugin-data`。清理时只删除对应文件。旧版共享凭据文件中的哈希键无法按插件枚举，清理后重装会使用新的标识。
+
+`hh update [包名] [--check]` 查询当前助手已安装 npm 插件的 `latest` 版本。`--check` 只检查，默认热更新到更高版本。主聊按包展示结果，重复提交相同消息 ID 不重复执行。发行方注入自定义 `installPluginPackage` 时，需要同时提供 `latestPluginVersion` 才能启用更新，防止私有包名外发到公共 npm。
+
+桌面端首次查看插件后可按天发起只读检查，安装由用户确认。版本历史按助手保存，回退重新获取成功安装过的指定版本，沿用兼容性、授权与数据版本检查。撤销必需权限将先持久化停用状态并停止实例。桌面上传的本地试装仅在当前 Runtime 会话生效，结束试装或重启后需重新加载。安装版仍不接受开发启动参数 `--local-plugin`。
 
 `hh install` 支持扩展和渠道。Runtime 向 PluginHost 提供按助手挂载渠道的入口，ChannelHost 管理连接和授权。`--allow=权限1,权限2` 只适用于按包安装或更新。批量更新需要额外权限的插件返回 `approval_required`，恢复旧实例失败返回 `restore_failed`。

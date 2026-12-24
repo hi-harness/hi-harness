@@ -25,6 +25,45 @@ const reply = (res, value) => {
   res.end(JSON.stringify(value));
 };
 
+test('OpenCode registers custom models in the managed workspace without changing global config or auth', async () => {
+  const requests = [];
+  const writes = [];
+  await serverFor(
+    (req, res) => {
+      const url = new URL(req.url, 'http://local');
+      requests.push([req.method, url.pathname, url.searchParams.get('directory')]);
+      reply(res, url.pathname === '/provider' ? { all: [], connected: [], default: {} } : true);
+    },
+    async (baseUrl) => {
+      const driver = new OpenCodeDriver({
+        baseUrl,
+        directory: '/workspace',
+        customModels: [
+          {
+            id: 'local',
+            provider: 'hh-test',
+            protocol: 'chat-completions',
+            baseUrl: 'http://127.0.0.1:8000/v1',
+            apiKey: 'fixture',
+          },
+        ],
+        writeProviders: async (providers) => {
+          writes.push(providers);
+        },
+      });
+      await driver.listModels();
+      await driver.listModels();
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0]['hh-test'].options.apiKey, 'fixture');
+      assert.deepEqual(requests, [
+        ['POST', '/instance/dispose', '/workspace'],
+        ['GET', '/provider', '/workspace'],
+        ['GET', '/provider', '/workspace'],
+      ]);
+    },
+  );
+});
+
 test('OpenCode recovers a lost HTTP result by exact native parent ID without redispatch', async () => {
   let runId;
   let dispatched = 0;

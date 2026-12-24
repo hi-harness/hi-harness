@@ -32,7 +32,7 @@ export function useHarnessSetup() {
 export async function setupHarness(kind: LocalHarness, installed: boolean) {
   if (snapshot.active[kind]) throw new Error('harness_connecting');
   const identity = desktopIdentity();
-  const needsConnection = kind === 'openclaw' || kind === 'opencode';
+  const needsConnection = kind === 'openclaw' || (kind === 'opencode' && installed);
   const steps: Phase[] = [];
   if (!installed) steps.push('download');
   if (needsConnection) steps.push('connect');

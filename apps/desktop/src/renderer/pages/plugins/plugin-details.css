@@ -1,0 +1,53 @@
+dialog.plugin-details-dialog {
+  width: min(520px, calc(100vw - 32px));
+  overflow-wrap: anywhere;
+}
+.plugin-details-dialog .settings-form-heading h2 {
+  flex: 1;
+  min-width: 0;
+}
+.plugin-details-dialog :is(.plugin-facts, ul, ol) {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  list-style: none;
+  gap: 6px 14px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.plugin-facts {
+  grid-template-columns: minmax(0, 32%) minmax(0, 1fr);
+}
+.plugin-facts dd {
+  margin: 0;
+}
+.plugin-details-dialog :is(dt, time, .plugin-note) {
+  color: var(--muted);
+}
+.plugin-details-dialog section {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.plugin-details-dialog h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+}
+.plugin-details-dialog li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.plugin-details-dialog .settings-row-action {
+  flex-shrink: 0;
+  justify-self: start;
+}
+.plugin-details-dialog li span {
+  text-align: end;
+}
+.plugin-identity .plugin-update-hint {
+  color: var(--accent);
+}

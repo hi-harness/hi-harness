@@ -170,11 +170,11 @@ function matchesConversationRowPredicate(
       if (!obj) return false;
       const purpose = typeof obj['purpose'] === 'string' ? obj['purpose'] : 'main';
       if (query.recentSidechats) {
-        const { before, onlyId } = query.recentSidechats;
+        const { before, onlyId, archived } = query.recentSidechats;
+        const isArchived = obj['sidechatArchived'] === true || obj['sidechatArchived'] === 1;
         if (
           obj['purpose'] !== 'history' ||
-          obj['sidechatArchived'] === true ||
-          obj['sidechatArchived'] === 1 ||
+          (archived === true ? !isArchived : isArchived) ||
           obj['sidechatOrigin'] === 'external'
         ) {
           return false;
@@ -227,12 +227,18 @@ function matchesConversationRowPredicate(
           return false;
         }
       }
-      if (query.eventDecision) {
+      if (
+        (query.eventDecision || query.outputReview || query.excludeTranscriptOnly) &&
+        obj['transcriptOnly'] === true
+      )
+        return false;
+      if (query.eventDecision || query.outputReview) {
         const sourceRef = typeof obj['sourceRef'] === 'string' ? obj['sourceRef'] : '';
         const allowed =
           obj['role'] !== 'system' ||
           sourceRef.startsWith('goal:') ||
-          sourceRef.startsWith('speak:');
+          sourceRef.startsWith('speak:') ||
+          (query.outputReview && sourceRef.startsWith('output-digest:'));
         if (!allowed) return false;
       }
       if (query.cardResponses) {
@@ -291,6 +297,12 @@ function matchesConversationRowPredicate(
       const state = view?.['state'];
       const isNonterminal = state !== 'succeeded' && state !== 'failed' && state !== 'cancelled';
       if (query.nonterminal && !isNonterminal) return false;
+      if (
+        query.unresolvedOutcome &&
+        state !== 'unknown_outcome' &&
+        !(obj['outcomeUnconfirmed'] === true && view?.['runId'])
+      )
+        return false;
       if (query.historyExceptionsAfter !== undefined) {
         const isExceptional =
           (obj['background'] !== null && obj['background'] !== undefined) ||
@@ -656,6 +668,23 @@ export class TransactionRecorder implements StorageService {
       };
 
       const tx: RecorderTransaction = {
+        async *channelGroupIds(collection, principalId, connectionId) {
+          if (collection !== 'channel_checkpoints' && collection !== 'channel_sync')
+            throw new ApplicationError('invalid_request', 'Invalid channel group collection');
+          // Bound the scan to [principal, connection, "..."] including retired groups. Use the
+          // recorder's list so pending writes and read-set validation stay in this transaction.
+          const prefix = JSON.stringify([principalId, connectionId, '']).slice(0, -2);
+          let cursor = prefix;
+          for (;;) {
+            const page = await tx.list(collection, { cursor, limit: 100 });
+            for (const { id } of page.items) {
+              if (!id.startsWith(prefix)) return;
+              yield id;
+            }
+            if (!page.nextCursor) return;
+            cursor = page.nextCursor;
+          }
+        },
         eventInboxTargets: async (query) => {
           check();
           recordStreamReadVersion('event_inbox');
@@ -1104,7 +1133,13 @@ export class TransactionRecorder implements StorageService {
           const needsFullWorkOrderOverlay =
             query.kind === 'work' &&
             relevantBuffered.length > 0 &&
-            (query.historyExceptionsAfter !== undefined || query.windowMessageIds !== undefined);
+            (query.historyExceptionsAfter !== undefined ||
+              query.windowMessageIds !== undefined ||
+              // An earlier turn can become unresolved without changing its insertion order.
+              (query.unresolvedOutcome &&
+                relevantBuffered.some(
+                  (entry) => entry.kind === 'put' && entry.initialBaselineRevision !== null,
+                )));
 
           if (needsFullWorkOrderOverlay) {
             const allPrimaryWork = await this.readGateway.reader.records.conversationRows<R>(

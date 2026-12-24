@@ -8,7 +8,16 @@
       "path": "./apps/desktop"
     },
     {
+      "path": "./apps/hub"
+    },
+    {
+      "path": "./apps/mobile"
+    },
+    {
       "path": "./apps/runtime-service"
+    },
+    {
+      "path": "./apps/web"
     },
     {
       "path": "./apps/website"
@@ -124,7 +133,9 @@
     {
       "path": "./plugins/decisions/llm"
     },
-    { "path": "./plugins/extensions/hi-harness-chrome" },
+    {
+      "path": "./plugins/extensions/hi-harness-chrome"
+    },
     {
       "path": "./plugins/extensions/devtools"
     },
@@ -136,6 +147,9 @@
     },
     {
       "path": "./plugins/decisions/openai"
+    },
+    {
+      "path": "./plugins/decisions/gemini"
     },
     {
       "path": "packages/memory-access"
@@ -168,6 +182,9 @@
       "path": "./packages/harness-driver-claude-code"
     },
     {
+      "path": "./packages/harness-driver-gemini"
+    },
+    {
       "path": "./plugins/channels/windows-notifications"
     },
     {
@@ -190,6 +207,9 @@
     },
     {
       "path": "./plugins/storage/sqlite"
+    },
+    {
+      "path": "./packages/secure-transport"
     }
   ]
 }

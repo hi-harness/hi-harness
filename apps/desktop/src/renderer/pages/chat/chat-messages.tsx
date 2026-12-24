@@ -9,11 +9,13 @@ import {
   type CSSProperties,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../../ui/components.js';
 import { UiTooltip } from '../../ui/ui-tooltip.js';
 import { forwardRailWheel } from './chat-scroll.js';
+import { useChatPetOverlap } from './chat-pet-overlap.js';
 import type { ChatNavigationTurn } from './chat-timeline.js';
 import './chat-messages.css';
 
@@ -29,6 +31,7 @@ export function ChatMessages({
   turns,
   lastMessageText,
   hasEarlier,
+  petOverlapComposer,
   onReachTop,
   children,
 }: {
@@ -40,6 +43,7 @@ export function ChatMessages({
   lastMessageText: string | undefined;
   /** 还有更早的消息未加载。 */
   hasEarlier: boolean;
+  petOverlapComposer: RefObject<HTMLDivElement | null> | null;
   /** 滚到顶部附近时加载更早的消息。 */
   onReachTop(): void;
   children: ReactNode;
@@ -48,6 +52,7 @@ export function ChatMessages({
   const rail = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
+  useChatPetOverlap(scroller, track, petOverlapComposer);
   const navigation = useRef<HTMLElement>(null);
   const followBottom = useRef(true);
   const jumpFrame = useRef(0);
@@ -132,11 +137,12 @@ export function ChatMessages({
         element.scrollTop = content;
       scrollSize.current = { viewport, content };
       const railContainer = rail.current?.offsetParent;
-      // Compare with the full rail (8px inset + 40px rail + 8px gap), so the
-      // compact rail cannot change its own breakpoint and oscillate on resize.
+      // Exclude the animated inset itself. Counting it can repeatedly move
+      // the message actions across the full rail's 8 + 40 + 8 px breakpoint.
+      const inset = parseFloat(getComputedStyle(layout.current!).paddingLeft);
       const hasSpace =
         !!railContainer &&
-        track.current!.getBoundingClientRect().left >=
+        track.current!.getBoundingClientRect().left - inset >=
           railContainer.getBoundingClientRect().left + 56;
       setNavigationInset(!hasSpace);
       if (rail.current) {
@@ -440,7 +446,7 @@ export function ChatMessages({
           )}
         </div>
       )}
-      <div className="chat-messages-viewport">
+      <div className="chat-messages-viewport" data-pet-dock={petOverlapComposer ? '' : undefined}>
         <div
           ref={scroller}
           className="messages"

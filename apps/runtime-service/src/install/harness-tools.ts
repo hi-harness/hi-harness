@@ -1,16 +1,19 @@
 import { z } from 'zod';
+import { checkPluginRuntimeApi } from '@hi-harness/plugin-sdk';
 import { readLocalCodexLogin } from '@hi-harness/credentials';
 import {
   installableHarnessKinds,
   pluginPackageSpec,
   isInstallableHarnessKind,
   type CodexInstallationStatus,
+  type HarnessInstallationStatus,
   type InstallableHarnessKind,
 } from '@hi-harness/contracts';
 import { execFile } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { devNull, homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, basename } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import {
   hashLocalFile,
   localFileRevision,
@@ -20,6 +23,7 @@ import {
   withPrivateTempDirectory,
   installPrivateDirectory,
   isLocalExecutableFile,
+  resolveLocalExecutableFile,
   isLocalRegularFile,
   isPrivateTempDirectoryError,
   listDirectories,
@@ -41,7 +45,8 @@ import {
   systemTool,
 } from './codex.js';
 import { antigravityRelease, antigravityCliVersion } from './antigravity.js';
-import { installEnvironment } from './environment.js';
+import { installEnvironment, shellArgument, windowsShimCommand } from './environment.js';
+import { createNpmBootstrap } from './npm-bootstrap.js';
 import type { RuntimeLaunchInput } from '../launch/control.js';
 
 const exec = promisify(execFile);
@@ -61,20 +66,34 @@ export type InstallKind = InstallableHarnessKind;
 // Keep the original four installable statuses while including optional drivers selected by the distribution.
 export const harnessKinds = installableHarnessKinds.filter(
   (kind) =>
-    (kind !== 'dsh' && kind !== 'antigravity' && kind !== 'claude-code') ||
+    (kind !== 'dsh' && kind !== 'antigravity' && kind !== 'claude-code' && kind !== 'gemini') ||
     selectedHarnesses().includes(kind),
 );
-type ManagedInstallKind = 'pi' | 'opencode' | 'openclaw' | 'dsh' | 'antigravity';
+type ManagedInstallKind = Exclude<InstallKind, 'codex'>;
 type Entry = { command: string; args: string[] };
+export function claudeCodeLoginCommand(entry: Entry) {
+  const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
+  return (windows ? '& ' : '') + command + ' auth login';
+}
+
 const direct = (command: string): Entry => ({ command, args: [] });
 const executableNames = (kind: InstallKind): readonly string[] =>
-  kind === 'antigravity' ? ['agy', 'antigravity'] : kind === 'claude-code' ? ['claude'] : [kind];
+  kind === 'antigravity'
+    ? ['agy', 'antigravity']
+    : kind === 'claude-code'
+      ? ['claude']
+      : kind === 'opencode'
+        ? ['opencode', 'opencode2']
+        : [kind];
 const versions: Record<ManagedInstallKind, string> = {
   dsh: '0.2.2-rc.5',
   pi: '1.5.2',
-  opencode: '1.19.5',
+  // Resolve the newest stable 2.x release only when an installation is requested.
+  opencode: '2.x',
+  'claude-code': '2.1.348',
   openclaw: '2026.10.9',
   antigravity: antigravityCliVersion,
+  gemini: '0.73.0',
 };
 const piHashes: Record<string, string> = {
   'darwin-arm64': '56b5e194d485ced555667b8ba3276157a8272e9ecde9e001e428af80985bdd9b',
@@ -85,17 +104,80 @@ const piHashes: Record<string, string> = {
   'windows-x64': 'e6adb8cb8c84eca14391ad24b363de9d2be98a89ca3ba3fdee1fa4de32b7f2e8',
 };
 
+const openCodePackage = '@opencode/cli';
+const claudeCodePackage = '@anthropic-ai/claude-code';
+// The npm package links its platform binary at bin/claude.exe on Unix as well as Windows.
+function claudeCodeEntry(root: string) {
+  return direct(join(root, 'node_modules', claudeCodePackage, 'bin', 'claude.exe'));
+}
+
+function openCodeEntry(root: string, name = openCodePackage) {
+  return direct(join(root, 'node_modules', name, 'bin', 'opencode.exe'));
+}
+
+function* executableEntries(dir: string, name: string) {
+  yield direct(join(dir, windows ? name + '.exe' : name));
+  if (windows && name === 'claude') yield claudeCodeEntry(dir);
+  if (windows && name === 'opencode') {
+    // npm may only expose a .cmd shim. Probe its native executable directly.
+    yield openCodeEntry(dir);
+    yield openCodeEntry(dir, 'opencode-ai');
+  }
+}
+
+/**
+ * The DeepSeek Harness desktop app bundles its CLI as `resources/runtime/cli/bin/dsh.cmd`.
+ * The installer publishes it under Programs (default) and a `deepseek-harness/bin` shim.
+ */
+export function dshDesktopCommands(localAppData: string, installDirs: readonly string[] = []) {
+  return [
+    ...new Set([
+      join(localAppData, 'Programs/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd'),
+      join(localAppData, 'deepseek-harness/bin/dsh.cmd'),
+      ...installDirs.map((dir) => join(dir, 'resources/runtime/cli/bin/dsh.cmd')),
+    ]),
+  ];
+}
+
+async function isHarnessExecutableFile(command: string) {
+  // Batch launchers are plain files; Windows starts them through cmd.exe.
+  return windows && /\.(cmd|bat)$/i.test(command)
+    ? isLocalRegularFile(command)
+    : isLocalExecutableFile(command);
+}
+
 function managedEntry(kind: ManagedInstallKind, root: string): Entry {
   if (kind === 'antigravity') return direct(join(root, windows ? 'agy.exe' : 'antigravity'));
   if (kind === 'pi') return direct(join(root, 'pi', windows ? 'pi.exe' : 'pi'));
-  if (kind === 'opencode')
-    return direct(join(root, 'node_modules', 'opencode-ai', 'bin', 'opencode.exe'));
-  const script = kind === 'dsh' ? '@deepseek-ai/dsh/lib/bin.js' : 'openclaw/openclaw.mjs';
+  if (kind === 'opencode') return openCodeEntry(root);
+  if (kind === 'claude-code') return claudeCodeEntry(root);
+  const script =
+    kind === 'dsh'
+      ? '@deepseek-ai/dsh/lib/bin.js'
+      : kind === 'gemini'
+        ? '@google/gemini-cli/bundle/gemini.js'
+        : 'openclaw/openclaw.mjs';
   return {
     command: join(root, 'runtime', 'node_modules', 'node', 'bin', windows ? 'node.exe' : 'node'),
     args: [join(root, 'node_modules', script)],
   };
 }
+
+const curlDownload = [
+  '--disable',
+  '--fail',
+  '--silent',
+  '--show-error',
+  '--location',
+  '--proto',
+  '=https',
+  '--proto-redir',
+  '=https',
+  '--connect-timeout',
+  '15',
+  '--retry',
+  '2',
+];
 
 async function fetchArchive(
   url: string,
@@ -104,52 +186,35 @@ async function fetchArchive(
   algorithm: 'sha256' | 'sha512',
   encoding: 'hex' | 'base64' = algorithm === 'sha256' ? 'hex' : 'base64',
 ) {
-  await exec(
-    systemTool('curl'),
-    [
-      '--disable',
-      '--fail',
-      '--silent',
-      '--show-error',
-      '--location',
-      '--proto',
-      '=https',
-      '--proto-redir',
-      '=https',
-      '--connect-timeout',
-      '15',
-      '--retry',
-      '2',
-      '--max-time',
-      '600',
-      '--output',
-      archive,
-      url,
-    ],
-    { env: installEnvironment(dirname(archive)), timeout: 900000, windowsHide: true },
-  );
+  await exec(systemTool('curl'), [...curlDownload, '--max-time', '600', '--output', archive, url], {
+    env: installEnvironment(dirname(archive)),
+    timeout: 900000,
+    windowsHide: true,
+  });
   if ((await hashLocalFile(archive, algorithm, encoding)) !== hash)
     throw new Error('harness_install_integrity');
 }
 
-async function downloadNpm(scratch: string) {
-  // A packaged Runtime can supply Node without npm. Bootstrap the official installer in scratch.
-  const archive = join(scratch, 'npm.tgz');
-  await fetchArchive(
-    'https://registry.npmjs.org/npm/-/npm-11.9.0.tgz',
-    archive,
-    'BBZoU926FCypj4b7V7ElinxsWcy4Kss88UG3ejFYmKyq7Uc5XnT34Me2nEhgCOaL5qY4HvGu5aI92C4OYd7NaA==',
-    'sha512',
-  );
-  await exec(systemTool('tar'), ['-xf', archive, '-C', scratch], {
-    env: installEnvironment(scratch),
-    windowsHide: true,
-  });
-  return join(scratch, 'package/bin/npm-cli.js');
-}
+const bootstrapNpm = createNpmBootstrap(
+  'BBZoU926FCypj4b7V7ElinxsWcy4Kss88UG3ejFYmKyq7Uc5XnT34Me2nEhgCOaL5qY4HvGu5aI92C4OYd7NaA==',
+  async (scratch) => {
+    const { stdout } = await exec(
+      systemTool('curl'),
+      [...curlDownload, '--max-time', '60', 'https://registry.npmjs.org/npm/-/npm-11.9.0.tgz'],
+      {
+        encoding: 'buffer',
+        maxBuffer: 8 * 1024 * 1024,
+        env: installEnvironment(scratch),
+        timeout: 90_000,
+        windowsHide: true,
+      },
+    );
+    return stdout;
+  },
+);
 
 async function npmInstaller(scratch: string, local?: string) {
-  const npm = local ?? (await downloadNpm(scratch));
+  const npm = local ?? (await bootstrapNpm(scratch));
   async function installWith(node: string, prefix: string, packages: string[]) {
     await exec(node, [npm, 'install', '--no-audit', '--no-fund', '--prefix', prefix, ...packages], {
       cwd: scratch,
@@ -168,18 +233,62 @@ async function npmInstaller(scratch: string, local?: string) {
   return installWith;
 }
 
-export async function latestPluginVersion(name: string, registry = 'https://registry.npmjs.org/') {
+async function readRelease(url: URL) {
+  const signal = AbortSignal.timeout(15_000);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url, {
+        headers: { accept: 'application/json' },
+        redirect: 'error',
+        signal,
+      });
+      if (response.ok) return await response.json();
+      await response.body?.cancel();
+      if (
+        attempt ||
+        ![408, 500, 502, 503, 504].includes(response.status) ||
+        response.headers.has('retry-after')
+      )
+        throw new Error('Could not read npm plugin release');
+    } catch (error) {
+      const code = ((error as Error).cause as NodeJS.ErrnoException | undefined)?.code;
+      if (
+        attempt ||
+        !code ||
+        ![
+          'EAI_AGAIN',
+          'ECONNRESET',
+          'ETIMEDOUT',
+          'UND_ERR_SOCKET',
+          'UND_ERR_CONNECT_TIMEOUT',
+        ].includes(code)
+      )
+        throw error;
+    }
+    await delay(250, undefined, { signal });
+  }
+}
+
+async function pluginRelease(name: string, version: string | undefined, registry: string) {
   if (pluginPackageSpec(name)?.name !== name) throw new Error('Invalid registry package name');
-  const response = await fetch(new URL(name + '/latest', registry), {
-    headers: { accept: 'application/json' },
-    redirect: 'error',
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) throw new Error('Could not read npm latest version');
+  const response = await readRelease(new URL(name + '/' + (version ?? 'latest'), registry));
   const metadata = z
-    .object({ name: z.literal(name), version: z.string() })
-    .parse(await response.json());
-  return metadata.version;
+    .object({
+      name: z.literal(name),
+      version: z.string(),
+      hhPlugin: z.object({ runtimeApi: z.string().optional() }).optional(),
+    })
+    .parse(response);
+  if (
+    pluginPackageSpec(name + '@' + metadata.version)?.version !== metadata.version ||
+    (version && version !== metadata.version)
+  )
+    throw new Error('Invalid npm plugin version');
+  return { version: metadata.version, runtimeApi: metadata.hhPlugin?.runtimeApi };
+}
+
+export function latestPluginRelease(name: string, registry = 'https://registry.npmjs.org/') {
+  return pluginRelease(name, undefined, registry);
 }
 
 export async function installPluginPackage(
@@ -189,6 +298,8 @@ export async function installPluginPackage(
 ) {
   const parsed = pluginPackageSpec(spec);
   if (!parsed) throw new Error('Invalid registry package name');
+  const release = await pluginRelease(parsed.name, parsed.version, registry);
+  checkPluginRuntimeApi(release.runtimeApi);
   await installPrivateDirectory(target, async (stage, scratch) => {
     const local = join(
       dirname(process.execPath),
@@ -207,7 +318,7 @@ export async function installPluginPackage(
       '--omit=dev',
       '--save-exact',
       '--',
-      parsed.name + '@' + (parsed.version ?? 'latest'),
+      parsed.name + '@' + release.version,
     ]);
   });
 }
@@ -250,9 +361,10 @@ async function installPackage(kind: ManagedInstallKind, stage: string, scratch: 
     return;
   }
   const installWith = await npmInstaller(scratch);
-  if (kind === 'opencode')
-    await installWith(process.execPath, stage, ['opencode-ai@' + versions.opencode]);
-  else {
+  if (kind === 'opencode' || kind === 'claude-code') {
+    const name = kind === 'opencode' ? openCodePackage : claudeCodePackage;
+    await installWith(process.execPath, stage, [name + '@' + versions[kind]]);
+  } else {
     // npm can replace binaries in its target tree during lifecycle scripts. Keep Node outside it.
     // The generic node package shells out to a global npm. Install its native payload directly.
     const nodePackage =
@@ -262,23 +374,36 @@ async function installPackage(kind: ManagedInstallKind, stage: string, scratch: 
     await installWith(process.execPath, join(stage, 'runtime'), [
       'node@npm:' + nodePackage + '@24.22.1',
     ]);
-    const packageName = kind === 'dsh' ? '@deepseek-ai/dsh' : 'openclaw';
+    const packageName =
+      kind === 'dsh' ? '@deepseek-ai/dsh' : kind === 'gemini' ? '@google/gemini-cli' : 'openclaw';
     await installWith(managedEntry(kind, stage).command, stage, [
       packageName + '@' + versions[kind],
     ]);
   }
 }
 
+// CLIs print a bare or prefixed version, such as `1.19.5`, `codex-cli 0.172.0` or `opencode v2.4.6`.
+function parseCliVersion(output: string) {
+  return /\bv?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)\b/.exec(output)?.[1];
+}
+
+// The version chooses the protocol to probe. Only a successful probe makes a CLI usable.
+export function openCodeTransport(version: string) {
+  return /^[01]\./.test(version) ? 'http' : 'acp';
+}
+
 // This lightweight probe only reads a CLI version.
 async function cliVersion(entry: Entry, cwd: string, env: NodeJS.ProcessEnv) {
-  const { stdout } = await exec(entry.command, [...entry.args, '--version'], {
+  const shim = windowsShimCommand(entry.command);
+  const { stdout } = await exec(shim.command, [...entry.args, '--version'], {
     timeout: 5000,
     windowsHide: true,
     maxBuffer: 65536,
     cwd,
     env,
+    ...(shim.shell ? { shell: true } : {}),
   });
-  return /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/.exec(stdout)?.[0];
+  return parseCliVersion(stdout);
 }
 
 export async function probeHarnessVersion(entry: Entry) {
@@ -291,6 +416,11 @@ export async function probeHarnessVersion(entry: Entry) {
 }
 
 export async function probeHarness(kind: InstallKind, entry: Entry, signal?: AbortSignal) {
+  const result = await inspectHarness(kind, entry, signal);
+  return typeof result === 'string' ? result : undefined;
+}
+
+async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSignal) {
   try {
     if (signal?.aborted) return;
     if (kind === 'claude-code') {
@@ -310,7 +440,7 @@ export async function probeHarness(kind: InstallKind, entry: Entry, signal?: Abo
         }
       });
     }
-    if (kind === 'pi' || kind === 'dsh' || kind === 'antigravity') {
+    if (kind === 'pi' || kind === 'dsh' || kind === 'antigravity' || kind === 'gemini') {
       return await withPrivateTempDirectory(async (cwd) => {
         const env = installEnvironment(cwd);
         if (kind === 'dsh') {
@@ -348,8 +478,32 @@ export async function probeHarness(kind: InstallKind, entry: Entry, signal?: Abo
         maxBuffer: 65536,
       });
       if (signal?.aborted) return;
-      const version = /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/.exec(result.stdout)?.[0];
+      const version = parseCliVersion(result.stdout);
       if (!version) return;
+      // Probing serve --help on an ACP CLI can hang. Verify the live ACP peer instead.
+      if (kind === 'opencode' && openCodeTransport(version) === 'acp') {
+        const harness = createHarness('opencode', {
+          transport: 'acp',
+          directory: home,
+          command: entry.command,
+          commandArgs: entry.args,
+          env: options.env,
+        });
+        const stop = () => {
+          void harness.dispose().catch(() => {});
+        };
+        signal?.addEventListener('abort', stop, { once: true });
+        try {
+          const info = await harness.describe();
+          if (signal?.aborted) return;
+          if (info.availability === 'ready' && info.version === version && info.capabilities.tools)
+            return version;
+          return { version, managedVersion: versions.opencode };
+        } finally {
+          signal?.removeEventListener('abort', stop);
+          await harness.dispose();
+        }
+      }
       {
         const command = kind === 'opencode' ? 'serve' : 'gateway';
         const help = await exec(entry.command, [...entry.args, command, '--help'], {
@@ -370,7 +524,13 @@ export function createHarnessInstallations(
   directory: string,
   resources: string,
   login: RuntimeLaunchInput['codexLogin'] = {},
+  options: {
+    now?: () => number;
+    probeCacheTtlMs?: number;
+    darwinLoginPathDirs?: () => Promise<string[]>;
+  } = {},
 ) {
+  const now = options.now ?? Date.now;
   const selectionFile = join(directory, 'harnesses', 'codex-entry.json');
   async function selection() {
     let stored = await readLocalConfigText(selectionFile, { optional: true });
@@ -413,7 +573,124 @@ export function createHarnessInstallations(
   }
   const tools = join(directory, 'harnesses', 'tools');
   const root = (kind: ManagedInstallKind) => join(tools, kind + '-' + versions[kind] + '-managed');
+  const darwinShellPathTtlMs = 30 * 60_000;
+  let darwinShellPathCache: { dirs: string[]; expiresAt: number } | undefined;
+  let darwinShellPathPending: Promise<string[]> | undefined;
+  const dshDesktopInstallTtlMs = 30 * 60_000;
+  let dshDesktopInstallCache: { dirs: string[]; expiresAt: number } | undefined;
+  let dshDesktopInstallPending: Promise<string[]> | undefined;
+  // Custom DeepSeek Harness install locations are recorded by the installer's uninstall entry.
+  function refreshDshDesktopInstallDirs(): Promise<string[]> {
+    if (!dshDesktopInstallPending) {
+      const systemRoot = process.env.SystemRoot;
+      const pending = (
+        systemRoot
+          ? exec(
+              join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+              [
+                '-NoProfile',
+                '-NonInteractive',
+                '-Command',
+                [
+                  "$ErrorActionPreference = 'SilentlyContinue'",
+                  "$keys = @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')",
+                  "Get-ItemProperty -Path $keys | Where-Object { $_.DisplayName -like 'DeepSeek Harness*' -and $_.InstallLocation } | ForEach-Object { $_.InstallLocation }",
+                ].join('\n'),
+              ],
+              { timeout: 10_000, windowsHide: true, maxBuffer: 65536 },
+            ).then(({ stdout }) =>
+              stdout
+                .split(/\r?\n/)
+                .map((line) => line.trim().replace(/^"(.*)"$/, '$1'))
+                .filter(isAbsolute),
+            )
+          : Promise.resolve<string[]>([])
+      )
+        .catch(() => [])
+        .then((dirs) => {
+          dshDesktopInstallCache = { dirs, expiresAt: now() + dshDesktopInstallTtlMs };
+          return dirs;
+        })
+        .finally(() => {
+          dshDesktopInstallPending = undefined;
+        });
+      dshDesktopInstallPending = pending;
+    }
+    return dshDesktopInstallPending;
+  }
+  async function dshDesktopInstallDirs(signal?: AbortSignal): Promise<string[]> {
+    if (dshDesktopInstallCache) {
+      if (now() >= dshDesktopInstallCache.expiresAt) void refreshDshDesktopInstallDirs();
+      return dshDesktopInstallCache.dirs;
+    }
+    const pending = refreshDshDesktopInstallDirs();
+    if (!signal) return pending;
+    if (signal.aborted) return [];
+    return Promise.race([
+      pending,
+      new Promise<string[]>((resolve) => {
+        signal.addEventListener('abort', () => resolve([]), { once: true });
+      }),
+    ]);
+  }
+  function refreshDarwinLoginPath(home: string): Promise<string[]> {
+    if (!darwinShellPathPending) {
+      const shellEnv = { ...installEnvironment(home) };
+      delete shellEnv.TMPDIR;
+      delete shellEnv.TEMP;
+      delete shellEnv.TMP;
+      const readDirs = options.darwinLoginPathDirs
+        ? options.darwinLoginPathDirs()
+        : exec('/bin/zsh', ['-lic', 'printf "%s\\n" "$PATH"'], {
+            cwd: home,
+            env: shellEnv,
+            timeout: 2500,
+            maxBuffer: 16384,
+          }).then((shell) => {
+            const line = shell.stdout.trim().split('\n').at(-1) ?? '';
+            return line.split(delimiter).filter(isAbsolute);
+          });
+      darwinShellPathPending = readDirs
+        .then((dirs) => {
+          const valid = dirs.filter(isAbsolute);
+          darwinShellPathCache = { dirs: valid, expiresAt: now() + darwinShellPathTtlMs };
+          return valid;
+        })
+        .catch(() => {
+          darwinShellPathCache = {
+            dirs: darwinShellPathCache?.dirs ?? [],
+            expiresAt: now() + 60_000,
+          };
+          return darwinShellPathCache.dirs;
+        })
+        .finally(() => {
+          darwinShellPathPending = undefined;
+        });
+    }
+    return darwinShellPathPending;
+  }
+  async function darwinLoginPathDirs(home: string, signal?: AbortSignal): Promise<string[]> {
+    if (darwinShellPathCache) {
+      if (now() >= darwinShellPathCache.expiresAt) void refreshDarwinLoginPath(home);
+      return darwinShellPathCache.dirs;
+    }
+    const pending = refreshDarwinLoginPath(home);
+    if (!signal) return pending;
+    if (signal.aborted) return [];
+    return Promise.race([
+      pending,
+      new Promise<string[]>((resolve) => {
+        signal.addEventListener('abort', () => resolve([]), { once: true });
+      }),
+    ]);
+  }
   async function* candidates(kind: InstallKind, signal?: AbortSignal): AsyncGenerator<Entry> {
+    if (kind === 'opencode' || kind === 'claude-code') {
+      // Prefer the host's unqualified command, even when an earlier directory has only opencode2.
+      const path = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute);
+      for (const name of executableNames(kind))
+        for (const dir of path) yield* executableEntries(dir, name);
+    }
     if (kind === 'codex') {
       const saved = await selection();
       if (saved.selected && isAbsolute(saved.selected)) yield direct(saved.selected);
@@ -421,15 +698,19 @@ export function createHarnessInstallations(
         yield direct(entry.command);
       if (saved.lastVerified && isAbsolute(saved.lastVerified)) yield direct(saved.lastVerified);
       if (saved.fallback && isAbsolute(saved.fallback)) yield direct(saved.fallback);
-    } else if (kind !== 'claude-code') {
+    } else {
       yield managedEntry(kind, root(kind));
       const otherVersions = (await listDirectories(tools))
         .filter((name) => {
-          const match = /^(\w+)-(\d+\.\d+\.\d+(?:-[\w.]+)?)-managed$/.exec(name);
+          const match = /^([\w-]+?)-(\d+\.\d+\.\d+(?:-[\w.]+)?)-managed$/.exec(name);
           return match?.[1] === kind && match[2] !== versions[kind];
         })
         .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
-      for (const name of otherVersions) yield managedEntry(kind, join(tools, name));
+      for (const name of otherVersions) {
+        const previous = join(tools, name);
+        yield managedEntry(kind, previous);
+        if (kind === 'opencode') yield openCodeEntry(previous, 'opencode-ai');
+      }
       // Entries installed by releases preceding the Runtime-managed layout.
       if (kind === 'opencode') yield direct(join(tools, 'opencode-1.19.5/bin/opencode'));
       if (kind === 'openclaw' && platform === 'darwin-arm64')
@@ -441,7 +722,8 @@ export function createHarnessInstallations(
     const home = homedir();
     const binaryNames = executableNames(kind);
     const dirs = [
-      ...(process.env.PATH ?? '').split(delimiter),
+      ...(kind === 'opencode' ? [] : (process.env.PATH ?? '').split(delimiter)),
+      ...(kind === 'opencode' ? [join(home, '.opencode/bin')] : []),
       join(home, '.local/bin'),
       join(home, 'Library/pnpm'),
       join(home, '.bun/bin'),
@@ -450,9 +732,7 @@ export function createHarnessInstallations(
     ];
     const directories = new Set(dirs.filter(isAbsolute));
     for (const dir of directories) {
-      for (const binaryName of binaryNames) {
-        yield direct(join(dir, windows ? binaryName + '.exe' : binaryName));
-      }
+      for (const binaryName of binaryNames) yield* executableEntries(dir, binaryName);
       if (windows && kind === 'openclaw')
         yield {
           command: process.execPath,
@@ -471,6 +751,12 @@ export function createHarnessInstallations(
           for (const nodeDir of directories)
             yield { command: join(nodeDir, 'node.exe'), args: [script] };
       }
+      if (windows && kind === 'gemini') {
+        const script = join(dir, 'node_modules/@google/gemini-cli/bundle/gemini.js');
+        if (await isLocalRegularFile(script))
+          for (const nodeDir of directories)
+            yield { command: join(nodeDir, 'node.exe'), args: [script] };
+      }
       if (windows && kind === 'pi')
         yield {
           command: process.execPath,
@@ -482,16 +768,13 @@ export function createHarnessInstallations(
       if (command) yield direct(command);
     }
     if (process.platform === 'darwin') {
+      const shellDirs = await darwinLoginPathDirs(home, signal);
       for (const binaryName of binaryNames) {
-        if (signal?.aborted) return;
-        const shell = await exec('/bin/zsh', ['-lic', 'command -v ' + binaryName], {
-          env: installEnvironment(home),
-          timeout: 5000,
-          maxBuffer: 16384,
-          ...(signal ? { signal } : {}),
-        }).catch(() => undefined);
-        const path = shell?.stdout.trim().split('\n').at(-1);
-        if (path && isAbsolute(path) && basename(path) === binaryName) yield direct(path);
+        for (const dir of shellDirs) {
+          if (signal?.aborted) return;
+          if (directories.has(dir)) continue;
+          yield* executableEntries(dir, binaryName);
+        }
       }
       for (const apps of ['/Applications', join(home, 'Applications')]) {
         if (kind === 'dsh')
@@ -503,23 +786,136 @@ export function createHarnessInstallations(
             );
       }
     }
+    if (windows && kind === 'dsh') {
+      // The desktop app's bundled dsh.cmd is not found by the .exe-only PATH scan above.
+      const configured = process.env.LOCALAPPDATA?.trim();
+      const localAppData =
+        configured && isAbsolute(configured) ? configured : join(home, 'AppData/Local');
+      const commands = new Set<string>();
+      if (isAbsolute(localAppData)) {
+        for (const command of dshDesktopCommands(localAppData)) {
+          commands.add(command);
+          if (await isLocalRegularFile(command)) yield direct(command);
+        }
+      }
+      for (const dir of await dshDesktopInstallDirs(signal)) {
+        const command = join(dir, 'resources/runtime/cli/bin/dsh.cmd');
+        if (!commands.has(command) && (await isLocalRegularFile(command))) {
+          commands.add(command);
+          yield direct(command);
+        }
+      }
+    }
   }
-  // Discovery and the Codex detail request can overlap. Share each live CLI probe.
-  const probes = new Map<string, Promise<string | null | undefined>>();
+  // Discovery and the Codex detail request can overlap. Share each live CLI probe and cache
+  // positive probes keyed by executable/script file revision so repeat status checks stay fast.
+  const probes = new Map<string, ReturnType<typeof inspectHarness>>();
+  const verifiedProbeTtlMs = options.probeCacheTtlMs ?? 30 * 60_000;
+  let probeGeneration = 0;
+  const verifiedProbes = new Map<
+    string,
+    {
+      revision: string | null;
+      value: Awaited<ReturnType<typeof inspectHarness>>;
+      expiresAt: number;
+    }
+  >();
+  const refreshingProbes = new Map<string, Promise<unknown>>();
+  function clearProbeCache() {
+    probeGeneration += 1;
+    verifiedProbes.clear();
+    refreshingProbes.clear();
+  }
+  function runFreshProbe(
+    kind: InstallKind,
+    entry: Entry,
+    versionOnly: boolean,
+    cacheKey: string,
+    revision: string | null,
+    signal?: AbortSignal,
+  ) {
+    const generation = probeGeneration;
+    const task =
+      versionOnly &&
+      kind !== 'opencode' &&
+      kind !== 'antigravity' &&
+      kind !== 'gemini' &&
+      kind !== 'dsh' &&
+      kind !== 'claude-code'
+        ? kind === 'codex'
+          ? versionForStatus(entry.command)
+          : probeHarnessVersion(entry)
+        : probe(kind, entry, signal);
+    return task.then(
+      (result) => {
+        if (generation !== probeGeneration) return result;
+        if (result) {
+          verifiedProbes.set(cacheKey, {
+            revision,
+            value: result,
+            expiresAt: now() + verifiedProbeTtlMs,
+          });
+        } else if (!signal?.aborted && verifiedProbes.get(cacheKey)?.revision === revision) {
+          verifiedProbes.delete(cacheKey);
+        }
+        return result;
+      },
+      (error) => {
+        if (
+          generation === probeGeneration &&
+          !signal?.aborted &&
+          verifiedProbes.get(cacheKey)?.revision === revision
+        ) {
+          verifiedProbes.delete(cacheKey);
+        }
+        throw error;
+      },
+    );
+  }
+  async function cachedProbe(
+    kind: InstallKind,
+    entry: Entry,
+    versionOnly: boolean,
+    signal?: AbortSignal,
+  ) {
+    const cacheKey = JSON.stringify([kind, versionOnly, entry.command, entry.args]);
+    const revision = await acpEntryIdentity({ ...entry, version: '' });
+    const cached = verifiedProbes.get(cacheKey);
+    if (cached && cached.revision === revision) {
+      if (now() >= cached.expiresAt && !refreshingProbes.has(cacheKey)) {
+        const refresh = runFreshProbe(kind, entry, versionOnly, cacheKey, revision)
+          .catch(() => undefined)
+          .finally(() => {
+            if (refreshingProbes.get(cacheKey) === refresh) refreshingProbes.delete(cacheKey);
+          });
+        refreshingProbes.set(cacheKey, refresh);
+      }
+      return cached.value;
+    }
+    return runFreshProbe(kind, entry, versionOnly, cacheKey, revision, signal);
+  }
   function probe(kind: InstallKind, entry: Entry, signal?: AbortSignal) {
-    if (signal) return probeHarness(kind, entry, signal);
+    if (signal) return inspectHarness(kind, entry, signal);
     const key = JSON.stringify([kind, entry.command, entry.args]);
     const existing = probes.get(key);
     if (existing) return existing;
-    const result = probeHarness(kind, entry).finally(() => probes.delete(key));
+    const result = inspectHarness(kind, entry).finally(() => probes.delete(key));
     probes.set(key, result);
     return result;
   }
-  type Found = Entry & { version: string };
+  type Found = Entry & {
+    version: string;
+    unsupportedOpenCode?: HarnessInstallationStatus['unsupportedOpenCode'];
+  };
   let findingCodex: Promise<Found | undefined> | undefined;
   let inspectingCodex: Promise<Found | undefined> | undefined;
-  function discover(kind: InstallKind, versionOnly = false, signal?: AbortSignal) {
-    if (kind !== 'codex') return find(kind, versionOnly, signal);
+  function discover(
+    kind: InstallKind,
+    versionOnly = false,
+    signal?: AbortSignal,
+    transport?: 'http' | 'acp',
+  ) {
+    if (kind !== 'codex') return find(kind, versionOnly, signal, transport);
     if (signal) return find(kind, versionOnly, signal);
     if (versionOnly)
       return (inspectingCodex ??= find(kind, true).finally(() => {
@@ -529,28 +925,40 @@ export function createHarnessInstallations(
       findingCodex = undefined;
     }));
   }
-  async function find(kind: InstallKind, versionOnly = false, signal?: AbortSignal) {
+  async function find(
+    kind: InstallKind,
+    versionOnly = false,
+    signal?: AbortSignal,
+    transport?: 'http' | 'acp',
+  ): Promise<Found | undefined> {
     if (!selectedHarnesses().includes(kind) || signal?.aborted) return;
     const seen = new Set<string>();
+    let unsupported: Found | undefined;
     for await (const entry of candidates(kind, signal)) {
       if (signal?.aborted) return;
       const key = JSON.stringify(entry);
       if (seen.has(key)) continue;
       seen.add(key);
-      if (
-        !(await isLocalExecutableFile(entry.command)) ||
+      if (kind === 'opencode') {
+        const path = await resolveLocalExecutableFile(entry.command);
+        if (!path || seen.has(path)) continue;
+        seen.add(path);
+      } else if (
+        !(await isHarnessExecutableFile(entry.command)) ||
         (entry.args[0] && !(await isLocalRegularFile(entry.args[0])))
       )
         continue;
       if (signal?.aborted) return;
-      const version =
-        versionOnly && kind !== 'antigravity' && kind !== 'dsh' && kind !== 'claude-code'
-          ? kind === 'codex'
-            ? await versionForStatus(entry.command)
-            : await probeHarnessVersion(entry)
-          : await probe(kind, entry, signal);
+      const result = await cachedProbe(kind, entry, versionOnly, signal);
       if (signal?.aborted) return;
-      if (version) {
+      if (result) {
+        if (typeof result !== 'string') {
+          if (!transport)
+            unsupported ??= { ...entry, version: result.version, unsupportedOpenCode: result };
+          continue;
+        }
+        const version = result;
+        if (transport && openCodeTransport(version) !== transport) continue;
         if (kind === 'codex' && (await selection()).lastVerified !== entry.command) {
           await updatePrivateTextFile(selectionFile, (current) =>
             JSON.stringify({ ...parseSelection(current), lastVerified: entry.command }),
@@ -559,33 +967,35 @@ export function createHarnessInstallations(
         return { ...entry, version };
       }
     }
+    return signal?.aborted ? undefined : unsupported;
   }
   const pending = new Map<
     InstallKind,
     Promise<NonNullable<Awaited<ReturnType<typeof discover>>>>
   >();
   async function install(kind: InstallKind) {
+    darwinShellPathCache = undefined;
+    clearProbeCache();
     if (!selectedHarnesses().includes(kind)) throw new Error('harness_unavailable');
     if (!isInstallableHarnessKind(kind)) throw new Error('harness_install_unsupported');
     const current = await discover(kind);
-    if (current) return current;
+    if (current && !current.unsupportedOpenCode) return current;
     if (kind === 'codex') {
       const command = await distributionCodex(directory, resources);
       if (!command) {
         if (!supported) throw new Error('harness_install_unsupported');
         await selectCodexRelease(directory, null);
       }
-    } else if (kind === 'claude-code') {
-      throw new Error('harness_install_unsupported');
     } else {
       await installPrivateDirectory(root(kind), async (stage, scratch) => {
         await installPackage(kind, stage, scratch);
-        if (!(await probeHarness(kind, managedEntry(kind, stage))))
+        const version = await probeHarness(kind, managedEntry(kind, stage));
+        if (!version || (kind === 'opencode' && !/^2\.\d+\.\d+$/.test(version)))
           throw new Error('harness_install_probe_failed');
       });
     }
     const result = await discover(kind);
-    if (!result) throw new Error('harness_install_probe_failed');
+    if (!result || result.unsupportedOpenCode) throw new Error('harness_install_probe_failed');
     return result;
   }
   async function codexCandidates() {
@@ -604,7 +1014,7 @@ export function createHarnessInstallations(
     const results = await Promise.allSettled(
       entries.map(async (entry) => {
         const version = await probe('codex', entry);
-        return version ? { command: entry.command, version } : undefined;
+        return typeof version === 'string' ? { command: entry.command, version } : undefined;
       }),
     );
     const failure = results.find((result) => result.status === 'rejected');
@@ -677,14 +1087,17 @@ export function createHarnessInstallations(
     async selectCodex(path: string) {
       if (!(await codexCandidates()).some((entry) => entry.command === path))
         throw new Error('harness_unknown_entry');
+      clearProbeCache();
       return saveSelection(path);
     },
     async updateCodex(version: string) {
       validateCodexUpdate(version);
       const path = await selectCodexRelease(directory, version);
+      clearProbeCache();
       return saveSelection(path);
     },
     discover,
+    geminiDataRoot: directory,
     install(kind: InstallKind) {
       let task = pending.get(kind);
       if (!task) {

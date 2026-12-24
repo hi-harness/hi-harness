@@ -1,5 +1,11 @@
 # @hi-harness/contracts
 
+`PluginView.installationId` 是 Runtime 签发的当前操作目标，换装、撤权或重启后失效。桌面确认、保存配置和启停时原样传回。新安装明确传入 `null` 表示预期当前没有安装该包。无预览的单步 CLI 命令可省略此字段。
+
+`PluginView.details` 提供可选的包信息、历史版本、权限变化、已撤权限和本次会话的诊断事件。`PluginTrialInput` 接受单个压缩包或相对路径文件集，`PluginTrialReview` 描述执行前可核对的声明。`developmentTrial.removable` 标识可在桌面结束的试装。
+
+`PluginInstallFailure` 描述可展示的安装失败原因，`PluginUpdateResult.reason` 细分更新失败。`pluginUninstallOptions` 在终端和主聊共用目标选择与数据清理参数。
+
 [DesktopAnalytics](src/desktop-analytics.ts) 定义桌面启动、页面展示和用户主动发送的通知。发行层通过 `DesktopAnalyticsFactory` 接收平台与启动标识并创建适配器。页面标识只允许语义名称，消息正文、账号、目标和会话 ID 留在宿主内。
 
 服务端通过 `@hi-harness/contracts/event-id` 的 `eventIdFromRequestId` 从渠道 request_id 得到持久化事件 ID；同一 ID 用于入库、回查和 Goal 模型输入。
@@ -147,4 +153,4 @@ Schedule.pauseReason 可标记 background_budget_exhausted；这是自动交付�
 
 `pluginPackageSpec` 校验 npm 包名及可选精确版本，`pluginInstallCommand` 识别整条主聊安装指令。`PluginInstallation` 返回实际包名、版本、插件 ID 和已启用状态。
 
-`pluginUpdateCommand` 与 CLI 共用 `pluginUpdateOptions`，支持可选包名和 `--check`。`pluginInstallOptions` 和指定包的更新命令支持 `--allow=权限1,权限2`。`pluginPermissionsSchema` 拒绝通配符、重复权限和插件注册表访问。`PluginUpdateResult` 按包返回操作前版本、查询到的最新版本及处理状态。
+`pluginUpdateCommand` 与 CLI 共用 `pluginUpdateOptions`，支持可选包名和 `--check`。`pluginInstallOptions` 和指定包的更新命令支持 `--allow=权限1,权限2`。`pluginPermissionsSchema` 拒绝通配符、重复权限和插件注册表访问。清单最多声明 32 项权限。命令用 `pluginGrantsSchema` 校验完整授权集合，可另含仅在 JavaScript 清单中声明的 5 种基础能力。`PluginUpdateResult` 按包返回操作前版本、查询到的最新版本及处理状态。

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { channel } from 'node:diagnostics_channel';
+import { once } from 'node:events';
 import { createHarness } from '../../packages/harness-adapter/dist/index.js';
 import {
   copyFile,
@@ -112,6 +114,11 @@ for (const [kind, name] of [['dsh', 'deepseek-harness-acp']]) {
       },
       { timeout: 12000, interval: 60 },
     );
+    await assert.rejects(
+      client.selectRuntime(conversationId, { profileId, model: { id: 'fixture-default' } }),
+      { status: 409, value: { error: 'model_switch_busy' } },
+    );
+    assert.equal((await client.get(conversationId)).model?.id, 'fixture-alternate');
     await client.respondApproval(conversationId, receipt.event.approvalRef, 'allow');
     await t.waitFor(
       async () => {
@@ -147,6 +154,13 @@ for (const [kind, name] of [['dsh', 'deepseek-harness-acp']]) {
       },
       { timeout: 12000, interval: 60 },
     );
+    const turns = (await readFile(wire, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.ok(turns.length >= 2);
+    for (const blocks of turns.slice(1))
+      assert.ok(!blocks.some((block) => block.text?.startsWith('Runtime instructions:\n')));
   });
 
   async function replyScenario(t, sessions) {
@@ -557,6 +571,57 @@ test('DSH references freeze visible text from a different project without resumi
   await assert.rejects(client.referenceSessions({ sourceId: 'dsh:private-dsh' }), { status: 404 });
 });
 
+test('switching models after an idle ACP disconnect creates a new session on the next turn', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-acp-disconnect-'));
+  const profileId = 'host-dsh';
+  const peers = new Map();
+  const children = channel('child_process');
+  const observe = ({ process: child }) => {
+    child.once('spawn', () => {
+      if (child.spawnargs.includes(peer)) peers.set(child.pid, child);
+    });
+  };
+  children.subscribe(observe);
+  t.after(() => children.unsubscribe(observe));
+  const client = await startClient(t, root, [
+    {
+      profileId,
+      kind: 'dsh',
+      cwd: root,
+      command: process.execPath,
+      commandArgs: [peer, 'deepseek-harness-acp'],
+    },
+  ]);
+  const { conversationId } = await client.main(profileId);
+  async function turn(index) {
+    await client.send(conversationId, 'inspect-selection', 'turn-' + index);
+    return t.waitFor(
+      async () => {
+        const snap = await client.get(conversationId);
+        const replies = snap.messages.filter((message) => message.role === 'assistant');
+        assert.equal(replies.length, index);
+        return JSON.parse(replies.at(-1).text);
+      },
+      { timeout: 12000, interval: 60 },
+    );
+  }
+  const first = await turn(1);
+  assert.equal(first.model, 'fixture-default');
+  const child = peers.get(Number(first.sessionId.split('-')[1]));
+  assert.ok(child);
+  const closed = once(child, 'close');
+  child.kill();
+  await closed;
+
+  const model = { id: 'fixture-alternate' };
+  const selected = await client.selectRuntime(conversationId, { profileId, model });
+  assert.equal(selected.model?.id, model.id);
+  assert.equal(selected.nativeSessionId, first.sessionId);
+  const next = await turn(2);
+  assert.notEqual(next.sessionId, first.sessionId);
+  assert.equal(next.model, model.id);
+});
+
 test('DSH switches model and reasoning effort in-session, discovers paginated history, and gates attachments', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-acp-features-'));
   const profileId = 'host-dsh';
@@ -704,13 +769,95 @@ test('DSH switches model and reasoning effort in-session, discovers paginated hi
         const snap = await client.get(conversationId);
         assert.equal(snap.turnMessageId, sent.turnMessageId);
         assert.equal(snap.status, 'failed');
-        assert.equal(snap.failureReason, 'image_input_unsupported');
+        assert.equal(
+          snap.failureReason,
+          reason === 'oversized' ? 'image_input_limit' : 'image_input_unavailable',
+        );
       },
       { timeout: 12000, interval: 60 },
     );
   }
 });
 
+for (const [supported, caption] of [
+  [true, 'Inspect screenshot'],
+  [true, ''],
+  [false, ''],
+]) {
+  test(
+    'side chat opening image: ' +
+      (supported ? 'supported' : 'unsupported') +
+      ' ' +
+      (caption ? 'with caption' : 'alone'),
+    async (t) => {
+      const root = await mkdtemp(join(tmpdir(), 'hh-opening-image-'));
+      const wire = join(root, 'opening.jsonl');
+      const previous = process.env.ACP_FIXTURE_IMAGE;
+      if (supported) process.env.ACP_FIXTURE_IMAGE = '1';
+      else delete process.env.ACP_FIXTURE_IMAGE;
+      t.after(() => {
+        if (previous === undefined) delete process.env.ACP_FIXTURE_IMAGE;
+        else process.env.ACP_FIXTURE_IMAGE = previous;
+      });
+      const profileId = 'host-dsh-image';
+      const client = await startClient(t, root, [
+        {
+          profileId,
+          kind: 'dsh',
+          cwd: root,
+          command: process.execPath,
+          commandArgs: [
+            peer,
+            'deepseek-harness-acp',
+            ...(supported ? [wire] : ['--disallowedTools', 'read_image']),
+          ],
+        },
+      ]);
+      const { conversationId } = await client.createHistoryDraft(profileId, 'opening-image');
+      const dir = join(await client.workspace(), '.hh-attachments', 'sample');
+      await mkdir(dir, { recursive: true });
+      const path = join(dir, 'demo.png');
+      const bytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'base64',
+      );
+      await writeFile(path, bytes);
+      const input = [caption, attachmentMarkdown({ path, name: 'demo.png', kind: 'image' })]
+        .filter(Boolean)
+        .join('\n\n');
+      await client.send(conversationId, input, 'first-image', { response: 'receipt' });
+      await t.waitFor(
+        async () => {
+          const snap = await client.get(conversationId);
+          if (!supported) {
+            assert.equal(snap.failureReason, 'image_input_unsupported');
+            return;
+          }
+          const reply = snap.messages.find((m) => m.role === 'assistant');
+          const [image] = JSON.parse(reply.text);
+          assert.equal(image.type, 'image');
+          assert.equal(image.mimeType, 'image/png');
+          assert.equal(image.bytes, bytes.toString('base64').length);
+        },
+        { timeout: 12000, interval: 60 },
+      );
+      if (supported) {
+        const prompts = (await readFile(wire, 'utf8'))
+          .trim()
+          .split('\n')
+          .flatMap((line) => JSON.parse(line));
+        const images = prompts.filter((block) => block.type === 'image');
+        assert.deepEqual(
+          images.map((block) => block.data),
+          [bytes.toString('base64')],
+        );
+      }
+      const { title } = await client.get(conversationId);
+      if (!caption) assert.equal(title, 'demo.png');
+      else assert.doesNotMatch(title, /\.hh-attachments/);
+    },
+  );
+}
 test('DSH rejects image attachments when read_image is disabled and inline imageInput is unavailable', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-dsh-no-read-image-'));
   const profileId = 'host-dsh-restricted';
@@ -755,6 +902,7 @@ test('ACP forwards image blocks when peer advertises image support and fails cle
     if (prevImage === undefined) delete process.env.ACP_FIXTURE_IMAGE;
     else process.env.ACP_FIXTURE_IMAGE = prevImage;
   });
+  const wire = join(root, 'image-prompts.jsonl');
   const profileId = 'host-dsh-image';
   const client = await startClient(t, root, [
     {
@@ -762,7 +910,7 @@ test('ACP forwards image blocks when peer advertises image support and fails cle
       kind: 'dsh',
       cwd: root,
       command: process.execPath,
-      commandArgs: [peer, 'deepseek-harness-acp'],
+      commandArgs: [peer, 'deepseek-harness-acp', wire],
     },
   ]);
 
@@ -793,6 +941,47 @@ test('ACP forwards image blocks when peer advertises image support and fails cle
     { timeout: 12000, interval: 60 },
   );
 
+  const prompts = async () =>
+    (await readFile(wire, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+  const waitForReply = (count) =>
+    t.waitFor(
+      async () => {
+        const snap = await client.get(conversationId);
+        assert.equal(snap.status, 'succeeded');
+        assert.equal(snap.messages.filter((m) => m.role === 'assistant').length, count);
+      },
+      { timeout: 12000, interval: 60 },
+    );
+  // A cold start restores a textual reference, including after the file disappears.
+  await client.restart();
+  await client.send(conversationId, 'inspect-selection', 'plain-after-restart');
+  await waitForReply(2);
+  const restored = (await prompts()).at(-1);
+  assert.ok(restored.some((block) => block.text?.includes('shot.png')));
+  assert.ok(restored.every((block) => block.type === 'text'));
+  await rm(pngFile);
+  await client.restart();
+  const newFile = join(attachmentDir, 'new.png');
+  await writeFile(newFile, pngBytes);
+  await client.send(
+    conversationId,
+    'HH_TEST_MISSED_REPLY\n' +
+      attachmentMarkdown({ path: newFile, name: 'new.png', kind: 'image' }),
+    'new-image',
+  );
+  await waitForReply(3);
+  const [fresh, recovery] = (await prompts()).slice(-2);
+  assert.equal(fresh.filter((block) => block.type === 'image').length, 1);
+  assert.ok(fresh.some((block) => block.text?.includes('shot.png')));
+  assert.ok(
+    recovery.some((block) => block.text?.includes('The host started this final recovery turn')),
+  );
+  assert.ok(recovery.every((block) => block.type === 'text'));
+  const sent = (await prompts()).length;
+
   // Even when the peer advertises image support, an unreadable attachment path fails explicitly.
   const missingPng = join(attachmentDir, 'missing.png');
   await client.send(
@@ -805,10 +994,11 @@ test('ACP forwards image blocks when peer advertises image support and fails cle
     async () => {
       const snap = await client.get(conversationId);
       assert.equal(snap.status, 'failed');
-      assert.equal(snap.failureReason, 'image_input_unsupported');
+      assert.equal(snap.failureReason, 'image_input_unavailable');
     },
     { timeout: 12000, interval: 60 },
   );
+  assert.equal((await prompts()).length, sent);
 });
 
 test('DSH setup status distinguishes installed CLI vs configured provider', async (t) => {
@@ -849,4 +1039,51 @@ test('DSH setup status distinguishes installed CLI vs configured provider', asyn
   assert.equal(dshReady.installed, true);
   assert.equal(dshReady.providerConfigured, true);
   assert.equal(dshReady.modelReady, true);
+});
+
+test('OpenCode ACP configuration resolves scoped homes and rechecks only the managed CLI', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-opencode-profile-'));
+  const scope = { tenantId: 'test', accountId: 'owner', agentId: 'default' };
+  const native = { kind: 'opencode', transport: 'acp', directory: root, scope };
+  const installed = { command: process.execPath, args: [peer, 'OpenCode'], version: '2.4.6' };
+  let entry = installed;
+  const client = await startClient(
+    t,
+    root,
+    [
+      { ...native, profileId: 'managed-acp', home: './managed' },
+      {
+        ...native,
+        profileId: 'pinned-acp',
+        home: './pinned',
+        command: process.execPath,
+        commandArgs: installed.args,
+      },
+      {
+        ...native,
+        profileId: 'other-account',
+        home: './other',
+        scope: { ...scope, accountId: 'other' },
+      },
+    ],
+    { discover: async (kind) => (kind === 'opencode' ? entry : undefined) },
+  );
+  const availability = async () =>
+    Object.fromEntries(
+      (await client.profiles('opencode')).map((p) => [p.profileId, p.availability]),
+    );
+  assert.deepEqual(await availability(), { 'managed-acp': 'ready', 'pinned-acp': 'ready' });
+  const sources = await client.referenceSources();
+  assert.ok(!sources.some((source) => source.profileId === 'other-account'));
+  assert.ok(sources.some((source) => source.profileId === 'pinned-acp'));
+  const history = await client.historySessions('pinned-acp');
+  assert.equal(history.items[0].nativeSessionId, 'history-page-1-session');
+  const draft = await client.createHistoryDraft('pinned-acp', 'opencode-sidechat');
+  assert.equal(draft.permission, 'ask');
+  entry = undefined;
+  assert.equal((await client.harnessInstallation('opencode')).opencode, false);
+  assert.deepEqual(await availability(), { 'managed-acp': 'unavailable', 'pinned-acp': 'ready' });
+  entry = installed;
+  assert.equal((await client.harnessInstallation('opencode')).openCodeAcpVersion, '2.4.6');
+  assert.deepEqual(await availability(), { 'managed-acp': 'ready', 'pinned-acp': 'ready' });
 });

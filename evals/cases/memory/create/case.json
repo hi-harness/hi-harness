@@ -1,0 +1,25 @@
+{
+  "id": "memory.create",
+  "revision": 1,
+  "suites": ["offline", "memory"],
+  "scope": "stage",
+  "adapter": "memory-create",
+  "environment": "./environment.json",
+  "dataset": {
+    "id": "memory.create",
+    "revision": 1,
+    "inputs": "./inputs.jsonl",
+    "labels": "./labels.jsonl"
+  },
+  "grader": {
+    "ref": "memory-create",
+    "revision": 1,
+    "params": {
+      "text": "The juniper rollout is owned by Alice."
+    }
+  },
+  "window": {
+    "deadlineMs": 15000,
+    "observeUntilMs": 15000
+  }
+}

@@ -1,3 +1,4 @@
+import { relayOrigin } from '@hi-harness/secure-transport';
 import path from 'node:path';
 import { validateGatewayAddress } from '@hi-harness/gateway';
 import { readLocalConfigText } from '@hi-harness/fs';
@@ -128,9 +129,72 @@ function parseFile(input: unknown): HhConfigFile {
     const gateway = record(file['gateway'], 'gateway');
     keys(
       gateway,
-      ['host', 'port', 'publicUrl', 'tls', 'allowedOrigins', 'syncIntervalMs', 'heartbeatMs'],
+      [
+        'host',
+        'port',
+        'publicUrl',
+        'tls',
+        'allowedOrigins',
+        'syncIntervalMs',
+        'heartbeatMs',
+        'directAccess',
+        'hubAccess',
+      ],
       'gateway',
     );
+    if (gateway['hubAccess'] !== undefined) {
+      const hub = record(gateway['hubAccess'], 'gateway.hubAccess');
+      keys(
+        hub,
+        ['enabled', 'relayUrl', 'relayToken', 'allowInsecureLoopbackHttp'],
+        'gateway.hubAccess',
+      );
+      for (const key of ['enabled', 'allowInsecureLoopbackHttp']) {
+        if (hub[key] !== undefined && typeof hub[key] !== 'boolean')
+          invalid('gateway.hubAccess.' + key, 'expected a boolean');
+      }
+      for (const key of ['relayUrl', 'relayToken'])
+        if (hub[key] !== undefined) text(hub[key], 'gateway.hubAccess.' + key);
+    }
+    if (gateway['directAccess'] !== undefined) {
+      const direct = record(gateway['directAccess'], 'gateway.directAccess');
+      keys(
+        direct,
+        ['enabled', 'host', 'port', 'advertisedEndpoints', 'tls'],
+        'gateway.directAccess',
+      );
+      if (direct['enabled'] !== undefined && typeof direct['enabled'] !== 'boolean')
+        invalid('gateway.directAccess.enabled', 'expected a boolean');
+      if (direct['host'] !== undefined) text(direct['host'], 'gateway.directAccess.host');
+      if (direct['port'] !== undefined)
+        integer(direct['port'], 'gateway.directAccess.port', 0, 65535);
+      if (direct['advertisedEndpoints'] !== undefined) {
+        if (
+          !Array.isArray(direct['advertisedEndpoints']) ||
+          direct['advertisedEndpoints'].some((item) => typeof item !== 'string')
+        )
+          invalid('gateway.directAccess.advertisedEndpoints', 'expected an array of HTTPS origins');
+        for (const endpoint of direct['advertisedEndpoints'] as string[]) {
+          const parsed = URL.parse(endpoint);
+          if (
+            !parsed ||
+            parsed.protocol !== 'https:' ||
+            parsed.origin !== endpoint ||
+            ['0.0.0.0', '[::]'].includes(parsed.hostname)
+          )
+            invalid(
+              'gateway.directAccess.advertisedEndpoints',
+              'expected exact HTTPS origins without path/query',
+            );
+        }
+      }
+      if (direct['tls'] !== undefined) {
+        const tls = record(direct['tls'], 'gateway.directAccess.tls');
+        keys(tls, ['certFile', 'keyFile'], 'gateway.directAccess.tls');
+        text(tls.certFile, 'gateway.directAccess.tls.certFile');
+        text(tls.keyFile, 'gateway.directAccess.tls.keyFile');
+      }
+    }
     if (gateway['host'] !== undefined) text(gateway['host'], 'gateway.host');
     if (gateway['publicUrl'] !== undefined) text(gateway['publicUrl'], 'gateway.publicUrl');
     if (gateway['tls'] !== undefined) {
@@ -328,6 +392,17 @@ export function readConfig(
     accounts = parseAccounts(value, 'HH_ACCOUNTS_JSON');
   } else if (token !== undefined)
     accounts = [{ accountId: 'local-developer', tenantId: 'local', token }];
+  const hub = file.gateway?.hubAccess;
+  const relayUrl = env['HH_HUB_RELAY_URL'] ?? hub?.relayUrl;
+  const relayToken = env['HH_HUB_RELAY_TOKEN'] ?? hub?.relayToken;
+  const flag = env['HH_HUB_ACCESS_ENABLED'];
+  if (flag !== undefined && !['0', '1', 'true', 'false'].includes(flag))
+    invalid('HH_HUB_ACCESS_ENABLED', 'expected true, false, 1 or 0');
+  const enabled =
+    flag === undefined ? (hub?.enabled ?? Boolean(relayUrl)) : flag === 'true' || flag === '1';
+  if (enabled && !relayUrl) invalid('gateway.hubAccess.relayUrl', 'required when enabled');
+  if (relayUrl !== undefined) relayOrigin(relayUrl, hub);
+  if (relayToken !== undefined) text(relayToken, 'HH_HUB_RELAY_TOKEN');
   const mode = env['HH_DEBUG_EXECUTION'] ?? file.debugExecution;
   if (mode !== undefined && mode !== 'echo' && mode !== 'off')
     throw new Error('HH_DEBUG_EXECUTION must be echo or off');
@@ -384,6 +459,16 @@ export function readConfig(
     ...(decision === undefined ? {} : { decision }),
     gateway: {
       ...file.gateway,
+      ...(hub || relayUrl || flag !== undefined
+        ? {
+            hubAccess: {
+              ...hub,
+              ...(flag !== undefined || hub?.enabled !== undefined || relayUrl ? { enabled } : {}),
+              ...(relayUrl ? { relayUrl } : {}),
+              ...(relayToken ? { relayToken } : {}),
+            },
+          }
+        : {}),
       host,
       port: Number(port),
       allowedOrigins,
@@ -392,6 +477,27 @@ export function readConfig(
             tls: {
               certFile: path.resolve(options.cwd ?? process.cwd(), file.gateway.tls.certFile),
               keyFile: path.resolve(options.cwd ?? process.cwd(), file.gateway.tls.keyFile),
+            },
+          }
+        : {}),
+      ...(file.gateway?.directAccess
+        ? {
+            directAccess: {
+              ...file.gateway.directAccess,
+              ...(file.gateway.directAccess.tls
+                ? {
+                    tls: {
+                      certFile: path.resolve(
+                        options.cwd ?? process.cwd(),
+                        file.gateway.directAccess.tls.certFile,
+                      ),
+                      keyFile: path.resolve(
+                        options.cwd ?? process.cwd(),
+                        file.gateway.directAccess.tls.keyFile,
+                      ),
+                    },
+                  }
+                : {}),
             },
           }
         : {}),

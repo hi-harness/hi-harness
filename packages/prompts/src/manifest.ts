@@ -115,9 +115,9 @@ export const promptManifest = [
   },
   {
     id: 'memory.organize',
-    version: '1.20.0',
+    version: '1.23.0',
     status: 'draft',
-    templatePath: 'templates/memory/organize.v1.20.md',
+    templatePath: 'templates/memory/organize.v1.23.md',
     variables: [],
   },
   {
@@ -200,9 +200,9 @@ export const promptManifest = [
   },
   {
     id: 'memory.relevance-decision',
-    version: '1.1.0',
+    version: '1.2.0',
     status: 'draft',
-    templatePath: 'templates/memory/relevance-decision.v1.1.md',
+    templatePath: 'templates/memory/relevance-decision.v1.2.md',
     variables: [],
   },
   {
@@ -236,16 +236,9 @@ export const promptManifest = [
   },
   {
     id: 'conversation.task-due',
-    version: '1.7.0',
+    version: '1.9.0',
     status: 'draft',
-    templatePath: 'templates/conversation/task-due.v1.7.md',
-    variables: ['tasks', 'handoff'],
-  },
-  {
-    id: 'conversation.task-due',
-    version: '1.6.1',
-    status: 'draft',
-    templatePath: 'templates/conversation/task-due.v1.6.1.md',
+    templatePath: 'templates/conversation/task-due.v1.9.md',
     variables: ['tasks', 'handoff'],
   },
   {
@@ -567,11 +560,11 @@ export const promptManifest = [
     variables: [],
   },
   {
-    id: 'runtime.delegation-support',
-    version: '1.1.0',
+    id: 'runtime.delegation-guidance',
+    version: '1.0.0',
     status: 'draft',
-    templatePath: 'templates/runtime/delegation-support.v1.1.md',
-    variables: ['support'],
+    templatePath: 'templates/runtime/delegation-guidance.v1.md',
+    variables: ['runtime'],
   },
 
   {
@@ -718,11 +711,18 @@ export const promptManifest = [
     variables: ['cwd'],
   },
   {
-    id: 'conversation.event-followups',
+    id: 'conversation.event-checks',
     version: '1.0.0',
     status: 'draft',
-    templatePath: 'templates/conversation/event-followups.v1.md',
-    variables: ['evidence'],
+    templatePath: 'templates/conversation/event-checks.v1.md',
+    variables: [],
+  },
+  {
+    id: 'conversation.event-followups',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/event-followups.v1.1.md',
+    variables: ['checks', 'evidence'],
   },
   {
     id: 'conversation.events',
@@ -773,6 +773,32 @@ export const promptManifest = [
     status: 'draft',
     templatePath: 'templates/ideas/intro-work.v1.md',
     variables: [],
+  },
+  {
+    id: 'ideas.github-pr-review.en',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/ideas/github-pr-review.en.v1.md',
+    variables: [
+      'repository',
+      'timezoneInstruction',
+      'schedule',
+      'reviewLanguage',
+      'notificationLanguage',
+    ],
+  },
+  {
+    id: 'ideas.github-pr-review',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/ideas/github-pr-review.v1.md',
+    variables: [
+      'repository',
+      'timezoneInstruction',
+      'schedule',
+      'reviewLanguage',
+      'notificationLanguage',
+    ],
   },
   {
     id: 'ideas.projects.en',
@@ -985,11 +1011,18 @@ export const promptManifest = [
     variables: ['criteria'],
   },
   {
-    id: 'decision.main-followups',
+    id: 'decision.main-checks',
     version: '1.0.0',
     status: 'draft',
-    templatePath: 'templates/decision/main-followups.v1.md',
+    templatePath: 'templates/decision/main-checks.v1.md',
     variables: [],
+  },
+  {
+    id: 'decision.main-followups',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/decision/main-followups.v1.1.md',
+    variables: ['checks'],
   },
   {
     id: 'decision.main-routing',
@@ -1086,16 +1119,16 @@ export const promptManifest = [
   },
   {
     id: 'conversation.system',
-    version: '1.27.0',
+    version: '1.29.0',
     status: 'draft',
-    templatePath: 'templates/conversation/system.v1.27.0.md',
+    templatePath: 'templates/conversation/system.v1.29.0.md',
     variables: [],
   },
   {
     id: 'conversation.main-rules',
-    version: '1.23.0',
+    version: '1.24.0',
     status: 'draft',
-    templatePath: 'templates/conversation/main-rules.v1.23.md',
+    templatePath: 'templates/conversation/main-rules.v1.24.md',
     variables: [],
   },
 
@@ -1188,6 +1221,13 @@ export const promptManifest = [
     version: '1.3.0',
     status: 'draft',
     templatePath: 'templates/output/review.v1.3.md',
+    variables: ['evidence'],
+  },
+  {
+    id: 'output.review',
+    version: '1.6.0',
+    status: 'draft',
+    templatePath: 'templates/output/review.v1.6.md',
     variables: ['evidence'],
   },
   {

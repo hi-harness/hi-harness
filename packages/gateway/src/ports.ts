@@ -57,17 +57,28 @@ export interface GatewayServices {
     configureCodex(action: 'select' | 'update', value: string): Promise<void>;
     status(
       kind?: import('@hi-harness/contracts').InstallableHarnessKind,
+      canManage?: boolean,
     ): Promise<import('@hi-harness/contracts').HarnessInstallationStatus>;
     install(kind: import('@hi-harness/contracts').InstallableHarnessKind): Promise<{
       version: string;
     }>;
     connect(context: RequestContext, kind: 'openclaw' | 'opencode'): Promise<{ profileId: string }>;
+    openCodeSetup?(
+      context: RequestContext,
+    ): Promise<import('@hi-harness/contracts').OpenCodeSetupStatus>;
     setupStatus?(
-      kind: 'dsh',
+      kind: 'dsh' | 'gemini' | 'antigravity',
       canManage: boolean,
     ): Promise<import('@hi-harness/contracts').NativeCliSetupStatus>;
     startConfigure?(kind: 'dsh'): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
     cancelConfigure?(kind: 'dsh'): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
+    configureGemini?(
+      input: {
+        apiKey?: string;
+        clear?: boolean;
+      },
+      kind: 'gemini' | 'antigravity',
+    ): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
   };
   goalDraft?(context: RequestContext, goalId: string): Promise<{ text: string }>;
   goalAttentionDraft?(
@@ -86,6 +97,15 @@ export interface GatewayServices {
   onHttpError?: import('./api.js').GatewayDependencies['onHttpError'];
   taskConfirmations?: import('@hi-harness/contracts').TaskConfirmationService;
   sessionReferences?: import('@hi-harness/contracts').SessionReferenceService;
+  chatAttachments?: GatewayChatAttachments;
+  chatInlineImages?: {
+    read(
+      context: RequestContext,
+      conversationId: string,
+      messageId: string,
+      index: number,
+    ): Promise<{ mimeType: string; bytes: Uint8Array }>;
+  };
   diagnosticReports?: {
     accept(context: RequestContext, input: JsonValue): Promise<{ reportId: string }>;
   };
@@ -100,6 +120,8 @@ export interface GatewayServices {
   token?: string;
   context?: RequestContext;
   authenticate?(token: string, agentId?: string): Promise<RequestContext>;
+  /** Optional host workspace lookup used to redact absolute host paths for remote device sessions. */
+  workspaceRoot?(context: RequestContext): Promise<string | undefined>;
   /** Scoped native credentials are accepted only by Runtime extension/tool/hook endpoints. */
   authenticateNative?(token: string, agentId?: string): Promise<RequestContext>;
   events?: EventService;
@@ -155,7 +177,12 @@ export interface GatewayMemory {
   read(
     context: RequestContext,
     file: 'agent' | 'user',
-  ): Promise<{ text: string; updatedAt?: string; configuredSoul?: string }>;
+  ): Promise<{
+    text: string;
+    updatedAt?: string;
+    configuredSoul?: string;
+    profileEntries?: Array<{ memoryId: string; title: string; summary: string }>;
+  }>;
   write(
     context: RequestContext,
     file: 'agent' | 'user',
@@ -209,4 +236,31 @@ export interface GatewayAuthorization {
   begin(context: RequestContext, connectionId: string): Promise<AuthorizationFlow>;
   status(context: RequestContext, flowId: string): Promise<AuthorizationStatus>;
   revoke(context: RequestContext, connectionId: string): Promise<void>;
+}
+
+export interface PreparedChatAttachments {
+  lines: string[];
+  bind: NonNullable<import('@hi-harness/conversations').AppendMessageInput['bindAttachments']>;
+}
+
+export interface GatewayChatAttachments {
+  upload(
+    context: RequestContext,
+    input: { name: string; bytes: Uint8Array },
+  ): Promise<import('@hi-harness/contracts').ChatAttachmentView>;
+  prepareForConversation(
+    context: RequestContext,
+    conversationId: string,
+    attachmentIds: readonly string[],
+  ): Promise<PreparedChatAttachments>;
+  read(
+    context: RequestContext,
+    attachmentId: string,
+  ): Promise<
+    import('@hi-harness/contracts').ChatAttachmentView & {
+      mimeType: string;
+      sizeBytes: number;
+      bytes: Uint8Array;
+    }
+  >;
 }

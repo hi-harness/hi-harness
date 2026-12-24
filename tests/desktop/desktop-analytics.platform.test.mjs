@@ -16,7 +16,8 @@ const chrome =
     : 'google-chrome');
 
 // Run the production entry and the installed SDK. Replace the native service and capture XHR locally.
-function exerciseDesktop(publicBuild) {
+function exerciseDesktop(publicBuild, sidebar) {
+  if (sidebar) window.__hhDesktopLanguage = sidebar;
   const requests = [];
   const errors = [];
   window.addEventListener('error', (e) => errors.push(e.message));
@@ -58,6 +59,21 @@ function exerciseDesktop(publicBuild) {
     if (method !== 'chatRequest') throw new Error('unavailable');
     if (path === '/v1/goals-tasks/version') return { goalsVersion: '1', tasksVersion: '1' };
     if (path === '/v1/chat/conversations/main') return { ...chat, runtimeProfileId: 'pi' };
+    if (sidebar && path === '/v1/chat/sidechats')
+      return {
+        folders: [],
+        sources: [{ profileId: 'pi', kind: 'pi' }],
+        sessions: ['one', 'two'].map((conversationId) => ({
+          conversationId,
+          title: conversationId,
+          profileId: 'pi',
+          folderId: null,
+          archived: false,
+          createdAt: '2026-01-01T00:00:00Z',
+        })),
+      };
+    if (sidebar && /^\/v1\/chat\/conversations\/(one|two)/.test(path))
+      return { ...chat, purpose: 'history', conversationId: path.split('/')[4].split('?')[0] };
     if (path.startsWith('/v1/chat/conversations/private-conversation')) {
       if (path.endsWith('/messages')) sent++;
       return chat;
@@ -79,6 +95,30 @@ function exerciseDesktop(publicBuild) {
   }
   async function check() {
     await until(() => document.querySelector('.reference-composer[contenteditable=true]'));
+    if (sidebar) {
+      const toggle = document.querySelector('[aria-controls="session-list"].nav-button');
+      const pin = document.querySelector('.session-pin-menu button');
+      const open = () => toggle.getAttribute('aria-expanded') === 'true';
+      toggle.click();
+      await until(open);
+      pin.click();
+      await until(() => pin.getAttribute('aria-pressed') === 'true');
+      await until(() => document.querySelectorAll('.sidechat-open').length === 2);
+      for (const index of [0, 1]) {
+        const row = document.querySelectorAll('.sidechat-open')[index];
+        row.click();
+        await until(() => row.getAttribute('aria-current') === 'page');
+        if (!open()) throw new Error('Pinned list collapsed');
+      }
+      document.querySelector('.main-chat-card').click();
+      await until(() => document.querySelector('.main-chat-card[aria-current=page]'));
+      if (!open()) throw new Error('Main chat collapsed the pinned list');
+      pin.click();
+      await until(() => pin.getAttribute('aria-pressed') === 'false');
+      document.querySelector('.sidechat-open').click();
+      await until(() => !open());
+      return { pin: pin.textContent.trim(), width: window.innerWidth };
+    }
     const input = document.querySelector('.reference-composer');
     const enter = () =>
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -118,12 +158,12 @@ function exerciseDesktop(publicBuild) {
   );
 }
 
-async function desktopFixture(dir, web, publicBuild) {
+async function desktopFixture(dir, web, publicBuild, sidebar) {
   const page = join(web, 'index.html');
   const html = await readFile(page, 'utf8');
   await writeFile(
     join(web, 'fixture.js'),
-    '(' + exerciseDesktop.toString() + ')(' + publicBuild + ');',
+    '(' + exerciseDesktop.toString() + ')(' + publicBuild + ',' + JSON.stringify(sidebar) + ');',
   );
   return async (launch) => {
     await writeFile(
@@ -141,6 +181,7 @@ async function desktopFixture(dir, web, publicBuild) {
       chrome,
       [
         '--headless',
+        ...(sidebar ? ['--window-size=' + (sidebar === 'en' ? '820' : '1200') + ',800'] : []),
         '--disable-gpu',
         '--disable-background-networking',
         '--no-first-run',
@@ -153,10 +194,27 @@ async function desktopFixture(dir, web, publicBuild) {
       { timeout: 60000, maxBuffer: 4 * 1024 * 1024 },
     );
     const result = JSON.parse(stdout.match(/<pre id="result">([\s\S]*?)<\/pre>/)?.[1] || '{}');
-    assert.equal(result.sent, 1, JSON.stringify(result));
+    if (!sidebar) assert.equal(result.sent, 1, JSON.stringify(result));
     return result;
   };
 }
+
+test('pinned sessions stay open across side and main chat selections at both widths', async (t) => {
+  for (const locale of ['zh-CN', 'en']) {
+    const dir = await mkdtemp(join(tmpdir(), 'hh-sessions-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const web = join(dir, 'web');
+    await cp('apps/desktop/dist/web', web, { recursive: true });
+    const launch = await desktopFixture(dir, web, false, locale);
+    const result = await launch('sessions');
+    assert.equal(
+      result.pin,
+      locale === 'en' ? 'Pin sessions' : '固定会话栏',
+      JSON.stringify(result),
+    );
+    assert.equal(result.width <= 900, locale === 'en');
+  }
+});
 
 test(
   'public desktop reports anonymous opens, actual screen transitions and manual queries',

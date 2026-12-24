@@ -1,0 +1,62 @@
+{
+  "en": {
+    "title": "Privacy Policy",
+    "intro": "hi harness connects to a Runtime that you or your organization operate. Only connect to a Runtime you trust.",
+    "sections": {
+      "connection": {
+        "title": "Sign-in and pairing",
+        "body": "Your Runtime receives your sign-in or pairing information and device details to authorize this device. The iOS app may include the hardware model so you can recognize the device. The app saves the connection address, account details and device name locally. It stores the device key or session token in secure storage on your device."
+      },
+      "content": {
+        "title": "Messages and AI services",
+        "body": "Your messages, selected attachments and actions go to your Runtime. Depending on its configuration, the Runtime may share conversation context, files and personal information with external AI providers or connected tools. Ask the operator which services are enabled and how they handle your data before sending sensitive information."
+      },
+      "relay": {
+        "title": "Direct and Hub connections",
+        "body": "Direct connects to your Runtime over HTTPS. If you use Hub, it relays end-to-end encrypted content between the app and your Runtime. Hub can see connection metadata such as routing identifiers, connection times and traffic volume. The operator controls logging and retention."
+      },
+      "permissions": {
+        "title": "Device permissions",
+        "body": "The camera scans pairing codes. You can choose a photo to scan a code or attach to a chat, select a file to send, or paste a pairing link. Local network access lets you reach a nearby Runtime. You can change permissions in your device settings."
+      },
+      "retention": {
+        "title": "Storage and deletion",
+        "body": "The app saves drafts and conversation snapshots locally. Swipe left on a saved login and tap Delete to remove that entry and its unshared credential. Removing the last login for an account on a Runtime clears its local drafts and conversation cache. This does not erase server data. Revoke device access on the host. Contact the Runtime operator to request access to or deletion of server records."
+      },
+      "contact": {
+        "title": "Contact",
+        "body": "For questions about the mobile app, email hi.harness.official@gmail.com. Do not send passwords, pairing codes or private conversations."
+      }
+    }
+  },
+  "zh-CN": {
+    "title": "隐私政策",
+    "intro": "hi harness 连接到你或所在组织管理的 Runtime。请仅连接你信任的 Runtime。",
+    "sections": {
+      "connection": {
+        "title": "登录与配对",
+        "body": "Runtime 接收你的登录或配对信息和设备信息，用于授权当前设备。为便于你辨认设备，iOS 客户端可能会提供硬件型号。App 在本机保存连接地址、账号信息和设备名称，并将设备密钥或会话令牌存入系统安全存储。"
+      },
+      "content": {
+        "title": "消息与 AI 服务",
+        "body": "你发送的消息、所选附件和操作请求会传给 Runtime。根据配置，Runtime 可能向外部 AI 服务商或已连接的工具提供对话上下文、文件和个人信息。发送敏感信息前，请向管理员确认已启用的服务及其数据处理方式。"
+      },
+      "relay": {
+        "title": "直连与 Hub 中继",
+        "body": "直连通过 HTTPS 访问 Runtime。使用 Hub 时，App 与 Runtime 之间的内容经端到端加密后由 Hub 转发。Hub 可见路由标识、连接时间和流量等信息。日志记录与保留期限由运营方管理。"
+      },
+      "permissions": {
+        "title": "设备权限",
+        "body": "相机用于扫描配对码。你可以选择照片识别配对码或添加聊天附件，选择文件发送，或粘贴配对链接。局域网权限用于连接同一网络内的 Runtime。你可以在系统设置中调整权限。"
+      },
+      "retention": {
+        "title": "存储与删除",
+        "body": "App 在本机保存草稿和对话快照。左滑已保存的登录方式并点按「删除」，可移除该记录及未与其他登录方式共用的凭据。删除同一 Runtime 下该账号的最后一种登录方式时，会清除本机草稿和对话缓存。服务器上的数据仍会保留。你可以在宿主机撤销设备授权，或联系 Runtime 管理员申请查阅或删除服务器记录。"
+      },
+      "contact": {
+        "title": "联系我们",
+        "body": "如有移动端隐私问题，请发邮件至 hi.harness.official@gmail.com。请勿发送密码、配对码或私人对话。"
+      }
+    }
+  }
+}

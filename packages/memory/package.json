@@ -25,6 +25,7 @@
     "@hi-harness/storage": "workspace:*",
     "@hi-harness/fs": "workspace:*",
     "@hi-harness/prompts": "workspace:*",
+    "chrono-node": "2.10.3",
     "zod": "4.1.12",
     "gpt-tokenizer": "4.1.2",
     "mdast-util-from-markdown": "2.0.2",
@@ -34,7 +35,7 @@
     "@hi-harness/model-usage": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "22.20.5",
-    "@huggingface/transformers": "3.8.1"
+    "@huggingface/transformers": "3.8.1",
+    "@types/node": "22.20.5"
   }
 }

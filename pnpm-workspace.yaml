@@ -2,6 +2,9 @@ packages:
   - distributions/*
   - apps/runtime-service
   - apps/desktop
+  - apps/hub
+  - apps/web
+  - apps/mobile
   - apps/browser-extension
   - apps/website
   - packages/*
@@ -12,6 +15,7 @@ packages:
   - plugins/observability/*
   - plugins/extensions/*
   - plugins/pets/*
+  - plugins/themes/*
   - plugins/agent-definitions/*
   - plugins/storage/*
   - '!apps/native/**'

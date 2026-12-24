@@ -109,30 +109,38 @@ export class OpenCodeDriver implements DriverPort {
   private async prepareModels(): Promise<void> {
     if (!this.custom.length) return;
     this.customReady ??= (async () => {
+      const providers = Object.fromEntries(
+        this.custom.map((m) => [
+          m.provider,
+          {
+            npm: m.protocol === 'responses' ? '@ai-sdk/openai' : '@ai-sdk/openai-compatible',
+            name: m.name ?? m.provider,
+            options: {
+              baseURL: m.baseUrl,
+              ...(this.options.writeProviders && m.apiKey && { apiKey: m.apiKey }),
+            },
+            models: {
+              [m.id]: {
+                name: m.name ?? m.id,
+                limit: { context: m.contextWindow ?? 131072, output: m.maxOutputTokens ?? 8192 },
+              },
+            },
+          },
+        ]),
+      );
+      if (this.options.writeProviders) {
+        await this.options.writeProviders(providers);
+        // Reload just the managed workspace after its private provider file changes.
+        await this.request('POST', '/instance/dispose');
+        return;
+      }
       for (const model of this.custom)
         if (model.apiKey)
           await this.request('PUT', '/auth/' + encodeURIComponent(model.provider), {
             type: 'api',
             key: model.apiKey,
           });
-      await this.request('PATCH', '/global/config', {
-        provider: Object.fromEntries(
-          this.custom.map((m) => [
-            m.provider,
-            {
-              npm: m.protocol === 'responses' ? '@ai-sdk/openai' : '@ai-sdk/openai-compatible',
-              name: m.name ?? m.provider,
-              options: { baseURL: m.baseUrl },
-              models: {
-                [m.id]: {
-                  name: m.name ?? m.id,
-                  limit: { context: m.contextWindow ?? 131072, output: m.maxOutputTokens ?? 8192 },
-                },
-              },
-            },
-          ]),
-        ),
-      });
+      await this.request('PATCH', '/global/config', { provider: providers });
     })();
     return this.customReady;
   }

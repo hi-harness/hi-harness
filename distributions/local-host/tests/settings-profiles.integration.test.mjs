@@ -47,6 +47,12 @@ test('writeLaunchConfiguration registers default Antigravity profile in a clean 
     kind: 'claude-code',
     cwd: join(dir, 'runtime-workspace'),
   });
+  const gemini = written.profiles.find((profile) => profile.profileId === 'gemini');
+  assert.deepEqual(gemini, {
+    profileId: 'gemini',
+    kind: 'gemini',
+    cwd: join(dir, 'runtime-workspace'),
+  });
 
   const hhRaw = JSON.parse(await readFile(join(dir, 'hh.json'), 'utf8'));
   const config = readConfig(
@@ -87,6 +93,16 @@ test('writeLaunchConfiguration registers default Antigravity profile in a clean 
     claudeProfiles.some((p) => p.profileId === 'claude-code' && p.kind === 'claude-code'),
     true,
   );
+
+  const geminiRes = await fetch(service.url + '/v1/runtime-profiles?kind=gemini', {
+    headers: { authorization: 'Bearer test-token-value-123456' },
+  });
+  assert.equal(geminiRes.status, 200);
+  const geminiProfiles = await geminiRes.json();
+  assert.equal(
+    geminiProfiles.some((p) => p.profileId === 'gemini' && p.kind === 'gemini'),
+    true,
+  );
 });
 
 test('writeLaunchConfiguration adds Antigravity alongside existing Codex/Pi profiles and preserves user Antigravity customization', async (t) => {
@@ -115,6 +131,12 @@ test('writeLaunchConfiguration adds Antigravity alongside existing Codex/Pi prof
     ),
     true,
   );
+  assert.equal(
+    upgraded.profiles.some(
+      (profile) => profile.profileId === 'gemini' && profile.kind === 'gemini',
+    ),
+    true,
+  );
 
   const customProfile = {
     profileId: 'antigravity',
@@ -130,6 +152,13 @@ test('writeLaunchConfiguration adds Antigravity alongside existing Codex/Pi prof
     command: '/opt/custom/claude',
     model: 'sonnet',
   };
+  const customGeminiProfile = {
+    profileId: 'gemini',
+    kind: 'gemini',
+    cwd: join(dir, 'custom-gemini-cwd'),
+    command: '/opt/custom/gemini',
+    model: 'gemini-2.5-pro',
+  };
   await writeFile(
     join(dir, 'runtime-profiles.json'),
     JSON.stringify({
@@ -138,6 +167,7 @@ test('writeLaunchConfiguration adds Antigravity alongside existing Codex/Pi prof
         { profileId: 'pi', kind: 'pi', cwd: join(dir, 'runtime-workspace') },
         customProfile,
         customClaudeProfile,
+        customGeminiProfile,
       ],
     }),
   );
@@ -150,5 +180,9 @@ test('writeLaunchConfiguration adds Antigravity alongside existing Codex/Pi prof
   assert.deepEqual(
     preserved.profiles.filter((profile) => profile.kind === 'claude-code'),
     [customClaudeProfile],
+  );
+  assert.deepEqual(
+    preserved.profiles.filter((profile) => profile.kind === 'gemini'),
+    [customGeminiProfile],
   );
 });
