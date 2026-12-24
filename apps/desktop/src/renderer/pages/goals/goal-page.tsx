@@ -136,16 +136,29 @@ export function GoalDetailFrame({
   inline,
   ...props
 }: ComponentProps<typeof Drawer> & { inline: boolean }) {
+  const pane = useRef<HTMLElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  const inTask = inline && Boolean(props.onBack);
   const titleElement = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     if (inline && props.focusTitleOnOpen) titleElement.current?.focus({ preventScroll: true });
   }, [inline, props.focusTitleOnOpen]);
+  useLayoutEffect(() => {
+    if (!inTask) return;
+    if (pane.current) pane.current.scrollTop = 0;
+    backButton.current?.focus({ preventScroll: true });
+  }, [inTask]);
   if (!inline) return <Drawer {...props} />;
   const { title, actions, children, onBack, backLabel, onClose } = props;
   return (
-    <section className="goal-page-main goal-page-detail goal-detail-dialog" aria-label={title}>
+    <section
+      ref={pane}
+      className="goal-page-main goal-page-detail goal-detail-dialog"
+      aria-label={title}
+    >
       <header className="goal-page-detail-head">
         <IconButton
+          ref={backButton}
           label={(onBack && backLabel) || t('settings.detail.back')}
           icon="back"
           onClick={onBack ?? onClose}
