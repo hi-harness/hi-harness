@@ -1,5 +1,4 @@
 import { Button } from '@heroui/react/button';
-import { SidechatTitleModelSetting } from './sidechat-title-model.js';
 import { SettingsChoice } from '../settings/settings-choice.js';
 import { SettingsFormRow } from '../settings/settings-form-row.js';
 import { Input } from '@heroui/react/input';
@@ -30,7 +29,7 @@ const failure = (error: unknown) => {
           : t('settings.modelSettings.theActionIsUnconfirmedReopen');
 };
 export function RuntimeConversationModels({
-  title,
+  goalTitle,
   kind,
   onModelsChanged,
   label,
@@ -43,7 +42,7 @@ export function RuntimeConversationModels({
   nextRunNote,
   onSave,
 }: {
-  title: string;
+  goalTitle: string | undefined;
   kind: string;
   onModelsChanged(): void;
   label: string;
@@ -57,34 +56,38 @@ export function RuntimeConversationModels({
   onSave(key: string): Promise<boolean>;
 }) {
   const [editing, setEditing] = useState(false);
-  const [catalogRevision, setCatalogRevision] = useState(0);
   const { showToast, toast } = useResultToast();
-  const selected = options.find((option) => option.value === value);
+  const supportsCustomModels = kind === 'codex' || kind === 'pi';
+  if (!goalTitle && !supportsCustomModels) return null;
+  const selected = goalTitle && options.find((option) => option.value === value);
   const customTitle = t('settings.modelSettings.customModels');
   return (
     <SettingsFieldGroup
       title={t('settings.models.conversationGroup')}
       cardClassName="settings-form-group settings-rows-card runtime-conversation-models"
     >
-      <SettingsFormRow
-        label={title}
-        description={nextRunNote || t('settings.models.conversationHelp')}
-        action={
-          <SettingsChoice
-            label={label}
-            value={value}
-            options={options}
-            placeholder={placeholder}
-            disabled={disabled || busy || !options.some((option) => !option.disabled)}
-            leading={<SetupModelCheck ready={Boolean(selected && !selected.disabled && !error)} />}
-            onChange={async (key) => {
-              if (await onSave(key)) showToast(t('settings.modelSettings.modelSaved'));
-            }}
-          />
-        }
-      />
-      <SidechatTitleModelSetting catalogRevision={catalogRevision} />
-      {(kind === 'codex' || kind === 'pi') && (
+      {goalTitle && (
+        <SettingsFormRow
+          label={goalTitle}
+          description={nextRunNote || t('settings.models.conversationHelp')}
+          action={
+            <SettingsChoice
+              label={label}
+              value={value}
+              options={options}
+              placeholder={placeholder}
+              disabled={disabled || busy || !options.some((option) => !option.disabled)}
+              leading={
+                <SetupModelCheck ready={Boolean(selected && !selected.disabled && !error)} />
+              }
+              onChange={async (key) => {
+                if (await onSave(key)) showToast(t('settings.modelSettings.modelSaved'));
+              }}
+            />
+          }
+        />
+      )}
+      {supportsCustomModels && (
         <Button
           variant="ghost"
           className="settings-navigation-row"
@@ -95,16 +98,13 @@ export function RuntimeConversationModels({
           <span className="settings-navigation-action">{t('settings.models.manage')}</span>
         </Button>
       )}
-      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+      {goalTitle && error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       <OverlayPresence>
         {editing && (
           <SettingsFormDialog title={customTitle} onClose={() => setEditing(false)}>
             <ModelSettingsPanel
               protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
-              onChanged={() => {
-                setCatalogRevision((revision) => revision + 1);
-                onModelsChanged();
-              }}
+              onChanged={onModelsChanged}
             />
           </SettingsFormDialog>
         )}
@@ -263,6 +263,11 @@ export function ModelSettingsPanel({
                     <span>
                       {item.model} /{' '}
                       {item.protocol === 'responses' ? 'Responses' : 'Chat Completions'}
+                      {item.maxOutputTokens !== undefined &&
+                        ' / ' +
+                          t('settings.modelSettings.maxOutputTokensSummary', {
+                            count: item.maxOutputTokens,
+                          })}
                     </span>
                     <small>
                       {item.baseUrl}
@@ -353,6 +358,53 @@ export function ModelSettingsPanel({
     </SettingsFieldGroup>
   );
 }
+/** Blank leaves the provider default; invalid input returns undefined. */
+export function parseMaxOutputTokens(raw: string): number | null | undefined {
+  const value = raw.trim();
+  if (!value) return null;
+  if (!/^\d+$/.test(value)) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : undefined;
+}
+
+export function MaxOutputTokensField({
+  protocol,
+  value,
+  disabled,
+  onChange,
+}: {
+  protocol: RuntimeModelProtocol;
+  value: string;
+  disabled?: boolean;
+  onChange(value: string): void;
+}) {
+  const supported = protocol === 'responses';
+  return (
+    <label className="settings-form-field">
+      {t('settings.modelSettings.maxOutputTokens')}
+      <Input
+        variant="secondary"
+        aria-label={t('settings.modelSettings.maxOutputTokens')}
+        type="number"
+        inputMode="numeric"
+        min={1}
+        step={1}
+        value={supported ? value : ''}
+        placeholder={t('settings.modelSettings.maxOutputTokensPlaceholder')}
+        disabled={Boolean(disabled) || !supported}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <small className="settings-form-description">
+        {t(
+          supported
+            ? 'settings.modelSettings.maxOutputTokensHelp'
+            : 'settings.modelSettings.maxOutputTokensUnsupported',
+        )}
+      </small>
+    </label>
+  );
+}
+
 function ModelForm({
   value,
   protocols,
@@ -368,6 +420,9 @@ function ModelForm({
     [model, setModel] = useState(value?.model ?? ''),
     [baseUrl, setBaseUrl] = useState(value?.baseUrl ?? '');
   const [protocol, setProtocol] = useState<RuntimeModelProtocol>(value?.protocol ?? protocols[0]!);
+  const [maxOutputTokens, setMaxOutputTokens] = useState(
+    value?.maxOutputTokens === undefined ? '' : String(value.maxOutputTokens),
+  );
   const [key, setKey] = useState(''),
     [editingKey, setEditingKey] = useState(false),
     [busy, setBusy] = useState(false),
@@ -382,6 +437,8 @@ function ModelForm({
   const [ids, setIds] = useState<string[]>();
   const url = provider === 'custom' ? baseUrl : provider;
   const [id] = useState(value?.id ?? crypto.randomUUID());
+  const limitSupported = protocol === 'responses';
+  const limitInvalid = limitSupported && parseMaxOutputTokens(maxOutputTokens) === undefined;
   async function submit() {
     if (busy) return;
     setBusy(true);
@@ -394,6 +451,7 @@ function ModelForm({
         model: model.trim(),
         protocol,
         baseUrl: !value ? url.trim() : baseUrl.trim(),
+        maxOutputTokens: limitSupported ? (parseMaxOutputTokens(maxOutputTokens) ?? null) : null,
         ...(editingKey ? { apiKey: key.trim() || null } : {}),
       });
       await onSaved();
@@ -426,7 +484,7 @@ function ModelForm({
             setBusy(false);
           }
         }}
-        submitDisabled={!key.trim() || !url.trim() || Boolean(ids && !model)}
+        submitDisabled={!key.trim() || !url.trim() || Boolean(ids && !model) || limitInvalid}
         submitLabel={
           ids
             ? t('settings.modelSettings.saveModel')
@@ -526,6 +584,12 @@ function ModelForm({
             }}
           />
         )}
+        <MaxOutputTokensField
+          protocol={protocol}
+          value={maxOutputTokens}
+          disabled={busy}
+          onChange={setMaxOutputTokens}
+        />
         {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </SettingsFormDialog>
     );
@@ -535,7 +599,7 @@ function ModelForm({
       onClose={onCancel}
       onSubmit={submit}
       submitLabel={t(busy ? 'settings.modelSettings.saving' : 'settings.modelSettings.saveModel')}
-      submitDisabled={!name.trim() || !model.trim() || !baseUrl.trim()}
+      submitDisabled={!name.trim() || !model.trim() || !baseUrl.trim() || limitInvalid}
       busy={busy}
     >
       <label className="settings-form-field">
@@ -608,6 +672,12 @@ function ModelForm({
           }}
         />
       </label>
+      <MaxOutputTokensField
+        protocol={protocol}
+        value={maxOutputTokens}
+        disabled={busy}
+        onChange={setMaxOutputTokens}
+      />
       {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </SettingsFormDialog>
   );

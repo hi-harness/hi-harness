@@ -28,11 +28,14 @@ export {
   canonicalWorkspaceRoot,
   resolveWorkspaceFile,
   statWorkspaceFile,
+  fingerprintWorkspaceFile,
   readWorkspaceText,
   readWorkspaceBytes,
   readWorkspaceFileWithMeta,
   toAuthorizedRelativePath,
+  inspectSafeImage,
   sniffSafeImageMimeType,
+  type SafeImageInfo,
   WorkspaceReadError,
 } from './workspace-read.js';
 export { readLogWindow, streamLogWindow } from './log-window.js';
@@ -43,6 +46,7 @@ export {
   retainPrivateSnapshot,
   expirePrivateSnapshot,
   ensurePrivateDirectory,
+  writeReadOnlySnapshot,
   writePrivateExecutable,
   archivePrivateFiles,
   assertExistingPrivateFile,

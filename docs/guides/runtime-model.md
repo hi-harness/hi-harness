@@ -30,13 +30,25 @@ Open model settings and choose **Add model**. Enter the provider’s base URL, p
 
 _Check the model ID and protocol on the saved row. A saved row alone does not test connectivity._
 
+Optionally set **Max output tokens** to cap how many tokens each request may generate. Responses API models receive the limit as `max_output_tokens` on every request; leave it empty to use the provider default. Chat Completions providers cannot honor this limit, so the field is disabled for that protocol. The saved limit appears on the model row.
+
+## Change the next run
+
+Click the model name beside Send. Choose an installed runtime on the left rail to browse its models, then select a model or a thinking level to apply it. Star a model to find it under Favorites. Codex and Pi keep their standalone approval/permission shield beside `+` on the left of the composer; enabling Full access requires a second click.
+
+The picker stays open after a selection. Hover over a model and click a level to choose both at once. Search includes collapsed models. Press ⌘1–9 on Mac or Ctrl+1–9 on Windows to select a numbered model without leaving the picker. Click the message field to start typing. Escape clears a search first, then closes the picker and returns focus to the model button.
+
+New goals follow the main chat. For example, choosing Pi in the Friday release goal saves that goal’s runtime, model and access settings together. Changing the main chat later leaves that goal’s check-ins and event follow-ups on Pi. Changing just the model, thinking level or access mode also saves an independent choice. A run already in progress keeps its original settings. History sessions keep their original runtime.
+
 ## Verify the selection
 
 Claude Code and Antigravity list the models reported by their CLIs on the Runtime host. Claude Code uses its local permissions unless you select a session permission mode. Antigravity shows the available reasoning levels and keeps each model’s original execution ID.
 
-If Models reports an unavailable assistant, check the connection or choose another assistant there. Closing Settings dismisses the warning from the chat view.
+If the main chat model is unavailable, choose another model beside Send or check the connection in Runtime settings.
 
 Select the model for the conversation. In the main chat, send “Reply with the word ready.” After a reply, continue to [Track your first goal](first-goal.md). If it stalls, check [My assistant does not reply](../troubleshooting/no-reply.md) before changing connector permissions.
+
+While the assistant is working, type a follow-up and click the send arrow or press Enter. Once the assistant accepts it, the message shows “The assistant accepted your additional instructions.”
 
 In an OpenCode 1.x side chat, select another available model to use it from the next message. The conversation keeps its native session and earlier messages, including after a Runtime Service restart.
 
@@ -44,7 +56,19 @@ To start a side chat with Pi, add a usable model under **Settings → Runtime �
 
 A new side chat initially uses the beginning of your first message as its title. As soon as that message is saved, the harness that opened the chat makes one background attempt to name it in the language of your request. The title can appear while the first turn is waiting for approval.
 
-Under **Settings → Models → Side chat title model**, you can pick a lightweight model. Leave the setting at its default to use the first turn’s model. If the opening harness cannot use the selected model or generation fails, the chat keeps its temporary title. In v1.2.0, Codex and Pi support background title generation. Other runtimes keep the temporary title. You can rename the chat at any time. A generated title never replaces a name you set.
+By default, side chats use the first turn’s model to generate the title. Existing title model overrides still apply. If the opening harness cannot use the selected model or generation fails, the chat keeps its temporary title. In v1.2.0, Codex and Pi support background title generation. Other runtimes keep the temporary title. You can rename the chat at any time. A generated title never replaces a name you set.
+
+## Fork a side chat
+
+Right-click a side chat and select **Copy current chat** to copy the entire conversation. To start from an earlier point, hover over a reply and select **Fork from here** below it. Messages after that reply stay in the original chat.
+
+The new chat opens automatically with a numbered name such as “Website design (2)”. Use **…** next to the chat to rename it at any time. The **Continued from chat** divider marks the end of the inherited history. Select it to open the original chat.
+
+Each harness adapter declares the two actions separately. Codex currently supports both. Wait for the current reply to finish before copying a chat. The two chats share the workspace. Forking does not revert files, goals, scheduled tasks, or messages sent to other apps.
+
+When you copy a Codex chat, hi harness checks that the entire history matches what you see. If another client has added messages, the copy stops. To keep just the visible conversation, select **Fork from here** on the last matching reply. A reply fork checks the history only through the selected reply.
+
+If the new chat does not open, you can repeat the original action to retrieve the same branch. **Create another chat** starts a separate request and may create a second copy.
 
 ## Antigravity permissions
 
@@ -54,6 +78,12 @@ In v1.2.0, the chat permission menu offers **Request approval** and **Full acces
 - **Full access** requires confirmation. hi harness approves native requests that offer a one-time approval, even when the CLI lacks Auto mode.
 
 The host still controls file and network access. hi harness tools keep their own authorization checks, and background tasks that explicitly require approval still ask.
+
+## Check subscription limits
+
+Open the desktop pet panel on macOS or Windows. Hover over **Usage** beside the close button for a preview, or click to keep it open. Choose **All runtimes** or filter by runtime. Click the icon again, click outside the popover, or press Esc to return to your messages without losing your place.
+
+Each time you open Usage, the panel requests the remaining percentages and reset times from connected runtimes. Codex reports subscription windows and any separate model limits. **Unavailable** means the runtime has no connection or supplies no balance. A reported **0%** means the window is exhausted.
 
 ## Check background usage
 

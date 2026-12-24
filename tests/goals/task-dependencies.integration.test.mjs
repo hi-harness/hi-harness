@@ -1,3 +1,6 @@
+import { DatabaseSync } from 'node:sqlite';
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { testDirectory } from '../support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -20,6 +23,48 @@ async function fixture(t) {
   t.after(() => storage.close());
   return { root, storage };
 }
+
+test('desktop replaces criteria and edits task fields in a single revision and notification', async (t) => {
+  const { createDesktopGoals } = await import(
+    '../../apps/runtime-service/dist/bootstrap/goals/desktop-goals.js'
+  );
+  const { storage } = await fixture(t);
+  const goal = await storage.goals.create(testScope, goalInput);
+  const owner = { goalId: goal.goalId };
+  const { task } = await storage.tasks.create(testScope, {
+    owner,
+    title: 'Check',
+    description: 'Initial',
+    doneWhen: ['A', 'B'],
+  });
+  const notices = [];
+  const api = createDesktopGoals(
+    storage,
+    {
+      goal: async () => ({ conversationId: 'target' }),
+      deliver: async (_, notice) => {
+        notices.push(notice);
+      },
+    },
+    { refresh: async () => {} },
+    {},
+  )({ scope: testScope, principalId: goalInput.ownerPrincipalId, requestId: 'atomic' });
+  const edit = (doneWhen, expectedRevision = task.revision) =>
+    api.editTask('update', owner, {
+      taskId: task.taskId,
+      expectedRevision,
+      patch: { description: 'Revised', doneWhen },
+    });
+  assert.equal((await edit({ set: [' '] })).isError, true);
+  assert.equal((await edit({ set: [], append: ['C'] })).isError, true);
+  const result = await edit({ set: ['B', 'C', 'D'] });
+  assert.equal(result.output.revision, task.revision + 1);
+  assert.deepEqual(result.output.doneWhen, ['B', 'C', 'D']);
+  assert.equal(result.output.description, 'Revised');
+  assert.equal((await edit({ set: [] })).isError, true);
+  assert.equal(notices.length, 2);
+  assert.deepEqual((await edit({ set: [] }, result.output.revision)).output.doneWhen, []);
+});
 
 test('Dependency edits reject transitive cycles and invalid links; reopening blocks again', async (t) => {
   const { storage } = await fixture(t);
@@ -137,6 +182,54 @@ test('Progress is durable, scoped and deduplicated across connections; paging lo
       .items.length,
     3,
   );
+});
+
+test('the progress feed filters goals before paging and scopes cursors and new writes', async (t) => {
+  const { storage } = await fixture(t);
+  const { goalId } = await storage.goals.create(testScope, goalInput);
+  const other = await storage.goals.create(testScope, goalInput);
+  async function write(id, summary) {
+    const result = await storage.goalProgress.append(testScope, {
+      subject: { type: 'goal', id },
+      operationId: summary,
+      summary,
+      content: 'release check',
+      actor: { type: 'agent', id: 'synthetic-agent' },
+      runId: summary,
+      evidenceRefs: [],
+    });
+    assert.equal(result.status, 'created');
+  }
+  const read = (options, owner = goalInput.ownerPrincipalId) =>
+    storage.goalProgress.feedV2(testScope, owner, { limit: 1, ...options });
+  await write(goalId, 'first');
+  await write(goalId, 'second');
+  await write(other.goalId, 'different');
+  const latest = await read({ goalId });
+  assert.equal(latest.items[0].progress.summary, 'second');
+  assert.equal(latest.totalCount, 2);
+  assert.equal((await read({})).totalCount, undefined);
+  assert.ok(latest.nextCursor);
+  const earlier = await read({ goalId, cursor: latest.nextCursor });
+  assert.equal(earlier.items[0].progress.summary, 'first');
+  assert.equal(earlier.totalCount, undefined);
+  assert.equal(earlier.nextCursor, undefined);
+  await assert.rejects(read({ goalId: other.goalId, cursor: latest.nextCursor }), {
+    code: 'invalid_request',
+  });
+  const unauthorized = await read({ goalId }, 'another-principal');
+  assert.equal(unauthorized.items.length, 0);
+  assert.equal(unauthorized.totalCount, 0);
+  await write(other.goalId, 'outside');
+  await write(goalId, 'third');
+  const delta = await read({ goalId, afterSeq: latest.latestSeq });
+  assert.equal(delta.totalCount, undefined);
+  assert.equal((await read({ goalId })).totalCount, 3);
+  assert.deepEqual(
+    delta.items.map((row) => row.progress.summary),
+    ['third'],
+  );
+  assert.equal(delta.hasMoreNewer, undefined);
 });
 
 const testScope = { tenantId: 'default', accountId: 'default', agentId: 'default' };
@@ -315,4 +408,167 @@ test('Goal progress takes one search’s keys at their recalled revision; a re-s
     { limit: 20 },
   );
   assert.equal(feed.items.length, 2);
+});
+
+test('one tool operation creates one task across connections, edits, deletion and restart', async (t) => {
+  const { storage, root } = await fixture(t);
+  const other = await openSqliteStorage({ dataRoot: root });
+  t.after(() => other.close());
+  const goal = await storage.goals.create(testScope, goalInput);
+  const context = {
+    scope: testScope,
+    principalId: goalInput.ownerPrincipalId,
+    requestId: 'request',
+    traceId: 'trace',
+  };
+  const origin = { conversationId: goal.goalSessionId, runId: 'run:a' };
+  const input = {
+    title: 'Verify',
+    description: 'Check the checksum',
+    worker: 'agent',
+    dueAt: null,
+    checkAt: null,
+  };
+  const call = { origin, name: 'tasks_create', runId: origin.runId, callId: 'b', input };
+  let changes = 0;
+  const open = (db) =>
+    createGoalToolService(db, {
+      taskOwner: async () => ({ goalId: goal.goalId }),
+      onTaskChanged: async () => {
+        changes++;
+      },
+    });
+  const clients = [open(storage), open(other)];
+  const replies = await Promise.all(
+    Array.from({ length: 8 }, (_, i) => clients[i % 2].invoke(context, call)),
+  );
+  assert.ok(replies.every((r) => !r.isError));
+  const taskId = replies[0].output.taskId;
+  assert.ok(taskId);
+  assert.equal(new Set(replies.map((r) => r.output.taskId)).size, 1);
+  assert.equal(changes, 1);
+  assert.equal((await storage.tasks.list(testScope, goal.goalId, { limit: 20 })).items.length, 1);
+  await storage.tasks.update(testScope, {
+    taskId,
+    expectedRevision: 1,
+    patch: { title: 'Reviewed', state: 'done' },
+  });
+  await other.close();
+  await storage.close();
+  const db = await openSqliteStorage({ dataRoot: root });
+  t.after(() => db.close());
+  const tool = open(db);
+  const replay = await tool.invoke(
+    { ...context, requestId: 'retry' },
+    { ...call, input: { ...input, doneWhen: [], dependsOn: [] } },
+  );
+  assert.equal(replay.output.taskId, taskId);
+  assert.equal(replay.output.title, 'Reviewed');
+  assert.equal(replay.output.revision, 2);
+  for (const patch of [
+    { description: 'different' },
+    { worker: 'human' },
+    { dependsOn: ['missing'] },
+    { doneWhen: ['published'] },
+    { checkAt: { date: '2030-01-01' } },
+  ]) {
+    const changed = await tool.invoke(context, { ...call, input: { ...input, ...patch } });
+    assert.equal(changed.output.error, 'conflict', JSON.stringify(changed));
+  }
+  assert.equal(
+    (await tool.invoke({ ...context, principalId: 'other' }, call)).output.error,
+    'not_found',
+  );
+  const deleted = await db.tasks.delete(testScope, { taskId, expectedRevision: 2 });
+  assert.equal(deleted.status, 'deleted');
+  assert.equal((await tool.invoke(context, call)).output.error, 'conflict');
+  assert.equal((await db.tasks.list(testScope, goal.goalId, { limit: 20 })).items.length, 0);
+  assert.equal(changes, 1);
+  const fresh = await tool.invoke(context, {
+    ...call,
+    callId: 'a:b',
+    runId: 'run',
+    origin: { ...origin, runId: 'run' },
+  });
+  assert.equal(fresh.isError, false);
+  assert.notEqual(fresh.output.taskId, taskId);
+});
+
+test('task creation separates principals, scopes and calls and preserves intentional repeats', async (t) => {
+  const { storage } = await fixture(t);
+  const context = {
+    scope: testScope,
+    principalId: 'alice',
+    requestId: 'request',
+    traceId: 'trace',
+  };
+  const tool = createGoalToolService(storage, {
+    taskOwner: async (_, origin) => ({ conversationId: origin.conversationId }),
+  });
+  const call = {
+    name: 'tasks_create',
+    origin: { conversationId: 'main', runId: 'run' },
+    runId: 'run',
+    callId: 'call',
+    input: { worker: 'agent', title: 'Check', description: 'Verify', dueAt: null, checkAt: null },
+  };
+  const create = async (ctx, request) => {
+    const reply = await tool.invoke(ctx, request);
+    assert.equal(reply.isError, false);
+    return reply.output.taskId;
+  };
+  const original = await create(context, call);
+  assert.equal(await create(context, call), original);
+  assert.equal(
+    (await tool.invoke(context, { ...call, origin: { ...call.origin, conversationId: 'other' } }))
+      .output.error,
+    'conflict',
+  );
+  const ids = [
+    original,
+    await create({ ...context, principalId: 'bob' }, call),
+    await create({ ...context, scope: { ...testScope, accountId: 'other' } }, call),
+    await create(context, { ...call, callId: 'second' }),
+    await create(context, {
+      ...call,
+      origin: { ...call.origin, runId: 'second' },
+      runId: 'second',
+    }),
+  ];
+  assert.equal(new Set(ids).size, ids.length);
+  const manual = {
+    ...call,
+    origin: undefined,
+    userTaskAction: true,
+    taskOwner: { conversationId: 'main' },
+  };
+  assert.notEqual(await create(context, manual), await create(context, manual));
+});
+
+test('a failed task insert rolls back its operation so a retry can commit', async (t) => {
+  const { storage, root } = await fixture(t);
+  const goal = await storage.goals.create(testScope, goalInput);
+  const input = {
+    owner: { goalId: goal.goalId },
+    title: 'Release',
+    description: 'Check',
+    operationId: 'retry',
+  };
+  const file = (await readdir(root, { recursive: true })).find((name) =>
+    name.endsWith('pa-main.sqlite'),
+  );
+  const db = new DatabaseSync(join(root, file));
+  try {
+    db.exec(
+      "CREATE TRIGGER reject_task BEFORE INSERT ON tasks BEGIN SELECT RAISE(ABORT, 'injected task failure'); END",
+    );
+    await assert.rejects(storage.tasks.create(testScope, input), /injected task failure/);
+    db.exec('DROP TRIGGER reject_task');
+  } finally {
+    db.close();
+  }
+  const created = await storage.tasks.create(testScope, input);
+  assert.equal(created.status, 'created');
+  assert.equal((await storage.tasks.create(testScope, input)).task.taskId, created.task.taskId);
+  assert.equal((await storage.tasks.list(testScope, goal.goalId, { limit: 20 })).items.length, 1);
 });

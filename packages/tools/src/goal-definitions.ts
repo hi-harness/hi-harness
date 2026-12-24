@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  goalTitleLimit,
   TaskConfirmationInputSchema,
   TaskTimeInputSchema,
   type JsonValue,
@@ -74,7 +75,7 @@ const progressCoverInput = z.union([
 /** 工具入参的唯一定义：invoke 用它校验并补默认值，对外 JSON Schema 也由它生成。 */
 export const goalToolInputs = {
   goals_create: z.strictObject({
-    title: text.describe('目标名称。'),
+    title: text.max(goalTitleLimit).describe('目标名称。'),
     description: text.describe(
       'Write short, clear sentences that make sense without the chat history. State the Goal’s purpose and scope. Name known people, departments, and projects, and say who is responsible for what. For an ongoing role, add the current holder in parentheses if known. Make clear which events belong to this Goal.',
     ),
@@ -128,7 +129,7 @@ export const goalToolInputs = {
     expectedRevision: revision,
     patch: z
       .strictObject({
-        title: text.optional(),
+        title: text.max(goalTitleLimit).optional(),
         description: text.optional(),
         domain: z.string().nullable().optional().describe('null 清空领域。'),
         rules: listEdit.optional(),
@@ -136,7 +137,7 @@ export const goalToolInputs = {
         state: goalStates
           .optional()
           .describe(
-            '仅在用户明确要求暂停、恢复或取消，或已有完成依据时设置。paused 可改回 active；achieved、cancelled 不可再改。标记 achieved 前先用 goals_publish_progress 汇报依据。',
+            '仅在用户明确要求暂停、恢复或取消，或已有完成依据时设置。paused 可改回 active；achieved、cancelled 不可再改。标记 achieved 前先核实目标验收条件及全部未结束任务，仍有待办、进行中或待确认事项时保持跟进。最后一次任务或目标变更后，用 goals_publish_progress 发布 kind=update 的完成依据，再单独设置 achieved。',
           ),
       })
       .refine(nonEmpty, 'patch 不能为空')

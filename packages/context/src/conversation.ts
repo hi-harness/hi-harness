@@ -2,7 +2,7 @@ import { observePreparation, observePreparationSync } from '@hi-harness/observab
 import { trace, SpanStatusCode, type Span } from '@opentelemetry/api';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { eventIdFromRequestId } from '@hi-harness/contracts/event-id';
+import { goalEventMaterial } from './event-material.js';
 import { prepareAgentWorkspace, readLocalConfigText, readOptionalTextFile } from '@hi-harness/fs';
 import { createPromptService } from '@hi-harness/prompts';
 import { enabledSkills, type Skill } from '@hi-harness/skills';
@@ -32,20 +32,13 @@ import {
   type GoalContextSnapshot,
   type DecidedEventsBatch,
   type ContextPack,
+  type MemoryContextWindow,
   type ConversationRun,
   type ConversationView,
   type MessageView,
   type RequestContext,
   type RunTrigger,
 } from '@hi-harness/contracts';
-
-export function goalEventMaterial(batch: DecidedEventsBatch & { summary?: string }): string {
-  const events = batch.events.map(({ event }) => ({
-    eventId: eventIdFromRequestId(event.request_id),
-    body: event.body,
-  }));
-  return JSON.stringify(batch.summary ? { summary: batch.summary, events } : events);
-}
 
 /** Compiles product history only. No native private reasoning is reused on handoff. */
 async function observeAction<T>(
@@ -103,6 +96,7 @@ export async function compileConversationContext(
     previousGoalContextSnapshot?: GoalContextSnapshot;
     previousContextSnapshot?: ContextPack['contextSnapshot'];
     previousMemoryContext?: readonly string[];
+    previousMemoryContextWindow?: MemoryContextWindow;
     /** Who the user is (name, team), resolved by the host. Empty or absent leaves the section out. */
     userIdentity?: string;
     /** Local raw and generated memory recalled for this turn by the Runtime Service. */
@@ -110,6 +104,7 @@ export async function compileConversationContext(
     /** Trusted rules selected for the current user request only. */
     scopedPreferences?: readonly string[];
     eventBatch?: DecidedEventsBatch;
+    eventBatchText?: string;
     runs?: readonly ConversationRun[];
     /** Storage revisions in the same order as runs, used to reuse the archived prefix. */
     runRevisions?: readonly number[];
@@ -142,7 +137,9 @@ export async function compileConversationContext(
         (m) =>
           !m.steering &&
           (m.origin ||
-            ['event:', 'goal:', 'session:'].some((prefix) => m.sourceRef?.startsWith(prefix))) &&
+            ['event:', 'goal:', 'session:', 'output-digest:'].some((prefix) =>
+              m.sourceRef?.startsWith(prefix),
+            )) &&
           m.seq > (input.binding?.acceptedThroughSeq ?? 0),
       );
       const pendingHuman = input.binding
@@ -321,7 +318,9 @@ export async function compileConversationContext(
               id: 'conversation.events',
               version: '1.3.0',
               variables: {
-                events: main ? JSON.stringify(eventBatch) : goalEventMaterial(eventBatch),
+                events:
+                  input.eventBatchText ??
+                  (main ? JSON.stringify(eventBatch) : goalEventMaterial(eventBatch)),
               },
             }),
           )

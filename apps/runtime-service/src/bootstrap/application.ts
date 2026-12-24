@@ -1,4 +1,6 @@
 import { createRemoteAccessManager, type RemoteAccessManager } from './remote-access.js';
+import { createPushRegistry } from './push-registry.js';
+import { createIosPush } from './ios-push.js';
 import { isLocalExecutableFile } from '@hi-harness/fs';
 import { homedir } from 'node:os';
 import {
@@ -14,14 +16,20 @@ import { createDshSetupManager } from '../install/dsh-setup.js';
 import { createGeminiSetupManager } from '../install/gemini-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
+import { createRuntimeVoiceCalls } from './conversations/voice-calls.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { runtimeEnvironmentTool } from './conversations/runtime-environment.js';
 import { currentModelUsageSource, withModelUsageSource } from '@hi-harness/model-usage';
 import { createGoalTaskService } from '@hi-harness/goals';
+import { goalScheduleEditor } from './schedules/goal-schedule-editor.js';
 import { createDesktopGoals } from './goals/desktop-goals.js';
 import { createGoalWorkspace, type GoalMutationHooks } from '@hi-harness/goals';
 import { runHarnessInference } from '@hi-harness/execution';
-import { createAttentionReader, createAttentionReadReceipts } from '@hi-harness/notifications';
+import {
+  createAttentionReader,
+  createAttentionReadReceipts,
+  createMobileReminders,
+} from '@hi-harness/notifications';
 import {
   createIssuedMemoryEvidence,
   withMemoryRead,
@@ -34,7 +42,10 @@ import {
   createBackgroundBudgetService,
   observeForConversation,
 } from '@hi-harness/model-usage';
-import { transformConversationPrompt } from './conversations/conversation-prompts.js';
+import {
+  transformConversationPrompt,
+  type ResidentMemorySnapshot,
+} from './conversations/conversation-prompts.js';
 import {
   assessRecallWithDecision,
   codexRecallProvider,
@@ -42,7 +53,7 @@ import {
 } from './memory/memory-recall-decision.js';
 import type { MemoryContextAssessor } from './memory/memory-context.js';
 import { createDecisionModelSettings } from './decisions/decision-settings.js';
-import { createManagedPets } from '@hi-harness/plugin-sdk';
+import { createManagedThemes, createManagedPets } from '@hi-harness/plugin-sdk';
 import { join, resolve } from 'node:path';
 import { createSessionReferenceService } from '@hi-harness/context';
 import {
@@ -70,6 +81,7 @@ import {
   prepareIsolatedCodexLogin,
 } from '@hi-harness/credentials';
 import { prepareMainReplyStyle } from './conversations/reply-style.js';
+import { createThemeTools } from './conversations/theme-tools.js';
 import { configVariableTool } from './conversations/config-variable.js';
 import { createLocalCodexInference } from '../native-inference.js';
 import { upgradeEventStorage } from '@hi-harness/events';
@@ -158,6 +170,7 @@ import {
 } from '@hi-harness/contracts';
 import {
   createConversationService,
+  goalScheduleRuns,
   type ConversationContextPort,
   type ConversationExecutionPort,
   type ConversationService,
@@ -484,6 +497,10 @@ async function startWithProvider(
   }
   const registry = createPluginRegistry(config.plugins);
   dependencies.installedPlugins!.register(registry);
+  const installedThemes = dependencies.installedPlugins!.themes?.(registry);
+  const themes = installedThemes
+    ? createManagedThemes(installedThemes, resolve(config.storage.dataRoot, 'themes'))
+    : undefined;
   const pets = createManagedPets(
     dependencies.installedPlugins!.pets(registry),
     resolve(config.storage.dataRoot, 'pets'),
@@ -507,7 +524,30 @@ async function startWithProvider(
     return { ...account, accountId: await storage.accounts.currentGuestId(account.tenantId) };
   }
   const activeLocalAccounts = () => Promise.all(config.accounts.map(activeLocalAccount));
-  const goalTasks = createGoalTaskService(storage);
+  const tracePush = (stage: string, fields: Record<string, string | number>) =>
+    log.info('mobile_push.' + stage, fields);
+  const iosPush = createPushRegistry(config.iosPush && createIosPush(config.iosPush), tracePush);
+  const reminders = createMobileReminders({
+    storage,
+    pairedDevices: iosPush.pairedDevices,
+    registeredDevices: iosPush.registeredDevices,
+    onError: () => log.warn('mobile_reminder.unconfirmed', {}),
+    trace: tracePush,
+    ...(config.iosPush?.automatic
+      ? { prepare: iosPush.prepare, reportRead: iosPush.reportRead }
+      : {}),
+  });
+  // Both desktop and tool creation use the same service and the original request scope.
+  const tasks = createGoalTaskService(storage);
+  const goalTasks: typeof tasks = {
+    ...tasks,
+    async createTask(context, input) {
+      const result = await tasks.createTask(context, input);
+      if (result.status === 'created' && !result.replayed)
+        await reminders.events.onTaskCreated(context, result.task);
+      return result;
+    },
+  };
   startupPhase(dependencies, 'storage');
   const agents = createAgentDirectory(storage, provider, {
     // A WebView can change language without restarting the service. Only PA creation needs a fresh read.
@@ -646,12 +686,6 @@ async function startWithProvider(
         sameToken(account.token, credential),
     );
   };
-  const authenticateAccount = async (
-    token: string,
-  ): Promise<{ account: AccountRequestContext; providerId?: string }> => {
-    const { account, providerId } = await authenticateAccountDetailed(token);
-    return { account, ...(providerId ? { providerId } : {}) };
-  };
   const defaultSkillSync = dependencies.syncDefaultSkills;
   const defaultSkillSyncReadyAfter = new Map<string, number>();
   const defaultSkillSyncStop = new AbortController();
@@ -682,11 +716,17 @@ async function startWithProvider(
       })
       .finally(() => defaultSkillSyncReadyAfter.set(key, nextRefresh));
   }
+  // Keep the authenticated session kind on the request, never in the wire identity.
+  const historySession = Symbol('historySession');
   const authenticateResolved = async (
-    account: AccountRequestContext,
-    providerId: string | undefined,
+    {
+      account,
+      providerId,
+      authKind,
+      device,
+    }: Awaited<ReturnType<typeof authenticateAccountDetailed>>,
     agentId?: string,
-  ): Promise<RequestContext> => {
+  ) => {
     const context = await agents.resolve(account, agentId);
     if (defaultSkillSync && defaultSkillSync.providerId === providerId) {
       try {
@@ -703,22 +743,21 @@ async function startWithProvider(
     await publishNative(context);
     await resumeAgent(context);
     dependencies.monitoring?.identify(context);
-    return context;
+    return { ...context, [historySession]: device?.grantSource ?? authKind };
   };
   const authenticate = async (token: string, agentId?: string): Promise<RequestContext> => {
-    const { account, providerId } = await authenticateAccount(token);
-    return authenticateResolved(account, providerId, agentId);
+    return authenticateResolved(await authenticateAccountDetailed(token), agentId);
   };
   // Direct-access Gateway accepts ONLY active device-bound sessions on both HTTP and WSS.
   const directAuthenticate = async (
     session: AuthenticatedSession,
     agentId?: string,
   ): Promise<RequestContext> => {
-    const { account, providerId, authKind } = await verifyAccountSession(session);
-    if (authKind !== 'device_session') {
+    const identity = await verifyAccountSession(session);
+    if (identity.authKind !== 'device_session') {
       throw new ApplicationError('unauthenticated', 'Device session required');
     }
-    return authenticateResolved(account, providerId, agentId);
+    return authenticateResolved(identity, agentId);
   };
   const authorizeLocal = async (context: RequestContext): Promise<void> => {
     if (
@@ -1018,7 +1057,9 @@ async function startWithProvider(
         context: RequestContext,
         input: ConversationCompileInput,
         eventQuery?: string,
-      ) => Promise<PromptMemoryRecall | undefined>)
+      ) => Promise<
+        { recall: PromptMemoryRecall; residentMemory?: ResidentMemorySnapshot } | undefined
+      >)
     | undefined;
   let scopedPreferenceRules:
     | ((context: RequestContext, text: string) => Promise<readonly { content: string }[]>)
@@ -1104,7 +1145,8 @@ async function startWithProvider(
                     input.background
                       ? undefined
                       : {
-                          local: memoryRecall,
+                          local: memoryRecall?.then((result) => result?.recall),
+                          residentMemory: memoryRecall?.then((result) => result?.residentMemory),
                           followup,
                           assessor: chatMemoryAssessor ?? memoryAssessor,
                           recalledTags,
@@ -1124,7 +1166,7 @@ async function startWithProvider(
   let gateway: GatewayHandle | undefined;
   let remoteAccessManager: RemoteAccessManager | undefined;
   let directAccessManager: DirectAccessManager | undefined;
-  const attentionReads = createAttentionReadReceipts(storage);
+  const attentionReads = createAttentionReadReceipts(storage, reminders.markConversation);
   const browserConnection = browser?.open(config.storage.dataRoot, {
     storage,
     secrets: pluginSecrets,
@@ -1175,6 +1217,13 @@ async function startWithProvider(
           : {},
       ),
   });
+  const themeTools = themes
+    ? createThemeTools(
+        themes,
+        () => conversations,
+        async (ctx) => (await agents.getDefinition(ctx)).workspace,
+      )
+    : undefined;
   const configTool = configVariableTool(agents, () => conversations);
   const environmentTool = runtimeEnvironmentTool({
     ...(dependencies.diagnostics?.build !== undefined
@@ -1239,6 +1288,10 @@ async function startWithProvider(
       }
     },
   };
+  const voiceCallSecrets = createRuntimeSecretStore(
+    join(config.storage.dataRoot, 'auth', 'voice-calls.json'),
+  );
+  let standaloneVoiceCalls: ReturnType<typeof createRuntimeVoiceCalls> | undefined;
   if (config.runtimeConfigPath && !dependencies.execution && !dependencies.createExecution) {
     try {
       nativeRuntime = await assembleRuntime(
@@ -1259,10 +1312,12 @@ async function startWithProvider(
           ...(compiler ? { context: compiler } : {}),
           goalTasks,
           ...goalHooks,
+          reminderEvents: reminders.events,
           readOutputReplies: (context, event, id, signal) =>
             ingestion!.channels.readOutputReplies(context, event, id, signal),
           outputChannels: (context) => plugins.outputs(context),
           scheduler: () => processing?.scheduler,
+          voiceCallSecrets,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),
           sharedProfiles: true,
           ...(dependencies.harnessInstallations
@@ -1334,6 +1389,7 @@ async function startWithProvider(
             workspaceTools,
             configTool,
             environmentTool,
+            ...(themeTools ? [themeTools] : []),
           ],
           ...(browser && { sidechatBrowserTool: browser.toolName }),
           registry,
@@ -1513,6 +1569,7 @@ async function startWithProvider(
         plugin.manifest.capabilities?.includes('storage:intercept'),
     );
     if (!blocked) {
+      await reminders.resume(context);
       await ingestion?.resume(context);
       await initializeDefaultSchedules?.(
         context,
@@ -1528,6 +1585,7 @@ async function startWithProvider(
       );
       memoryProcessing?.resume(context);
       await conversations.resume(context);
+      await standaloneVoiceCalls?.resume(context);
       await taskNudge?.resume(context);
       await resumeTaskConfirmations?.(context);
       await goalDefaultSchedules?.resume(context);
@@ -2526,7 +2584,11 @@ async function startWithProvider(
       async read(context, file) {
         const agent = await agents.getDefinition(context);
         const document = await readMemory(agent, file);
-        if (file !== 'agent' || !agent.soulPath) return document;
+        if (file === 'user') {
+          const profileEntries = await memoryWikiReader.profileEntries(context, document.text);
+          return { ...document, profileEntries };
+        }
+        if (!agent.soulPath) return document;
         const configuredSoul = await readLocalConfigText(agent.soulPath, { maxBytes: 65_536 });
         return configuredSoul ? { ...document, configuredSoul } : document;
       },
@@ -2583,6 +2645,10 @@ async function startWithProvider(
         // A short follow-up ("发布", "把 id 给我") only makes sense next to what came just before it.
         const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
         const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
+        const residentMemory = await projection?.residentMemorySnapshot(context);
+        const residentCount = residentMemory?.ids.length ?? 0;
+        const recallLimit = Math.min(50, 5 + residentCount);
+        const maxContentChars = Math.min(20_000, 4_000 + residentCount * 400);
         const result = await publishedMemoryStore.recall(context, {
           query,
           // Keep verbatim evidence out of automatic recall, including the RRF fallback.
@@ -2591,9 +2657,9 @@ async function startWithProvider(
           mode,
           // Foreground recall ranks already extracted facts without waiting on the graph model.
           ...(mode === 'hybrid' ? { includeGraph: 'stored' as const } : {}),
-          topK: 5,
+          topK: recallLimit,
           rerank: false,
-          maxContentChars: 4_000,
+          maxContentChars,
           now: memorySourceTimeInZone(input.trigger.createdAt, hostTimezone()),
         });
         const items = projection
@@ -2606,29 +2672,34 @@ async function startWithProvider(
               )?.reason
             : result.channels[mode].reason;
         return {
-          source: 'pa',
-          partial: result.partial,
-          ...(reason ? { reason } : {}),
-          items: items.map((item) => {
-            const occurredAt = item.source.factOccurredAt ?? item.source.occurredAt;
-            return {
-              ...(item.title ? { title: item.title } : {}),
-              content: item.content,
-              ...(item.confidence === undefined ? {} : { confidence: item.confidence }),
-              memoryId: item.memoryId,
-              ...(occurredAt ? { occurredAt: occurredAt.slice(0, 10) } : {}),
-            };
-          }),
+          ...(residentMemory ? { residentMemory } : {}),
+          recall: {
+            source: 'pa',
+            partial: result.partial,
+            ...(reason ? { reason } : {}),
+            items: items.map((item) => {
+              const occurredAt = item.source.factOccurredAt ?? item.source.occurredAt;
+              return {
+                ...(item.title ? { title: item.title } : {}),
+                content: item.content,
+                ...(item.confidence === undefined ? {} : { confidence: item.confidence }),
+                memoryId: item.memoryId,
+                ...(occurredAt ? { occurredAt: occurredAt.slice(0, 10) } : {}),
+              };
+            }),
+          },
         };
       } catch (error) {
         log.error('memory_recall.failed', {
           code: error instanceof ApplicationError ? error.code : 'unavailable',
         });
         return {
-          source: 'pa',
-          items: [],
-          partial: true,
-          reason: `local_${mode}_recall_unavailable`,
+          recall: {
+            source: 'pa',
+            items: [],
+            partial: true,
+            reason: `local_${mode}_recall_unavailable`,
+          },
         };
       }
     };
@@ -2746,20 +2817,40 @@ async function startWithProvider(
       },
     });
     let stopping: Promise<void> | undefined;
-    // Only the local desktop owner may use the OS user's OpenCode credentials and history.
-    // Re-evaluate the owner on restore so changing the Gateway configuration cannot grant access.
-    async function useHostOpenCode(scope: DataScope) {
-      if (!privateGatewayLocal || dependencies.authenticate || config.accounts.length !== 1)
+    // Direct and Hub are separate listeners. Only a private, single-owner base Gateway
+    // can authorize use of the service host's files.
+    const hostOwner =
+      privateGatewayLocal &&
+      !dependencies.authenticate &&
+      config.accounts.length === 1 &&
+      config.accounts[0]?.manageHarnesses === true
+        ? config.accounts[0]
+        : undefined;
+    // Keep use of OpenCode credentials restricted to the configured local identity.
+    async function canUseHostHistory(scope: DataScope) {
+      if (!hostOwner || hostOwner.tenantId !== scope.tenantId) return false;
+      return (await activeLocalAccount(hostOwner)).accountId === scope.accountId;
+    }
+    async function canReferenceHostFiles(request: RequestContext) {
+      const { scope, principalId } = request;
+      if (!hostOwner || principalId !== scope.accountId || request.delegationRef) return false;
+      const session = historySession in request ? request[historySession] : undefined;
+      if (session === 'local_static') return canUseHostHistory(scope);
+      if (session !== 'account_session' && session !== 'pairing') return false;
+      // A credential-backed guest transfer keeps the original ID and rotates the next guest.
+      if (scope.tenantId === hostOwner.tenantId && scope.accountId === hostOwner.accountId)
+        return true;
+      // Independent sign-up alone is not proof of ownership. Require a pairing approved
+      // on this host, and never supersede a guest space already claimed by another account.
+      if (
+        !configuredGuest ||
+        (await storage.accounts.currentGuestId(hostOwner.tenantId)) !== hostOwner.accountId
+      )
         return false;
-      const account = await activeLocalAccount(config.accounts[0]!);
-      return (
-        account.manageHarnesses === true &&
-        account.tenantId === scope.tenantId &&
-        account.accountId === scope.accountId
-      );
+      return (await remoteAccessManager?.isPairedOwner(request)) ?? false;
     }
     const localRuntimes: RuntimeServiceHandle['localRuntimes'] = nativeRuntime && {
-      useHostOpenCode,
+      useHostOpenCode: canUseHostHistory,
       async connection(scope: DataScope) {
         const context = await agents.resolve(
           { scope, principalId: scope.accountId, requestId: randomUUID(), traceId: randomUUID() },
@@ -2809,6 +2900,8 @@ async function startWithProvider(
     const harnessInstallations: import('@hi-harness/gateway').GatewayServices['harnessInstallations'] =
       installs && {
         canManage: canManageInstallations,
+        progress: installs.progress,
+        cancelInstall: installs.cancelInstall,
         async codexStatus(context, selectedOnly) {
           const status = await installs.codexStatus(selectedOnly);
           const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
@@ -2828,6 +2921,8 @@ async function startWithProvider(
             ? harnessKinds.filter((kind) => kind === requestedKind)
             : harnessKinds;
           const status: HarnessInstallationStatus = {};
+          if (canManage && !requestedKind && installs.installPlans)
+            status.installPlans = installs.installPlans();
           await Promise.all(
             kinds.map(async (kind) => {
               const entry = await installs.discover(kind, true);
@@ -2891,7 +2986,10 @@ async function startWithProvider(
                 'forbidden',
                 'Only the account owner can inspect its native login',
               );
-            return dependencies.openCodeSetup!(context.scope, await useHostOpenCode(context.scope));
+            return dependencies.openCodeSetup!(
+              context.scope,
+              await canUseHostHistory(context.scope),
+            );
           },
         }),
         setupStatus: (kind, canManage) =>
@@ -2904,7 +3002,19 @@ async function startWithProvider(
       };
     const { sidechatTitleSettings, outputReviewModels } =
       nativeRuntime ?? modelSettingsRoutes(storage, modelSettings);
+    standaloneVoiceCalls = nativeRuntime
+      ? undefined
+      : createRuntimeVoiceCalls({
+          storage,
+          secrets: voiceCallSecrets,
+          conversations,
+          scheduler: () => processing?.scheduler,
+        });
+    const voiceCalls = nativeRuntime?.voiceCalls ?? standaloneVoiceCalls!;
+    const scheduleService = processing?.scheduler;
     const baseGatewayDeps: import('@hi-harness/gateway').GatewayDependencies = {
+      ...(config.gateway.tls ? { iosPush } : {}),
+      testDevicePush: iosPush.test,
       ...(dependencies.storageControlToken && storageController
         ? {
             hostStorage: {
@@ -2915,6 +3025,8 @@ async function startWithProvider(
         : {}),
       conversations,
       attentionReads,
+      mobileReminders: reminders,
+      voiceCalls,
       ...(nativeRuntime ? { outputs: nativeRuntime.outputs } : {}),
       // A registered read hook can change what the companion may display without a conversation change.
       ...(!registrations.some(
@@ -2928,6 +3040,7 @@ async function startWithProvider(
         ),
       }),
       pets,
+      ...(themes ? { themes } : {}),
       ...(dependencies.resolvePetArchive
         ? { resolvePetArchive: dependencies.resolvePetArchive }
         : {}),
@@ -2963,13 +3076,17 @@ async function startWithProvider(
                 ? {
                     conversations: nativeRuntime.conversations,
                     chatInlineImages: nativeRuntime.chatInlineImages,
+                    previewMessageFile: nativeRuntime.chatInlineImages.previewMessageFile,
                     tools: nativeRuntime.tools,
                     updates: nativeRuntime.updates,
                     runtimes: nativeRuntime.runtimes,
                     sessionReferences: createSessionReferenceService({
                       root: join(config.storage.dataRoot, 'session-references'),
                       providers: async (request) => [
-                        ...nativeRuntime!.referenceProviders(request),
+                        ...nativeRuntime!.referenceProviders(
+                          request,
+                          await canReferenceHostFiles(request),
+                        ),
                         ...((await dependencies.referenceSources?.(request, ingestion?.channels)) ??
                           []),
                       ],
@@ -3031,6 +3148,21 @@ async function startWithProvider(
                 : {}),
               events: processing.events,
               scheduler: processing.scheduler,
+              ...(scheduleService && {
+                scheduleRuns: async (context, id, cursor) =>
+                  goalScheduleRuns(
+                    storage,
+                    context,
+                    await scheduleService.get(context, id),
+                    cursor,
+                  ),
+              }),
+              editGoalSchedule: goalScheduleEditor(
+                storage,
+                conversations,
+                processing.scheduler,
+                goalWorkspace,
+              ),
               ...(ingestion
                 ? { channels: ingestion.channels, authorization: ingestion.authorization }
                 : {}),
@@ -3110,6 +3242,7 @@ async function startWithProvider(
               ...accounts,
               async revokeDevice(owner, id) {
                 const revoked = await accounts.revokeDevice(owner, id);
+                if (revoked) await iosPush.forgetDevice(id);
                 await remoteAccessManager?.forget(owner, id);
                 return revoked;
               },
@@ -3174,7 +3307,9 @@ async function startWithProvider(
         verifiedKeySession?: (token: string) => Promise<AuthenticatedSession>,
       ) => {
         const {
+          testDevicePush: _testDevicePush,
           hostStorage: _hostStorage,
+          themes: _themes,
           pets: _pets,
           plugins: _plugins,
           canManageInstallations: _canManageInstallations,
@@ -3186,6 +3321,7 @@ async function startWithProvider(
         } = baseGatewayDeps;
         return {
           ...directDeps,
+          iosPush,
           async authenticate(token: string, agentId?: string) {
             const session = await (verifiedKeySession
               ? verifiedKeySession(token)
@@ -3229,6 +3365,7 @@ async function startWithProvider(
         ...(hubConfig ? { config: hubConfig } : {}),
         ...(config.gateway.syncIntervalMs ? { syncIntervalMs: config.gateway.syncIntervalMs } : {}),
         accounts,
+        pushRegistry: iosPush,
         checkDeviceSession: verifyAccountSession,
         createDirectGatewayDependencies,
       });
@@ -3359,6 +3496,7 @@ async function startWithProvider(
           backgroundLocalStop.abort();
           const failures: unknown[] = [];
           for (const [stage, close] of [
+            ['mobile_reminders', () => reminders.close()],
             ['external_login', () => externalLogin?.close()],
             ['dsh_setup', () => dshSetup?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
@@ -3374,6 +3512,7 @@ async function startWithProvider(
             ['task_nudge', () => taskNudge?.close()],
             ['memory_processing', () => memoryProcessing?.close()],
             ['conversations', () => conversations.close()],
+            ['voice_calls', () => standaloneVoiceCalls?.close()],
             ['runtime', () => nativeRuntime?.close()],
             ['models', () => modelSettings.close()],
             ['enterprise_context_refresh', () => enterpriseContextRefresh?.stop()],

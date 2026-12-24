@@ -35,6 +35,10 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
 
     private readonly Dictionary<string, string> assets = new(StringComparer.Ordinal);
 
+    private static bool IsWebPreview(Uri url) =>
+        url.Scheme is "https" or "http" && url.Host.Length > 0 && url.UserInfo.Length == 0 &&
+        url.Authority != InstalledRuntime.Origin.Authority;
+
     public void Bind()
     {
         var web = Path.Combine(runtime.Resources, "web");
@@ -44,7 +48,9 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
             CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested += Forward;
         core.Settings.AreDevToolsEnabled = false;
-        core.FrameNavigationStarting += (_, args) => args.Cancel = args.Uri is not ("about:blank" or "about:srcdoc");
+        core.FrameNavigationStarting += (_, args) => args.Cancel =
+            args.Uri is not ("about:blank" or "about:srcdoc") &&
+            (args.IsUserInitiated || !Uri.TryCreate(args.Uri, UriKind.Absolute, out var url) || !IsWebPreview(url));
         core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
     }
 
@@ -61,7 +67,7 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
         var headers = "Content-Type: " + type + "\r\nX-Content-Type-Options: nosniff";
         if (path == "/index.html")
         {
-            headers += $"\r\nContent-Security-Policy: default-src 'none'; media-src data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {ModelIconSource}; font-src 'self' data:; connect-src 'self'{AnalyticsSource}; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+            headers += $"\r\nContent-Security-Policy: default-src 'none'; media-src data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {ModelIconSource}; font-src 'self' data:; connect-src 'self'{AnalyticsSource}; frame-src 'self' blob: https: http:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
             // Set the saved host language before ES modules initialize renderer strings.
             var html = File.ReadAllText(file).Replace("<html lang=\"zh-CN\">", "<html lang=\"" + runtime.Language + "\">", StringComparison.Ordinal);
             html = html.Replace("<head>", $"<head><meta name=\"hh-launch-id\" content=\"{LaunchId}\">", StringComparison.Ordinal);
@@ -88,10 +94,17 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
             ModelIconSource.Length > 0 && e.Request.Uri.StartsWith(ModelIconSource, StringComparison.Ordinal) &&
             Regex.IsMatch(e.Request.Uri[ModelIconSource.Length..], @"\A[a-zA-Z0-9_-]+\z"))
             return;
+        // Web previews never use the authenticated application transport.
+        if (e.Request.Method == "GET" && IsWebPreview(url) &&
+            e.RequestedSourceKind == CoreWebView2WebResourceRequestSourceKinds.Document &&
+            e.ResourceContext is (CoreWebView2WebResourceContext.Document or
+                CoreWebView2WebResourceContext.Stylesheet or CoreWebView2WebResourceContext.Image) &&
+            DesktopActions.IsApplicationPage(core.Source, InstalledRuntime.Origin))
+            return;
         bool own = url.Scheme == "https" && url.UserInfo.Length == 0 && url.Authority == InstalledRuntime.Origin.Authority;
         string path = url.AbsolutePath;
         if (own && !path.StartsWith("/hh-account/") && !path.StartsWith("/hh-api/") &&
-            !path.StartsWith("/hh-plugins/") && !path.StartsWith("/hh-pets/") && !path.StartsWith("/hh-pet-archive/") && !path.StartsWith("/hh-attachments/"))
+            !path.StartsWith("/hh-plugins/") && !path.StartsWith("/hh-pets/") && !path.StartsWith("/hh-theme-archive/") && !path.StartsWith("/hh-pet-archive/") && !path.StartsWith("/hh-attachments/"))
         {
             e.Response = e.Request.Method == "GET" ? Asset(path) : env.CreateWebResourceResponse(null, 405, "Method Not Allowed", "");
             return;
@@ -146,13 +159,14 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
                 request.Headers.Add("x-hh-identity", e.Request.Headers.GetHeader("x-hh-identity"));
             if (e.Request.Method == "POST")
             {
-                var zip = path is "/hh-pet-archive/inspect" or "/hh-pet-archive/import";
+                var zip = path is "/hh-pet-archive/inspect" or "/hh-pet-archive/import" or "/hh-theme-archive/import" or "/hh-theme-archive/preferences";
                 var attachment = path == "/hh-attachments/import";
                 var type = attachment ? "application/octet-stream" : zip ? "application/zip" : "application/json";
                 if (!string.Equals(e.Request.Headers.GetHeader("Content-Type").Split(';')[0],
                     type, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
-                if (path == "/hh-pet-archive/import" && e.Request.Headers.Contains("x-hh-pet-expected-digest"))
-                    request.Headers.Add("x-hh-pet-expected-digest", e.Request.Headers.GetHeader("x-hh-pet-expected-digest"));
+                var digestHeader = path == "/hh-theme-archive/import" ? "x-hh-asset-expected-digest" : "x-hh-pet-expected-digest";
+                if ((path is "/hh-pet-archive/import" or "/hh-theme-archive/import") && e.Request.Headers.Contains(digestHeader))
+                    request.Headers.Add(digestHeader, e.Request.Headers.GetHeader(digestHeader));
                 var input = e.Request.Content ?? (attachment ? Stream.Null : throw new InvalidDataException());
                 request.Content = InstalledRequestBody.Read(input, path, zip || attachment);
                 if (request.Content == null)
@@ -176,7 +190,7 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
             if (isAccount) runtime.AcceptCookies(response);
             if (response.IsSuccessStatusCode && path is "/hh-api/v1/connections/windows-local/start" or
                 "/hh-api/v1/connections/windows-local/disconnect" or "/hh-api/v1/connections/windows-local/revoke")
-                runtime.EndInterval(disconnected: !path.EndsWith("/start", StringComparison.Ordinal));
+                owner.NotificationConnectionChanged(disconnected: !path.EndsWith("/start", StringComparison.Ordinal));
             var body = await response.Content.ReadAsByteArrayAsync(lifetime.Token);
             // Open only an authorization URL issued by the authenticated local service.
             if (response.IsSuccessStatusCode && request.Method == HttpMethod.Post &&
