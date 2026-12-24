@@ -367,7 +367,7 @@ async function matchesLegacyTranscriptReceipt(
 }
 
 export function createConversationService(deps: ConversationDependencies): ConversationService {
-  return createManagedConversationService(deps);
+  return createManagedConversationService(deps).service;
 }
 
 export function createManagedConversationService(
@@ -379,7 +379,7 @@ export function createManagedConversationService(
       profileId: string,
     ): readonly import('@hi-harness/contracts').RuntimePermission[];
   },
-): ConversationService {
+) {
   async function checkSidechatOwner(
     state: ConversationRows,
     context: RequestContext,
@@ -3779,5 +3779,30 @@ export function createManagedConversationService(
       .catch(() => {});
     return next;
   }
-  return service;
+
+  function quoteContext(
+    context: RequestContext,
+    conversationId: string,
+    retry?: { clientMessageId: string; operation: 'send' | 'steer' },
+  ) {
+    return read(context, async (state) => {
+      const { purpose } = await requireConversation(state, conversationId);
+      if (!retry) return { purpose, legacyQuote: false };
+      // Only select the original encoding. Delivery and steering still check ownership and content.
+      const receipt = await state.get(
+        retry.operation === 'send' ? 'conversation-deliveries' : 'conversation-steering',
+        digest([conversationId, retry.clientMessageId]),
+      );
+      if (
+        !receipt ||
+        ('origin' in receipt
+          ? !sameAuthority(receipt.origin, context)
+          : receipt.principalId !== context.principalId)
+      )
+        return { purpose, legacyQuote: false };
+      const saved = await state.message(conversationId, receipt.messageId);
+      return { purpose, legacyQuote: !!saved?.quote && !saved.quotes?.length };
+    });
+  }
+  return { service, quoteContext };
 }

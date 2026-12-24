@@ -183,7 +183,7 @@ conversation.main-rules@1.2.0 明确长任务关键成果的 speak 与创建前�
 
 conversation.message-quote@1.2.0 将每条引文与其可选批注放在同一 JSON 对象中。原文与来源信息只提供上下文。服务端在解析引用时累计长度下限，超限后立即停止。通过初检后，从 `@hi-harness/prompts` 调用异步 `compileMessageQuoteInput`，按最终文本检查 32,000 个 UTF-16 码元的上限。无引用时保留原输入。
 
-Runtime 的 `quotedInput` 为旧格式的 `quote` 请求保留 `conversation.message-quote@1.1.0`。发送和追加指令的重试校验都依赖已保存的渲染文本。没有旧版回执需要兼容后即可移除该版本。`quotes` 数组、带批注或无正文的引用始终使用 1.2.0。
+Runtime 的 `quotedInput` 为旧格式的 `quote` 请求保留 `conversation.message-quote@1.1.0`。发送和追加指令的重试校验都依赖已保存的渲染文本。如果原记录使用 `quote`，SDK 升级后改用单元素 `quotes` 重试时仍按 1.1.0 校验。新提交的 `quotes` 数组、带批注或无正文的引用使用 1.2.0。没有旧版回执需要兼容后即可移除 1.1.0。
 
 桌面端从 `@hi-harness/prompts/message-quote` 调用同步 `measureMessageQuoteInput`，传入含附件说明的正文和有序快照。它返回总长度 `length` 和超出上限的码元数 `excess`。同一次预检中，相同原文只计算一次 JSON 转义长度，每次引用及其批注都单独计入总长。需要完整文本时，同一入口的 `compileMessageQuoteInput` 还会返回 `text`。
 

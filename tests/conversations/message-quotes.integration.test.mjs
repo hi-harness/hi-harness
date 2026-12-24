@@ -501,6 +501,44 @@ test('retrying a v1.1 whole-message quote does not steer the same run twice', as
   await f.done(3);
 });
 
+for (const kind of ['send', 'steer']) {
+  test('SDK retries one unannotated quote after a Runtime upgrade: ' + kind, async (t) => {
+    const f = await fixture(t);
+    const run = kind === 'steer' ? await f.start() : undefined;
+    let upgraded = false;
+    const client = createChatClient({
+      request(path, method, body) {
+        if (path === '/v1/status' && !upgraded) return Promise.resolve({});
+        return f.request(path, method, body);
+      },
+    });
+    t.after(() => client.close());
+    const submit = (items = [f.p], text = 'Explain') =>
+      run
+        ? client.steer(f.id, run.runId, text, 'upgrade', items)
+        : client.send(f.id, text, 'upgrade', { response: 'receipt' }, undefined, items);
+    const first = await submit();
+    assert.deepEqual(f.requests.at(-1).quote, f.p);
+    if (!run) {
+      await f.done(3);
+      await f.restart();
+    }
+    upgraded = true;
+    const retry = await submit();
+    assert.deepEqual(f.requests.at(-1).quotes, [f.p]);
+    if (run) assert.equal(row(retry, 'upgrade').id, row(first, 'upgrade').id);
+    else assert.deepEqual(retry, first);
+    await assert.rejects(submit([f.p], 'Changed'), { status: 409 });
+    await assert.rejects(submit([{ ...f.p, text: 'Changed' }]), { status: 409 });
+    await assert.rejects(submit([{ ...f.p, comment: 'New' }]), { status: 409 });
+    await assert.rejects(submit([f.p, f.p]), { status: 409 });
+    f.hold?.resolve();
+    const saved = row(await f.done(3), 'upgrade');
+    assert.deepEqual(saved.quote, freeze(f.a, f.p));
+    assert.equal(f.steers.length, run ? 1 : 0);
+  });
+}
+
 test('a singular quote with a comment uses the ordered quote template', async (t) => {
   const f = await fixture(t);
   await f.post({ quote: f.q, text: 'Explain' });

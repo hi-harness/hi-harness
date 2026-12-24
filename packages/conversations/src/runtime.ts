@@ -1629,7 +1629,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       execution.respondApproval(context, id, approvalId, decision),
     close: () => execution.close(),
   });
-  const conversations = createManagedConversationService(
+  const { service: conversations, quoteContext } = createManagedConversationService(
     {
       generateSidechatTitle: sidechatTitleGenerator(options),
       ...(options.canStartBackground ? { canStartBackground: options.canStartBackground } : {}),
@@ -2755,6 +2755,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   async function quotedInput(
     context: RequestContext,
     input: import('./chat-api.js').AppendMessageInput,
+    operation: 'send' | 'steer',
   ): Promise<import('@hi-harness/contracts').SendMessageInput> {
     const { quote, quotes, ...message } = input;
     if (quote === undefined && quotes === undefined) return message;
@@ -2771,10 +2772,17 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       throw new ApplicationError('invalid_request', 'Message too long');
     const id = input.conversationId;
     const display = message.displayText ?? body;
-    const conversation = await conversations.get(context, id);
+    // An SDK retry after an upgrade can turn a legacy quote into a one-element quotes array.
+    const legacyCompatible = items.length === 1 && !items[0]!.comment && !!body && !!display.trim();
+    const { purpose, legacyQuote } = await quoteContext(
+      context,
+      id,
+      quote === undefined && legacyCompatible
+        ? { clientMessageId: input.clientMessageId, operation }
+        : undefined,
+    );
     // A native merge or a synthesized legacy final can supply a bubble without a stored row.
-    const full =
-      conversation.purpose === 'history' || items.some((q) => q.messageId.startsWith('assistant-'));
+    const full = purpose === 'history' || items.some((q) => q.messageId.startsWith('assistant-'));
     const sources = new Map<string, ChatMessage>();
     if (full) {
       const view = await snapshot(context, id, Number.MAX_SAFE_INTEGER);
@@ -2809,9 +2817,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       });
     }
     // Delivery fingerprints and steer retries include the exact rendered text of legacy requests.
-    const singular = quote !== undefined ? snapshots[0] : undefined;
+    const singular = quote !== undefined || legacyQuote ? snapshots[0] : undefined;
     const rendered =
-      singular && !singular.comment && body && display.trim()
+      singular && legacyCompatible
         ? await createPromptService().render({
             id: 'conversation.message-quote',
             version: '1.1.0',
@@ -2844,7 +2852,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     response?: 'receipt',
   ) {
     const { message } = await conversations.deliver(context, {
-      ...(await quotedInput(context, input)),
+      ...(await quotedInput(context, input, 'send')),
       wake: 'now',
     });
     if (response === 'receipt') {
@@ -3386,7 +3394,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     },
     async steer(context, input) {
       await conversations.steer(context, {
-        ...(await quotedInput(context, input)),
+        ...(await quotedInput(context, input, 'steer')),
         runId: input.runId,
       });
       return (await snapshot(context, input.conversationId))!;
