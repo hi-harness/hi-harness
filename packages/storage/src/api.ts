@@ -254,6 +254,7 @@ export type OutputIndexQuery =
   | { kind: 'children'; parent: string; after: string }
   | { kind: 'history'; item: string }
   | { kind: 'attention' }
+  | { kind: 'engagement'; after: string }
   | { kind: 'pendingText' }
   | { kind: 'textByRun'; runIds: readonly string[] }
   | { kind: 'resume'; after: string };

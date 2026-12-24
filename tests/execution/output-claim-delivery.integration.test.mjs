@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
@@ -1207,6 +1208,124 @@ test('a restart closes overdue engagement windows and resumes the open ones', as
     e.windows().map(([, w]) => w.at),
     [new Date(Date.parse(recent.writtenAt) + day).toISOString()],
   );
+});
+
+test('a restart closes an expired engagement window beyond the attention cap and resumes every open one', async (t) => {
+  const f = await fixture(t);
+  const e = engagementFixture(f);
+  const old = await settled(f.service, (await f.request('Old', 'old')).requestId);
+  e.later(3_600_000);
+  const recent = [];
+  for (let i = 0; i < 100; i++)
+    recent.push(
+      await settled(f.service, (await f.request('Recent ' + i, 'recent-' + i)).requestId),
+    );
+  assert.equal(e.windows().length, 101);
+  await f.service.close();
+  f.state.scheduled.clear();
+  e.later(23.5 * 3_600_000);
+  const restarted = f.create();
+  await restarted.resume(context);
+  assert.deepEqual(e.outcomes(), [
+    [old.requestId, 'no_conversation_activity', undefined, undefined],
+  ]);
+  const expected = new Date(Date.parse(recent[0].writtenAt) + day).toISOString();
+  assert.equal(e.windows().length, 100);
+  assert.ok(e.windows().every(([, window]) => window.at === expected));
+});
+
+test('activity updates an older open engagement window beyond the attention cap', async (t) => {
+  const f = await fixture(t);
+  const e = engagementFixture(f);
+  const old = await settled(f.service, (await f.request('Old', 'old')).requestId);
+  e.later(3_600_000);
+  for (let i = 0; i < 100; i++)
+    await settled(f.service, (await f.request('Recent ' + i, 'recent-' + i)).requestId);
+  const viewedAt = f.state.time.toISOString();
+  e.view('main');
+  await settled(f.service, old.requestId);
+  const messagedAt = f.state.time.toISOString();
+  f.service.observeUserMessage(context, 'main');
+  await settled(f.service, old.requestId);
+  await e.closeWindows();
+  assert.deepEqual(
+    e.outcomes().find(([requestId]) => requestId === old.requestId),
+    [old.requestId, 'conversation_message', viewedAt, messagedAt],
+  );
+});
+
+test('a message scan uses one observation instant across pages and ignores a window delivered after it', async (t) => {
+  const f = await fixture(t);
+  const e = engagementFixture(f);
+  const observedAt = +f.state.time;
+  const requestIdFor = (callId) =>
+    createHash('sha256')
+      .update(JSON.stringify(['alice', 'run', callId]))
+      .digest('hex');
+  const pages = [];
+  for (let i = 0; i < 100; i++)
+    pages.push(await settled(f.service, (await f.request('Page ' + i, 'page-' + i)).requestId));
+  const cursor = pages
+    .map((r) => r.requestId)
+    .sort()
+    .at(-1);
+  let crossedCallId = 'crossed';
+  for (let n = 0; requestIdFor(crossedCallId) <= cursor; n++) crossedCallId = 'crossed-' + n;
+  f.state.time = new Date(observedAt - day + 30_000);
+  const crossed = await settled(f.service, (await f.request('Crossed', crossedCallId)).requestId);
+  f.state.time = new Date(observedAt);
+  assert.equal(e.windows().length, 101);
+  assert.ok(crossed.requestId > cursor);
+
+  const originalTransaction = f.storage.transaction.bind(f.storage);
+  let pageTransactions = 0;
+  let injected = false;
+  let late;
+  f.storage.transaction = async (...args) => {
+    if (!injected) {
+      pageTransactions++;
+      if (pageTransactions === 3) {
+        injected = true;
+        e.later(60_000);
+        let lateCallId = 'late';
+        for (let n = 0; requestIdFor(lateCallId) <= cursor; n++) lateCallId = 'late-' + n;
+        late = await f.request('Late', lateCallId);
+        for (let i = 0; i < 400; i++) {
+          const row = await originalTransaction(context, (tx) =>
+            tx.get('output-requests', late.requestId),
+          );
+          if (row?.value?.engagement) break;
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        assert.ok(late.requestId > cursor);
+      }
+    }
+    return originalTransaction(...args);
+  };
+
+  f.service.observeUserMessage(context, 'main');
+  await settled(f.service, pages[0].requestId);
+  assert.equal(injected, true);
+  const row = async (id) =>
+    (await originalTransaction(context, (tx) => tx.get('output-requests', id))).value;
+  const observedIso = new Date(observedAt).toISOString();
+  assert.equal((await row(crossed.requestId)).engagement.messagedAt, observedIso);
+  assert.equal((await row(late.requestId)).engagement.messagedAt, undefined);
+
+  await e.closeWindows();
+  const outcome = (id) => e.outcomes().find(([requestId]) => requestId === id);
+  assert.deepEqual(outcome(crossed.requestId), [
+    crossed.requestId,
+    'conversation_message',
+    undefined,
+    observedIso,
+  ]);
+  assert.deepEqual(outcome(late.requestId), [
+    late.requestId,
+    'no_conversation_activity',
+    undefined,
+    undefined,
+  ]);
 });
 
 test('an unavailable scheduler does not hold up delivery; the window closes on the next resume', async (t) => {
