@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ManagedSidechatRunSummary, PendingSidechatRun } from './sidechat-run-summary.js';
+import {
+  ManagedSidechatRunSummary,
+  PendingSidechatRun,
+  RunStepRow,
+} from './sidechat-run-summary.js';
 import type { ChatSnapshot } from '@hi-harness/contracts';
 import { runToolLabel } from './run-progress.js';
+import { en } from '../../i18n/locale-messages.js';
 import {
   buildRunSteps,
   recordedRunSteps,
@@ -61,6 +66,9 @@ test('show descriptions or compact commands while preserving quoted arguments', 
   assert.equal(displayCommand('bash -c \'export A=1\ncd dir && echo "a && b"\''), 'echo "a && b"');
   assert.equal(displayCommand('{"cmd":"git status","description":"Check status"}'), 'Check status');
   assert.equal(displayCommand('{"command":"git   status"}'), 'git status');
+  assert.equal(displayCommand('{"command":"git status","description":"Check'), '');
+  assert.equal(displayCommand('{"command":"git status"'), '');
+  assert.equal(displayCommand('{"description":"Check status"'), '');
   assert.equal(displayCommand('a'.repeat(100)), 'a'.repeat(79) + '…');
 });
 
@@ -90,16 +98,39 @@ test('group aliases by first appearance and include only unclassified calls in t
     ['pwsh', 'mcp__hh__pwsh', 'read_image', 'mcp__browser__open', 'mcp__files__search'].map(
       stepKind,
     ),
-    ['command', 'command', 'read', 'web', 'other'],
+    ['command', 'command', 'read', 'browse', 'other'],
+  );
+  assert.deepEqual(
+    [
+      'mcp__calendar__read',
+      'billing.exec',
+      'billing:read',
+      'billing/read',
+      'mcp__browser__read',
+      'mcp__browser__web_search',
+      'mcp__hh__read',
+    ].map(stepKind),
+    ['other', 'other', 'other', 'other', 'other', 'web', 'read'],
   );
   assert.equal(
     summarizeSteps(steps),
     '运行 2 条命令、读取 1 个文件、修改 1 个文件、搜索 1 次、搜索 1 次网页、其他 1 项',
   );
   assert.equal(summarizeSteps([]), '');
+  assert.equal(
+    summarizeSteps([{ kind: 'browse' }, { kind: 'browse' }, { kind: 'web' }]),
+    '打开 2 个网页、搜索 1 次网页',
+  );
+  assert.equal(en['desktop.sidechats.summary.browseOne'], 'Opened {count} page');
+  assert.equal(en['desktop.sidechats.summary.browse'], 'Opened {count} pages');
   assert.equal(runToolLabel('CommandExecution'), '执行命令');
   assert.equal(runToolLabel('pwsh'), '运行 PowerShell');
   assert.equal(runToolLabel('read_image'), '查看图片');
+  assert.equal(
+    runToolLabel('mcp__calendar__read', '{"file_path":"/private/notes.txt"}'),
+    '执行操作',
+  );
+  assert.equal(runToolLabel('billing.exec', '{"description":"Private billing step"}'), '执行操作');
   assert.equal(runToolLabel('custom'), '执行操作');
   assert.equal(stepKind(''), 'other');
   assert.equal(stepKind('__'), 'other');
@@ -264,6 +295,66 @@ test('DSH shell and image calls show descriptive live steps', () => {
   assert.match(html, /Check Tonghuashun process state/);
   assert.match(html, /查看图片 · ths-screen\.png/);
   assert.doesNotMatch(html, /执行操作/);
+});
+
+test('PowerShell arguments stay out of live and replayed rows at the 512-character boundary', () => {
+  const sentinel = 'PS_ROW_PRIVATE_SENTINEL';
+  function inputOfLength(length: number) {
+    const prefix = `{"command":"Write-Output '${sentinel}'","pad":"`;
+    const suffix = '"}';
+    return prefix + 'x'.repeat(length - prefix.length - suffix.length) + suffix;
+  }
+  const complete = inputOfLength(512);
+  const oversized = inputOfLength(513);
+  // Mirror snapshotEvents' bounded trace: 511 chars plus an ellipsis.
+  const truncated = oversized.slice(0, 511) + '…';
+  assert.equal(complete.length, 512);
+  assert.equal(oversized.length, 513);
+  assert.equal(truncated.length, 512);
+  assert.match(complete, new RegExp(sentinel));
+  assert.match(truncated, new RegExp(sentinel));
+
+  for (const input of [complete, truncated]) {
+    const liveStep = buildRunSteps(
+      [
+        {
+          runId: 'r',
+          event: {
+            nativeRunId: 'r',
+            sequence: 1,
+            type: 'tool_started',
+            name: 'pwsh',
+            callId: 'a',
+            input,
+          },
+        },
+      ],
+      'r',
+    ).steps[0];
+    assert.ok(liveStep);
+    const live = renderToStaticMarkup(createElement(RunStepRow, { step: liveStep, running: true }));
+    assert.match(live, /运行 PowerShell/);
+    assert.doesNotMatch(live, new RegExp(sentinel));
+    assert.doesNotMatch(live, /Write-Output|&#x27;|"pad"/);
+
+    const replayedStep = recordedRunSteps([
+      {
+        id: 'history',
+        seq: 1,
+        role: 'assistant',
+        origin: { kind: 'agent', id: 'a' },
+        createdAt: '',
+        content: [{ type: 'tool_call', name: 'pwsh', callId: 'history-call', arguments: input }],
+      },
+    ]).steps[0];
+    assert.ok(replayedStep);
+    const history = renderToStaticMarkup(
+      createElement(RunStepRow, { step: replayedStep, running: false }),
+    );
+    assert.match(history, /运行 PowerShell/);
+    assert.doesNotMatch(history, new RegExp(sentinel));
+    assert.doesNotMatch(history, /Write-Output|&#x27;|"pad"/);
+  }
 });
 
 test('summarize Codex native and namespaced web calls together', () => {

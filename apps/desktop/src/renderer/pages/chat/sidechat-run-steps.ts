@@ -4,38 +4,34 @@ import {
   type RecordedMessage,
 } from '@hi-harness/contracts';
 import { t } from '../../i18n/locale.js';
+import { browserNavigations, browserSearches, toolIdentity } from './tool-identity.js';
 
 export function stepKind(name: string) {
-  const parts = name
-    .toLowerCase()
-    .split(/__|[.:/]/)
-    .filter(Boolean);
-  const key = (parts.at(-1) ?? '').replace(/[_-]/g, '');
-  const server = parts.length >= 3 ? parts.at(-2)! : '';
-  const builtin = !server || server === 'hh';
-  if (builtin) {
-    if (
-      /^(commandexecution|execcommand|exec|bash|shell|shellcommand|runcommand|powershell|pwsh)$/.test(
-        key,
-      )
-    )
-      return 'command';
-    if (/^(read|readfile|readtextfile|readimage|cat)$/.test(key)) return 'read';
-    if (/^(edit|write|editfile|writefile|multiedit|filechange|applypatch)$/.test(key))
-      return 'edit';
-    if (/^(search|grep|glob|find|rg|listfiles|searchfiles|filesearch)$/.test(key)) return 'search';
+  const identity = toolIdentity(name);
+  if (identity.owner === 'unknown') return 'other';
+  const { key } = identity;
+  if (identity.owner === 'browser') {
+    if (browserNavigations.has(key)) return 'browse';
+    if (browserSearches.has(key)) return 'web';
+    return 'other';
   }
+  // Only direct first-party tools and mcp__hh__ aliases use the built-in taxonomy.
   if (
-    /^(websearch|webfetch|searchweb|fetchurl|websearchpreview|websearchrequest|fetchwebpage|openurl)$/.test(
+    /^(commandexecution|execcommand|exec|bash|shell|shellcommand|runcommand|powershell|pwsh)$/.test(
+      key,
+    )
+  )
+    return 'command';
+  if (/^(read|readfile|readtextfile|readimage|cat)$/.test(key)) return 'read';
+  if (/^(edit|write|editfile|writefile|multiedit|filechange|applypatch)$/.test(key)) return 'edit';
+  if (/^(search|grep|glob|find|rg|listfiles|searchfiles|filesearch)$/.test(key)) return 'search';
+  if (
+    /^(websearch|webfetch|searchweb|fetchurl|websearchpreview|websearchrequest|fetchwebpage)$/.test(
       key,
     )
   )
     return 'web';
-  if (
-    /^(browser|chrome|chromium|edge|playwright|puppeteer)$/.test(server) &&
-    /^(open|navigate|goto|visit)$/.test(key)
-  )
-    return 'web';
+  if (key === 'openurl') return 'browse';
   return 'other';
 }
 
@@ -168,13 +164,17 @@ export function displayCommand(input: string) {
   let command = input.trim();
   if (command.startsWith('{')) {
     try {
-      const data = JSON.parse(command);
-      if (typeof data.description === 'string' && data.description.trim())
-        return compact(data.description);
-      const value = data.command ?? data.cmd;
-      if (typeof value === 'string') command = value.trim();
+      const data: unknown = JSON.parse(command);
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return '';
+      const record = data as Record<string, unknown>;
+      if (typeof record.description === 'string' && record.description.trim())
+        return compact(record.description);
+      const value = record.command ?? record.cmd;
+      if (typeof value !== 'string' || !value.trim()) return '';
+      command = value.trim();
     } catch {
-      // A snapshot may contain truncated JSON.
+      // Never expose the raw prefix of a truncated or malformed structured command.
+      return '';
     }
   }
   const wrapper = /^(?:\/\S*\/)?(?:ba|z|da)?sh\s+-(?:l?c|cl)\s+(['"])/.exec(command);

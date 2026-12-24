@@ -9,11 +9,10 @@ import { t } from '../../i18n/locale.js';
 import {
   buildRunSteps,
   recordedRunSteps,
-  displayCommand,
   runDuration,
   summarizeSteps,
 } from './sidechat-run-steps.js';
-import { runToolLabel } from './run-progress.js';
+import { runToolLabel, runToolPreview } from './run-progress.js';
 import { Icon } from '../../ui/components.js';
 import { LoadingSpinner } from '../../ui/loading.js';
 
@@ -23,6 +22,7 @@ const stepIcons = {
   edit: 'edit',
   search: 'search',
   web: 'globe',
+  browse: 'link',
   other: 'wrench',
 } as const;
 
@@ -179,7 +179,7 @@ export function ManagedSidechatRunSummary({
   );
 }
 
-function RunStepRow({
+export function RunStepRow({
   step,
   running,
 }: {
@@ -190,7 +190,7 @@ function RunStepRow({
   const { name, kind, input, output, warning } = step;
   const hasDetails = Boolean(input || output);
   const label = runToolLabel(name, input);
-  const command = warning === undefined && kind === 'command' ? displayCommand(input) : '';
+  const command = warning === undefined ? runToolPreview(name, input) : '';
   return (
     <>
       <button
