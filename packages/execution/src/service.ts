@@ -21,18 +21,25 @@ interface RecordValue {
   /** Only the original answer can still change. Never reopen a finished run. */
   replyPending?: true;
   /** Only retained if both writes to the conversation failed. */
-  unsavedReply?: { event: TextEvent; complete: boolean };
+  unsavedReply?: ReplyWrite;
   /** Absent only in records written before persisted native reconciliation. */
   runtimeProfileId?: string;
   requestHash: string;
 }
 type TextEvent = Extract<RuntimeEvent, { type: 'text' }>;
+interface ReplyWrite {
+  event: TextEvent;
+  complete: boolean;
+  /** Preserve a disconnected fragment as commentary even if its write is retried. */
+  provisional?: boolean;
+}
 interface Observation {
   iterator: AsyncIterator<RuntimeEvent>;
   reading: Promise<IteratorResult<RuntimeEvent>> | undefined;
   // The last distinct text item is the reply. Earlier items are progress.
   items: Set<string>;
   latest?: string;
+  hasText: boolean;
 }
 
 function observe(adapter: RuntimeAdapter, handle: RuntimeRunHandle): Observation {
@@ -40,6 +47,7 @@ function observe(adapter: RuntimeAdapter, handle: RuntimeRunHandle): Observation
     iterator: adapter.observe(handle)[Symbol.asyncIterator](),
     reading: undefined,
     items: new Set(),
+    hasText: false,
   };
 }
 
@@ -47,7 +55,11 @@ function trackText(stream: Observation, event: TextEvent) {
   if (!stream.items.has(event.itemId)) {
     stream.items.add(event.itemId);
     stream.latest = event.itemId;
+    stream.hasText = false;
   }
+  // An empty append keeps the previous text. A replacement can clear it.
+  if (stream.latest === event.itemId && (event.mode === 'replace' || !stream.hasText))
+    stream.hasText = !!event.text.trim();
 }
 
 interface Job {
@@ -161,11 +173,17 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     delete recovery.iterator;
   }
 
-  async function deliverReply(context: RequestContext, run: Run, event: TextEvent) {
+  async function deliverReply(context: RequestContext, run: Run, reply: ReplyWrite) {
     // Retry the same idempotent event once, never the task.
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const status = await options.onEvent(context, run.owner, run.runId, event);
+        const status = await options.onEvent(
+          context,
+          run.owner,
+          run.runId,
+          reply.event,
+          reply.provisional,
+        );
         return status === 'stale' ? 'stale' : 'saved';
       } catch (error) {
         options.onReplyError?.(context, run, error);
@@ -174,23 +192,24 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     return 'failed';
   }
 
-  async function saveReply(context: RequestContext, run: Run, event: TextEvent, complete: boolean) {
-    const status = await deliverReply(context, run, event);
-    if (status === 'stale') return;
+  async function saveReply(context: RequestContext, run: Run, reply: ReplyWrite) {
+    const status = await deliverReply(context, run, reply);
+    if (status === 'stale') return false;
     await update(context, run.runId, (r) => {
       if (status === 'failed') {
         r.replyPending = true;
-        r.unsavedReply = { event, complete };
+        r.unsavedReply = reply;
       } else {
         delete r.unsavedReply;
-        if (complete) delete r.replyPending;
+        if (reply.complete) delete r.replyPending;
       }
     });
+    return status === 'saved';
   }
 
-  function patchReply(context: RequestContext, run: Run, event: TextEvent, complete: boolean) {
+  function patchReply(context: RequestContext, run: Run, reply: ReplyWrite) {
     const k = key(context, run.runId);
-    const patch = saveReply(context, run, event, complete)
+    const patch = saveReply(context, run, reply)
       .then(() => run)
       .finally(() => writing.delete(k));
     writing.set(k, patch);
@@ -210,16 +229,24 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
           }),
       );
     }
+    // A stream that ended without success cannot certify its last fragment.
+    // A live reader stopped by the host still follows the bounded flush policy.
+    const disconnected = !recovery.iterator && !closed && !recovery.streamSucceeded;
     stopRecovery(job);
     if (recovery.receipt) await recovery.receipt;
     if (recovery.reply?.text.trim()) {
-      await saveReply(context, run, recovery.reply, !!recovery.streamSucceeded);
-    } else if (!recovery.reply && recovery.streamSucceeded && recovery.lastItem) {
+      const saved = await saveReply(context, run, {
+        event: recovery.reply,
+        complete: !!recovery.streamSucceeded,
+        provisional: disconnected,
+      });
+      return disconnected && saved;
+    }
+    if (recovery.lastItem) {
       // The complete item may already be in the transcript from before expiry.
-      await saveReply(
-        context,
-        run,
-        {
+      await saveReply(context, run, {
+        complete: true,
+        event: {
           type: 'text',
           sequence: 0,
           nativeRunId: job.handle!.nativeRunId,
@@ -227,9 +254,9 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
           mode: 'append',
           text: '',
         },
-        true,
-      );
+      });
     }
+    return false;
   }
 
   function nativeAnswer(run: Run, handle: RuntimeRunHandle, text: string): TextEvent {
@@ -269,7 +296,10 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
         result.text?.trim()
       ) {
         delete recovery.streamSucceeded;
-        return patchReply(context, prior, nativeAnswer(run, handle, result.text), true);
+        return patchReply(context, prior, {
+          event: nativeAnswer(run, handle, result.text),
+          complete: true,
+        });
       }
       return prior;
     }
@@ -289,15 +319,16 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       const reply =
         answer ??
         (success && !awaitingText && recovery?.reply?.text.trim() ? recovery.reply : undefined);
-      const unsaved = reply && (await deliverReply(context, run, reply)) === 'failed';
-      // With only the persisted handle, success cannot promote earlier
-      // progress to a final answer. A later check can still supply the text.
-      const awaitingReply = awaitingText || !!unsaved || (!job && success && !answer);
       const incomplete =
         success &&
         !answer &&
         !!recovery &&
         (!recovery.streamSucceeded || (!reply && !recovery.lastItem));
+      const replyWrite = reply && { event: reply, complete: !incomplete, provisional: incomplete };
+      const unsaved = replyWrite && (await deliverReply(context, run, replyWrite)) === 'failed';
+      // A disconnected stream or a persisted handle can confirm success without
+      // an answer. Keep progress provisional for as long as the reply is pending.
+      const replyPending = awaitingText || !!unsaved || (!job && success && !answer) || incomplete;
       await options.onEvent(
         context,
         run.owner,
@@ -310,13 +341,13 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
           ...(result.failureReason ? { failureReason: result.failureReason } : {}),
           ...(result.failureDetails ? { failureDetails: result.failureDetails } : {}),
         },
-        awaitingReply,
+        replyPending,
       );
       const record = await update(context, id, (r) => {
         r.native ??= handle;
         r.run.state = state;
-        if (awaitingReply || incomplete) r.replyPending = true;
-        if (unsaved) r.unsavedReply = { event: reply, complete: !incomplete };
+        if (replyPending) r.replyPending = true;
+        if (unsaved) r.unsavedReply = replyWrite;
       });
       unresolved.delete(k);
       reconciling.delete(k);
@@ -326,8 +357,13 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
         job.recovery?.resolve(confirmed);
         if (awaitingText) {
           const done = finishReply(context, run, job)
-            .catch((error) => options.onReplyError?.(context, run, error))
-            .finally(() => lateReplies.delete(k));
+            .finally(() => lateReplies.delete(k))
+            .then(async (checkHistory) => {
+              // A disconnected fragment may already have a complete counterpart
+              // in native history. Share one read with any concurrent check.
+              if (checkHistory && !closed) await service.reconcile(context, id);
+            })
+            .catch((error) => options.onReplyError?.(context, run, error));
           lateReplies.set(k, { job, done });
         } else stopRecovery(job);
       }
@@ -355,7 +391,6 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       resolve,
       abandon: () => resolve({ ...run, state: 'unknown_outcome' }),
       ...(activeStream && { iterator: activeStream.iterator }),
-      ...(activeStream?.latest && { lastItem: activeStream.latest }),
     };
     job.recovery = recovery;
     void sending
@@ -406,7 +441,10 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             if (event.type !== 'terminal') continue;
             delete recovery.iterator;
             void finishObservation(iterator, true);
-            if (event.state === 'succeeded') recovery.streamSucceeded = true;
+            if (event.state === 'succeeded') {
+              recovery.streamSucceeded = true;
+              if (stream.hasText && stream.latest) recovery.lastItem = stream.latest;
+            }
             if (!job.release) return;
             if (event.state === 'unknown_outcome') break;
             if (event.state === 'succeeded') {
@@ -712,10 +750,8 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
               if (closed || (replyOnly && !record.replyPending)) return run;
               if (record.runtimeProfileId && profileId && record.runtimeProfileId !== profileId)
                 throw new Error('execution_profile_mismatch');
-              if (replyOnly && record.unsavedReply) {
-                const { event, complete } = record.unsavedReply;
-                return patchReply(context, run, event, complete);
-              }
+              if (replyOnly && record.unsavedReply)
+                return patchReply(context, run, record.unsavedReply);
               const selected = record.runtimeProfileId ?? profileId;
               if (!record.native?.nativeRunId || !selected) return run;
               const profile = options.runtimes.list(context).find((p) => p.profileId === selected);
@@ -747,7 +783,10 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             if (replyOnly) {
               // A persisted read may only fill the missing answer, not reverse success.
               if (closed || result.state !== 'succeeded' || !result.text?.trim()) return run;
-              return patchReply(context, run, nativeAnswer(run, handle, result.text), true);
+              return patchReply(context, run, {
+                event: nativeAnswer(run, handle, result.text),
+                complete: true,
+              });
             }
             return settle(context, run, handle, result, job);
           })().finally(() => {

@@ -3740,6 +3740,164 @@ test(
   },
 );
 
+async function runNextGoal(queue, chat) {
+  const other = await queue.goal(owner, { goalId: 'next', title: 'Next' });
+  await queue.send(owner, {
+    conversationId: other.conversationId,
+    clientMessageId: 'two',
+    text: 'Next',
+  });
+  await eventually(
+    async () => (await chat.get(owner, other.conversationId)).status === 'succeeded',
+  );
+}
+
+for (const disconnect of ['end', 'error']) {
+  test(
+    `a disconnected recovery keeps progress as commentary until the original answer arrives (${disconnect})`,
+    { timeout: 6000 },
+    async (t) => {
+      const { queue, adapter, runtimes, finish, start, chat } = await timedConversation(t, {
+        maxConcurrentRuns: 1,
+      });
+      const observe = adapter.observe;
+      let original;
+      adapter.observe = async function* (handle) {
+        if (handle.runId !== runtimes.calls[0].runId) return yield* observe(handle);
+        original = handle;
+        yield {
+          type: 'text',
+          sequence: 1,
+          nativeRunId: handle.nativeRunId,
+          itemId: 'progress',
+          mode: 'append',
+          text: 'Working',
+        };
+        await finish.promise;
+        if (disconnect === 'error') throw new Error('stream disconnected');
+      };
+      const { conversationId, turn, read, snapshot } = await start();
+      await eventually(async () => (await read()).outcomeUnconfirmed);
+      const checks = [];
+      adapter.reconcile = async (handle) => {
+        checks.push(handle);
+        return { state: 'succeeded' };
+      };
+      finish.resolve();
+      await eventually(async () => (await read()).state === 'succeeded');
+      const phases = async () =>
+        (await snapshot()).runtimeRuns[0].run.messages
+          .filter((m) => m.role === 'assistant')
+          .map((m) => [m.content[0].text, m.phase]);
+      const replies = async () =>
+        (await chat.get(owner, conversationId)).messages
+          .filter((m) => m.role === 'assistant')
+          .map((m) => m.text);
+      assert.deepEqual(checks, [original]);
+      assert.deepEqual(await phases(), [['Working', 'commentary']]);
+      assert.deepEqual(await replies(), []);
+
+      await runNextGoal(queue, chat);
+      adapter.reconcilePersisted = async (handle) => {
+        checks.push(handle);
+        return { state: 'succeeded', text: 'Saved once' };
+      };
+      await queue.reconcileTurn(owner, conversationId, turn.turnId);
+      assert.deepEqual(checks, [original, original]);
+      assert.deepEqual(await phases(), [
+        ['Working', 'commentary'],
+        ['Saved once', 'final_answer'],
+      ]);
+      assert.deepEqual(await replies(), ['Saved once']);
+      assert.equal(runtimes.calls.length, 2);
+    },
+  );
+}
+
+for (const { name, before, delta, lookupFirst, disconnect, complete, available } of [
+  {
+    name: 'blank answer after progress',
+    before: 'Working',
+    delta: { itemId: 'answer', text: '   ' },
+  },
+  { name: 'blank answer before timeout', before: '   ', lookupFirst: true },
+  { name: 'cleared draft', before: 'Draft', delta: { mode: 'replace', text: '' } },
+  {
+    name: 'partial answer on disconnect',
+    before: 'Working',
+    delta: { itemId: 'answer', text: 'Sav' },
+    lookupFirst: true,
+    disconnect: true,
+  },
+  {
+    name: 'history already has the answer when the stream drops',
+    before: 'Working',
+    delta: { itemId: 'answer', text: 'Sav' },
+    lookupFirst: true,
+    disconnect: true,
+    available: true,
+  },
+  {
+    name: 'empty append to a complete answer',
+    before: 'Saved once',
+    delta: { text: '' },
+    lookupFirst: true,
+    complete: true,
+  },
+]) {
+  test(`incomplete text after timeout: ${name}`, { timeout: 6000 }, async (t) => {
+    const { queue, adapter, runtimes, start, finish, chat } = await timedConversation(t);
+    adapter.observe = async function* ({ nativeRunId }) {
+      const text = { type: 'text', nativeRunId, mode: 'append', itemId: 'first' };
+      yield { ...text, sequence: 1, text: before };
+      await finish.promise;
+      if (delta) yield { ...text, sequence: 2, ...delta };
+      if (!disconnect) yield { type: 'terminal', nativeRunId, sequence: 3, state: 'succeeded' };
+    };
+    const { conversationId, turn, read, snapshot } = await start();
+    await eventually(async () => (await read()).outcomeUnconfirmed);
+    adapter.reconcile = async () => ({ state: 'succeeded' });
+    const check = () => queue.reconcileTurn(owner, conversationId, turn.turnId);
+    const reads = [];
+    let ready = available;
+    adapter.reconcilePersisted = async (handle) => {
+      reads.push(handle.runId);
+      return ready ? { state: 'succeeded', text: 'Saved once' } : { state: 'succeeded' };
+    };
+    if (lookupFirst) await check();
+    finish.resolve();
+    await eventually(async () => (await read()).state === 'succeeded');
+    const replies = async () =>
+      (await chat.get(owner, conversationId)).messages
+        .filter((m) => m.role === 'assistant')
+        .map((m) => m.text);
+    const messages = async () =>
+      (await snapshot()).runtimeRuns[0].run.messages.filter((m) => m.role === 'assistant');
+    // A stream-first success wakes the original check. A dropped stream
+    // after status-only success also checks the saved handle once.
+    const runId = (await read()).runId;
+    if (!lookupFirst || disconnect) await eventually(() => reads.length);
+    assert.deepEqual(reads, !lookupFirst || disconnect ? [runId] : []);
+    if (complete || available) await eventually(async () => (await replies()).length);
+    assert.deepEqual(await replies(), complete || available ? ['Saved once'] : []);
+    if (!complete && !available)
+      assert.ok((await messages()).every((m) => m.phase === 'commentary'));
+    if (disconnect)
+      assert.ok(
+        (await messages()).some(
+          (m) => m.content[0].text === delta.text && m.phase === 'commentary',
+        ),
+      );
+    reads.length = 0;
+    ready = true;
+    await check();
+    await check();
+    assert.deepEqual(reads, complete || available ? [] : [runId]);
+    assert.deepEqual(await replies(), ['Saved once']);
+    assert.equal(runtimes.calls.length, 1);
+  });
+}
+
 for (const initial of ['empty', 'partial', 'progress', 'complete']) {
   test(
     `a status-only lookup frees the sole slot and completes the original reply (initial text: ${initial})`,
@@ -3773,15 +3931,7 @@ for (const initial of ['empty', 'partial', 'progress', 'complete']) {
           (await chat.get(owner, conversationId)).messages.some((m) => m.text === 'Working'),
           false,
         );
-      const other = await queue.goal(owner, { goalId: 'next', title: 'Next' });
-      await queue.send(owner, {
-        conversationId: other.conversationId,
-        clientMessageId: 'two',
-        text: 'Next',
-      });
-      await eventually(
-        async () => (await chat.get(owner, other.conversationId)).status === 'succeeded',
-      );
+      await runNextGoal(queue, chat);
       finish.resolve();
       const replies = async () =>
         (await chat.get(owner, conversationId)).messages

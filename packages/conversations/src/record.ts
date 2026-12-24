@@ -72,12 +72,13 @@ export function applyEvent(
     // the recorded final in place, keeping its identity and transcript order.
     const corrected = run.status === 'succeeded' && event.sequence === 0;
     let message = run.messages.find((m) => m.id === record.items[event.itemId]);
-    if (corrected && !message) message = run.messages.find((m) => m.phase === 'final_answer');
+    if (corrected && !awaitingReply && !message)
+      message = run.messages.find((m) => m.phase === 'final_answer');
     if (!message) {
       message = push('assistant', [{ type: 'text', text: '' }], 'agent');
       record.items[event.itemId] = message.id;
     }
-    if (corrected) message.phase = 'final_answer';
+    if (corrected) message.phase = awaitingReply ? 'commentary' : 'final_answer';
     const part = message.content[0] as { type: 'text'; text: string };
     // A new answer item must not append to an earlier progress message.
     const append = event.mode === 'append' && record.items[event.itemId] === message.id;
