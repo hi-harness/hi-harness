@@ -62,7 +62,9 @@ export function NewSidechatPage({
       }),
     [sources],
   );
-  const [profileId, setProfileId] = useState(ordered[0]?.profileId ?? '');
+  const [profileId, setProfileId] = useState(
+    ordered.find((source) => source.kind !== 'antigravity')?.profileId ?? '',
+  );
   const [selectedModel, setSelectedModel] = useState<RuntimeModelSelection | undefined>(undefined);
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -86,15 +88,37 @@ export function NewSidechatPage({
     void directory.loadSelectableProfiles();
   }, [directory.loadSelectableProfiles]);
 
+  // CLI discovery alone doesn't establish a working login. Bypass persisted models
+  // so a previous login cannot make Antigravity selectable while we recheck it.
+  useEffect(() => {
+    for (const profile of directory.profiles ?? []) {
+      if (profile.kind === 'antigravity' && profile.availability === 'ready')
+        void directory.ensureCatalog(profile.profileId, true);
+    }
+  }, [directory.profiles, directory.ensureCatalog, modelSettingsRevision]);
+
   const selectableProfiles = useMemo<ChatProfile[]>(() => {
-    if (directory.profiles && directory.profiles.length > 0) return directory.profiles;
-    return ordered.map((s) => ({
-      profileId: s.profileId,
-      kind: s.kind,
-      hostId: '',
-      availability: 'ready',
-    }));
-  }, [directory.profiles, ordered]);
+    if (directory.profiles?.length)
+      return directory.profiles.filter((profile) => {
+        if (profile.kind !== 'antigravity') return true;
+        const catalog = directory.catalogs.get(profile.profileId);
+        return (
+          profile.availability === 'ready' &&
+          catalog &&
+          !catalog.loading &&
+          !catalog.error &&
+          catalog.items.some((model) => model.available !== false)
+        );
+      });
+    return ordered
+      .filter((s) => s.kind !== 'antigravity')
+      .map((s) => ({
+        profileId: s.profileId,
+        kind: s.kind,
+        hostId: '',
+        availability: 'ready',
+      }));
+  }, [directory.profiles, directory.catalogs, ordered]);
 
   const activeProfile =
     selectableProfiles.find((p) => p.profileId === profileId) ?? selectableProfiles[0];
@@ -107,7 +131,7 @@ export function NewSidechatPage({
 
   const activeCatalog = directory.catalogs.get(activeProfileId);
   const effectiveModel = useMemo<RuntimeModelSelection | undefined>(() => {
-    if (selectedModel) return selectedModel;
+    if (selectedModel && profileId === activeProfileId) return selectedModel;
     const models = activeCatalog?.items;
     if (!models?.length) return undefined;
     const fallback = models.find((m) => m.available !== false) ?? models[0];
@@ -116,7 +140,7 @@ export function NewSidechatPage({
       id: fallback.id,
       ...(fallback.provider ? { provider: fallback.provider } : {}),
     };
-  }, [activeCatalog?.items, selectedModel]);
+  }, [activeCatalog?.items, selectedModel, profileId, activeProfileId]);
 
   function handleSelectExecution(patch: ExecutionSelectionPatch) {
     pendingSubmission.current = undefined;

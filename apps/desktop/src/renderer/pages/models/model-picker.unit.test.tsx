@@ -145,6 +145,70 @@ async function fixture(
   return { loads, calls };
 }
 
+test('new side chats wait for usable Antigravity models without displacing Codex', async (t) => {
+  t.mock.method(globalThis, 'BroadcastChannel', EventTarget);
+  t.mock.method(localStorage, 'getItem', (key: string) =>
+    key === 'hh.runtimeCatalog:test:antigravity' ? JSON.stringify(models) : null,
+  );
+  const { NewSidechatPage } = await import('../chat/new-sidechat-page.js');
+  const { createNavigationIntentGuard } = await import('../chat/conversation-search.js');
+  const root = createRoot(find('#app'));
+  t.after(async () => {
+    await act(async () => root.unmount());
+  });
+  const sources = ['antigravity', 'codex'].map((kind) => ({
+    kind,
+    profileId: kind,
+    availability: 'ready' as const,
+    hostId: 'local',
+  }));
+  let resolve!: (items: RuntimeModel[]) => void;
+  const pending = new Promise<RuntimeModel[]>((done) => {
+    resolve = done;
+  });
+  let catalog = () => pending;
+  const client = {
+    profiles: async () => sources,
+    models: async (id: string) => (id === 'antigravity' ? catalog() : models),
+  } as React.ComponentProps<typeof NewSidechatPage>['client'];
+  const render = (revision: number) =>
+    act(async () =>
+      root.render(
+        <NewSidechatPage
+          client={client}
+          navigationGuard={createNavigationIntentGuard()}
+          scopeKey="test"
+          agentName="Test"
+          sources={sources}
+          harnessRevision={revision}
+          modelSettingsRevision={0}
+          onCreated={stub}
+          onClearProject={stub}
+          onOpenSettings={stub}
+        />,
+      ),
+    );
+  await render(0);
+  const trigger = find('.model-picker-trigger');
+  assert.ok(trigger.querySelector('img[src*="codex"]'));
+  await click('.model-picker-trigger');
+  const tab = '[aria-label="Antigravity"]';
+  assert.equal(document.querySelector(tab), null);
+  await act(async () => resolve([{ ...models[0]!, available: false }]));
+  assert.equal(document.querySelector(tab), null);
+  catalog = async () => {
+    throw new Error('login required');
+  };
+  await render(1);
+  assert.equal(document.querySelector(tab), null);
+  catalog = async () => models;
+  await render(2);
+  assert.ok(trigger.querySelector('img[src*="codex"]'));
+  await click(tab);
+  await click('.model-picker-choice');
+  assert.ok(trigger.querySelector('img[src*="antigravity"]'));
+});
+
 test('trigger shows icon and effort, browsing only loads until a model is chosen', async (t) => {
   const { loads, calls } = await fixture(t);
   const trigger = find('.model-picker-trigger');
