@@ -1533,6 +1533,10 @@ export const zhCN = {
   'settings.modelSettings.checkTheModelNameProtocol': '请检查模型名称、协议和服务地址。',
   'settings.modelSettings.theActionIsUnconfirmedReopen': '操作结果未确认，请重新打开模型设置核对。',
   'settings.modelSettings.customModels': '自定义模型',
+  'settings.modelSettings.addInstructions': '选择服务商，填写 API Key，验证后获取可用模型。',
+  'settings.modelSettings.selectInstructions': '在下方选择模型 ID，然后保存模型。',
+  'settings.modelSettings.importInstructions':
+    '使用已保存的 OpenAI 密钥或输入 API Key，列表会自动加载。勾选一个或多个模型后导入。',
   'settings.modelSettings.setupDescription': '添加模型或导入 GPT 模型，供主聊使用。',
   'settings.modelSettings.manageModels': '管理模型',
   'settings.modelSettings.addModel': '添加模型',
@@ -5361,6 +5365,11 @@ export const en = {
   'settings.modelSettings.theActionIsUnconfirmedReopen':
     'Couldn’t confirm the change. Reopen Models to check before trying again.',
   'settings.modelSettings.customModels': 'Custom models',
+  'settings.modelSettings.addInstructions':
+    'Choose a provider and enter an API key to load available models.',
+  'settings.modelSettings.selectInstructions': 'Select a model ID below, then save the model.',
+  'settings.modelSettings.importInstructions':
+    'Use a saved OpenAI key or enter an API key. Select one or more models from the list that loads automatically.',
   'settings.modelSettings.setupDescription':
     'Add a model or import GPT models to use in Main Chat.',
   'settings.modelSettings.manageModels': 'Manage models',

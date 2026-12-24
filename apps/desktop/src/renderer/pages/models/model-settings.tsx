@@ -7,9 +7,9 @@ import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { SetupModelCheck } from '../onboarding/setup-model-card.js';
 import { FeedbackToast, useResultToast } from '../../ui/result-toast.js';
 import { t } from '../../i18n/locale.js';
-import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
+import { SettingsFormHost, SettingsFormView } from '../settings/settings-form-dialog.js';
 import { SettingsFieldGroup } from '../settings/settings-field-group.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../../ui/components.js';
 import { HoverPopover, useRowPopover } from '../../ui/hover-popover.js';
 import type { RuntimeModelConfiguration, RuntimeModelProtocol } from '@hi-harness/contracts';
@@ -98,15 +98,14 @@ export function RuntimeConversationModels({
       {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       <OverlayPresence>
         {editing && (
-          <SettingsFormDialog title={customTitle} onClose={() => setEditing(false)}>
-            <ModelSettingsPanel
-              protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
-              onChanged={() => {
-                setCatalogRevision((revision) => revision + 1);
-                onModelsChanged();
-              }}
-            />
-          </SettingsFormDialog>
+          <ModelSettingsPanel
+            dialog={{ onClose: () => setEditing(false), list: true }}
+            protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
+            onChanged={() => {
+              setCatalogRevision((revision) => revision + 1);
+              onModelsChanged();
+            }}
+          />
         )}
       </OverlayPresence>
       {toast}
@@ -123,12 +122,16 @@ export function ModelSettingsPanel({
   protocols: readonly RuntimeModelProtocol[];
   onChanged(): void;
   actionsOnly?: boolean;
-  dialog?: { onClose(): void };
+  dialog?: { onClose(): void; list?: boolean };
 }) {
   const [items, setItems] = useState<RuntimeModelConfiguration[]>([]);
-  const [importing, setImporting] = useState(false);
-  const [editing, setEditing] = useState<RuntimeModelConfiguration | null>();
-  const [pendingDelete, setPendingDelete] = useState<RuntimeModelConfiguration>();
+  const [view, setView] = useState<
+    'import' | { edit: RuntimeModelConfiguration | null } | { remove: RuntimeModelConfiguration }
+  >();
+  const list = useRef<HTMLDivElement>(null);
+  const importButton = useRef<HTMLButtonElement>(null);
+  // Keep the original launcher in view for focus restoration when switching modes.
+  const [mode, setMode] = useState<'add' | 'import'>('add');
   const [managing, setManaging] = useState(false);
   const menuFor = useRowPopover();
   const addButton = useRef<HTMLButtonElement>(null);
@@ -154,23 +157,23 @@ export function ModelSettingsPanel({
       setItems((current) => current.filter((model) => model.id !== item.id));
       await refresh();
       onChanged();
-      // The More button for the deleted model is gone when the dialog closes.
-      requestAnimationFrame(() => addButton.current?.focus({ preventScroll: true }));
+      // Inline lists keep their original buttons while the confirmation is open.
+      if (!dialog) requestAnimationFrame(() => addButton.current?.focus({ preventScroll: true }));
     } catch (e) {
       setError(failure(e));
     } finally {
       setBusy(false);
-      setPendingDelete(undefined);
+      setView(undefined);
     }
   }
   const title = t(
     actionsOnly ? 'settings.runtimeModels.configured' : 'settings.modelSettings.customModels',
   );
   const configuredItems = items.filter((item) => protocols.includes(item.protocol));
-  const showModels = !actionsOnly && (!dialog || managing);
+  const showModels = !actionsOnly && (!dialog || dialog.list || managing);
   const actions = (
     <>
-      {dialog && (configuredItems.length > 0 || managing) && (
+      {dialog && !dialog.list && (configuredItems.length > 0 || managing) && (
         <button
           type="button"
           className="pill"
@@ -182,12 +185,14 @@ export function ModelSettingsPanel({
         </button>
       )}
       <button
+        ref={importButton}
         type="button"
         className="pill"
         disabled={busy}
         onClick={() => {
           setError('');
-          setImporting(true);
+          setMode('import');
+          setView('import');
         }}
       >
         {t('settings.modelSettings.importGpt')}
@@ -198,7 +203,8 @@ export function ModelSettingsPanel({
         className={actionsOnly ? 'pill' : 'pill primary'}
         disabled={busy}
         onClick={() => {
-          setEditing(null);
+          setMode('add');
+          setView({ edit: null });
           setError('');
         }}
       >
@@ -206,41 +212,83 @@ export function ModelSettingsPanel({
       </button>
     </>
   );
-  const content = (
-    <>
-      {error && <FeedbackToast blocking>{error}</FeedbackToast>}
-      {toast}
-      {importing && (
-        <GptModelImport
-          items={items}
-          onCancel={() => setImporting(false)}
-          onImported={async (count) => {
-            setImporting(false);
-            showToast(t('settings.modelSettings.importedGptCount', { count }));
-            onChanged();
-            await refresh();
-          }}
-        />
-      )}
-      {editing !== undefined && (
+
+  const editing = view && view !== 'import' && 'edit' in view ? view.edit : undefined;
+  const pendingDelete = view && view !== 'import' && 'remove' in view ? view.remove : undefined;
+  const previousView = useRef<typeof view>(undefined);
+  useLayoutEffect(() => {
+    const previous = previousView.current;
+    previousView.current = view;
+    if (!dialog || view || !previous) return;
+    if (previous === 'import') return importButton.current?.focus();
+    const item = 'edit' in previous ? previous.edit : previous.remove;
+    const row = item && list.current?.querySelector('#' + CSS.escape('model-summary-' + item.id));
+    const target = row
+      ?.closest('article')
+      ?.querySelector<HTMLElement>('edit' in previous ? '.model-row-edit' : '.model-row-more');
+    (target ?? addButton.current)?.focus();
+  }, [view, dialog]);
+  function leaveForm() {
+    setView(undefined);
+  }
+  const form =
+    view === 'import' || editing !== undefined ? (
+      <>
+        {!editing && (
+          <GptModelImport
+            active={mode === 'import'}
+            onAdd={() => setMode('add')}
+            items={items}
+            onCancel={leaveForm}
+            onImported={async (count) => {
+              leaveForm();
+              showToast(t('settings.modelSettings.importedGptCount', { count }));
+              onChanged();
+              await refresh();
+            }}
+          />
+        )}
         <ModelForm
+          active={!!editing || mode === 'add'}
+          onImport={() => setMode('import')}
           key={editing?.id ?? 'new'}
-          value={editing}
+          value={editing ?? null}
           protocols={protocols}
-          onCancel={() => setEditing(undefined)}
+          onCancel={leaveForm}
           onSaved={async () => {
-            setEditing(undefined);
+            leaveForm();
             await refresh();
             showToast(t('settings.modelSettings.modelSaved'));
             onChanged?.();
           }}
         />
+      </>
+    ) : pendingDelete ? (
+      <SettingsFormView
+        key="delete"
+        title={t('settings.modelSettings.confirmDeletion')}
+        onClose={leaveForm}
+        submitLabel={t('settings.modelSettings.delete')}
+        busy={busy}
+        onSubmit={() => remove(pendingDelete)}
+      >
+        <p>{t('settings.modelSettings.deleteNamedModel', { name: pendingDelete.name })}</p>
+      </SettingsFormView>
+    ) : null;
+  const content = (
+    <>
+      {error && <FeedbackToast blocking>{error}</FeedbackToast>}
+      {toast}
+      {!dialog && form && (
+        <SettingsFormHost className={pendingDelete ? 'model-delete-dialog' : undefined}>
+          {form}
+        </SettingsFormHost>
       )}
       {showModels && !error && configuredItems.length === 0 && (
         <p className="settings-empty">{t('settings.modelSettings.noCustomModelsYet')}</p>
       )}
       {showModels && (
-        <div className="model-settings-list">
+        <div ref={list} className="model-settings-list">
           {configuredItems.map((item) => {
             const menuLabel = t('settings.modelSettings.moreActions', { name: item.name });
             return (
@@ -248,14 +296,14 @@ export function ModelSettingsPanel({
                 <button
                   type="button"
                   className="model-row-edit"
-                  aria-haspopup="dialog"
+                  aria-haspopup={dialog ? undefined : 'dialog'}
                   aria-label={t('settings.modelSettings.editNamedModel', { name: item.name })}
                   aria-describedby={`model-summary-${item.id}`}
                   disabled={busy}
                   onClick={(event) => {
                     event.currentTarget.focus({ preventScroll: true });
                     setError('');
-                    setEditing(item);
+                    setView({ edit: item });
                   }}
                 >
                   <strong>{item.name}</strong>
@@ -298,7 +346,7 @@ export function ModelSettingsPanel({
                       onClick={() => {
                         close();
                         setError('');
-                        setPendingDelete(item);
+                        setView({ remove: item });
                       }}
                     >
                       <Icon name="trash" />
@@ -311,33 +359,33 @@ export function ModelSettingsPanel({
           })}
         </div>
       )}
-      {pendingDelete && (
-        <SettingsFormDialog
-          className="model-delete-dialog"
-          title={t('settings.modelSettings.confirmDeletion')}
-          onClose={() => setPendingDelete(undefined)}
-          submitLabel={t('settings.modelSettings.delete')}
-          busy={busy}
-          onSubmit={() => remove(pendingDelete)}
-        >
-          <p>{t('settings.modelSettings.deleteNamedModel', { name: pendingDelete.name })}</p>
-        </SettingsFormDialog>
-      )}
     </>
   );
-  if (dialog) {
+  if (dialog)
     return (
-      <SettingsFormDialog
-        className="setup-custom-model-dialog"
-        title={managing ? t('settings.runtimeModels.configured') : title}
-        description={managing ? undefined : t('settings.modelSettings.setupDescription')}
-        footerActions={actions}
-        onClose={dialog.onClose}
+      <SettingsFormHost
+        className={
+          pendingDelete
+            ? 'model-delete-dialog'
+            : !view && !dialog.list
+              ? 'setup-custom-model-dialog'
+              : undefined
+        }
       >
-        {content}
-      </SettingsFormDialog>
+        {form ?? (
+          <SettingsFormView
+            title={managing ? t('settings.runtimeModels.configured') : title}
+            description={
+              managing || dialog.list ? undefined : t('settings.modelSettings.setupDescription')
+            }
+            footerActions={actions}
+            onClose={dialog.onClose}
+          >
+            {content}
+          </SettingsFormView>
+        )}
+      </SettingsFormHost>
     );
-  }
   const actionGroup = <div className="model-settings-actions">{actions}</div>;
   return actionsOnly ? (
     <section className="model-settings embedded" aria-label={title}>
@@ -406,11 +454,15 @@ export function MaxOutputTokensField({
 }
 
 function ModelForm({
+  active,
+  onImport,
   value,
   protocols,
   onSaved,
   onCancel,
 }: {
+  active: boolean;
+  onImport(): void;
   value: RuntimeModelConfiguration | null;
   protocols: readonly RuntimeModelProtocol[];
   onSaved(): Promise<void>;
@@ -435,6 +487,23 @@ function ModelForm({
   ].filter((p) => protocols.some((protocol) => protocol === p.protocol));
   const [provider, setProvider] = useState(presets[0]?.url ?? 'custom');
   const [ids, setIds] = useState<string[]>();
+  // Returning to identical inputs must still invalidate the previous request.
+  const version = useRef(0);
+  const [discovering, setDiscovering] = useState(false);
+  useLayoutEffect(() => {
+    if (!active) setDiscovering(false);
+    return () => {
+      version.current++;
+    };
+  }, [active]);
+  function resetDiscovery() {
+    version.current++;
+    setDiscovering(false);
+    setIds(undefined);
+    setModel('');
+    setName('');
+    setError('');
+  }
   const url = provider === 'custom' ? baseUrl : provider;
   const [id] = useState(value?.id ?? crypto.randomUUID());
   const limitSupported = protocol === 'responses';
@@ -461,10 +530,28 @@ function ModelForm({
       setBusy(false);
     }
   }
+  if (!active) return null;
   if (!value)
     return (
-      <SettingsFormDialog
+      <SettingsFormView
         title={t('settings.modelSettings.addModel')}
+        headerActions={
+          <button type="button" className="pill" disabled={busy} onClick={onImport}>
+            {t('settings.modelSettings.importGpt')}
+          </button>
+        }
+        description={t(
+          ids
+            ? 'settings.modelSettings.selectInstructions'
+            : 'settings.modelSettings.addInstructions',
+        )}
+        leadingAction={
+          ids && (
+            <button type="button" className="pill" disabled={busy} onClick={resetDiscovery}>
+              {t('settings.App.back')}
+            </button>
+          )
+        }
         onClose={onCancel}
         busy={busy}
         onSubmit={async () => {
@@ -472,23 +559,30 @@ function ModelForm({
             await submit();
             return;
           }
-          setBusy(true);
+          const request = ++version.current;
+          setDiscovering(true);
           setError('');
           try {
             const catalog = await client.discoverGptModels({ baseUrl: url, apiKey: key.trim() });
+            if (request !== version.current) return;
             if (catalog.length) setIds(catalog);
             else setError(t('settings.modelSettings.noAvailableModels'));
           } catch {
-            setError(t('settings.modelSettings.gptDiscoveryFailed'));
+            if (request === version.current)
+              setError(t('settings.modelSettings.gptDiscoveryFailed'));
           } finally {
-            setBusy(false);
+            if (request === version.current) setDiscovering(false);
           }
         }}
-        submitDisabled={!key.trim() || !url.trim() || Boolean(ids && !model) || limitInvalid}
+        submitDisabled={
+          discovering || !key.trim() || !url.trim() || Boolean(ids && !model) || limitInvalid
+        }
         submitLabel={
-          ids
-            ? t('settings.modelSettings.saveModel')
-            : t('settings.modelSettings.verifyKeyAndGetModels')
+          discovering
+            ? t('settings.modelSettings.loadingGpt')
+            : ids
+              ? t('settings.modelSettings.saveModel')
+              : t('settings.modelSettings.verifyKeyAndGetModels')
         }
       >
         <UiSelect
@@ -503,10 +597,7 @@ function ModelForm({
             setProvider(next);
             setBaseUrl(next === 'custom' ? '' : next);
             setKey('');
-            setModel('');
-            setName('');
-            setIds(undefined);
-            setError('');
+            resetDiscovery();
             setProtocol(
               (presets.find((p) => p.url === next)?.protocol as RuntimeModelProtocol) ??
                 protocols[0]!,
@@ -537,9 +628,7 @@ function ModelForm({
             onChange={(e) => {
               setKey(e.target.value);
               setEditingKey(true);
-              setIds(undefined);
-              setModel('');
-              setError('');
+              resetDiscovery();
             }}
           />
         </label>
@@ -555,9 +644,15 @@ function ModelForm({
                 disabled={busy}
                 value={baseUrl}
                 onChange={(e) => {
-                  setBaseUrl(e.target.value);
-                  setIds(undefined);
-                  setModel('');
+                  const next = e.target.value;
+                  if (
+                    key &&
+                    URL.canParse(baseUrl) &&
+                    (!URL.canParse(next) || new URL(next).origin !== new URL(baseUrl).origin)
+                  )
+                    setKey('');
+                  setBaseUrl(next);
+                  resetDiscovery();
                 }}
               />
             </label>
@@ -591,10 +686,10 @@ function ModelForm({
           onChange={setMaxOutputTokens}
         />
         {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
-      </SettingsFormDialog>
+      </SettingsFormView>
     );
   return (
-    <SettingsFormDialog
+    <SettingsFormView
       title={t(value ? 'settings.modelSettings.editModel' : 'settings.modelSettings.addModel')}
       onClose={onCancel}
       onSubmit={submit}
@@ -679,6 +774,6 @@ function ModelForm({
         onChange={setMaxOutputTokens}
       />
       {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
-    </SettingsFormDialog>
+    </SettingsFormView>
   );
 }

@@ -2,21 +2,25 @@ import { FeedbackToast } from '../../ui/result-toast.js';
 import { Checkbox } from '@heroui/react/checkbox';
 import { Input } from '@heroui/react/input';
 import { Label } from '@heroui/react/label';
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import type { GptImportCredential, RuntimeModelConfiguration } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { t } from '../../i18n/locale.js';
-import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
+import { SettingsFormView } from '../settings/settings-form-dialog.js';
 import { LoadingLabel } from '../../ui/loading.js';
 
 const openAiBaseUrl = 'https://api.openai.com/v1';
 
 export function GptModelImport({
   items,
+  active: visible,
+  onAdd,
   onCancel,
   onImported,
 }: {
   items: RuntimeModelConfiguration[];
+  active: boolean;
+  onAdd(): void;
   onCancel(): void;
   onImported(count: number): Promise<void>;
 }) {
@@ -30,11 +34,14 @@ export function GptModelImport({
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const hasKey = !!(usingSaved || key?.trim());
-  useEffect(() => {
+  useLayoutEffect(() => {
     setModels(undefined);
     setSelected([]);
     setError('');
-    if (!hasKey) return;
+  }, [usingSaved, savedId, key]);
+  useLayoutEffect(() => {
+    if (!visible || !hasKey || models) return;
+    setError('');
     let active = true;
     const timer = window.setTimeout(
       async () => {
@@ -61,7 +68,7 @@ export function GptModelImport({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [usingSaved, savedId, key, attempt, hasKey]);
+  }, [visible, models, usingSaved, savedId, key, attempt, hasKey]);
   async function submit() {
     if (!selected.length || saving) return;
     setSaving(true);
@@ -78,9 +85,16 @@ export function GptModelImport({
       setSaving(false);
     }
   }
+  if (!visible) return null;
   return (
-    <SettingsFormDialog
+    <SettingsFormView
+      headerActions={
+        <button type="button" className="pill" disabled={saving} onClick={onAdd}>
+          {t('settings.modelSettings.addModel')}
+        </button>
+      }
       title={t('settings.modelSettings.importGpt')}
+      description={t('settings.modelSettings.importInstructions')}
       onClose={onCancel}
       onSubmit={submit}
       submitLabel={
@@ -161,6 +175,6 @@ export function GptModelImport({
           {t('settings.modelSettings.gptRetry')}
         </button>
       )}
-    </SettingsFormDialog>
+    </SettingsFormView>
   );
 }
