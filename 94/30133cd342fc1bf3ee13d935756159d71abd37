@@ -1,0 +1,21 @@
+apps/web/package.json
+  s_02eb1ab6918f12::t_b84b131cc759e7 8,15
+pnpm-lock.yaml
+  s_02eb1ab6918f12::t_660387384c0a5b 469-471,493-495
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "9430133cd342fc1bf3ee13d935756159d71abd37",
+  "prompts": {},
+  "sessions": {
+    "s_02eb1ab6918f12": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a60e-0fde-7d33-ac7c-f7e11075314f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
