@@ -9,6 +9,7 @@ import { createSecureTransport, type RawRequest, type RawResponse, pairDevice } 
 import { computeIdentityId, type DeviceIdentity } from './crypto.js';
 import { relayOrigin, parseHubPairingUri, encryptedRoutes, type RelayPolicy } from './pairing.js';
 import { createAutoChannel, createHubRelayChannel, type WireChannel } from './wire-channel.js';
+import { fetchHubIceServers, type WebRtcP2pOptions } from './webrtc-types.js';
 
 export function profileIdFor(runtimeId: string, accountId: string) {
   return runtimeId + '::' + accountId;
@@ -109,6 +110,7 @@ export interface EncryptedConnection extends ChannelOptions, Endpoint {
   hostSignPublic: string;
   deviceIdentity: DeviceIdentity;
   agentId?: string;
+  p2p?: WebRtcP2pOptions;
 }
 export async function pairEncryptedDevice<D extends DeviceIdentity>(
   uri: string,
@@ -197,6 +199,21 @@ export async function createEncryptedTransport(config: EncryptedConnection) {
   }
   addRoutes(config.encryptedRoutes ?? []);
   const channel = createAutoChannel(channels);
+  const effectiveP2p: WebRtcP2pOptions | undefined = config.p2p
+    ? {
+        ...config.p2p,
+        ...(config.p2p.iceServers === undefined && !config.p2p.resolveIceServers
+          ? {
+              resolveIceServers: () => {
+                const activeAddress = addresses[channel.activeIndex] ?? baseUrl;
+                return fetchHubIceServers(activeAddress, {
+                  allowInsecureLoopbackHttp: config.allowInsecureLoopbackHttp === true,
+                });
+              },
+            }
+          : {}),
+      }
+    : undefined;
   const secure = await createSecureTransport({
     channel,
     hostId,
@@ -204,6 +221,8 @@ export async function createEncryptedTransport(config: EncryptedConnection) {
     deviceIdentity,
     ...(agentId ? { agentId } : {}),
     syncMode: 'invalidate',
+    ...(effectiveP2p ? { p2p: effectiveP2p } : {}),
+    allowInsecureLoopbackHttp: config.allowInsecureLoopbackHttp === true,
   }).catch(gatewayError);
 
   function forAgent(agentId?: string) {
@@ -282,14 +301,22 @@ export async function createEncryptedTransport(config: EncryptedConnection) {
       chat.request(path, method, body).catch(gatewayError);
     return { gateway, fetch: encryptedFetch, request, connect, raw };
   }
+  function mapTransportKind(kind: string): 'hub' | 'direct-e2ee' | 'p2p-webrtc' {
+    if (kind === 'p2p-webrtc') return 'p2p-webrtc';
+    return kind === 'hub_relay' ? 'hub' : 'direct-e2ee';
+  }
   return {
     ...forAgent(agentId),
     baseUrl,
     forAgent,
     addRoutes,
     close: secure.close,
-    get transportKind(): 'hub' | 'direct-e2ee' {
-      return channel.kind === 'hub_relay' ? 'hub' : 'direct-e2ee';
+    upgradeP2p: secure.upgradeP2p,
+    onTransportChange(listener: (kind: 'hub' | 'direct-e2ee' | 'p2p-webrtc') => void) {
+      return secure.onChannelChange((kind) => listener(mapTransportKind(kind)));
+    },
+    get transportKind(): 'hub' | 'direct-e2ee' | 'p2p-webrtc' {
+      return mapTransportKind(secure.channelKind);
     },
     get activeUrl() {
       return addresses[channel.activeIndex] ?? baseUrl;

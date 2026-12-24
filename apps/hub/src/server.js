@@ -11,7 +11,52 @@ import { WebSocketServer } from 'ws';
 
 const MAX_BODY_BYTES = 40 * 1024 * 1024;
 const RATE_WINDOW_MS = 60_000;
+const MAX_ICE_SERVERS = 4;
+const MAX_ICE_URLS_PER_SERVER = 4;
+const ICE_URL_SCHEME = /^(stuns?|turns?):/i;
 const rootDir = dirname(fileURLToPath(import.meta.url));
+
+function normalizeHubIceServers(input) {
+  if (!input) return [];
+  if (!Array.isArray(input)) throw new Error('iceServers must be an array');
+  if (input.length > MAX_ICE_SERVERS) throw new Error('Too many iceServers');
+  const validateUrl = (u) => {
+    if (typeof u !== 'string') throw new Error('Invalid ICE server URL');
+    const trimmed = u.trim();
+    if (
+      !trimmed ||
+      trimmed.length > 512 ||
+      /[\x00-\x20\x7f]/.test(trimmed) ||
+      !ICE_URL_SCHEME.test(trimmed)
+    )
+      throw new Error('Invalid ICE server URL');
+    return trimmed;
+  };
+  return input.map((entry) => {
+    if (typeof entry === 'string') return { urls: validateUrl(entry) };
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+      throw new Error('Invalid ICE server entry');
+    const rawUrls = Array.isArray(entry.urls) ? entry.urls : [entry.urls];
+    if (!rawUrls.length || rawUrls.length > MAX_ICE_URLS_PER_SERVER)
+      throw new Error('Invalid ICE server URLs');
+    const urls = rawUrls.map(validateUrl);
+    if (
+      entry.username !== undefined &&
+      (typeof entry.username !== 'string' || entry.username.length > 512)
+    )
+      throw new Error('Invalid ICE username');
+    if (
+      entry.credential !== undefined &&
+      (typeof entry.credential !== 'string' || entry.credential.length > 1024)
+    )
+      throw new Error('Invalid ICE credential');
+    return {
+      urls: urls.length === 1 ? urls[0] : urls,
+      ...(entry.username !== undefined ? { username: entry.username } : {}),
+      ...(entry.credential !== undefined ? { credential: entry.credential } : {}),
+    };
+  });
+}
 
 function send(ws, text) {
   if (ws.readyState !== ws.OPEN) return;
@@ -56,7 +101,9 @@ export async function startHubRelayServer({
   logRetention,
   dataDir,
   statsFile,
+  iceServers = [],
 } = {}) {
+  const normalizedIceServers = normalizeHubIceServers(iceServers);
   const effectiveHostToken = hostToken ?? randomBytes(24).toString('base64url');
   const effectiveAdminToken = adminToken ?? randomBytes(24).toString('base64url');
   if (
@@ -317,6 +364,13 @@ export async function startHubRelayServer({
     if (!allowRate(ip)) {
       res.writeHead(429, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: 'rate_limited' }));
+      return;
+    }
+
+    // Optional ICE/STUN/TURN server advertisement for WebRTC P2P NAT traversal.
+    if (req.method === 'GET' && reqUrl.pathname === '/v1/relay/ice-servers') {
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({ ok: true, iceServers: normalizedIceServers }));
       return;
     }
 

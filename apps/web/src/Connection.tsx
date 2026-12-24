@@ -10,17 +10,22 @@ export function StatusPill({
 }: {
   host: Host;
   sync?: string;
-  route?: 'hub' | 'direct-e2ee';
+  route?: 'hub' | 'direct-e2ee' | 'p2p-webrtc';
 }) {
   const t = useCopy();
   const [probe, setProbe] = useState<Status>('connecting');
   useEffect(() => (sync ? undefined : watchHost(host, setProbe)), [host, sync]);
   const state =
     sync === 'connected' ? 'online' : sync === 'unauthorized' ? 'disconnected' : (sync ?? probe);
-  const direct = route ? route === 'direct-e2ee' : !!host.directUrl;
+  const routeLabel =
+    route === 'p2p-webrtc'
+      ? 'P2P E2EE'
+      : (route ? route === 'direct-e2ee' : !!host.directUrl)
+        ? 'Direct E2EE'
+        : 'Hub E2EE';
   const label =
     state === 'online'
-      ? t('在线', 'Online') + ' · ' + (direct ? 'Direct E2EE' : 'Hub E2EE')
+      ? t('在线', 'Online') + ' · ' + routeLabel
       : state === 'offline'
         ? t('主机离线', 'Host Offline')
         : state === 'connecting'

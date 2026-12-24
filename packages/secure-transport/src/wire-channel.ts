@@ -15,6 +15,7 @@ export interface WireChannel {
   readonly multiple?: boolean;
   exchange(envelope: Frame, signal?: AbortSignal): Promise<Frame>;
   openStream(handlers: StreamHandlers): WireStream;
+  onActiveChange?(listener: (kind: string, index: number) => void): () => void;
 }
 export function createHubRelayChannel({
   relayUrl,
@@ -119,6 +120,18 @@ export function createAutoChannel(
     throw new Error('createAutoChannel requires at least one channel');
   }
   let activeIndex = 0;
+  const listeners = new Set<(kind: string, index: number) => void>();
+
+  function setActiveIndex(nextIndex: number) {
+    if (activeIndex === nextIndex) return;
+    activeIndex = nextIndex;
+    const kind = channels[activeIndex]!.kind;
+    for (const listener of [...listeners]) {
+      try {
+        listener(kind, activeIndex);
+      } catch {}
+    }
+  }
 
   return {
     get activeIndex() {
@@ -129,6 +142,12 @@ export function createAutoChannel(
     },
     get kind() {
       return channels[activeIndex]!.kind;
+    },
+    onActiveChange(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     async exchange(envelope, signal) {
       let lastError;
@@ -143,7 +162,7 @@ export function createAutoChannel(
         const timeout = setTimeout(abort, envelope.type === 'client_hello' ? 8000 : 60000);
         try {
           const result = await channels[idx]!.exchange(envelope, attempt.signal);
-          if (envelope.type === 'client_hello') activeIndex = idx;
+          if (envelope.type === 'client_hello') setActiveIndex(idx);
           return result;
         } catch (err) {
           lastError = err;
@@ -175,7 +194,7 @@ export function createAutoChannel(
         currentStream = channels[idx]!.openStream({
           onOpen() {
             opened = true;
-            activeIndex = idx;
+            setActiveIndex(idx);
             handlers.onOpen?.();
           },
           onFrame: handlers.onFrame,

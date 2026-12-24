@@ -27,6 +27,7 @@
   "dependencies": {
     "@hi-harness/client-sdk": "workspace:*",
     "@hi-harness/contracts": "workspace:*",
+    "werift": "0.29.4",
     "ws": "8.22.0"
   }
 }

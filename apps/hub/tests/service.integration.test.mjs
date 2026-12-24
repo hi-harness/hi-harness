@@ -403,3 +403,36 @@ test(
     await connect();
   },
 );
+
+test('ICE server advertisement returns configured servers with CORS and honors rate limit', async (t) => {
+  const empty = await startHubRelayServer({ host: '127.0.0.1', port: 0 });
+  const configured = await startHubRelayServer({
+    host: '127.0.0.1',
+    port: 0,
+    maxRequestsPerMinute: 2,
+    iceServers: [
+      'stun:stun.example.com:3478',
+      { urls: 'turn:turn.example.com:3478', username: 'u', credential: 'p' },
+    ],
+  });
+  t.after(async () => {
+    await empty.close();
+    await configured.close();
+  });
+  const resEmpty = await fetch(empty.url + '/v1/relay/ice-servers');
+  assert.equal(resEmpty.status, 200);
+  assert.equal(resEmpty.headers.get('access-control-allow-origin'), '*');
+  assert.deepEqual(await resEmpty.json(), { ok: true, iceServers: [] });
+
+  const resCfg = await fetch(configured.url + '/v1/relay/ice-servers');
+  assert.equal(resCfg.status, 200);
+  assert.deepEqual(await resCfg.json(), {
+    ok: true,
+    iceServers: [
+      { urls: 'stun:stun.example.com:3478' },
+      { urls: 'turn:turn.example.com:3478', username: 'u', credential: 'p' },
+    ],
+  });
+  assert.equal((await fetch(configured.url + '/v1/relay/ice-servers')).status, 200);
+  assert.equal((await fetch(configured.url + '/v1/relay/ice-servers')).status, 429);
+});

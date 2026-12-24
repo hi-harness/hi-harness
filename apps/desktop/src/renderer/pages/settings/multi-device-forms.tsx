@@ -70,6 +70,7 @@ export function HubSettingsForm({
         const form = event.currentTarget;
         const url = form.elements.namedItem('relayUrl') as HTMLInputElement;
         const token = form.elements.namedItem('hostToken') as HTMLInputElement;
+        const p2p = form.elements.namedItem('p2pEnabled') as HTMLInputElement | null;
         const relayUrl = url.value.trim().replace(/\/$/, '');
         const hostToken = token.value.trim();
         if (!relayUrl || (!hostToken && (relayUrl !== hub.relayUrl || !hub.tokenConfigured))) {
@@ -77,7 +78,11 @@ export function HubSettingsForm({
           return;
         }
         token.value = '';
-        await save({ relayUrl, ...(hostToken ? { hostToken } : {}) });
+        await save({
+          relayUrl,
+          ...(hostToken ? { hostToken } : {}),
+          ...(p2p ? { p2pEnabled: p2p.checked } : {}),
+        });
       }}
     >
       <label>
@@ -108,6 +113,15 @@ export function HubSettingsForm({
           }
           disabled={busy}
         />
+      </label>
+      <label className="multi-device-inline">
+        <input
+          name="p2pEnabled"
+          type="checkbox"
+          defaultChecked={hub.p2pEnabled !== false}
+          disabled={busy}
+        />
+        <span>{t('settings.devices.p2pEnabled')}</span>
       </label>
       <div className="multi-device-inline">
         <small>{t('settings.devices.tokenHint')}</small>

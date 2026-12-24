@@ -11,9 +11,19 @@ function flag(name, fallback = '') {
 
 if (args.includes('--help')) {
   console.log(
-    'pnpm hub:start [--host ADDRESS] [--port PORT] [--cert FILE --key FILE] [--log-retention 1d | --log-hours 24] [--data-dir DIR] [--stats-file FILE]\nSet HUB_HOST_TOKEN and HUB_ADMIN_TOKEN to distinct secrets.',
+    'pnpm hub:start [--host ADDRESS] [--port PORT] [--cert FILE --key FILE] [--ice-servers URLS_OR_JSON] [--log-retention 1d | --log-hours 24] [--data-dir DIR] [--stats-file FILE]\nSet HUB_HOST_TOKEN and HUB_ADMIN_TOKEN to distinct secrets.',
   );
   process.exit(0);
+}
+
+function parseIceServersEnv(raw) {
+  if (!raw || !raw.trim()) return [];
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('[')) return JSON.parse(trimmed);
+  return trimmed
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
 const host = flag('host', process.env.HUB_HOST ?? '0.0.0.0');
@@ -34,11 +44,13 @@ const tls =
     : undefined;
 
 const dataDir = flag('data-dir', process.env.HUB_DATA_DIR);
+const iceServers = parseIceServersEnv(flag('ice-servers', process.env.HUB_ICE_SERVERS ?? ''));
 const relay = await startHubRelayServer({
   host,
   port,
   tls,
   dataDir,
+  iceServers,
   logRetention: flag('log-retention', process.env.HUB_LOG_RETENTION) || undefined,
   logHours: Number(flag('log-hours', process.env.HUB_LOG_HOURS ?? '24')),
   statsFile: flag('stats-file', process.env.HUB_STATS_FILE),

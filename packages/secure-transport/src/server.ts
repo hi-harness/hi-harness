@@ -9,6 +9,8 @@ import {
 import type { Identity, Frame, Session } from './crypto.js';
 import type { RawRequest } from './client.js';
 import type { HubPairingInvite } from './pairing.js';
+import type { WebRtcHostManager } from './webrtc-host.js';
+import type { P2pSignalRequest, P2pSignalResponse } from './webrtc-types.js';
 export interface DeviceRegistration {
   deviceModel?: string;
   platform?: 'ios' | 'android' | 'web' | 'desktop';
@@ -43,6 +45,7 @@ export interface HostOptions {
     onEvent(event: unknown): void;
     onClose(): void;
   }): { close(): void };
+  p2p?: WebRtcHostManager;
 }
 export type SecureHost = Awaited<ReturnType<typeof createSecureHost>>;
 
@@ -54,6 +57,7 @@ export async function createSecureHost({
   hostIdentity: identity,
   dispatchRpc,
   openUpstreamSync,
+  p2p,
   now = Date.now,
 }: HostOptions) {
   if (!authority || !identity) throw new Error('runtime_authority_required');
@@ -143,6 +147,7 @@ export async function createSecureHost({
     for (const [sid, session] of sessions.entries()) {
       if (session.deviceId === deviceId) sessions.delete(sid);
     }
+    p2p?.disconnectDevice(deviceId);
     const closers = activeStreamsByDevice.get(deviceId);
     if (closers) {
       for (const close of [...closers]) close();
@@ -286,6 +291,92 @@ export async function createSecureHost({
         direction: 's2c',
         seq,
         payload: { ...resPayload, requestSeq: envelope.seq },
+      });
+      return { status: 200, body: sealed };
+    }
+
+    if (envelope?.type === 'p2p_signal') {
+      const session = sessions.get(envelope.sessionId);
+      if (!session || !authority.getDevice(session.deviceId)) {
+        return { status: 401, body: { error: 'session_unknown' } };
+      }
+      let signalPayload: P2pSignalRequest;
+      try {
+        signalPayload = (await openEnvelope({
+          key: session.keys.c2sKey,
+          envelope,
+          expectedType: 'p2p_signal',
+          expectedSessionId: envelope.sessionId,
+          expectedHostId: identity.id,
+          expectedDeviceId: session.deviceId,
+          expectedDirection: 'c2s',
+          replayWindow: session.replay,
+        })) as P2pSignalRequest;
+      } catch (err) {
+        return {
+          status: 400,
+          body: {
+            error:
+              err instanceof Error && err.message === 'replay_detected'
+                ? 'replay_detected'
+                : 'invalid_envelope',
+          },
+        };
+      }
+
+      const device = authority.getDevice(session.deviceId);
+      if (!device) return { status: 401, body: { error: 'session_unknown' } };
+      try {
+        await authority.authorize(device);
+      } catch (error) {
+        if ((error as { status?: number })?.status === 503)
+          return { status: 503, body: { error: 'device_session_unavailable' } };
+        return { status: 401, body: { error: 'untrusted_device' } };
+      }
+      if (stopped || sessions.get(session.sessionId) !== session) {
+        return { status: 401, body: { error: 'session_unknown' } };
+      }
+
+      const isStillAuthorized = () =>
+        !stopped &&
+        sessions.get(session.sessionId) === session &&
+        Boolean(authority.getDevice(session.deviceId));
+
+      let responsePayload: P2pSignalResponse;
+      if (!p2p || !p2p.enabled) {
+        responsePayload = {
+          ok: false,
+          ...(typeof signalPayload?.peerId === 'string' ? { peerId: signalPayload.peerId } : {}),
+          error: 'p2p_disabled',
+        };
+      } else {
+        responsePayload = await p2p.handleSignal({
+          deviceId: session.deviceId,
+          signal: signalPayload,
+          bridge: {
+            hostId: identity.id,
+            handleRpcEnvelope,
+            attachSyncStream,
+          },
+          isStillAuthorized,
+        });
+      }
+
+      if (!isStillAuthorized()) {
+        p2p?.disconnectDevice(session.deviceId);
+        return { status: 401, body: { error: 'session_unknown' } };
+      }
+
+      const seq = ++session.sendSeq;
+      const sealed = await sealEnvelope({
+        key: session.keys.s2cKey,
+        type: 'p2p_signal',
+        sessionId: envelope.sessionId,
+        hostId: identity.id,
+        deviceId: session.deviceId,
+        direction: 's2c',
+        seq,
+        payload: { ...responsePayload, requestSeq: envelope.seq },
       });
       return { status: 200, body: sealed };
     }
@@ -454,6 +545,7 @@ export async function createSecureHost({
     closeAll() {
       stopped = true;
       sessions.clear();
+      p2p?.stop();
       for (const set of activeStreamsByDevice.values()) {
         for (const close of [...set]) close();
       }

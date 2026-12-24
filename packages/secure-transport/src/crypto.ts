@@ -54,7 +54,7 @@ export interface ServerHello {
 }
 export interface Header {
   v: 1;
-  type: 'rpc_req' | 'rpc_res' | 'sync_frame';
+  type: 'rpc_req' | 'rpc_res' | 'sync_frame' | 'p2p_signal';
   sessionId: string;
   hostId: string;
   deviceId: string;

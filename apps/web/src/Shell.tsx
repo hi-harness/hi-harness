@@ -128,11 +128,19 @@ function Workspace(
     [session, id],
   );
   const [state, setState] = useState<ConnectionState>('connecting'),
+    [transportKind, setTransportKind] = useState<'hub' | 'direct-e2ee' | 'p2p-webrtc'>(() =>
+      session === 'demo' ? 'hub' : session.connection.transportKind,
+    ),
     [page, setPage] = useState<Page>('chat'),
     [active, setActive] = useState(''),
     [drawer, setDrawer] = useState(false);
   const [version, setVersion] = useState(0);
   const [catalogVersion, refreshCatalog] = useState(0);
+  useEffect(() => {
+    if (session === 'demo') return;
+    setTransportKind(session.connection.transportKind);
+    return session.connection.onTransportChange(setTransportKind);
+  }, [session]);
   useEffect(() => {
     if (session === 'demo') return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -264,11 +272,7 @@ function Workspace(
             ) : (
               <>
                 <b>{session.host.hostName}</b>
-                <StatusPill
-                  host={session.host}
-                  sync={state}
-                  route={session.connection.transportKind}
-                />
+                <StatusPill host={session.host} sync={state} route={transportKind} />
               </>
             )}
           </small>
@@ -277,7 +281,11 @@ function Workspace(
           <ConnectionStatusBanner
             state={state}
             transport={
-              session.connection.transportKind === 'direct-e2ee' ? 'Direct E2EE' : 'Hub E2EE'
+              transportKind === 'p2p-webrtc'
+                ? 'P2P E2EE'
+                : transportKind === 'direct-e2ee'
+                  ? 'Direct E2EE'
+                  : 'Hub E2EE'
             }
           />
         )}
@@ -298,7 +306,7 @@ function Workspace(
               ) : page === 'feed' ? (
                 <Feed api={api} version={version} open={open} />
               ) : (
-                <Settings {...props} />
+                <Settings {...props} transportKind={transportKind} />
               )}
             </div>
           </section>
@@ -307,7 +315,14 @@ function Workspace(
     </div>
   );
 }
-function Settings({ mode, toggleTheme, toggleLanguage, session, leave }: Props) {
+function Settings({
+  mode,
+  toggleTheme,
+  toggleLanguage,
+  session,
+  leave,
+  transportKind,
+}: Props & { transportKind: 'hub' | 'direct-e2ee' | 'p2p-webrtc' }) {
   const t = useCopy();
   const [name, setName] = useState(() => deviceProfile().deviceName);
   const [saving, setSaving] = useState(false);
@@ -355,7 +370,11 @@ function Settings({ mode, toggleTheme, toggleLanguage, session, leave }: Props) 
             <dt>deviceId</dt>
             <dd>{session.host.identity.id}</dd>
             <dt>
-              {session.connection.transportKind === 'direct-e2ee' ? 'Direct E2EE' : 'Hub E2EE'}
+              {transportKind === 'p2p-webrtc'
+                ? 'P2P E2EE'
+                : transportKind === 'direct-e2ee'
+                  ? 'Direct E2EE'
+                  : 'Hub E2EE'}
             </dt>
             <dd>{session.connection.activeUrl}</dd>
           </dl>
