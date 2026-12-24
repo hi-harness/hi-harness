@@ -201,7 +201,6 @@ export function createChatClient(
 ) {
   const subscriptions = new Set<ChatSubscription>();
   let closed = false;
-  let messageQuotesSupported = false;
   let quoteStatusRequest: Promise<GatewayStatus> | undefined;
   const request = async <T>(
     path: string,
@@ -240,17 +239,13 @@ export function createChatClient(
     if (!quotes?.length) return request<T>(route, 'POST', body);
     // Capture the submitted quotes before the status read yields to further draft edits.
     const submitted = quotes.map((item) => ({ ...item }));
-    if (!messageQuotesSupported) {
-      // Share concurrent checks, but let the next submission detect a Runtime upgrade.
-      const pending = (quoteStatusRequest ??= request<GatewayStatus>('/v1/status'));
-      try {
-        const status = await pending;
-        messageQuotesSupported = status.capabilities?.messageQuotes === true;
-      } finally {
-        if (quoteStatusRequest === pending) quoteStatusRequest = undefined;
-      }
-    }
-    if (messageQuotesSupported) return request<T>(route, 'POST', { ...body, quotes: submitted });
+    // The Runtime can change while this client stays open. Share only the in-flight check.
+    quoteStatusRequest ??= request<GatewayStatus>('/v1/status').finally(() => {
+      quoteStatusRequest = undefined;
+    });
+    const status = await quoteStatusRequest;
+    if (status.capabilities?.messageQuotes === true)
+      return request<T>(route, 'POST', { ...body, quotes: submitted });
     // A legacy Runtime accepts one unannotated quote and requires a visible message.
     const { comment, ...quote } = submitted[0]!;
     if (body.text.trim() && (body.displayText ?? body.text).trim())

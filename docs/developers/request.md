@@ -56,7 +56,7 @@ await chat.send(conversationId, 'Explain this reply', clientMessageId, undefined
 });
 ```
 
-The SDK checks `GET /v1/status` before sending quoted messages until it receives `capabilities.messageQuotes: true`. Concurrent sends share one check. The same chat client then sends `quotes` directly to `POST /v1/chat/conversations/:id/messages` or `POST /v1/chat/conversations/:id/steer`. Messages without quotes skip the status check.
+The SDK checks `GET /v1/status` before each quoted message so it can detect Runtime upgrades and rollbacks. Concurrent sends on the same chat client share an in-flight check. If `capabilities.messageQuotes` is `true`, the SDK sends `quotes` to `POST /v1/chat/conversations/:id/messages` or `POST /v1/chat/conversations/:id/steer`. Messages without quotes skip the status check.
 
 If the flag is absent or false, the SDK sends only the first quote as `quote` and omits its `comment` field. It uses the visible message, then the first quote’s comment if the message is blank, then the English default `Please analyze this quote.`. To use a localized message, pass `{ legacyQuotePrompt: () => '请分析这段引用内容。' }` to `createChatClient` as its second argument. If the status request fails, the SDK leaves the message unsent. A request can contain either `quote` or `quotes`, never both.
 

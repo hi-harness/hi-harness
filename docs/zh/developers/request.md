@@ -53,7 +53,7 @@ await chat.send(conversationId, '解释这条回复', clientMessageId, undefined
 });
 ```
 
-SDK 在每次发送引用前读取 `GET /v1/status`，并发发送共享一次查询。确认 `capabilities.messageQuotes` 为 `true` 后，同一客户端会跳过后续查询，直接将 `quotes` 数组发给 `POST /v1/chat/conversations/:id/messages` 或 `POST /v1/chat/conversations/:id/steer`。无引用时跳过状态查询。
+SDK 在每次发送引用前读取 `GET /v1/status`，以识别 Runtime 的升级或回滚。同一客户端的并发发送共享正在进行的查询。若 `capabilities.messageQuotes` 为 `true`，SDK 将 `quotes` 数组发给 `POST /v1/chat/conversations/:id/messages` 或 `POST /v1/chat/conversations/:id/steer`。无引用时跳过状态查询。
 
 当能力字段缺失或为 `false` 时，SDK 只发送第一条引用，使用单数 `quote` 并去掉 `comment` 字段。正文优先使用用户输入。正文为空时使用第一条引用的批注，两者都为空时，SDK 默认使用英文正文 `Please analyze this quote.`。可将 `{ legacyQuotePrompt: () => '请分析这段引用内容。' }` 作为 `createChatClient` 的第二个参数来自定义默认正文。状态查询失败时不提交消息。同一请求不能同时包含 `quote` 和 `quotes`。
 

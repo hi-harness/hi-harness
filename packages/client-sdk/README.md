@@ -84,7 +84,7 @@ modelConfigurations / saveModelConfiguration / deleteModelConfiguration 管理�
 
 `schedules(cursor?, goalId?)` 按一次性、重复、暂停、历史的顺序分页读取计划，每组内按创建时间倒序。继续翻页时原样传回 nextCursor。goalId 按创建该计划的 Goal 筛选，不解析指令正文中的名称或会话标识。
 
-`send` 第六个参数、`steer` 第五个参数均接受 `MessageQuoteInput` 或 `MessageQuoteInput[]`。单个对象与仅包含它的数组等价。同一客户端的并发引用请求共享一次 `GET /v1/status` 查询。确认 `capabilities.messageQuotes` 为 `true` 后，该客户端直接发送 `quotes` 数组。字段缺失或为 `false` 时，只发送去掉 `comment` 的第一条 `quote`。正文优先使用用户输入，其次使用第一条引用的批注，最后使用默认英文正文 `Please analyze this quote.`。可在 `createChatClient` 的选项中提供 `legacyQuotePrompt` 回调以本地化默认正文。调用方负责保留未发送的内容。状态查询失败时不提交。未确认支持时，下次带引用发送会重新查询。回执丢失时先按 clientMessageId 核对，不自动补发。见[多段引用示例](../../docs/zh/developers/request.md)。
+`send` 第六个参数、`steer` 第五个参数均接受 `MessageQuoteInput` 或 `MessageQuoteInput[]`。单个对象与仅包含它的数组等价。SDK 在每次发送引用前查询 `GET /v1/status`，以识别 Runtime 的升级或回滚。同一客户端的并发引用请求共享正在进行的查询。若 `capabilities.messageQuotes` 为 `true`，SDK 发送 `quotes` 数组。字段缺失或为 `false` 时，只发送去掉 `comment` 的第一条 `quote`。正文优先使用用户输入，其次使用第一条引用的批注，最后使用默认英文正文 `Please analyze this quote.`。可在 `createChatClient` 的选项中提供 `legacyQuotePrompt` 回调以本地化默认正文。调用方负责保留未发送的内容。状态查询失败时不提交。回执丢失时先按 clientMessageId 核对，不自动补发。见[多段引用示例](../../docs/zh/developers/request.md)。
 
 `updateGoalRule(goalId, number, text, expectedRevision)` 保存单条 Goal 规则；序号从 1 开始，版本取自开始编辑时的 Goal，失败不自动重发。
 

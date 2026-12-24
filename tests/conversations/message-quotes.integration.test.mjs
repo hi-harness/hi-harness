@@ -592,15 +592,16 @@ test('only quoted writes need status, and a failed status read prevents submissi
   ]);
 });
 
-test('send and steer share a capability check and cache only confirmed support per client', async (t) => {
+test('send and steer share in-flight checks and detect Runtime upgrades and rollbacks', async (t) => {
   let reads = 0;
+  let rolledBack = false;
   const writes = [];
   const transport = {
     async request(path, method, body) {
       if (path === '/v1/status') {
         reads++;
         if (reads === 1) throw new Error('offline');
-        if (reads === 2) return {};
+        if (reads === 2 || rolledBack) return {};
         return { capabilities: { messageQuotes: reads >= 4 } };
       }
       assert.equal(method, 'POST');
@@ -621,17 +622,30 @@ test('send and steer share a capability check and cache only confirmed support p
   );
 
   await Promise.all([send('upgraded'), client.steer('id', 'run', 'body', 'steer', quotes)]);
-  await send('cached');
   assert.equal(reads, 4);
   assert.deepEqual(
     writes.slice(2).map((body) => body.quotes),
-    [quotes, quotes, quotes],
+    [quotes, quotes],
   );
+
+  rolledBack = true;
+  await Promise.all([
+    send('rollback'),
+    client.steer('id', 'run', 'body', 'rollback-steer', quotes),
+  ]);
+  assert.deepEqual(writes.slice(4), [
+    { text: 'body', clientMessageId: 'rollback', quote: quotes[0] },
+    { text: 'body', clientMessageId: 'rollback-steer', runId: 'run', quote: quotes[0] },
+  ]);
+  assert.equal(reads, 5);
 
   const other = createChatClient(transport);
   t.after(() => other.close());
-  await other.send('id', 'body', 'other', undefined, undefined, quotes);
-  assert.equal(reads, 5);
+  await Promise.all([
+    send('again'),
+    other.send('id', 'body', 'other', undefined, undefined, quotes),
+  ]);
+  assert.equal(reads, 7);
 });
 
 test('a late waiter cannot clear the next shared quote capability check', async (t) => {
