@@ -1,5 +1,6 @@
 import type {
   AccountLoginProviderView,
+  AccountRequestContext,
   AccountLoginResult,
   DeviceGrantView,
   DirectAccessSettingsUpdate,
@@ -64,6 +65,7 @@ export interface GatewayDependencies {
   localGuestForToken?(token: string): Promise<{ tenantId: string; accountId: string } | undefined>;
   externalLogin?: ExternalAccountLogin;
   onAccountSession?(context: RequestContext): void;
+  onAccountLogout?(context: AccountRequestContext): Promise<void>;
   verifyAccountSession?(
     context: RequestContext,
     providerId: string,
