@@ -22,7 +22,7 @@ import type {
   RuntimeSteerOptions,
   RuntimeModelSelection,
 } from '@hi-harness/contracts';
-import type { StorageService, StorageTransaction } from '@hi-harness/storage';
+import type { StorageService } from '@hi-harness/storage';
 
 export interface ConversationRunRequest {
   requestKey: string;
@@ -187,13 +187,6 @@ export interface ConversationDependencies {
     conversation: ConversationView,
     binding: ConversationBinding,
   ): boolean;
-  /** Opt-in check for resuming a compatible persisted native session for a main conversation. */
-  canResumeMain?(
-    context: RequestContext,
-    conversation: ConversationView,
-    binding: ConversationBinding,
-    tx?: StorageTransaction,
-  ): Promise<boolean>;
   runtimeProfileId: string;
   pollIntervalMs?: number;
   preparationTimeoutMs?: number;

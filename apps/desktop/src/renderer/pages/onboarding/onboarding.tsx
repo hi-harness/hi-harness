@@ -918,6 +918,13 @@ function AgentSelection({
       kind === 'opencode' && installed[kind] === false ? installed.unsupportedOpenCode : undefined;
     const canConnect = (kind === 'openclaw' || kind === 'opencode') && installed[kind] === true;
     const repair = nativeCodex && codex?.state === 'failed' && codex.canInstall;
+    const kimiUnavailableKind =
+      kind === 'kimi'
+        ? classifyKimiUnavailable(
+            profiles.find((entry) => entry.kind === kind && entry.unavailableReason)
+              ?.unavailableReason,
+          )
+        : undefined;
     const signIn = nativeCodex && codex?.state === 'login';
     const estimate = isInstallableHarnessKind(kind)
       ? installed.installPlans?.[kind]?.estimatedBytes
@@ -943,6 +950,7 @@ function AgentSelection({
           return t('settings.harnessSettings.opencodeVersionUnsupported', {
             version: incompatible.version,
           });
+        if (kimiUnavailableKind === 'auth') return t('settings.onboarding.needsSignIn');
         if (signIn) return t('settings.codexAccount.signedOut');
         if (missing && estimate) return Math.round(estimate / 1e6) + ' MB';
         if (missing || (isInstallableHarnessKind(kind) && installed[kind] === false))
@@ -1035,10 +1043,7 @@ function AgentSelection({
                         ? 'unavailable'
                         : 'disconnected'
                   }
-                  unavailableKind={classifyKimiUnavailable(
-                    profiles.find((entry) => entry.kind === kind && entry.unavailableReason)
-                      ?.unavailableReason,
-                  )}
+                  unavailableKind={kimiUnavailableKind}
                 />
               ) : kind === 'codex' && codex ? (
                 <>

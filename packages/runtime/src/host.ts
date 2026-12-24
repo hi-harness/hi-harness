@@ -151,7 +151,6 @@ export function createRuntimeHost(
     ...(p.deferSessionCreation && { deferSessionCreation: true }),
     ...(p.permissionModes && { permissionModes: p.permissionModes }),
     ...(p.reportsChildSessions && { reportsChildSessions: true }),
-    ...(p.resumeMainNativeSession && { resumeMainNativeSession: true }),
     ...(p.defaultPermission ? { defaultPermission: p.defaultPermission } : {}),
   });
   const connectionKey = (context: RequestContext, id: string) =>

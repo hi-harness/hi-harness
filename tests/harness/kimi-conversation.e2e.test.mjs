@@ -11,10 +11,6 @@ import { createChatClient } from '../../packages/client-sdk/dist/index.js';
 const mockKimi = fileURLToPath(
   new URL('../../packages/harness-driver-kimi/tests/fixtures/mock-acp.mjs', import.meta.url),
 );
-const mockAcpPeer = fileURLToPath(
-  new URL('../../packages/harness-adapter/tests/fixtures/acp-agent.mjs', import.meta.url),
-);
-
 function useEnv(t, overrides) {
   const previous = new Map();
   for (const [key, value] of Object.entries(overrides)) {
@@ -39,23 +35,8 @@ async function readWireEvents(logFile) {
     .map((line) => JSON.parse(line));
 }
 
-function assertNoInternalRecoveryMetadata(snapshot) {
-  for (const session of snapshot.sessions ?? []) {
-    for (const field of [
-      'configurationDigest',
-      'scopeDigest',
-      'continuationKey',
-      'hasSuccessfulRun',
-      'recoveryBlocked',
-      'recoveryPendingRunId',
-    ]) {
-      assert.equal(field in session, false, `Unexpected internal metadata leaked: ${field}`);
-    }
-  }
-}
-
 async function startKimiService(t, root, options = {}) {
-  const { sessions, profileOverrides = {} } = options;
+  const { sessions } = options;
   const runtimeConfigPath = join(root, 'profiles.json');
   const profiles = [
     {
@@ -64,7 +45,6 @@ async function startKimiService(t, root, options = {}) {
       cwd: root,
       command: process.execPath,
       commandArgs: [mockKimi],
-      ...profileOverrides,
     },
   ];
   await writeFile(runtimeConfigPath, JSON.stringify({ profiles, sessions }));
@@ -301,8 +281,7 @@ test('Kimi Runtime forwards attachments, streams events, cancels cleanly, and st
     { timeout: 12_000, interval: 60 },
   );
 
-  // Because the earlier cancelled turn blocked native recovery, restart falls back to a fresh
-  // session with reconstructed textual attachment references and zero raw image blocks.
+  // Rebuild attachment references from history without resending raw image blocks.
   await env.restart();
   await env.client.send(conversationId, 'INSPECT_SUMMARY', 'kimi-after-restart-context');
   await t.waitFor(
@@ -312,7 +291,6 @@ test('Kimi Runtime forwards attachments, streams events, cancels cleanly, and st
       assert.equal(snap.messages.filter((m) => m.role === 'assistant').length, 4);
       assert.ok(snap.nativeSessionId);
       assert.notEqual(snap.nativeSessionId, beforeRestartNativeId);
-      assertNoInternalRecoveryMetadata(snap);
     },
     { timeout: 12_000, interval: 60 },
   );
@@ -619,7 +597,7 @@ test('Kimi never auto-redispatches an ambiguous turn after mid-prompt disconnect
   );
 });
 
-test('Kimi main conversation resumes the same native session across restart without duplicating prior transcript', async (t) => {
+test('Kimi main conversation rebuilds persisted history in a fresh native session after restart', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-kimi-main-recovery-e2e-'));
   const logFile = join(root, 'wire.jsonl');
   const sideEffectFile = join(root, 'effects.txt');
@@ -658,8 +636,8 @@ test('Kimi main conversation resumes the same native session across restart with
     async () => {
       const snap = await env.client.get(conversationId);
       assert.equal(snap.status, 'succeeded');
-      assert.equal(snap.nativeSessionId, nativeSessionId);
-      assertNoInternalRecoveryMetadata(snap);
+      assert.ok(snap.nativeSessionId);
+      assert.notEqual(snap.nativeSessionId, nativeSessionId);
       const userMessages = snap.messages.filter((m) => m.role === 'user');
       const assistantMessages = snap.messages.filter((m) => m.role === 'assistant');
       assert.equal(userMessages.length, 2);
@@ -672,39 +650,16 @@ test('Kimi main conversation resumes the same native session across restart with
     { timeout: 12_000, interval: 60 },
   );
 
-  // Live model switch after success must keep recovery metadata consistent across restart.
-  await env.client.selectRuntime(conversationId, {
-    profileId: 'kimi',
-    model: { id: 'alpha', reasoningEffort: 'low' },
-  });
-  await env.restart();
-  const thirdMarker = 'THIRD_MAIN_AFTER_MODEL_SWITCH_44c';
-  await env.client.send(conversationId, 'INSPECT_SUMMARY ' + thirdMarker, 'kimi-main-rec-3');
-  await t.waitFor(
-    async () => {
-      const snap = await env.client.get(conversationId);
-      assert.equal(snap.status, 'succeeded');
-      assert.equal(snap.nativeSessionId, nativeSessionId);
-      assertNoInternalRecoveryMetadata(snap);
-      const assistantMessages = snap.messages.filter((m) => m.role === 'assistant');
-      assert.equal(assistantMessages.length, 3);
-      const parsed = JSON.parse(assistantMessages[2].text);
-      assert.equal(parsed.model, 'alpha');
-      assert.equal(parsed.thinking, 'low');
-      assert.equal(parsed.effects, 0);
-    },
-    { timeout: 12_000, interval: 60 },
-  );
-
   const wire = await readWireEvents(logFile);
   assert.ok(
-    wire.some(
-      (event) => event.method === 'session/resume' && event.params?.sessionId === nativeSessionId,
+    !wire.some(
+      (event) =>
+        ['session/resume', 'session/load'].includes(event.method) &&
+        event.params?.sessionId === nativeSessionId,
     ),
-    'Expected session/resume for the persisted main native session ID',
   );
   const prompts = wire.filter((event) => event.method === 'session/prompt');
-  assert.equal(prompts.length, 3);
+  assert.equal(prompts.length, 2);
   const secondPromptText = prompts[1].blocks
     .filter((block) => block.type === 'text')
     .map((block) => block.text)
@@ -714,26 +669,11 @@ test('Kimi main conversation resumes the same native session across restart with
     1,
     'Expected the new main turn marker exactly once',
   );
-  assert.equal(
-    secondPromptText.includes(firstMarker),
-    false,
-    'Prior user transcript must not be reinjected into the resumed native session',
-  );
-  assert.equal(
-    secondPromptText.includes(firstAssistantText),
-    false,
-    'Prior assistant transcript must not be reinjected into the resumed native session',
-  );
-  const thirdPromptText = prompts[2].blocks
-    .filter((block) => block.type === 'text')
-    .map((block) => block.text)
-    .join('\n');
-  assert.equal(thirdPromptText.split(thirdMarker).length - 1, 1);
-  assert.equal(thirdPromptText.includes(firstMarker), false);
-  assert.equal(thirdPromptText.includes(secondMarker), false);
+  assert.ok(secondPromptText.includes(firstMarker));
+  assert.ok(secondPromptText.includes(firstAssistantText));
 });
 
-test('Kimi main conversation blocked by cancellation stays blocked after live model change and restart', async (t) => {
+test('Kimi main conversation starts fresh after cancellation, model change and restart', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-kimi-main-blocked-model-'));
   useEnv(t, {
     MOCK_KIMI_STATE_FILE: join(root, 'state.json'),
@@ -777,7 +717,6 @@ test('Kimi main conversation blocked by cancellation stays blocked after live mo
     { timeout: 12_000, interval: 60 },
   );
 
-  // Changing the model on a blocked live session must NOT clear recoveryBlocked.
   await env.client.selectRuntime(conversationId, {
     profileId: 'kimi',
     model: { id: 'beta', reasoningEffort: 'off' },
@@ -790,7 +729,6 @@ test('Kimi main conversation blocked by cancellation stays blocked after live mo
       assert.equal(snap.status, 'succeeded');
       assert.ok(snap.nativeSessionId);
       assert.notEqual(snap.nativeSessionId, blockedNativeId);
-      assertNoInternalRecoveryMetadata(snap);
       const lastReply = JSON.parse(snap.messages.filter((m) => m.role === 'assistant').at(-1).text);
       assert.equal(lastReply.model, 'beta');
       assert.equal(lastReply.thinking, 'off');
@@ -845,7 +783,6 @@ test('Kimi main conversation never auto-redispatches an uncertain turn after dis
   await env.restart();
   const afterRestart = await env.client.get(conversationId);
   assert.ok(afterRestart.status === 'unknown_outcome' || afterRestart.status === 'failed');
-  assertNoInternalRecoveryMetadata(afterRestart);
   assert.equal((await readFile(sideEffectFile, 'utf8')).trim(), '1');
   assert.equal(
     (await readWireEvents(logFile)).filter((event) => event.method === 'session/prompt').length,
@@ -861,7 +798,6 @@ test('Kimi main conversation never auto-redispatches an uncertain turn after dis
       assert.equal(snap.status, 'succeeded');
       assert.ok(snap.nativeSessionId);
       assert.notEqual(snap.nativeSessionId, initialNativeId);
-      assertNoInternalRecoveryMetadata(snap);
       const lastReply = JSON.parse(snap.messages.filter((m) => m.role === 'assistant').at(-1).text);
       assert.equal(lastReply.effects, 1);
       assert.notEqual(
@@ -882,271 +818,4 @@ test('Kimi main conversation never auto-redispatches an uncertain turn after dis
     .join('\n');
   assert.ok(thirdText.includes(followUpMarker));
   assert.ok(thirdText.includes('OLD_USER_MARKER'));
-});
-
-test('Kimi main conversation rejects incompatible bindings and recovers safely from missing native history', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'hh-kimi-main-compat-e2e-'));
-  const stateFile = join(root, 'state.json');
-  const logFile = join(root, 'wire.jsonl');
-  useEnv(t, {
-    MOCK_KIMI_STATE_FILE: stateFile,
-    MOCK_KIMI_LOG: logFile,
-    MOCK_KIMI_AUTH_ERROR_ON: undefined,
-  });
-  const env = await startKimiService(t, root);
-  const { conversationId } = await env.client.main('kimi');
-  await env.client.send(conversationId, 'INSPECT_SUMMARY PERM_ASK', 'kimi-compat-1');
-  let initialNativeId = '';
-  await t.waitFor(
-    async () => {
-      const snap = await env.client.get(conversationId);
-      assert.equal(snap.status, 'succeeded');
-      assert.ok(snap.nativeSessionId);
-      initialNativeId = snap.nativeSessionId;
-    },
-    { timeout: 12_000, interval: 60 },
-  );
-
-  // Incompatible permission change across restart must open a fresh native session.
-  await env.restart();
-  await env.client.selectRuntime(conversationId, { profileId: 'kimi', permission: 'full' });
-  await env.client.send(conversationId, 'INSPECT_SUMMARY PERM_FULL', 'kimi-compat-2');
-  let afterPermissionNativeId = '';
-  await t.waitFor(
-    async () => {
-      const snap = await env.client.get(conversationId);
-      assert.equal(snap.status, 'succeeded');
-      assert.equal(snap.messages.filter((m) => m.role === 'assistant').length, 2);
-      assert.ok(snap.nativeSessionId);
-      assert.notEqual(snap.nativeSessionId, initialNativeId);
-      afterPermissionNativeId = snap.nativeSessionId;
-    },
-    { timeout: 12_000, interval: 60 },
-  );
-
-  // Missing/deleted native history on disk must target the missing ID via session/resume,
-  // then fall back once to a replacement session with reconstructed context.
-  await env.restart();
-  const state = JSON.parse(await readFile(stateFile, 'utf8'));
-  assert.ok(state.sessions[afterPermissionNativeId], 'Expected session on disk before deletion');
-  delete state.sessions[afterPermissionNativeId];
-  await writeFile(stateFile, JSON.stringify(state));
-  const afterDeleteState = JSON.parse(await readFile(stateFile, 'utf8'));
-  assert.equal(afterDeleteState.sessions[afterPermissionNativeId], undefined);
-  const wireBeforeDeleteTurn = (await readWireEvents(logFile)).length;
-
-  await env.client.send(conversationId, 'INSPECT_SUMMARY AFTER_DELETE', 'kimi-compat-3');
-  let replacementNativeId = '';
-  await t.waitFor(
-    async () => {
-      const snap = await env.client.get(conversationId);
-      assert.equal(snap.status, 'succeeded');
-      assert.equal(snap.messages.filter((m) => m.role === 'assistant').length, 3);
-      assert.ok(snap.nativeSessionId);
-      assert.notEqual(snap.nativeSessionId, afterPermissionNativeId);
-      assertNoInternalRecoveryMetadata(snap);
-      replacementNativeId = snap.nativeSessionId;
-    },
-    { timeout: 12_000, interval: 60 },
-  );
-
-  const wireAfterDeleteTurn = (await readWireEvents(logFile)).slice(wireBeforeDeleteTurn);
-  assert.ok(
-    wireAfterDeleteTurn.some(
-      (event) =>
-        event.method === 'session/resume' && event.params?.sessionId === afterPermissionNativeId,
-    ),
-    'Expected session/resume to target the missing native session ID before fallback',
-  );
-  const fallbackPrompts = wireAfterDeleteTurn.filter((event) => event.method === 'session/prompt');
-  assert.equal(fallbackPrompts.length, 1);
-  assert.equal(fallbackPrompts[0].sessionId, replacementNativeId);
-  const fallbackText = fallbackPrompts[0].blocks
-    .filter((block) => block.type === 'text')
-    .map((block) => block.text)
-    .join('\n');
-  assert.ok(fallbackText.includes('PERM_FULL'), 'Expected reconstructed prior context on fallback');
-  assert.ok(fallbackText.includes('AFTER_DELETE'));
-});
-
-test('Kimi main conversation rejects changed cwd workspace and never resumes old session', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'hh-kimi-main-cwd-compat-'));
-  const firstWorkspace = join(root, 'agents-a');
-  const secondWorkspace = join(root, 'agents-b');
-  await mkdir(firstWorkspace, { recursive: true });
-  await mkdir(secondWorkspace, { recursive: true });
-  const logFile = join(root, 'wire.jsonl');
-  useEnv(t, {
-    MOCK_KIMI_STATE_FILE: join(root, 'state.json'),
-    MOCK_KIMI_LOG: logFile,
-    MOCK_KIMI_AUTH_ERROR_ON: undefined,
-  });
-  const runtimeConfigPath = join(root, 'profiles.json');
-  const token = 'kimi-cwd-compat-test-token';
-  const makeConfig = (workspaceRoot) =>
-    readConfig(
-      {},
-      {
-        version: 1,
-        logLevel: 'silent',
-        gateway: { port: 0 },
-        runtimeConfigPath,
-        storage: { dataRoot: root },
-        agent: { config: { workspaceRoot } },
-        accounts: [{ tenantId: 'test', accountId: 'owner', token, manageHarnesses: true }],
-      },
-    );
-  await writeFile(
-    runtimeConfigPath,
-    JSON.stringify({
-      profiles: [
-        {
-          profileId: 'kimi',
-          kind: 'kimi',
-          cwd: root,
-          command: process.execPath,
-          commandArgs: [mockKimi],
-        },
-      ],
-    }),
-  );
-
-  let service = await startRuntimeService(makeConfig(firstWorkspace));
-  t.after(async () => {
-    await service.stop();
-    await rm(root, { recursive: true, force: true });
-  });
-  const request = async (path, method = 'GET', body) => {
-    const response = await fetch(service.url + path, {
-      method,
-      headers: {
-        authorization: 'Bearer ' + token,
-        'content-type': 'application/json',
-        connection: 'close',
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const value = await response.json();
-    if (response.status !== 200)
-      throw Object.assign(new Error(JSON.stringify(value)), { status: response.status, value });
-    return value;
-  };
-  const client = createChatClient({ request });
-  const { conversationId } = await client.main('kimi');
-  await client.send(conversationId, 'INSPECT_SUMMARY CWD_A', 'kimi-cwd-1');
-  let firstNativeId = '';
-  await t.waitFor(
-    async () => {
-      const snap = await client.get(conversationId);
-      assert.equal(snap.status, 'succeeded');
-      assert.ok(snap.nativeSessionId);
-      firstNativeId = snap.nativeSessionId;
-    },
-    { timeout: 12_000, interval: 60 },
-  );
-
-  await service.stop();
-  service = await startRuntimeService(makeConfig(secondWorkspace));
-
-  await client.send(conversationId, 'INSPECT_SUMMARY CWD_B', 'kimi-cwd-2');
-  await t.waitFor(
-    async () => {
-      const snap = await client.get(conversationId);
-      assert.equal(snap.status, 'succeeded');
-      assert.ok(snap.nativeSessionId);
-      assert.notEqual(snap.nativeSessionId, firstNativeId);
-      assertNoInternalRecoveryMetadata(snap);
-    },
-    { timeout: 12_000, interval: 60 },
-  );
-  const wire = await readWireEvents(logFile);
-  assert.equal(
-    wire.some(
-      (event) => event.method === 'session/resume' && event.params?.sessionId === firstNativeId,
-    ),
-    false,
-    'Changed workspace cwd must never resume the old native session',
-  );
-});
-
-test('non-opted-in main conversation keeps starting a fresh native session after restart', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'hh-dsh-main-non-kimi-e2e-'));
-  const wireFile = join(root, 'prompts.jsonl');
-  const runtimeConfigPath = join(root, 'profiles.json');
-  await writeFile(
-    runtimeConfigPath,
-    JSON.stringify({
-      profiles: [
-        {
-          profileId: 'dsh',
-          kind: 'dsh',
-          cwd: root,
-          command: process.execPath,
-          commandArgs: [mockAcpPeer, 'deepseek-harness-acp', wireFile],
-        },
-      ],
-    }),
-  );
-  const token = 'non-kimi-main-restart-test-token';
-  const config = readConfig(
-    {},
-    {
-      version: 1,
-      logLevel: 'silent',
-      gateway: { port: 0 },
-      runtimeConfigPath,
-      storage: { dataRoot: root },
-      agent: { config: { workspaceRoot: join(root, 'agents') } },
-      accounts: [{ tenantId: 'test', accountId: 'owner', token, manageHarnesses: true }],
-    },
-  );
-  const start = () => startRuntimeService(config);
-  let service = await start();
-  t.after(async () => {
-    await service.stop();
-    await rm(root, { recursive: true, force: true });
-  });
-  const request = async (path, method = 'GET', body) => {
-    const response = await fetch(service.url + path, {
-      method,
-      headers: {
-        authorization: 'Bearer ' + token,
-        'content-type': 'application/json',
-        connection: 'close',
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const value = await response.json();
-    if (response.status !== 200)
-      throw Object.assign(new Error(JSON.stringify(value)), { status: response.status, value });
-    return value;
-  };
-  const client = createChatClient({ request });
-  const { conversationId } = await client.main('dsh');
-  await client.send(conversationId, 'inspect-selection', 'dsh-main-1');
-  let initialNativeId = '';
-  await t.waitFor(
-    async () => {
-      const snap = await client.get(conversationId);
-      assert.equal(snap.status, 'succeeded');
-      assert.ok(snap.nativeSessionId);
-      initialNativeId = snap.nativeSessionId;
-    },
-    { timeout: 12_000, interval: 60 },
-  );
-
-  await service.stop();
-  service = await start();
-
-  await client.send(conversationId, 'inspect-selection', 'dsh-main-2');
-  await t.waitFor(
-    async () => {
-      const snap = await client.get(conversationId);
-      assert.equal(snap.status, 'succeeded');
-      assert.equal(snap.messages.filter((m) => m.role === 'assistant').length, 2);
-      assert.ok(snap.nativeSessionId);
-      assert.notEqual(snap.nativeSessionId, initialNativeId);
-    },
-    { timeout: 12_000, interval: 60 },
-  );
 });

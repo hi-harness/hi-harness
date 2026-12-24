@@ -138,7 +138,7 @@ export function Sidechats({
 }: {
   client: Client;
   scopeKey?: string;
-  navigationGuard?: NavigationIntentGuard;
+  navigationGuard: NavigationIntentGuard;
   visible: boolean;
   query: string;
   onQueryChange(value: string): void;
@@ -376,7 +376,7 @@ export function Sidechats({
       // T3-style instant switch for already-read chats: show cached snapshot
       // immediately (0ms), then silently sync in background if messages changed.
       onOpen(cached);
-      const refreshIntent = navigationGuard?.advance();
+      const refreshIntent = navigationGuard.capture();
       void client
         .get(id)
         .then((fresh) => {
@@ -389,7 +389,7 @@ export function Sidechats({
             changed &&
             mounted.current &&
             seq === openVersion.current &&
-            (refreshIntent === undefined || navigationGuard?.isCurrent(refreshIntent)) &&
+            navigationGuard.isCurrent(refreshIntent) &&
             selected.current === id
           ) {
             onOpen(fresh);
@@ -398,11 +398,9 @@ export function Sidechats({
         .catch(() => {});
       return;
     }
-    const intent = navigationGuard?.advance();
+    const intent = navigationGuard.beginLookup();
     const current = () =>
-      mounted.current &&
-      seq === openVersion.current &&
-      (intent === undefined || navigationGuard?.isCurrent(intent));
+      mounted.current && seq === openVersion.current && navigationGuard.isCurrent(intent);
     setOpening(true);
     try {
       const chat = unread ? await client.get(id, 200, { paged: true }) : await client.get(id);
@@ -449,11 +447,12 @@ export function Sidechats({
         setError({ kind: 'open', message: t('desktop.sidechats.openFailed') });
       }
     } finally {
+      navigationGuard.endLookup(intent);
       if (mounted.current && seq === openVersion.current) setOpening(false);
     }
   }
 
-  function created(chat: ChatSnapshot) {
+  function created(chat: ChatSnapshot, intent: number) {
     if (!mounted.current) return;
     snapshotCache.current.set(chat.conversationId, chat);
     const assignedProjectId =
@@ -484,6 +483,7 @@ export function Sidechats({
         folderId: assignedProjectId,
       }).catch(() => {});
     }
+    if (!navigationGuard.isCurrent(intent)) return;
     onQueryChange('');
     setShowArchived(false);
     onOpen(chat);
@@ -491,6 +491,7 @@ export function Sidechats({
 
   async function createChat(anchor: HTMLButtonElement, id?: string) {
     if (creatingRef.current) return;
+    const intent = navigationGuard.advance();
     const request = ++createVersion.current;
     const currentRequest = () => mounted.current && request === createVersion.current;
     creatingRef.current = request;
@@ -555,7 +556,7 @@ export function Sidechats({
           pendingDraft.current = undefined;
           if (currentRequest()) {
             setEdit(undefined);
-            created(chat);
+            created(chat, intent);
           } else if (mounted.current) {
             void refresh(true);
           }
@@ -614,6 +615,7 @@ export function Sidechats({
   }
 
   async function manage(command: SidechatCommand) {
+    const selection = navigationGuard.capture();
     await client.manageSidechats(command);
     if (!mounted.current) return;
     // The confirmed write wins over a list request that started before it.
@@ -667,10 +669,28 @@ export function Sidechats({
         }),
       };
     });
-    if (command.action === 'folder-create') onQueryChange('');
-    if (command.action === 'rename' && selectedId === command.conversationId)
-      await open(command.conversationId);
-    if (command.action === 'archive' && command.archived) onArchived(command.conversationId);
+    // Renaming updates data only. Reopening the row would start another
+    // selection and could acknowledge a reminder that is still loading.
+    if (command.action === 'rename') {
+      const cached = snapshotCache.current.get(command.conversationId);
+      if (cached)
+        snapshotCache.current.set(command.conversationId, { ...cached, title: command.name });
+      return;
+    }
+    if (command.action === 'folder-create' && navigationGuard.isCurrent(selection))
+      onQueryChange('');
+    if (command.action === 'archive' && command.conversationId === selectedId) {
+      // Restoring the same chat also withdraws a deferred return to Main Chat.
+      navigationGuard.redirectWhenIdle(
+        selection,
+        command.archived
+          ? () => {
+              if (mounted.current && selected.current === command.conversationId)
+                onArchived(command.conversationId);
+            }
+          : undefined,
+      );
+    }
   }
 
   const needle = query.trim().toLocaleLowerCase();
@@ -1363,13 +1383,15 @@ export function Sidechats({
             closeEditor();
             onConfigureRuntime();
           }}
-          client={client}
           manage={manage}
           onClose={() => {
             closeEditor();
             void refresh();
           }}
-          onCreated={created}
+          onCreate={async (profileId, id) => {
+            const intent = navigationGuard.advance();
+            created(await createSidechatDraft(client, profileId, id), intent);
+          }}
         />
       )}
     </>
@@ -1460,20 +1482,18 @@ function SidechatEditor({
   runtimeStatus,
   onRetry,
   onConfigureRuntime,
-  client,
   manage,
   onClose,
-  onCreated,
+  onCreate,
 }: {
   edit: Edit;
   workspace: SidechatWorkspace | undefined;
   runtimeStatus: RuntimeStatus;
   onRetry(): void;
   onConfigureRuntime(): void;
-  client: Client;
   manage(command: SidechatCommand): Promise<void>;
   onClose(): void;
-  onCreated(chat: ChatSnapshot): void;
+  onCreate(profileId: string, id: string): Promise<void>;
 }) {
   const [name, setName] = useState(
     edit.kind === 'folder' ? edit.folder.name : edit.kind === 'session' ? edit.session.title : '',
@@ -1563,7 +1583,7 @@ function SidechatEditor({
     if (pending || saveError || (edit.kind === 'create' && !canCreateChat)) return;
     return run(async () => {
       if (edit.kind === 'create') {
-        onCreated(await createSidechatDraft(client, profileId, edit.id));
+        await onCreate(profileId, edit.id);
       } else if (edit.kind === 'folder-create') {
         await manage({
           action: 'folder-create',

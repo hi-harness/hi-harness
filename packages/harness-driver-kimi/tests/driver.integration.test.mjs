@@ -524,26 +524,24 @@ test('KimiDriver negotiates session/resume vs session/load and avoids duplicate 
   );
 });
 
-test('KimiDriver classifies only explicit missing sessions as native_session_not_found', async (t) => {
-  // Missing session (-32602 "Unknown session") is marked native_session_not_found.
+test('KimiDriver propagates resume failures without creating a session or replaying a prompt', async (t) => {
   const ctxMissing = createTempContext(t);
   const missingHarness = createScriptedHarness(t, ctxMissing);
   await assert.rejects(
     missingHarness.continueConversation('kimi-ses-does-not-exist'),
-    (error) => error?.reason === 'native_session_not_found',
+    (error) => error?.code === -32602 && /Unknown session/.test(error.message),
   );
   assert.ok(ctxMissing.readLog().some((entry) => entry.method === 'session/resume'));
   assert.equal(ctxMissing.readLog().filter((entry) => entry.method === 'session/new').length, 0);
   assert.equal(ctxMissing.readLog().filter((entry) => entry.method === 'session/prompt').length, 0);
 
-  // Real Kimi CLI 2.10.2 format ("Invalid params: Unknown sessionId: ...") is marked native_session_not_found.
   const ctxUnknownId = createTempContext(t);
   const unknownIdHarness = createScriptedHarness(t, ctxUnknownId, {
     MOCK_KIMI_RESUME_ERROR: 'unknown_session_id',
   });
   await assert.rejects(
     unknownIdHarness.continueConversation('session_00000000-0000-0000-0000-000000000000'),
-    (error) => error?.code === -32602 && error?.reason === 'native_session_not_found',
+    (error) => error?.code === -32602 && /Unknown sessionId/.test(error.message),
   );
   assert.ok(ctxUnknownId.readLog().some((entry) => entry.method === 'session/resume'));
   assert.equal(ctxUnknownId.readLog().filter((entry) => entry.method === 'session/new').length, 0);
@@ -552,20 +550,18 @@ test('KimiDriver classifies only explicit missing sessions as native_session_not
     0,
   );
 
-  // Generic -32602 ("Invalid params") must NOT be misclassified as missing session.
   const ctxInvalid = createTempContext(t);
   const invalidHarness = createScriptedHarness(t, ctxInvalid, {
     MOCK_KIMI_RESUME_ERROR: 'invalid_params',
   });
   await assert.rejects(
     invalidHarness.continueConversation('kimi-ses-invalid-params'),
-    (error) => error?.code === -32602 && error?.reason !== 'native_session_not_found',
+    (error) => error?.code === -32602 && /Invalid params/.test(error.message),
   );
   assert.ok(ctxInvalid.readLog().some((entry) => entry.method === 'session/resume'));
   assert.equal(ctxInvalid.readLog().filter((entry) => entry.method === 'session/new').length, 0);
   assert.equal(ctxInvalid.readLog().filter((entry) => entry.method === 'session/prompt').length, 0);
 
-  // AUTH_REQUIRED (-32000) must stay model_authorization_failed, never native_session_not_found.
   const ctxAuth = createTempContext(t);
   const authHarness = createScriptedHarness(t, ctxAuth, {
     MOCK_KIMI_RESUME_ERROR: 'auth_required',
@@ -578,14 +574,13 @@ test('KimiDriver classifies only explicit missing sessions as native_session_not
   assert.equal(ctxAuth.readLog().filter((entry) => entry.method === 'session/new').length, 0);
   assert.equal(ctxAuth.readLog().filter((entry) => entry.method === 'session/prompt').length, 0);
 
-  // Transport disconnect during session/resume must NOT be misclassified as missing session.
   const ctxDisc = createTempContext(t);
   const discHarness = createScriptedHarness(t, ctxDisc, {
     MOCK_KIMI_RESUME_ERROR: 'disconnect',
   });
   await assert.rejects(
     discHarness.continueConversation('kimi-ses-disconnect'),
-    (error) => error?.reason !== 'native_session_not_found',
+    (error) => error instanceof Error,
   );
   assert.ok(ctxDisc.readLog().some((entry) => entry.method === 'session/resume'));
   assert.equal(ctxDisc.readLog().filter((entry) => entry.method === 'session/new').length, 0);

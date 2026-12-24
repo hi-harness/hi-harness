@@ -17,6 +17,7 @@ test('a failed notification reports saved state, still attempts the other sessio
     title: 'Goal',
     ownerPrincipalId: 'owner',
     homeConversationId: 'main',
+    state: 'active',
     rules: ['Before'],
     revision: 1,
   };

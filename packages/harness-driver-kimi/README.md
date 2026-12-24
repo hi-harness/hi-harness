@@ -11,7 +11,6 @@ Implements the `DriverPort` contract for Kimi Code CLI (`kimi acp`) over Agent C
 - Applies `model` selection before `thought_level`, verifies returned `configOptions` after each `session/set_config_option` call, and rolls back on failure.
 - Negotiates `session/resume` (preferred, restores configuration without replay) over `session/load` (fallback, replays history) from advertised capabilities and ignores replayed `session/update` notifications while binding.
 - Maps JSON-RPC `AUTH_REQUIRED` (`-32000`) during `session/prompt` to `model_authorization_failed` and propagates `-32000` errors from `session/new`, `session/resume`, and `session/load`.
-- Relies on `AcpDriver.resume` to tag only positively identified missing-session RPC responses (`-32002`, or `-32602` with an explicit missing-session message) as `reason: 'native_session_not_found'`, keeping generic `-32602`, `-32000`, and disconnects fail-closed.
 - Returns `unknown` on timeout or disconnect without automatically redispatching prompts.
 
 ## Boundaries
@@ -23,7 +22,7 @@ Implements the `DriverPort` contract for Kimi Code CLI (`kimi acp`) over Agent C
 - Enables `capabilities.permission = true` so `AcpTurn` handles `session/request_permission` strictly with one-time decisions (`allow_once` / `reject_once`) and cancels unauthorized, unmatched, or aborted requests. The driver does not switch Kimi's `mode` option to `yolo`.
 - Gates HTTP MCP tools on `agentCapabilities.mcpCapabilities.http` and image blocks on `agentCapabilities.promptCapabilities.image`.
 - `supportsFork` remains disabled until live `session/fork` semantics are verified.
-- Compatible main-conversation native session recovery across Runtime restarts is opted in by Runtime Service only for Kimi (`resumeMainNativeSession: true`) and does not broaden default recovery behavior for other drivers.
+- After a Runtime restart, Main Chat and Goal conversations rebuild context from persisted hi harness history in a fresh native session. Side Chats can resume their existing native session through the shared ACP adapter.
 
 ## References
 

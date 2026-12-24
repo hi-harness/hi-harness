@@ -153,7 +153,6 @@ private final class DesktopTitlebarDragView: NSView {
     private var imagePreviews: [DesktopImagePreview] = []
     private lazy var pets = DesktopPets(accounts: accounts, config: config)
     private lazy var companion = DesktopCompanion(accounts: accounts, config: config, pets: pets)
-    private var visibleConversationId: String? { didSet { if oldValue != visibleConversationId { queuePresence() } } }
     private var visibleTaskId: String? { didSet { if oldValue != visibleTaskId { queuePresence() } } }
     private var presenceTimer: Timer?
     private var presenceSend: Task<Void, Never>?
@@ -166,7 +165,7 @@ private final class DesktopTitlebarDragView: NSView {
             let foreground = self.isUpdateWindowActive
             var body: [String: Any] = ["deviceId": self.config.deviceId, "observedAt": Int(Date().timeIntervalSince1970 * 1000),
                 "foreground": foreground, "active": CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .init(rawValue: UInt32.max)!) < 60]
-            if foreground { body["conversationId"] = self.visibleConversationId; body["taskId"] = self.visibleTaskId }
+            if foreground { body["conversationId"] = self.companionNavigation.visibleConversationId; body["taskId"] = self.visibleTaskId }
             // Presence is transient. The heartbeat repairs a dropped sample.
             _ = try? await self.request("/v1/outputs/presence", post: true, body: body, credential: credential)
         }
@@ -175,9 +174,12 @@ private final class DesktopTitlebarDragView: NSView {
         presenceTimer?.invalidate(); presenceTimer = nil; presenceSend?.cancel()
     }
     private let webContentRecovery = DesktopWebContentRecovery()
-    private var companionNavigation = CompanionNavigation()
+    private var companionNavigation = CompanionNavigation() {
+        didSet {
+            if oldValue.visibleConversationId != companionNavigation.visibleConversationId { queuePresence() }
+        }
+    }
     private var companionStarted = false
-    private var pendingPetSettings = false
     private var pendingPetImport: URL?
     private var petLinkBusy = false
     private var unreadPublisher = CompanionUnreadPublisher()
@@ -444,33 +446,9 @@ private final class DesktopTitlebarDragView: NSView {
         }
         positionWindowButtons()
         web.load(URLRequest(url: location.entry(page: initialPage)))
-        companion.onOpen = { [weak self] item in
-            guard let self else { return }
-            if item != nil { self.visibleConversationId = nil }
-            self.companionNavigation.enqueue(.attention(item))
-            if self.window.isMiniaturized { self.window.deminiaturize(nil) }
-            self.window.makeKeyAndOrderFront(nil)
-            NSApplication.shared.activate(ignoringOtherApps: true)
-            self.openCompanionTarget()
-        }
-        companion.onOpenBudget = { [weak self] in
-            guard let self else { return }
-            self.companionNavigation.enqueue(.budget)
-            if self.window.isMiniaturized { self.window.deminiaturize(nil) }
-            self.window.makeKeyAndOrderFront(nil)
-            NSApplication.shared.activate(ignoringOtherApps: true)
-            self.openCompanionTarget()
-        }
-        companion.isViewing = { [weak self] item in
-            guard let self, NSApplication.shared.isActive, self.window.isKeyWindow,
-                  self.window.isVisible, !self.window.isMiniaturized,
-                  self.visibleConversationId == item.conversationId else { return false }
-            return true
-        }
-        companion.isForeground = { [weak self] in
-            guard let self else { return false }
-            return NSApplication.shared.isActive && self.window.isVisible && !self.window.isMiniaturized
-        }
+        companion.onOpen = { [weak self] item in self?.showCompanionTarget(.attention(item)) }
+        companion.onOpenBudget = { [weak self] in self?.showCompanionTarget(.budget) }
+        companion.bindMainWindow(window) { [weak self] in self?.companionNavigation.visibleConversationId }
         companion.onUnreadChanged = { [weak self] in self?.publishUnread() }
         pets.onChanged = { [weak self] in self?.publishPetChanged() }
         companion.onPetVisibilityChanged = { [weak self] visible in
@@ -480,11 +458,7 @@ private final class DesktopTitlebarDragView: NSView {
             web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hh-pet-visibility-changed', {detail: visible}));", arguments: ["visible": visible], in: nil, in: .page, completionHandler: nil)
         }
         companion.onPetFrameChanged = { [weak self] in self?.updatePetDock() }
-        companion.onManagePets = { [weak self] in
-            guard let self else { return }
-            self.window.makeKeyAndOrderFront(nil); NSApplication.shared.activate(ignoringOtherApps: true)
-            self.webView?.callAsyncJavaScript("location.hash = 'pets'", arguments: [:], in: nil, in: .page) { _ in }
-        }
+        companion.onManagePets = { [weak self] in self?.openPetSettings() }
         CollectorApp.petAppLink?.attach(self)
     }
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -492,13 +466,15 @@ private final class DesktopTitlebarDragView: NSView {
     }
     func openPetSettings(link: URL? = nil) {
         if let link, link.host == "pets", link.path == "/import" { pendingPetImport = link }
-        pendingPetSettings = true
+        showCompanionTarget(.petSettings)
+    }
+    private func showCompanionTarget(_ target: CompanionNavigation.Target) {
+        companionNavigation.enqueue(target)
+        // Queue the renderer's read pause before WebKit receives the focus change.
+        openCompanionTarget()
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
-        guard companionNavigation.ready else { return }
-        pendingPetSettings = false
-        webView?.callAsyncJavaScript("window.dispatchEvent(new Event('hh-open-pets'))", arguments: [:], in: nil, in: .page) { _ in }
     }
     var isUpdateWindowActive: Bool {
         NSApp.isActive && window?.isKeyWindow == true && window?.isMiniaturized == false
@@ -674,7 +650,6 @@ private final class DesktopTitlebarDragView: NSView {
         cancelSpeechCapture()
         clearChatPetFrames()
         visibleTaskId = nil
-        visibleConversationId = nil
         sync.close()
         cancelAssets()
     }
@@ -933,7 +908,10 @@ private final class DesktopTitlebarDragView: NSView {
             if let action { rememberBreadcrumb(["phase": "command", "action": action, "state": "started"]) }
             do {
                 guard !fromDeveloperTools || source === developerToolsWebView else { throw BridgeError(code: "unavailable") }
-                if method == "companionReady", page != companionNavigation.page { throw BridgeError(code: "unavailable") }
+                if page != companionNavigation.page,
+                   ["companionReady", "companionContext", "companionNavigationHandled"].contains(method) {
+                    throw BridgeError(code: "unavailable")
+                }
                 let result = try await perform(method, input, exportWindow: fromDeveloperTools ? developerToolsWindow : window)
                 if let action, actionIdentity == identity.revision { rememberBreadcrumb(["phase": "command", "action": action, "state": "completed"]) }
                 replyHandler(result, nil)
@@ -1242,7 +1220,7 @@ private final class DesktopTitlebarDragView: NSView {
             let id = input["conversationId"] as? String
             guard input["conversationId"] == nil || input["conversationId"] is NSNull || id != nil else { throw BridgeError(code: "invalid_request") }
             guard id == nil || id!.range(of: "^[A-Za-z0-9_-]{1,160}$", options: .regularExpression) != nil else { throw BridgeError(code: "invalid_request") }
-            visibleConversationId = id
+            companionNavigation.reportConversation(id, deliveryId: input["deliveryId"] as? String)
             companion.viewingDidChange()
             return NSNull()
         case "chatPetOverlap":
@@ -1302,7 +1280,6 @@ private final class DesktopTitlebarDragView: NSView {
                 }
             }
             companionNavigation.ready = true
-            if pendingPetSettings { openPetSettings() }
             publishUnread(force: true)
             openCompanionTarget()
             return NSNull()
@@ -1582,8 +1559,10 @@ private final class DesktopTitlebarDragView: NSView {
                 return source
             }
             guard DesktopLocation.allowsSkillRoute(verb: verb, path: path) ||
+                  DesktopLocation.allowsPagedChat(verb: verb, path: path) ||
                   DesktopLocation.allowsGoalUpdatesV2Route(verb: verb, path: path) ||
                   (path.count < 600 && (
+                      (verb == "POST" && path.range(of: #"\A/v1/conversations/[a-zA-Z0-9_-]+/turns/[a-f0-9-]{36}/cancel\z"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && path.range(of: #"\A/v1/chat/conversations/[a-zA-Z0-9_-]+/preview-file\z"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && path.range(of: #"^/v1/goals/[a-zA-Z0-9_-]+/edit$"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")) ||
@@ -1701,9 +1680,12 @@ private final class DesktopTitlebarDragView: NSView {
         let script: String
         let arguments: [String: Any]
         switch destination {
-        case .budget:
-            script = "location.hash = 'background-budget'"
-            arguments = [:]
+        case .petSettings, .budget:
+            let event: String
+            if case .petSettings = destination { event = "hh-open-pets" }
+            else { event = "hh-open-budget" }
+            script = "window.dispatchEvent(new CustomEvent(eventName, {detail: {deliveryId}}))"
+            arguments = ["eventName": event, "deliveryId": id.uuidString]
         case .attention(let item):
             var target: [String: Any] = ["identity": identity.revision, "deliveryId": id.uuidString]
             if let item {
@@ -1735,7 +1717,6 @@ private final class DesktopTitlebarDragView: NSView {
             closeImagePreviews()
             cancelAssets()
             sync.close()
-            visibleConversationId = nil
             visibleTaskId = nil
             queuePresence()
             companionNavigation = CompanionNavigation()

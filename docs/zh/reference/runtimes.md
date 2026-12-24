@@ -45,4 +45,4 @@ Antigravity 在临时目录中验证密钥，聊天时沿用主机上的权限�
 - **登录与授权**：请在 Runtime 主机执行 `kimi login`。模型发现成功不代表订阅或推理已授权；`AUTH_REQUIRED`（`-32000`）可能出现在 `session/new`、`session/resume`、`session/load` 或首次 `session/prompt` 阶段，在 Prompt 执行阶段映射为 `model_authorization_failed`。请勿向 hi harness 提供凭据文件或 API Key。
 - **模型与思考强度**：动态发现模型以及按模型区分的 `thought_level` 选项（如 `low`/`high`/`max` 或 `on`/`off`）。切换时先应用模型再应用思考强度，并核对返回的 `configOptions`。
 - **附件、审批与取消**：图片块受 `agentCapabilities.promptCapabilities.image` 能力门控；文本附件使用 `resource_link`。工具审批默认采用 `ask` 单次决定（`allow_once` / `reject_once`）。取消会终止当前回合且保持会话后续可用。当前未启用 `session/fork`。
-- **恢复范围与限制**：仅 Kimi **主聊** 会话启用 `resumeMainNativeSession`，在干净重启 Runtime 后基于作用域、配置（含有效 `cwd`）及续接标识的 SHA-256 摘要校验恢复；所有内部恢复元数据都会从公开 `ChatSnapshot.sessions` 中剥离。失败、取消、`unknown_outcome` 及在途崩溃回合会阻止复用，不确定的 Prompt 绝不自动重发。仅在 `session/resume` 或 `session/load` 明确返回缺失会话错误（`-32002`，或带明确缺失会话信息的 `-32602`）时才单次回退到带重构历史的新会话；通用 `-32602`、`-32000` 与传输断连均 fail closed。旁聊恢复逻辑保持不变。
+- **会话恢复**：Runtime 重启后，主聊和 Goal 对话会开启新的原生会话，并从 hi harness 保存的历史记录重建上下文。旁聊可通过共享 ACP 适配器复用原来的 `nativeSessionId`。断线后，系统不会自动重发执行结果不确定的请求。

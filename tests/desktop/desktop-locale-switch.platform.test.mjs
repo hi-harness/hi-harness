@@ -51,6 +51,7 @@ onunhandledrejection = e => { document.querySelector('#result').textContent = St
     ['runtime', 'claude-code'],
     ['onboarding', 'claude-code'],
     ['onboarding', 'kimi-only'],
+    ['onboarding', 'kimi-auth'],
     ['runtime', 'kimi-only'],
     ['runtime', 'kimi-missing'],
     ['runtime', 'kimi-auth'],

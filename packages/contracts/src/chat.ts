@@ -49,6 +49,8 @@ export interface ChatMessage {
   id: string;
   /** Identifies the submitting client's message while it is reconciled with the chat history. */
   clientMessageId?: string;
+  /** The sidechat saved this input but timed out before submitting it for execution. */
+  preparationTimedOut?: true;
   role: 'user' | 'assistant';
   canFork?: true;
   /** Only the final inherited reply links to the immediate parent side chat. */
@@ -137,6 +139,8 @@ export interface ChatSnapshot {
   writerBlocked?: true;
   /** Trigger of the turn represented by status, including queued turns without a Run ID. */
   turnMessageId?: string;
+  /** The original sidechat input is still queued while preparation retries. */
+  retryingPreparationTurnId?: string;
   /** Queued automatic work is waiting for admission; user input remains available. */
   backgroundPause?: import('./background-budget.js').BackgroundPause;
   /** Compatibility with clients that only display a budget-exhausted banner. */
@@ -237,16 +241,4 @@ export interface ConversationSession {
   endedAt?: string;
   /** Draft IDs already delivered by successful Runs in this native session. */
   followupDraftIds?: readonly string[];
-  /** SHA-256 digest of normalized session configuration (never raw prompts or secrets). */
-  configurationDigest?: string;
-  /** SHA-256 digest of tenant/account/agent/principal/conversation/purpose identity. */
-  scopeDigest?: string;
-  /** SHA-256 continuation identity (promptRef and workspace) of the last successful run. */
-  continuationKey?: string;
-  /** Set once at least one Run in this native session completed with status 'succeeded'. */
-  hasSuccessfulRun?: true;
-  /** Set when a Run in this session failed, was cancelled, or ended with unknown_outcome. */
-  recoveryBlocked?: true;
-  /** Set atomically before dispatch and cleared on that Run's terminal event to prevent resuming across a crash. */
-  recoveryPendingRunId?: string;
 }

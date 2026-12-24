@@ -193,7 +193,6 @@ function configureRuntimeProfile(
       configured.kind === 'dsh' ||
       configured.kind === 'kimi' ||
       (configured.kind === 'opencode' && configured.options.transport === 'acp'),
-    ...(configured.kind === 'kimi' && { resumeMainNativeSession: true }),
     ...(configured.kind === 'codex' || openCodeAcp
       ? { nativeSessionScope: 'thread' as const }
       : configured.kind === 'pi'

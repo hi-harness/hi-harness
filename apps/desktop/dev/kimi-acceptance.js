@@ -159,6 +159,21 @@ export async function verifyKimi(screen, mode, waitFor, changeLanguage, releaseS
       'button[data-slot="toast-close-button"], button[data-slot="toast-close"], button[aria-label="Close toast"]',
     );
 
+  if (screen === 'onboarding' && mode === 'kimi-auth') {
+    const row = () => document.querySelector('.gd-item[data-id="kimi"]');
+    const status = () => row()?.querySelector('.gd-model')?.textContent;
+    await waitFor(() => status() === '需登录');
+    assertNoInstallAction(row());
+    if (row().querySelector('input[type="radio"]:enabled'))
+      throw Error('Signed-out Kimi is selectable');
+    (await waitFor(() => row()?.querySelector('.gd-action'))).click();
+    await waitFor(() => row()?.textContent.includes('kimi login'));
+    await changeLanguage('en');
+    await waitFor(() => status() === 'Needs sign-in');
+    assertNoInstallAction(row());
+    return;
+  }
+
   if (screen === 'onboarding' && mode === 'kimi-only') {
     const findKimiRadio = () =>
       document.querySelector('.gd-item[data-id="kimi"] input[type="radio"]:enabled');
