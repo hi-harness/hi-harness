@@ -48,6 +48,8 @@ If the main chat model is unavailable, choose another model beside Send or check
 
 Select the model for the conversation. In the main chat, send “Reply with the word ready.” After a reply, continue to [Track your first goal](first-goal.md). If it stalls, check [My assistant does not reply](../troubleshooting/no-reply.md) before changing connector permissions.
 
+If Main Chat says **Message not sent** before a text request leaves the app, check the draft and send it again. If you already started typing another message, your new text stays in the composer and the unsent text remains in the chat. If delivery is uncertain, check the conversation before retrying.
+
 While the assistant is working, type a follow-up and click the send arrow or press Enter. Once the assistant accepts it, the message shows “The assistant accepted your additional instructions.”
 
 In an OpenCode 1.x side chat, select another available model to use it from the next message. The conversation keeps its native session and earlier messages, including after a Runtime Service restart.

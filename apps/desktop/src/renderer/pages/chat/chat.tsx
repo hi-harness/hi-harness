@@ -2249,6 +2249,7 @@ export function ChatView({
     setPreparingSend(true);
     setError('');
     let shownId: string | undefined;
+    let dispatchStarted = false;
     try {
       await beforeSubmit.current?.();
       if (!current()) return;
@@ -2308,6 +2309,8 @@ export function ChatView({
       // Prefilled requests with a submit ID are sent by an effect, without a composer action.
       if (!clientMessageId)
         trackQuery({ page: chatPages[purpose], type: active(chat) ? 'follow_up' : 'message' });
+      // Once the SDK has been called, a missing response does not rule out delivery.
+      dispatchStarted = true;
       const result = packageCommand
         ? updateDraft
           ? await client.updatePluginsFromChat(conversationId, submission.text, submittedId)
@@ -2329,11 +2332,22 @@ export function ChatView({
     } catch (cause) {
       if (shownId || current()) {
         const code = cause instanceof Error ? cause.message : '';
-        const failure = Object.hasOwn(deliveryErrors, code)
-          ? deliveryErrors[code]!
-          : packageCommand
-            ? 'desktop.chat.pluginCommandError'
-            : 'desktop.chat.deliveryUnconfirmed';
+        const unsent =
+          !dispatchStarted &&
+          purpose === 'main' &&
+          !packageCommand &&
+          !clientMessageId &&
+          !contextText &&
+          !references &&
+          !quote &&
+          !attachments.length;
+        const failure = unsent
+          ? 'desktop.chat.notSent'
+          : Object.hasOwn(deliveryErrors, code)
+            ? deliveryErrors[code]!
+            : packageCommand
+              ? 'desktop.chat.pluginCommandError'
+              : 'desktop.chat.deliveryUnconfirmed';
         if (!shownId) {
           if (pendingInput.current !== submission) return;
           pendingInput.current = undefined;
@@ -2342,6 +2356,10 @@ export function ChatView({
           if (readDraft() !== composer) return;
           setError({ key: failure });
           subscription.current?.refresh();
+        } else if (unsent && drafts.restoreUnsent(key, composer)) {
+          if (pendingInput.current === submission) pendingInput.current = undefined;
+          submissions.finish(submission.conversationId, shownId, { confirmed: undefined });
+          setError({ key: failure });
         } else {
           submissions.finish(submission.conversationId, shownId, {
             failure: packageCommand ? { pluginError: failure } : failure,
