@@ -57,6 +57,8 @@ import {
   ConversationPreparationError,
   createManagedConversationService,
   unconfirmedExecution,
+  preparationTimeout,
+  retryingPreparation,
   backgroundExpired,
 } from './service.js';
 import { messageReferenceMetadata } from './message-references.js';
@@ -1756,10 +1758,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ? [conversation.historySession.cwd]
       : undefined;
     const rejectedMessages = new Set<string>();
-    if (codexSidechat) {
+    const timedOutInputs = new Set<string>();
+    if (conversation.purpose === 'history') {
       for (const turn of turns) {
-        if (turn.state === 'failed' && !turn.runId && turn.reason === 'runtime_session_busy')
+        if (turn.state !== 'failed' || turn.runId) continue;
+        if (codexSidechat && turn.reason === 'runtime_session_busy')
           rejectedMessages.add(turn.messageId);
+        if (turn.reason === preparationTimeout) timedOutInputs.add(turn.messageId);
       }
     }
     const canFork =
@@ -1832,6 +1837,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           : [];
         return {
           id: m.messageId,
+          ...(m.role === 'user' &&
+            timedOutInputs.has(m.messageId) && {
+              preparationTimedOut: true as const,
+            }),
           ...(m.forkedFromConversationId && {
             forkedFromConversationId: m.forkedFromConversationId,
           }),
@@ -2178,6 +2187,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ...(runAttachments && { runAttachments }),
       status,
       ...(latest ? { turnMessageId: latest.messageId } : {}),
+      ...(latest?.state === 'queued' &&
+        latest.reason === retryingPreparation && {
+          retryingPreparationTurnId: latest.turnId,
+        }),
       ...(latest?.runId ? { runId: latest.runId } : {}),
       ...(failureReason ? { failureReason } : {}),
       userInputRequests: [...questions.values()].map((request) => ({

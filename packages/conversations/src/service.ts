@@ -227,7 +227,8 @@ export class ConversationPreparationError extends Error {
   }
 }
 const terminal = (state: TurnView['state']) => ['succeeded', 'failed', 'cancelled'].includes(state);
-const preparationTimeout = 'Conversation preparation timed out';
+export const retryingPreparation = 'sidechat_preparation_retry';
+export const preparationTimeout = 'Conversation preparation timed out';
 export const unconfirmedExecution = 'Execution ended without a confirmed result';
 export const backgroundExpired = 'background_start_expired';
 export const backgroundBudgetExhausted = 'background_budget_exhausted';
@@ -347,6 +348,7 @@ export function createManagedConversationService(
   const lanes = new Map<string, Promise<void>>();
   // Per-turn signal that stops awaiting known-unsubmitted preparation (authorize/compile).
   const preparationCancels = new Map<string, () => void>();
+  const retryCancels = new Set<() => void>();
   const cancelledPreparation = new Error('Preparation cancelled');
   // Rebuilt from committed state on resume; only unfinished lanes need polling.
   const pending = new Map<
@@ -1255,6 +1257,8 @@ export function createManagedConversationService(
       });
       return;
     }
+    const retry = work.phase === 'queued' && work.view.reason === retryingPreparation;
+    if (retry && (dispatchPaused || stopping)) return;
     let runtimeProfileId: string | undefined;
     let scene = 'conversation.prepare';
     let requestPersisted = Boolean(work.view.runId);
@@ -1267,24 +1271,26 @@ export function createManagedConversationService(
     const timeoutMs = deps.preparationTimeoutMs ?? 30_000;
     let preparationStage = '授权校验';
     let stageStartedAt = preparationStartedAt;
-    const timing = createPreparationTiming({ monitorLoop: true });
+    const timing = createPreparationTiming({ monitorLoop: !retry });
     const measurePreparation = <T>(name: string, action: () => Promise<T>) =>
       timing.run(() => observePreparation(name, action));
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    let deadlineError: Error | undefined;
     const preparationTimedOut = new Promise<never>((_, reject) => {
+      // A slow retry keeps its queue position. Do not spawn more overlapping compilers.
+      if (retry) return;
       timeout = setTimeout(() => {
         const timedOutAt = performance.now();
         // 在超时发生时冻结诊断；迟到的准备结果不能改变告警中的现场。
-        reject(
-          new Error(preparationTimeout, {
-            cause: new Error(
-              `会话准备超过总时间预算；超时步骤：${preparationStage}；尚未进入本次执行提交或结果核对\n` +
-                `timeoutMs=${timeoutMs}; elapsedMs=${Math.round(timedOutAt - preparationStartedAt)}; stageElapsedMs=${Math.round(timedOutAt - stageStartedAt)}\n准备动作：${timing.describe(timedOutAt)}\n` +
-                `conversationId=${conversationId}; turnId=${work.view.turnId}; messageId=${work.view.messageId}; runId=${work.view.runId ?? '尚未关联'}\n` +
-                `runtimeProfileId=${runtimeProfileId ?? '尚未解析'}; requestId=${work.origin.requestId}; traceId=${work.origin.traceId}`,
-            ),
-          }),
-        );
+        deadlineError = new Error(preparationTimeout, {
+          cause: new Error(
+            `会话准备超过总时间预算；超时步骤：${preparationStage}；尚未进入本次执行提交或结果核对\n` +
+              `timeoutMs=${timeoutMs}; elapsedMs=${Math.round(timedOutAt - preparationStartedAt)}; stageElapsedMs=${Math.round(timedOutAt - stageStartedAt)}\n准备动作：${timing.describe(timedOutAt)}\n` +
+              `conversationId=${conversationId}; turnId=${work.view.turnId}; messageId=${work.view.messageId}; runId=${work.view.runId ?? '尚未关联'}\n` +
+              `runtimeProfileId=${runtimeProfileId ?? '尚未解析'}; requestId=${work.origin.requestId}; traceId=${work.origin.traceId}`,
+          ),
+        });
+        reject(deadlineError);
       }, timeoutMs);
     });
     preparationTimedOut.catch(() => {});
@@ -1292,6 +1298,7 @@ export function createManagedConversationService(
     const prepare = <T>(step: Promise<T>) =>
       Promise.race([step, preparationCancelled, preparationTimedOut]);
     preparationCancels.set(work.view.turnId, cancelPreparation);
+    if (retry) retryCancels.add(cancelPreparation);
     try {
       await prepare(
         tracedSpan('conversation.prepare.authorize', traceScope(work.origin), () =>
@@ -1685,7 +1692,7 @@ export function createManagedConversationService(
         await accept(context, work.view.turnId, result);
       }
     } catch (error) {
-      // cancelTurn signals only after durably settling the turn as cancelled.
+      // Cancellation settles the turn. Shutdown and pause leave an interrupted retry queued.
       if (error === cancelledPreparation) return;
       const preparationReason =
         error instanceof ConversationPreparationError && error.cause instanceof Error
@@ -1694,6 +1701,22 @@ export function createManagedConversationService(
       await transaction(context, async (state) => {
         const current = (await state.get('conversation-work', work.view.turnId))!;
         if (current.phase === 'settled') return;
+        if (
+          deadlineError &&
+          error === deadlineError &&
+          current.phase === 'queued' &&
+          !current.requestRef &&
+          !current.view.runId &&
+          !current.cancelRequested &&
+          !current.background &&
+          (!current.trigger || current.trigger.kind === 'human') &&
+          (await requireConversation(state, conversationId)).purpose === 'history' &&
+          humanMessage(await state.message(conversationId, current.view.messageId))
+        ) {
+          // Reuse the durable turn and its request key. The next dispatch rechecks authority.
+          await update(state, current, { reason: retryingPreparation });
+          return;
+        }
         if (error instanceof ContinuationUnavailable && current.requestRef && !current.view.runId) {
           await deleteWorkRequest(state.tx, current.view.turnId);
           delete current.requestRef;
@@ -1730,6 +1753,7 @@ export function createManagedConversationService(
       timing.stop();
       if (timeout) clearTimeout(timeout);
       preparationCancels.delete(work.view.turnId);
+      retryCancels.delete(cancelPreparation);
     }
   }
   function tick() {
@@ -3565,6 +3589,7 @@ export function createManagedConversationService(
             sourceRef: input.sourceRef,
             ...(input.transcriptOnly && { transcriptOnly: true }),
           });
+          await input.beforeCommit?.(state.tx);
           await state.insert('conversation-external', externalKey, {
             digest: digest(input),
             messageId: message.messageId,
@@ -3615,6 +3640,7 @@ export function createManagedConversationService(
     async tryPauseDispatch(isIdle) {
       if (closed || stopping || dispatchPaused || !isIdle()) return false;
       dispatchPaused = true;
+      for (const cancel of retryCancels) cancel();
       await Promise.allSettled([...lanes.values()]);
       if (!stopping && isIdle()) return true;
       dispatchPaused = false;
@@ -3624,6 +3650,7 @@ export function createManagedConversationService(
     close() {
       return (closing ??= (async () => {
         stopping = true;
+        for (const cancel of retryCancels) cancel();
         titleShutdown.abort();
         clearInterval(timer);
         try {

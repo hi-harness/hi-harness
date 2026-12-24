@@ -947,6 +947,9 @@ button .hh-loading {
   font-size: 12px;
   margin-top: 5px;
 }
+.steering-status.danger {
+  color: var(--danger);
+}
 .bubble {
   font-size: 14px;
   line-height: 21px;

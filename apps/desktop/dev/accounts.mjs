@@ -721,6 +721,9 @@ export function desktopAccounts(
               )) ||
             (request.method === 'POST' &&
               target === '/v1/runtime-profiles/codex/default-connection');
+          const cancelTurnRoute =
+            request.method === 'POST' &&
+            /^\/v1\/conversations\/[a-zA-Z0-9_-]+\/turns\/[a-f0-9-]{36}\/cancel$/.test(target);
           const modelUsageRoute =
             (request.method === 'POST' &&
               ['/v1/model-usage/operations', '/v1/model-usage/prompt-settings'].includes(target)) ||
@@ -746,6 +749,7 @@ export function desktopAccounts(
             !goalUpdatesV2Route &&
             !memoryRoute &&
             !activityRoute &&
+            !cancelTurnRoute &&
             !modelUsageRoute &&
             !runtimeProfileRoute &&
             !deviceManagementRoute &&

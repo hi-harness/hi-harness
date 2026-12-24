@@ -18,6 +18,12 @@ For `antigravity` and `gemini`, the Client SDK reads settings with `GET /v1/harn
 
 If `savedCredentialUnreadable` is true, the CLI can use its native sign-in. Ask the administrator to reset the saved key with `{ "clear": true }` before replacing it.
 
+## Check a sidechat input after a timeout
+
+When a sidechat times out preparing a user message before dispatch, the Runtime keeps the original turn at the front of the queue. It rechecks authorization and retries preparation once. A slow retry waits for completion, cancellation or service restart. For example, “Continue” queues behind the original question. When the snapshot includes `retryingPreparationTurnId`, show progress and use `cancelTurn(conversationId, retryingPreparationTurnId)` to stop only that turn. Do not resend the question.
+
+Earlier versions could close a turn before dispatch. Only those failed inputs show `preparationTimedOut: true` on the message. They require manual resubmission if still needed. Neither flag authorizes replay when delivery is uncertain.
+
 ## Send several quotes in one request
 
 In Desktop, select text and choose **Add to conversation**, or use the reply arrow for a whole message. Each selection is added in order. Select a marker to comment, or open the quote count in the composer to review, edit, or remove individual entries. With a valid quote, both the message and comments are optional. For a message with an empty body, Desktop copies `(No message body)` and shows the same placeholder when you quote the whole message again. The model still receives the original quoted material. After sending, open the count to read the snapshots and choose one to return to its source.
