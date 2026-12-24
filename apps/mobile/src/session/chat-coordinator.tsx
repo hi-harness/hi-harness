@@ -32,6 +32,7 @@ import { isAuthError, useConnection } from './connection-manager';
 import { getMobileDatabase } from '../storage/profiles';
 import {
   mergeEarlierMessages,
+  mergeLiveSnapshot,
   mergeRunSummaries,
   sanitizeReferenceTitle,
   selectHistoryPageCursor,
@@ -106,6 +107,7 @@ export interface ChatCoordinatorValue {
   prepareReference(sourceId: string, id: string): Promise<MessageReference | null>;
 }
 
+const historyPageSize = 40;
 const ChatCoordinatorContext = createContext<ChatCoordinatorValue | null>(null);
 
 function makeClientMessageId(): string {
@@ -220,7 +222,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
 
   const clientRef = useRef<ChatClientInstance | null>(null);
   const watchSubRef = useRef<ChatSubscription | null>(null);
-  const loadedLimitRef = useRef(40);
+  const loadedEarlierRef = useRef(false);
   const snapshotRef = useRef<ChatSnapshot | null>(null);
   snapshotRef.current = snapshot;
   const targetRef = useRef<ActiveChatTarget>(target);
@@ -404,24 +406,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
       }
       const scopeKey = currentScopeKeyRef.current;
       setSnapshot((prev) => {
-        // Preserve already-loaded earlier history pages if live refresh returned only latest window
-        const messages =
-          prev &&
-          prev.conversationId === incoming.conversationId &&
-          prev.messages.length > incoming.messages.length &&
-          loadedLimitRef.current > 40
-            ? mergeEarlierMessages(
-                prev.messages.slice(0, prev.messages.length - incoming.messages.length),
-                incoming.messages,
-              )
-            : incoming.messages;
-        const nextSnap: ChatSnapshot = { ...incoming, messages };
-        if (prev && messages !== incoming.messages) {
-          nextSnap.runs = mergeRunSummaries(prev.runs, incoming.runs);
-          if (prev.messageWindow) nextSnap.messageWindow = prev.messageWindow;
-          if (prev.nativeWindow) nextSnap.nativeWindow = prev.nativeWindow;
-          nextSnap.hasEarlier = prev.hasEarlier ?? false;
-        }
+        const nextSnap = loadedEarlierRef.current ? mergeLiveSnapshot(prev, incoming) : incoming;
         if (scopeKey) {
           writeCachedSnapshot(scopeKey, incoming.conversationId, nextSnap);
           if (incoming.purpose === 'main' || targetRef.current.kind === 'main') {
@@ -452,7 +437,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     async (chatTarget: ActiveChatTarget) => {
       watchSubRef.current?.close();
       watchSubRef.current = null;
-      loadedLimitRef.current = 40;
+      loadedEarlierRef.current = false;
       setChatError(null);
 
       const reqSeq = scopeGuardRef.current.beginTargetRequest();
@@ -491,7 +476,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
           try {
             const info = await c.mainConversation();
             if (!scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) return;
-            initialSnap = await c.get(info.conversationId, 40, { paged: true });
+            initialSnap = await c.get(info.conversationId, historyPageSize, { paged: true });
           } catch (err) {
             if (!scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) return;
             if (isAuthError(err)) throw err;
@@ -507,7 +492,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
               // No runtime profile yet; fall back to Gateway core main conversation if any
               const mainConv = await activeSession.transport.gateway.main();
               if (!scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) return;
-              initialSnap = await c.get(mainConv.conversationId, 40, { paged: true });
+              initialSnap = await c.get(mainConv.conversationId, historyPageSize, { paged: true });
             } else {
               initialSnap = await c.main(ready.profileId);
             }
@@ -516,7 +501,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
           try {
             const info = await c.goalConversationInfo(chatTarget.goalId);
             if (!scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) return;
-            initialSnap = await c.get(info.conversationId, 40, { paged: true });
+            initialSnap = await c.get(info.conversationId, historyPageSize, { paged: true });
           } catch (err) {
             if (!scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) return;
             if (isAuthError(err)) throw err;
@@ -526,7 +511,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
             initialSnap = await c.goalConversation(chatTarget.goalId, ready.profileId);
           }
         } else {
-          initialSnap = await c.get(chatTarget.conversationId, 40, { paged: true });
+          initialSnap = await c.get(chatTarget.conversationId, historyPageSize, { paged: true });
         }
 
         if (!scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) return;
@@ -536,7 +521,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
         const subscription = c.watch(initialSnap.conversationId, {
           ...(initialSnap.cursor ? { cursor: initialSnap.cursor } : {}),
           paged: true,
-          limit: () => loadedLimitRef.current,
+          limit: () => historyPageSize,
           onSnapshot: (updated) => applyLiveSnapshot(updated, epoch, reqSeq),
           onState: (state) => {
             if (scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) setSyncState(state);
@@ -635,9 +620,9 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     const seq = scopeGuardRef.current.currentTargetRequest();
     setLoadingEarlier(true);
     try {
-      const page = await c.get(current.conversationId, 40, cursor);
+      const page = await c.get(current.conversationId, historyPageSize, cursor);
       if (!scopeGuardRef.current.isTargetRequestCurrent(epoch, seq)) return;
-      loadedLimitRef.current += 40;
+      loadedEarlierRef.current = true;
       setSnapshot((prev) => {
         if (!prev || prev.conversationId !== current.conversationId) return prev;
         return {

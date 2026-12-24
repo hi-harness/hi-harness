@@ -236,6 +236,27 @@ export function mergeEarlierMessages(
   return merged;
 }
 
+/** Keep the loaded prefix when the newest page slides forward during a live refresh. */
+export function mergeLiveSnapshot(
+  previous: ChatSnapshot | null,
+  incoming: ChatSnapshot,
+): ChatSnapshot {
+  if (!previous || previous.conversationId !== incoming.conversationId || !incoming.hasEarlier)
+    return incoming;
+  const firstId = incoming.messages[0]?.id;
+  const boundary = previous.messages.findIndex((message) => message.id === firstId);
+  // After a long disconnect, keep the fresh cursor so a gap can be paged back in.
+  if (boundary < 0) return incoming;
+  return {
+    ...incoming,
+    messages: [...previous.messages.slice(0, boundary), ...incoming.messages],
+    runs: mergeRunSummaries(previous.runs, incoming.runs),
+    ...(previous.messageWindow && { messageWindow: previous.messageWindow }),
+    ...(previous.nativeWindow && { nativeWindow: previous.nativeWindow }),
+    hasEarlier: previous.hasEarlier ?? false,
+  };
+}
+
 /**
  * Select a single, mutually exclusive Gateway history cursor for loading earlier messages (B2).
  * Gateway strictly rejects combining `beforeSeq`, `beforeMessageId`, and `nativeCursor`.

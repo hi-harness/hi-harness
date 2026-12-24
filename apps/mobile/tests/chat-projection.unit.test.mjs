@@ -12,6 +12,7 @@ import {
   runLinks,
   visibleReplyIds,
   mergeEarlierMessages,
+  mergeLiveSnapshot,
   mergeRunSummaries,
   sanitizeReferenceTitle,
   selectHistoryPageCursor,
@@ -363,6 +364,65 @@ test('UI-02: resolveComposerAction enforces single source of truth across idle, 
     }).disabled,
     true,
   );
+});
+
+test('a live page sliding forward keeps older pages and replaces overlapping messages and runs', () => {
+  const previous = {
+    conversationId: 'chat',
+    messages: Array.from({ length: 240 }, (_, i) => ({ id: String(i + 61) })),
+    messageWindow: { firstSeq: 61, lastSeq: 100 },
+    hasEarlier: true,
+    runs: [{ runId: 'old' }, { runId: 'current', status: 'running' }],
+  };
+  const incoming = {
+    conversationId: 'chat',
+    messages: Array.from({ length: 40 }, (_, i) => ({ id: String(i + 262), text: 'fresh' })),
+    messageWindow: { firstSeq: 262, lastSeq: 301 },
+    hasEarlier: true,
+    runs: [{ runId: 'current', status: 'succeeded' }],
+    cursor: 'latest',
+  };
+  const result = mergeLiveSnapshot(previous, incoming);
+  assert.deepEqual(result.messages, [...previous.messages.slice(0, 201), ...incoming.messages]);
+  assert.deepEqual(result.runs, [previous.runs[0], ...incoming.runs]);
+  assert.equal(result.cursor, 'latest');
+  assert.deepEqual(selectHistoryPageCursor(result), {
+    paged: true,
+    source: 'conversation',
+    beforeSeq: 61,
+  });
+});
+
+test('live refresh preserves native pagination only for overlapping pages in the same chat', () => {
+  const previous = {
+    conversationId: 'chat',
+    messages: [{ id: 'old' }, { id: 'shared' }],
+    nativeWindow: { next: 'older' },
+    hasEarlier: true,
+  };
+  const incoming = {
+    conversationId: 'chat',
+    messages: [{ id: 'shared' }, { id: 'new' }],
+    nativeWindow: { next: 'latest' },
+    hasEarlier: true,
+  };
+  assert.deepEqual(selectHistoryPageCursor(mergeLiveSnapshot(previous, incoming)), {
+    paged: true,
+    source: 'native',
+    nativeCursor: 'older',
+  });
+  // An older page can advance the cursor without adding visible messages.
+  const hidden = mergeLiveSnapshot({ ...previous, messages: [{ id: 'shared' }] }, incoming);
+  assert.equal(selectHistoryPageCursor(hidden).nativeCursor, 'older');
+  const exhausted = mergeLiveSnapshot({ ...previous, hasEarlier: false }, incoming);
+  assert.equal(selectHistoryPageCursor(exhausted), null);
+  for (const fresh of [
+    { ...incoming, conversationId: 'other' },
+    { ...incoming, messages: [{ id: 'after-gap' }] },
+    { ...incoming, hasEarlier: false },
+  ]) {
+    assert.deepEqual(mergeLiveSnapshot(previous, fresh), fresh);
+  }
 });
 
 test('B2: selectHistoryPageCursor picks exactly one mutually exclusive cursor across product and native boundaries', () => {
