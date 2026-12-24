@@ -134,7 +134,10 @@ export function RunStepsTimeline({
       : 'done';
   const summary =
     state === 'done'
-      ? t(`已完成 ${steps.length} 个步骤`, `${steps.length} steps completed`)
+      ? t(
+          `已完成 ${steps.length} 个步骤`,
+          steps.length === 1 ? '1 step completed' : `${steps.length} steps completed`,
+        )
       : statuses[state];
   return (
     <View style={{ gap: 8 }}>

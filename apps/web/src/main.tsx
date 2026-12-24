@@ -1,6 +1,6 @@
 import { useState, useEffect, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
-import { defaultPalettes, type ColorMode } from './tokens/index';
+import { webVariables, type ColorMode } from './tokens/index';
 import {
   ThemeProvider,
   LocaleProvider,
@@ -82,9 +82,7 @@ function App() {
     toggleTheme: () => setMode(mode === 'dark' ? 'light' : 'dark'),
     toggleLanguage: () => setLocale(locale === 'zh-CN' ? 'en' : 'zh-CN'),
   };
-  const colors = Object.fromEntries(
-    Object.entries(defaultPalettes[mode]).map(([k, v]) => ['--' + k, v]),
-  ) as CSSProperties;
+  const colors = webVariables(mode) as CSSProperties;
   return (
     <ThemeProvider mode={mode}>
       <LocaleProvider locale={locale}>
@@ -147,83 +145,99 @@ function Connect({
           </button>
         </div>
       </header>
-      <main className="pair">
-        <Brand welcomeSize={hosts.length ? 62 : 112} />
-        <h1>{t('连接你的主机', 'Connect to a host')}</h1>
-        <p>
-          {t(
-            '在桌面端「设置 → 多端连接」生成 Hub 或加密直连配对码，扫码或粘贴链接连接。',
-            'On desktop, open Settings → Multi-device. Scan the Hub or encrypted Direct pairing code, or paste its link.',
-          )}
-        </p>
-        <ConnectionStatusBanner
-          state={busy ? 'connecting' : 'offline'}
-          transport="Hub E2EE / Direct E2EE"
-        />
-        {error && (
-          <p role="alert">
+      <main className="pair pairing">
+        <section className="pair-intro">
+          <Brand welcomeSize={88} />
+          <h1>{t('连接你的主机', 'Connect to your desktop')}</h1>
+          <p>
             {t(
-              '操作失败，请检查配对链接、浏览器支持和主机状态。',
-              'Check your pairing link, browser support and host status.',
-            )}{' '}
-            {error}
+              '在桌面端打开「设置 → 多端连接」，生成直连或 Hub 配对码。用这台设备扫码，也可以粘贴配对链接。',
+              'Open Settings → Multi-device on your desktop. Generate a Direct or Hub pairing code, then scan it here or paste its link.',
+            )}
           </p>
-        )}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            open(uri, name);
-            setUri('');
-          }}
-        >
-          <DeviceField name={name} setName={setName} />
-          <PairingScanner
-            disabled={busy}
-            onPair={(value) => {
-              setUri('');
-              void open(value, name);
-            }}
-          />
-          <label htmlFor="uri">{t('配对链接', 'Pairing link')}</label>
-          <input
-            id="uri"
-            autoComplete="off"
-            type="password"
-            placeholder="hhpair://… / https://…#/pair?d=…"
-            value={uri}
-            onChange={(e) => setUri(e.target.value)}
-          />
-          <button className="primary" disabled={busy || !uri.trim()}>
-            {t('连接', 'Pair & Connect')}
+          <div className="pair-trust">
+            <Icon name="lock" size={16} />
+            {t('端到端加密', 'End-to-end encrypted')}
+          </div>
+        </section>
+        <section className="pair-panel">
+          {busy && <ConnectionStatusBanner state="connecting" transport="Hub E2EE / Direct E2EE" />}
+          {error && (
+            <p role="alert">
+              {t(
+                '操作失败，请检查配对链接、浏览器支持和主机状态。',
+                'Check your pairing link, browser support and host status.',
+              )}{' '}
+              {error}
+            </p>
+          )}
+          {!!hosts.length && (
+            <section>
+              <h3>{t('已保存的主机', 'Saved hosts')}</h3>
+              {hosts.map((host) => (
+                <div key={host.profileId} className="row saved">
+                  <button disabled={busy} onClick={() => open(host)}>
+                    {host.hostName}
+                    <small>{host.accountId}</small>
+                    <StatusPill host={host} />
+                  </button>
+                  <button
+                    className="danger"
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        confirm(t('移除此主机和本机密钥？', 'Remove this host and its local key?'))
+                      )
+                        remove(host.profileId);
+                    }}
+                  >
+                    {t('移除', 'Remove')}
+                  </button>
+                </div>
+              ))}
+            </section>
+          )}
+          <details open={!hosts.length || !!error}>
+            <summary>
+              {t('配对新主机', 'Pair a new host')}
+              <Icon name="chevron-down" size={18} />
+            </summary>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                open(uri, name);
+                setUri('');
+              }}
+            >
+              <DeviceField name={name} setName={setName} />
+              <PairingScanner
+                disabled={busy}
+                onPair={(value) => {
+                  setUri('');
+                  void open(value, name);
+                }}
+              />
+              <label className="separator" htmlFor="uri">
+                {t('或粘贴配对链接', 'Or paste a pairing link')}
+              </label>
+              <input
+                id="uri"
+                autoComplete="off"
+                type="password"
+                placeholder="hhpair://… / https://…#/pair?d=…"
+                value={uri}
+                onChange={(e) => setUri(e.target.value)}
+              />
+              <button className="primary" disabled={busy || !uri.trim()}>
+                {t('连接', 'Pair & Connect')}
+              </button>
+            </form>
+          </details>
+          <button className="demo" disabled={busy} onClick={demo}>
+            {t('试用离线演示', 'Try the offline demo')}
+            <Icon name="chevron-right" size={15} />
           </button>
-        </form>
-        {!!hosts.length && (
-          <section>
-            <h3>{t('已保存的主机', 'Saved hosts')}</h3>
-            {hosts.map((host) => (
-              <div key={host.profileId} className="row saved">
-                <button disabled={busy} onClick={() => open(host)}>
-                  {host.hostName}
-                  <small>{host.accountId}</small>
-                  <StatusPill host={host} />
-                </button>
-                <button
-                  className="danger"
-                  disabled={busy}
-                  onClick={() => {
-                    if (confirm(t('移除此主机和本机密钥？', 'Remove this host and its local key?')))
-                      remove(host.profileId);
-                  }}
-                >
-                  {t('移除', 'Remove')}
-                </button>
-              </div>
-            ))}
-          </section>
-        )}
-        <button className="demo" disabled={busy} onClick={demo}>
-          {t('离线演示模式', 'Demo Mode')}
-        </button>
+        </section>
       </main>
     </div>
   );

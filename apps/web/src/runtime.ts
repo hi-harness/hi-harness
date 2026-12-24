@@ -8,6 +8,10 @@ import type {
   RuntimeApproval,
   RuntimeApprovalDecision,
   AttentionItem,
+  GoalSummary,
+  GoalUpdate,
+  Task,
+  TaskConfirmationReply,
 } from '@hi-harness/contracts';
 import {
   chatAttachmentUploadPath,
@@ -18,19 +22,29 @@ import {
   createChatClient,
   createIngestionClient,
 } from '@hi-harness/client-sdk';
-import type { ApprovalDecision, RunStep } from './ui/index';
+import type { ApprovalDecision, ApprovalRequest, RunStep } from './ui/index';
 export type Agent = Pick<AgentView, 'agentId' | 'name'>;
 export type Conversation = Pick<
   ConversationView,
   'conversationId' | 'title' | 'purpose' | 'goalId'
 >;
-export interface WorkItem {
-  title: string;
-  state: string;
-  goalId?: string | null;
-  taskId?: string;
-  worker?: string;
-}
+export type GoalItem = Pick<GoalSummary, 'title' | 'state' | 'goalId' | 'description'>;
+export type TaskItem = Pick<
+  Task,
+  | 'title'
+  | 'state'
+  | 'goalId'
+  | 'conversationId'
+  | 'taskId'
+  | 'worker'
+  | 'revision'
+  | 'confirmation'
+>;
+type Work = [readonly GoalItem[], readonly TaskItem[], readonly TaskItem[]];
+type Update = Pick<
+  GoalUpdate,
+  'updateId' | 'title' | 'content' | 'goalTitle' | 'conversationId' | 'publishedAt'
+>;
 type Notice = Pick<AttentionItem, 'title' | 'summary' | 'createdAt' | 'conversationId'> & {
   seen?: boolean;
 };
@@ -112,6 +126,22 @@ export type Snapshot = Pick<
   | 'messages'
   | 'events'
 >;
+export function approvalRequest({ kind, details }: RuntimeApproval): ApprovalRequest {
+  // Only use the compact presentation if it preserves every detail of the request.
+  if (
+    kind === 'command' &&
+    details &&
+    typeof details === 'object' &&
+    'command' in details &&
+    typeof details.command === 'string' &&
+    (details.cwd === undefined || typeof details.cwd === 'string') &&
+    Object.keys(details).every((key) => key === 'command' || key === 'cwd')
+  ) {
+    return { type: 'shell_command', command: details.command, cwd: details.cwd ?? '' };
+  }
+  return { type: 'tool_call', tool: kind, parameters: JSON.stringify(details, null, 2) };
+}
+
 export function runDetails(chat: Snapshot) {
   const approvals = new Map<string, RuntimeApproval>(),
     steps = new Map<string, RunStep>();
@@ -170,7 +200,7 @@ export function runtime(connection: Connection, agentId: string) {
     permission: async (id: string, profileId: string, permission: Permission) => {
       await chat.selectRuntime(id, { profileId, permission });
     },
-    async work(): Promise<(readonly WorkItem[])[]> {
+    async work(): Promise<Work> {
       const [goals, tasks, pending] = await Promise.all([
         chat.goals(),
         chat.allTasks(),
@@ -181,6 +211,12 @@ export function runtime(connection: Connection, agentId: string) {
         tasks.items.filter((t) => t.state !== 'awaiting_confirmation'),
         pending.items,
       ];
+    },
+    async progress(): Promise<readonly Update[]> {
+      return (await chat.goalUpdates()).items;
+    },
+    async confirmTask(taskId: string, reply: TaskConfirmationReply) {
+      await chat.confirmTask(taskId, reply);
     },
     async feed(): Promise<Notice[]> {
       const [notices, updates, activity] = await Promise.all([

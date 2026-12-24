@@ -39,9 +39,13 @@ _Enter the Host Token only on your computer. Keep the token, pairing codes, and 
 Open [hi harness Web](https://web.hi-harness.com/). Check that the address is `https://web.hi-harness.com/` before pairing.
 
 1. On your computer, follow the [Direct](#direct) or [Relay Hub](#relay-hub) steps to generate a fresh pairing code for this browser.
-2. Click **Copy pairing link**, paste it into **Pairing link** on the Web page, and click **Pair & Connect**. You can also choose **Scan QR code**, allow camera access, and scan the code.
+2. Under **Pair a new host**, choose **Scan QR code** and allow camera access. To use a link instead, click **Copy pairing link** on the desktop, paste the link below the scan button, and click **Pair & Connect**.
 
 ![The Web client shows Scan QR code, a Pairing link field, and Pair & Connect.](../assets/multi-device/web-en.png)
+
+On your next visit, choose your computer under **Saved hosts** in the same browser profile. **Switch host** keeps the pairing so you can reconnect without a new code.
+
+Use the sidebar, or **Menu** on a narrow screen, to open **Main chat**, a goal chat, or a side chat. Use **Add attachment** beside the composer to send a file. Under **Work**, choose **Goals**, **Tasks**, or **Progress**. If a task needs your input, review the proposed next step and either approve it or enter feedback and choose **Request changes**.
 
 ## Connection help
 
