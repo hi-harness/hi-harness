@@ -128,3 +128,13 @@ Saving or clearing an API key keeps your existing Antigravity side chats and hos
 During initial setup, hi harness checks whether the Claude Code profile can start on the Runtime host, including profiles with a custom command. If no working CLI is available, a host administrator can select **Install** during setup or in **Settings → Runtime**. The Runtime installs and checks a private copy without changing the system `PATH`.
 
 Claude Code uses the host’s existing sign-in and settings. If you need to sign in, run the command shown in Claude Code’s setup drawer or details on the Runtime host, then select **Check again**. Choose **Set as runtime** when the profile is ready.
+
+### Kimi Code CLI in development builds
+
+Install Kimi Code CLI yourself on the Runtime host using the [official getting started guide](https://moonshotai.github.io/kimi-code/en/guides/getting-started.html). Development builds detect an existing `kimi` binary on the Runtime host’s `PATH` or an explicit `command` configured for the profile. hi harness does not bundle or auto-install Kimi Code CLI.
+
+Sign in on the Runtime host with `kimi login`. Model discovery alone does not confirm that the account can run inference: an account may list models and still return `AUTH_REQUIRED` (`-32000` / `model_authorization_failed`) on the first prompt if sign-in, subscription, or account access is missing. Run `kimi login` on the Runtime host and verify account access before retrying.
+
+The picker shows the models and model-specific thinking levels advertised by the CLI (for example `low`/`high`/`max` or `on`/`off`). Switching models never carries over an unsupported thinking level from the previous model. Sessions default to **Request approval** (`ask`) with one-time decisions; hi harness does not switch Kimi into `yolo` mode by default. Image and text file attachments are forwarded according to the capabilities advertised by the CLI.
+
+After a Runtime restart, Main Chat and Goal conversations start a new Kimi session on the next turn. hi harness rebuilds context from saved history. Side Chats can resume the previous native session. See the [Kimi Code CLI reference](../reference/runtimes.md#kimi-code-cli).

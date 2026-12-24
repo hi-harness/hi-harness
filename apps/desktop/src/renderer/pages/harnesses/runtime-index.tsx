@@ -94,7 +94,7 @@ export function RuntimeGroups({
     profiles.map((profile) => ({
       profile,
       value: profile.profileId,
-      icon: runtimeIcons[kind],
+      ...(runtimeIcons[kind] && { icon: runtimeIcons[kind] }),
       label: harnessLabels[kind],
       ...(profiles.length > 1 && { detail: profile.profileId }),
     })),
@@ -218,7 +218,7 @@ export function RuntimeGroups({
           >
             <SettingsListRow
               name={harnessLabels[r.kind]}
-              logo={runtimeIcons[r.kind]}
+              logo={runtimeIcons[r.kind] ?? <Icon name="chip" />}
               action={
                 r.action && (
                   <button
@@ -278,7 +278,11 @@ export function RuntimeGroups({
               .filter((r) => r.progress && r !== viewed)
               .map((r) => (
                 <button className="rt-running" key={r.kind} onClick={() => open(r)}>
-                  <img src={runtimeIcons[r.kind]} alt="" />
+                  {runtimeIcons[r.kind] ? (
+                    <img src={runtimeIcons[r.kind]} alt="" />
+                  ) : (
+                    <Icon name="chip" />
+                  )}
                   <span className="rt-run-name">{harnessLabels[r.kind]}</span>
                   {r.progress}
                 </button>
@@ -298,7 +302,9 @@ export function RuntimeGroups({
             <UiSelect
               appearance="compact"
               label={selector}
-              triggerIcon={main && <img src={main.icon} alt="" />}
+              triggerIcon={
+                main && (main.icon ? <img src={main.icon} alt="" /> : <Icon name="chip" />)
+              }
               value={main?.value ?? ''}
               disabled={locked || !choices.length}
               placeholder={t(choices.length ? 'settings.runtime.choose' : 'settings.runtime.none')}

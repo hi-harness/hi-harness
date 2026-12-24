@@ -1073,6 +1073,7 @@ export function ChatView({
     kind: string;
     model?: RuntimeModelSelection | null;
   } | null>(null);
+  const [dismissedKimiAuthKey, setDismissedKimiAuthKey] = useState<string>();
   const queuedExecution = useRef<
     | {
         patch: ExecutionSelectionPatch;
@@ -3817,9 +3818,11 @@ export function ChatView({
             <div className="runtime-progress" role="status">
               <strong>
                 {chat.failureReason
-                  ? Object.hasOwn(failureMessages, chat.failureReason)
-                    ? t(failureMessages[chat.failureReason])
-                    : undefined
+                  ? chat.failureReason === 'model_authorization_failed' && chat.kind === 'kimi'
+                    ? t('desktop.chat.kimiAuthorization')
+                    : Object.hasOwn(failureMessages, chat.failureReason)
+                      ? t(failureMessages[chat.failureReason])
+                      : undefined
                   : chat.status === 'failed'
                     ? t('desktop.chat.runFailedHint')
                     : t('desktop.chat.incompleteOutcome')}
@@ -3830,6 +3833,21 @@ export function ChatView({
                   {t('desktop.chat.viewRunDetails')}
                 </button>
               )}
+              {chat.status === 'failed' &&
+                chat.failureReason === 'model_authorization_failed' &&
+                chat.kind === 'kimi' &&
+                dismissedKimiAuthKey !== (chat.runId ?? chat.conversationId) && (
+                  <FeedbackToast
+                    blocking
+                    action={{
+                      children: t('desktop.chat.openRuntimeSettings'),
+                      onPress: () => onOpenSettings('runtime'),
+                    }}
+                    onDismiss={() => setDismissedKimiAuthKey(chat.runId ?? chat.conversationId)}
+                  >
+                    {t('desktop.chat.kimiAuthorization')}
+                  </FeedbackToast>
+                )}
             </div>
           )}
         {purpose !== 'main' && failedTools > 0 && chat?.runId && chat.status !== 'failed' && (

@@ -38,7 +38,7 @@ interface ReaderSetup {
 
 interface Registration<D> {
   label: string;
-  iconUrl: string;
+  iconUrl?: string;
   access: 'profile' | 'hostFiles';
   projects?: true;
   pageSize?: number;
@@ -52,7 +52,7 @@ const missingReader = () =>
   new ApplicationError('harness_cli_missing', 'Reference CLI is unavailable');
 
 async function hasCommand(
-  kind: 'pi' | 'codex' | 'dsh' | 'opencode',
+  kind: 'pi' | 'codex' | 'dsh' | 'opencode' | 'kimi',
   options: { command?: string; env?: NodeJS.ProcessEnv },
   { installations }: ReaderSetup,
 ) {
@@ -165,6 +165,17 @@ const registry: {
       return createHarness('opencode', options);
     },
   },
+  kimi: {
+    label: 'Kimi Code CLI',
+    access: 'profile',
+    enabled: (_, nativeHistory) => nativeHistory,
+    available: ({ options }, setup) => hasCommand('kimi', options, setup),
+    useConversationTranscript: () => true,
+    async open({ options }, { entry }) {
+      const { entryIdentity: _identity, ...resolved } = await entry('kimi', options, missingReader);
+      return createHarness('kimi', { ...options, ...resolved });
+    },
+  },
   dsh: {
     label: 'DeepSeek Harness',
     iconUrl: '/source-deepseek.svg',
@@ -253,7 +264,12 @@ export function referenceSource<K extends Driver['kind']>(
       throw error;
     }
   };
-  const source = { id: driver.kind + ':' + profileId, label, iconUrl, searchable: true };
+  const source = {
+    id: driver.kind + ':' + profileId,
+    label,
+    ...(iconUrl && { iconUrl }),
+    searchable: true,
+  };
   const open: Source['open'] = (context) => registration.open(driver, setup, context);
   if (projects) return { ...source, isAvailable, open };
   const flat = { ...source, profileId, crossProfile: true };

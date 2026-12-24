@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { isHhHistory, isRuntimeKind, dataScopeKey } from '@hi-harness/contracts';
+import { ApplicationError, isHhHistory, isRuntimeKind, dataScopeKey } from '@hi-harness/contracts';
 import {
   createHarness,
   harnessModelProtocols,
@@ -94,7 +94,7 @@ function configureRuntimeProfile(
 
   const geminiRoot = options.geminiDataRoot ?? options.harnessInstallations?.geminiDataRoot;
   async function entry(
-    kind: 'pi' | 'codex' | 'dsh' | 'antigravity' | 'claude-code' | 'opencode' | 'gemini',
+    kind: 'pi' | 'codex' | 'dsh' | 'antigravity' | 'claude-code' | 'opencode' | 'gemini' | 'kimi',
     native: { command?: string; commandArgs?: readonly string[]; env?: NodeJS.ProcessEnv },
     missingCliError = (): Error => new Error('harness_cli_missing'),
   ): Promise<{
@@ -132,7 +132,7 @@ function configureRuntimeProfile(
       commandArgs.push('--no-daemon');
     return {
       ...launch,
-      ...(kind === 'dsh' || kind === 'claude-code' || kind === 'opencode'
+      ...(kind === 'dsh' || kind === 'claude-code' || kind === 'opencode' || kind === 'kimi'
         ? { entryIdentity: await acpEntryIdentity(selected) }
         : {}),
       command: selected.command,
@@ -165,15 +165,22 @@ function configureRuntimeProfile(
             configured.kind === 'antigravity' ||
             configured.kind === 'gemini' ||
             configured.kind === 'claude-code' ||
-            configured.kind === 'dsh') &&
+            configured.kind === 'dsh' ||
+            configured.kind === 'kimi') &&
           (!configured.options.command ||
             configured.options.command === configured.kind ||
             (configured.kind === 'antigravity' && configured.options.command === 'agy') ||
             (configured.kind === 'claude-code' && configured.options.command === 'claude'))),
-    ...((configured.kind === 'dsh' || configured.kind === 'gemini' || openCodeAcp) && {
+    ...((configured.kind === 'dsh' ||
+      configured.kind === 'gemini' ||
+      configured.kind === 'kimi' ||
+      openCodeAcp) && {
       deferSessionCreation: true,
     }),
-    ...(openCodeAcp && { permissionModes: ['ask', 'full'] as const, reportsChildSessions: true }),
+    ...((openCodeAcp || configured.kind === 'kimi') && {
+      permissionModes: ['ask', 'full'] as const,
+      ...(openCodeAcp && { reportsChildSessions: true }),
+    }),
     ...(openCodeAcp && nativeHistory && { useConversationTranscript: true }),
     modelProtocols: protocols,
     desktopDefaultConnection: requireConnection === true,
@@ -184,6 +191,7 @@ function configureRuntimeProfile(
       configured.kind === 'gemini' ||
       configured.kind === 'claude-code' ||
       configured.kind === 'dsh' ||
+      configured.kind === 'kimi' ||
       (configured.kind === 'opencode' && configured.options.transport === 'acp'),
     ...(configured.kind === 'codex' || openCodeAcp
       ? { nativeSessionScope: 'thread' as const }
@@ -194,6 +202,7 @@ function configureRuntimeProfile(
     ...(configured.kind === 'pi' || openCodeAcp ? { defaultPermission: 'ask' as const } : {}),
     ...(configured.kind === 'antigravity' ? { defaultPermission: 'ask' as const } : {}),
     ...(configured.kind === 'gemini' ? { defaultPermission: 'ask' as const } : {}),
+    ...(configured.kind === 'kimi' ? { defaultPermission: 'ask' as const } : {}),
     ...(configured.kind === 'codex' &&
     (configured.options.approvalPolicy === undefined ||
       configured.options.approvalPolicy === 'on-request')
@@ -315,7 +324,8 @@ function configureRuntimeProfile(
           configured.kind === 'antigravity' ||
           configured.kind === 'gemini' ||
           configured.kind === 'claude-code' ||
-          configured.kind === 'dsh'
+          configured.kind === 'dsh' ||
+          configured.kind === 'kimi'
         )
           throw new Error('runtime_custom_model_unsupported');
         connectionProfile = {
@@ -441,6 +451,21 @@ function configureRuntimeProfile(
           const { entryIdentity: identity, ...resolved } = await entry(config.kind, config.options);
           entryIdentity = identity;
           harness = createHarness(config.kind, {
+            ...config.options,
+            ...resolved,
+          });
+        } else if (config.kind === 'kimi') {
+          const { entryIdentity: identity, ...resolved } = await entry(
+            'kimi',
+            config.options,
+            () =>
+              new ApplicationError(
+                'harness_cli_missing',
+                'No usable Kimi Code CLI installation was found',
+              ),
+          );
+          entryIdentity = identity;
+          harness = createHarness('kimi', {
             ...config.options,
             ...resolved,
           });

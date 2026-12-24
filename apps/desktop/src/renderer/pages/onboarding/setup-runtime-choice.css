@@ -107,7 +107,7 @@
   position: relative;
   transition: transform 0.23s ease;
 }
-.gd-logo img {
+.gd-logo :is(img, svg) {
   width: 29px;
   height: 29px;
   max-width: none;
@@ -431,7 +431,7 @@ html:is(.dark, [data-theme='dark']) .gd-logo:is([data-id='opencode'], [data-id='
   .gd-panel .gd-logo {
     width: 26px;
   }
-  .gd-panel .gd-logo:not([data-id='codex']) img {
+  .gd-panel .gd-logo:not([data-id='codex']) :is(img, svg) {
     width: 25px;
     height: 25px;
   }

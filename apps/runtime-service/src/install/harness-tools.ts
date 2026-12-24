@@ -75,6 +75,7 @@ export async function acpEntryIdentity(
 }
 
 export type InstallKind = InstallableHarnessKind;
+export type DiscoverableHarnessKind = InstallKind | 'kimi';
 // Keep the original four installable statuses while including optional drivers selected by the distribution.
 export const harnessKinds = installableHarnessKinds.filter(
   (kind) =>
@@ -89,7 +90,7 @@ export function claudeCodeLoginCommand(entry: Entry) {
 }
 
 const direct = (command: string): Entry => ({ command, args: [] });
-const executableNames = (kind: InstallKind): readonly string[] =>
+const executableNames = (kind: DiscoverableHarnessKind): readonly string[] =>
   kind === 'antigravity'
     ? ['agy', 'antigravity']
     : kind === 'claude-code'
@@ -490,12 +491,16 @@ export async function probeHarnessVersion(entry: Entry) {
   }
 }
 
-export async function probeHarness(kind: InstallKind, entry: Entry, signal?: AbortSignal) {
+export async function probeHarness(
+  kind: DiscoverableHarnessKind,
+  entry: Entry,
+  signal?: AbortSignal,
+) {
   const result = await inspectHarness(kind, entry, signal);
   return typeof result === 'string' ? result : undefined;
 }
 
-async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSignal) {
+async function inspectHarness(kind: DiscoverableHarnessKind, entry: Entry, signal?: AbortSignal) {
   try {
     if (signal?.aborted) return;
     if (kind === 'claude-code') {
@@ -515,7 +520,13 @@ async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSig
         }
       });
     }
-    if (kind === 'pi' || kind === 'dsh' || kind === 'antigravity' || kind === 'gemini') {
+    if (
+      kind === 'pi' ||
+      kind === 'dsh' ||
+      kind === 'antigravity' ||
+      kind === 'gemini' ||
+      kind === 'kimi'
+    ) {
       return await withPrivateTempDirectory(async (cwd) => {
         const env = installEnvironment(cwd);
         if (kind === 'dsh') {
@@ -759,7 +770,10 @@ export function createHarnessInstallations(
       }),
     ]);
   }
-  async function* candidates(kind: InstallKind, signal?: AbortSignal): AsyncGenerator<Entry> {
+  async function* candidates(
+    kind: DiscoverableHarnessKind,
+    signal?: AbortSignal,
+  ): AsyncGenerator<Entry> {
     if (kind === 'opencode' || kind === 'claude-code') {
       // Prefer the host's unqualified command, even when an earlier directory has only opencode2.
       const path = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute);
@@ -773,7 +787,7 @@ export function createHarnessInstallations(
         yield direct(entry.command);
       if (saved.lastVerified && isAbsolute(saved.lastVerified)) yield direct(saved.lastVerified);
       if (saved.fallback && isAbsolute(saved.fallback)) yield direct(saved.fallback);
-    } else {
+    } else if (kind !== 'kimi') {
       yield managedEntry(kind, root(kind));
       const otherVersions = (await listDirectories(tools))
         .filter((name) => {
@@ -902,7 +916,7 @@ export function createHarnessInstallations(
     refreshingProbes.clear();
   }
   function runFreshProbe(
-    kind: InstallKind,
+    kind: DiscoverableHarnessKind,
     entry: Entry,
     versionOnly: boolean,
     cacheKey: string,
@@ -916,7 +930,8 @@ export function createHarnessInstallations(
       kind !== 'antigravity' &&
       kind !== 'gemini' &&
       kind !== 'dsh' &&
-      kind !== 'claude-code'
+      kind !== 'claude-code' &&
+      kind !== 'kimi'
         ? kind === 'codex'
           ? versionForStatus(entry.command)
           : probeHarnessVersion(entry)
@@ -948,7 +963,7 @@ export function createHarnessInstallations(
     );
   }
   async function cachedProbe(
-    kind: InstallKind,
+    kind: DiscoverableHarnessKind,
     entry: Entry,
     versionOnly: boolean,
     signal?: AbortSignal,
@@ -969,7 +984,7 @@ export function createHarnessInstallations(
     }
     return runFreshProbe(kind, entry, versionOnly, cacheKey, revision, signal);
   }
-  function probe(kind: InstallKind, entry: Entry, signal?: AbortSignal) {
+  function probe(kind: DiscoverableHarnessKind, entry: Entry, signal?: AbortSignal) {
     if (signal) return inspectHarness(kind, entry, signal);
     const key = JSON.stringify([kind, entry.command, entry.args]);
     const existing = probes.get(key);
@@ -985,7 +1000,7 @@ export function createHarnessInstallations(
   let findingCodex: Promise<Found | undefined> | undefined;
   let inspectingCodex: Promise<Found | undefined> | undefined;
   function discover(
-    kind: InstallKind,
+    kind: DiscoverableHarnessKind,
     versionOnly = false,
     signal?: AbortSignal,
     transport?: 'http' | 'acp',
@@ -1000,7 +1015,7 @@ export function createHarnessInstallations(
       findingCodex = undefined;
     }));
   }
-  async function* installedEntries(kind: InstallKind, signal?: AbortSignal) {
+  async function* installedEntries(kind: DiscoverableHarnessKind, signal?: AbortSignal) {
     if (!selectedHarnesses().includes(kind) || signal?.aborted) return;
     const seen = new Set<string>();
     for await (const entry of candidates(kind, signal)) {
@@ -1022,7 +1037,7 @@ export function createHarnessInstallations(
     }
   }
   async function find(
-    kind: InstallKind,
+    kind: DiscoverableHarnessKind,
     versionOnly = false,
     signal?: AbortSignal,
     transport?: 'http' | 'acp',
@@ -1222,7 +1237,7 @@ export function createHarnessInstallations(
     },
     discover,
     // Source pickers only need a candidate. Probing a CLI stays on the execution path.
-    async hasEntry(kind: InstallKind) {
+    async hasEntry(kind: DiscoverableHarnessKind) {
       for await (const _ of installedEntries(kind)) return true;
       return false;
     },

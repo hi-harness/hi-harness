@@ -1434,6 +1434,20 @@ export const zhCN = {
     '使用服务主机上的 Antigravity CLI（agy），可用已有登录或 Gemini API Key。',
   'settings.harnessSettings.usesYourConfiguredGemini':
     '使用本机已安装的 Gemini CLI（gemini）及其账号或 API Key 模型。',
+  'settings.harnessSettings.usesYourConfiguredKimi':
+    '使用服务主机上已安装的 Kimi Code CLI（kimi）及其登录状态和模型。',
+  'settings.harnessSettings.kimiExternalInstallHint':
+    'Kimi Code CLI 需要在服务主机上单独安装，当前版本不提供内置安装。',
+  'settings.harnessSettings.kimiCliMissing':
+    '服务主机上未检测到可用的 Kimi Code CLI。请先在服务主机安装 kimi，然后点击「重新检测」。',
+  'settings.harnessSettings.kimiAuthRequired':
+    'Kimi Code CLI 需要授权或检查账号权限。请在服务主机运行 kimi login 并确认订阅状态，然后重试。',
+  'settings.harnessSettings.kimiSignIn':
+    '请在服务主机的终端运行以下命令登录，并确认账号有可用的访问权限，然后点击「重新检测」。',
+  'settings.harnessSettings.kimiCopyCommand': '复制命令',
+  'settings.harnessSettings.kimiDocsLink': '查看 Kimi Code CLI 文档 ↗',
+  'settings.harnessSettings.kimiModelDiscoveryNote':
+    '成功列出模型不代表当前账号一定可以发起对话；如首次发送提示授权失败，请检查登录状态和订阅权限。',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
   'settings.harnessSettings.antigravitySignIn':
     '可沿用已有登录。如需登录，在服务主机运行 agy acp --login，然后重新检查。',
@@ -2469,6 +2483,7 @@ export const zhCN = {
   'settings.onboarding.checking': '检测中',
   'settings.onboarding.unverified': '待核实',
   'settings.onboarding.needsConfiguration': '需配置',
+  'settings.onboarding.needsSignIn': '需登录',
   'settings.onboarding.notInstalled': '未安装',
   'settings.onboarding.installFirst': '请先安装 {name}',
   'settings.onboarding.disconnected': '未接入',
@@ -3181,6 +3196,8 @@ export const zhCN = {
   'desktop.chat.historySummaryOnlyNotice': '正在续接原生会话；此前的历史聊天原文未导入。',
   'desktop.chat.quota': '模型额度已用完，请换一个可用模型',
   'desktop.chat.authorization': '模型授权失败，请检查模型凭据或访问权限',
+  'desktop.chat.kimiAuthorization':
+    'Kimi Code CLI 授权失败。请在服务主机运行 kimi login，并确认当前账号的订阅或访问权限。',
   'desktop.chat.rateLimit': '模型请求受到限流，请稍后重试或换一个模型',
   'desktop.chat.contextLength': '会话内容超出模型容量，请缩短输入或换一个模型',
   'desktop.chat.modelUnavailable': '模型服务暂时不可用，请稍后重试或换一个模型',
@@ -3341,6 +3358,7 @@ export const zhCN = {
   'desktop.modelPicker.switchRuntime': '切换到 {name}',
   'desktop.modelPicker.effort.default': '默认',
   'desktop.modelPicker.effort.off': '关闭',
+  'desktop.modelPicker.effort.on': '开启',
   'desktop.modelPicker.effort.none': '关闭',
   'desktop.modelPicker.effort.minimal': '极低',
   'desktop.modelPicker.effort.low': '低',
@@ -5608,6 +5626,20 @@ export const en = {
     'Uses Antigravity CLI (agy) on the Runtime host with your existing sign-in or a Gemini API key.',
   'settings.harnessSettings.usesYourConfiguredGemini':
     'Uses your installed Gemini CLI (gemini) and account or API key models.',
+  'settings.harnessSettings.usesYourConfiguredKimi':
+    'Uses your installed Kimi Code CLI (kimi), sign-in state, and models on the service host.',
+  'settings.harnessSettings.kimiExternalInstallHint':
+    'Kimi Code CLI must be installed separately on the service host. Managed installation is not available yet.',
+  'settings.harnessSettings.kimiCliMissing':
+    'No usable Kimi Code CLI was found on the service host. Install kimi on the service host, then select Check again.',
+  'settings.harnessSettings.kimiAuthRequired':
+    'Kimi Code CLI requires sign-in or account access. Run kimi login on the service host and check your subscription, then try again.',
+  'settings.harnessSettings.kimiSignIn':
+    'Run the command below in a terminal on the service host to sign in, verify your account access, and then select Check again.',
+  'settings.harnessSettings.kimiCopyCommand': 'Copy command',
+  'settings.harnessSettings.kimiDocsLink': 'View Kimi Code CLI docs ↗',
+  'settings.harnessSettings.kimiModelDiscoveryNote':
+    'Listing models does not confirm prompt access. If the first message fails with an authorization error, check your sign-in state and subscription.',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
   'settings.harnessSettings.antigravitySignIn':
     'Use your existing sign-in or run agy acp --login on the Runtime host, then click Check again.',
@@ -6764,6 +6796,7 @@ export const en = {
   'settings.onboarding.checking': 'Checking',
   'settings.onboarding.unverified': 'Unverified',
   'settings.onboarding.needsConfiguration': 'Needs configuration',
+  'settings.onboarding.needsSignIn': 'Needs sign-in',
   'settings.onboarding.notInstalled': 'Not installed',
   'settings.onboarding.installFirst': 'Please install {name} first',
   'settings.onboarding.disconnected': 'Disconnected',
@@ -7527,6 +7560,8 @@ export const en = {
   'desktop.chat.quota': 'Model quota reached. Select another available model.',
   'desktop.chat.authorization':
     'Model authentication failed. Check the model credentials and access.',
+  'desktop.chat.kimiAuthorization':
+    'Kimi Code CLI authorization failed. Run kimi login on the service host and verify your subscription or account access.',
   'desktop.chat.rateLimit':
     'Model requests are rate-limited. Try again later or choose another model.',
   'desktop.chat.contextLength':
@@ -7706,6 +7741,7 @@ export const en = {
   'desktop.modelPicker.switchRuntime': 'Switch to {name}',
   'desktop.modelPicker.effort.default': 'Default',
   'desktop.modelPicker.effort.off': 'Off',
+  'desktop.modelPicker.effort.on': 'On',
   'desktop.modelPicker.effort.none': 'None',
   'desktop.modelPicker.effort.minimal': 'Minimal',
   'desktop.modelPicker.effort.low': 'Low',

@@ -66,6 +66,7 @@ test('beginAgentScan batches /v1/runtime-profiles?view=selection and falls back 
     { kind: 'antigravity', desktopMain: undefined },
     { kind: 'gemini', desktopMain: undefined },
     { kind: 'dsh', desktopMain: undefined },
+    { kind: 'kimi', desktopMain: undefined },
   ];
   const calls: Array<{
     kind: RuntimeKind | undefined;
@@ -106,6 +107,27 @@ test('beginAgentScan batches /v1/runtime-profiles?view=selection and falls back 
   ]);
   assert.deepEqual(fallback.profiles, [codex]);
   assert.deepEqual(fallback.failedKinds, ['pi']);
+});
+
+test('beginAgentScan discovers Kimi as the only ready runtime without managed installation', async () => {
+  const kimi = profile('kimi', 'kimi', 'ready');
+  const calls: Array<{
+    kind: RuntimeKind | undefined;
+    desktopMain: boolean | 'selection' | undefined;
+  }> = [];
+  const scan = beginAgentScan('scan-kimi-only', false, {
+    readProfiles: async (kind, desktopMain) => {
+      calls.push({ kind, desktopMain });
+      if (kind === 'kimi' || kind === undefined) return [kimi];
+      return [];
+    },
+    readInstallations: installations,
+  });
+  await Promise.all(scan.catalog.map(({ read }) => read));
+  await setImmediate();
+  assert.ok(calls.some((call) => call.kind === 'kimi' && call.desktopMain === undefined));
+  assert.deepEqual(scan.profiles, [kimi]);
+  assert.deepEqual(scan.failedKinds, []);
 });
 
 test('maybePrewarmStep2Codex gates and dedupes per identity', async () => {

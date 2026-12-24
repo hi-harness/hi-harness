@@ -128,3 +128,13 @@ OpenCode 2.x 先加载最近的历史消息，向前翻页时再读取更早的�
 首次设置时，hi harness 会检测服务主机能否用当前配置启动 Claude Code，也会检测自定义启动命令。如果没有可用的 CLI，主机管理员可以在首次设置时或**设置 → Runtime** 中点击**安装**。Runtime 会在自己的目录中安装并检测 Claude Code，不修改系统 `PATH`。
 
 Claude Code 会沿用服务主机上的登录状态和设置。如需登录，请在服务主机的终端运行 Claude Code 引导面板或详情中显示的命令，再点击**重新检测**。配置就绪后，点击**设为 Runtime**。
+
+### Kimi Code CLI（开发版）
+
+请按[官方入门指南](https://moonshotai.github.io/kimi-code/en/guides/getting-started.html)在 Runtime 主机上自行安装 Kimi Code CLI。开发版会检测 Runtime 主机 `PATH` 上已有的 `kimi` 可执行文件，或为配置显式指定的 `command`。hi harness 不随包内置，也不提供托管安装。
+
+在 Runtime 主机终端执行 `kimi login` 完成登录。请注意：模型列表能够返回并不代表账号具备推理权限——部分账号可以列出模型，但首次发送消息时仍可能因登录失效、订阅或账号访问受限返回 `AUTH_REQUIRED`（`-32000` / `model_authorization_failed`）。请在 Runtime 主机上执行 `kimi login` 并确认账号权限后再重试。
+
+模型选择器会动态展示 CLI 宣告的模型及其各自的思考强度档位（例如 `low`/`high`/`max` 或 `on`/`off`）；切换模型时不会把上一个模型不支持的档位带入新选择。会话默认使用 **请求批准**（`ask`）并按单次决定审批，hi harness 不会默认将 Kimi 切换到 `yolo` 模式。图片与文本附件会按 CLI 宣告的能力进行转发。
+
+Runtime 重启后，主聊和 Goal 对话会在下一轮开启新的 Kimi 会话，hi harness 会从已保存的历史记录重建上下文。旁聊可以恢复原来的原生会话。详见 [Kimi Code CLI 参考](../reference/runtimes.md#kimi-code-cli)。

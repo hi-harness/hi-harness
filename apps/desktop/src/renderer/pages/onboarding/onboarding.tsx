@@ -47,6 +47,8 @@ import { LocalNameForm } from '../accounts/account-form.js';
 import { changeIdentity, useAccountLoginOptions } from '../accounts/accounts.js';
 import { accountRequest, desktopIdentity } from '../../host/account-client.js';
 import { client, runtimeConnection, runtimeRecoveryRevision } from '../../host/chat-client.js';
+import { KimiSetupCard } from '../harnesses/kimi-setup-card.js';
+import { classifyKimiUnavailable } from '../harnesses/kimi-status.js';
 import type { CodexCliProgress } from '../harnesses/harness-settings.js';
 import { harnessLabels, runtimeDisplayOrder, runtimeSearch } from '../harnesses/runtime-labels.js';
 import { useScreenView } from '../../host/analytics.js';
@@ -100,7 +102,13 @@ type AgentScan = {
 // The selection catalog includes default profiles even when the CLI is missing.
 // Probe these profiles directly so a working custom command also remains selectable.
 function needsProfileProbe(kind: RuntimeKind) {
-  return kind === 'dsh' || kind === 'claude-code' || kind === 'gemini' || kind === 'antigravity';
+  return (
+    kind === 'kimi' ||
+    kind === 'dsh' ||
+    kind === 'claude-code' ||
+    kind === 'gemini' ||
+    kind === 'antigravity'
+  );
 }
 
 export function scanSelectionProfiles(
@@ -457,7 +465,7 @@ function AgentSelection({
       }
     | undefined
   >(scan.current?.codexResult);
-  const [drawer, setDrawer] = useState<'codex' | 'claude-code'>();
+  const [drawer, setDrawer] = useState<'codex' | 'claude-code' | 'kimi'>();
   const [more, setMore] = useState(false);
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
@@ -519,12 +527,13 @@ function AgentSelection({
     (item) =>
       !checkingKind(item.kind) &&
       !item.recovering &&
-      isInstallableHarnessKind(item.kind) &&
-      !isInstalling(tasks[item.kind]) &&
-      !setup.active[item.kind] &&
-      (needsProfileProbe(item.kind) ||
-        (item.kind === 'opencode' && installed.unsupportedOpenCode) ||
-        installed[item.kind] !== false) &&
+      (item.kind === 'kimi' ||
+        (isInstallableHarnessKind(item.kind) &&
+          !isInstalling(tasks[item.kind]) &&
+          !setup.active[item.kind] &&
+          (needsProfileProbe(item.kind) ||
+            (item.kind === 'opencode' && installed.unsupportedOpenCode) ||
+            installed[item.kind] !== false))) &&
       (item.availability === 'ready' || (item.kind === 'codex' && codex?.state === 'ready')) &&
       (item.kind !== 'codex' ||
         !bridge ||
@@ -820,14 +829,16 @@ function AgentSelection({
 
   const rows = runtimeDisplayOrder.map((kind) => {
     const entries = ready.filter((item) => item.kind === kind);
-    const task = tasks[kind];
+    const managed = isInstallableHarnessKind(kind);
+    const task = managed ? tasks[kind] : undefined;
     const transfer = isInstalling(task) ? task : undefined;
-    const progress = setup.active[kind];
+    const progress = managed ? setup.active[kind] : undefined;
     const pending = !!progress || !!transfer || (kind === 'codex' && codexAction === 'install');
     const checking = checkingKind(kind);
     const nativeCodex = kind === 'codex' && !!bridge && (!!codex || !!installed.canManage);
     const failed =
-      failedKinds.includes(kind) || (unverified.includes(kind) && installed[kind] === undefined);
+      failedKinds.includes(kind) ||
+      (managed && unverified.includes(kind) && installed[kind] === undefined);
     const recovering = profiles.some((item) => item.kind === kind && item.recovering);
     const missing =
       !entries.length &&
@@ -835,6 +846,7 @@ function AgentSelection({
       !recovering &&
       !checking &&
       !failed &&
+      managed &&
       installed.canManage === true &&
       (nativeCodex ? codex?.state === 'missing' && codex.canInstall : installed[kind] === false);
     return {
@@ -906,15 +918,25 @@ function AgentSelection({
       kind === 'opencode' && installed[kind] === false ? installed.unsupportedOpenCode : undefined;
     const canConnect = (kind === 'openclaw' || kind === 'opencode') && installed[kind] === true;
     const repair = nativeCodex && codex?.state === 'failed' && codex.canInstall;
+    const kimiUnavailableKind =
+      kind === 'kimi'
+        ? classifyKimiUnavailable(
+            profiles.find((entry) => entry.kind === kind && entry.unavailableReason)
+              ?.unavailableReason,
+          )
+        : undefined;
     const signIn = nativeCodex && codex?.state === 'login';
-    const estimate = installed.installPlans?.[kind]?.estimatedBytes;
+    const estimate = isInstallableHarnessKind(kind)
+      ? installed.installPlans?.[kind]?.estimatedBytes
+      : undefined;
     return (entries.length ? entries : [undefined]).map((item, index) => {
       const model = item && runtimeModel(item);
       const configurable =
         index === 0 &&
         !missing &&
         !repair &&
-        ((nativeCodex && !!codex && codex.state !== 'missing') ||
+        ((kind === 'kimi' && !item) ||
+          (nativeCodex && !!codex && codex.state !== 'missing') ||
           (kind === 'claude-code' && installed[kind] === true && !!installed.canManage));
       const expanded = configurable && drawer === kind && !checking && !pending;
       function statusText() {
@@ -928,9 +950,11 @@ function AgentSelection({
           return t('settings.harnessSettings.opencodeVersionUnsupported', {
             version: incompatible.version,
           });
+        if (kimiUnavailableKind === 'auth') return t('settings.onboarding.needsSignIn');
         if (signIn) return t('settings.codexAccount.signedOut');
         if (missing && estimate) return Math.round(estimate / 1e6) + ' MB';
-        if (missing || installed[kind] === false) return t('settings.onboarding.notInstalled');
+        if (missing || (isInstallableHarnessKind(kind) && installed[kind] === false))
+          return t('settings.onboarding.notInstalled');
         return canConnect
           ? t('settings.harnessSettings.disconnected')
           : t('settings.onboarding.needsConfiguration');
@@ -955,7 +979,10 @@ function AgentSelection({
           else void connect(kind);
         } else if (signIn && windowsCliLogin) {
           void configureCodex('login');
-        } else if (configurable && (kind === 'claude-code' || kind === 'codex')) {
+        } else if (
+          configurable &&
+          (kind === 'kimi' || kind === 'claude-code' || kind === 'codex')
+        ) {
           setDrawer(expanded ? undefined : kind);
         } else if (canConnect) void connect(kind);
       }
@@ -974,7 +1001,7 @@ function AgentSelection({
           progress={transfer && <RuntimeTransfer progress={transfer} mini showSpeed />}
           onSelect={choose}
           action={
-            transfer?.cancellable && attemptId ? (
+            isInstallableHarnessKind(kind) && transfer?.cancellable && attemptId ? (
               <Button
                 className="gd-action"
                 size="sm"
@@ -1006,7 +1033,19 @@ function AgentSelection({
         >
           {expanded && (
             <div className="gd-tools">
-              {kind === 'codex' && codex ? (
+              {kind === 'kimi' ? (
+                <KimiSetupCard
+                  compact
+                  status={
+                    failed
+                      ? 'error'
+                      : profiles.some((entry) => entry.kind === kind)
+                        ? 'unavailable'
+                        : 'disconnected'
+                  }
+                  unavailableKind={kimiUnavailableKind}
+                />
+              ) : kind === 'codex' && codex ? (
                 <>
                   {codex.path && codex.version && (
                     <div className="gd-cli">

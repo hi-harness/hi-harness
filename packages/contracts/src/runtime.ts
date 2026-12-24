@@ -10,6 +10,7 @@ export const runtimeKinds = [
   'antigravity',
   'gemini',
   'dsh',
+  'kimi',
 ] as const;
 export const installableHarnessKinds = [
   'codex',
