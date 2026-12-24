@@ -23,6 +23,7 @@ export interface Control {
 export type SteerDeliveryPhase = 'pending' | 'sending' | 'accepted' | 'not_delivered' | 'unknown';
 export type Steering = {
   messageId: string;
+  quoteFingerprint?: string;
   principalId: string;
   runId?: string;
   phase?: SteerDeliveryPhase;
@@ -30,6 +31,8 @@ export type Steering = {
 };
 export type Delivery = {
   fingerprint: string;
+  /** Optional for receipts written before quote retries were independent of prompt versions. */
+  quoteFingerprint?: string;
   origin: RequestContext;
   messageId: string;
   status: 'queued' | 'held' | 'steering';

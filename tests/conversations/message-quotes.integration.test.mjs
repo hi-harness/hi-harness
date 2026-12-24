@@ -539,6 +539,104 @@ for (const kind of ['send', 'steer']) {
   });
 }
 
+for (const kind of ['send', 'steer']) {
+  test('equivalent quote encodings share one ' + kind + ' across retries and races', async (t) => {
+    const f = await fixture(t);
+    const run = kind === 'steer' ? await f.start() : undefined;
+    const submit = (fields) =>
+      f.request('/v1/chat/conversations/' + f.id + (run ? '/steer' : '/messages'), 'POST', {
+        ...(run && { runId: run.runId }),
+        clientMessageId: 'encoding',
+        text: 'Explain',
+        ...fields,
+      });
+    const [modern, legacy] = await Promise.all([submit({ quotes: [f.p] }), submit({ quote: f.p })]);
+    const id = row(modern, 'encoding').id;
+    assert.equal(row(legacy, 'encoding').id, id);
+    for (const fields of [{ quote: f.p }, { quotes: [f.p] }]) {
+      assert.equal(row(await submit(fields), 'encoding').id, id);
+    }
+    await assert.rejects(submit({ quote: f.q }), { status: 409 });
+    f.hold?.resolve();
+    assert.equal(row(await f.done(3), 'encoding').id, id);
+    assert.equal(f.steers.length, run ? 1 : 0);
+  });
+}
+
+test('modern quote retries keep hidden input, metadata, and ownership checks after restart', async (t) => {
+  const f = await fixture(t);
+  const request = {
+    conversationId: f.id,
+    clientMessageId: 'metadata',
+    text: 'Explain\n\nPrivate context',
+    displayText: 'Explain',
+    quotes: [f.p],
+    references: [{ sourceId: 'fixture', id: 'r', sourceLabel: 'Chat', title: 'Example' }],
+    eventReference: { eventId: 'e', title: 'Example' },
+  };
+  const send = (changes = {}, context = owner) =>
+    f.chat.append(context, { ...request, ...changes }, 'receipt');
+  const receipt = await send();
+  await f.done(3);
+  await f.restart();
+  const before = await f.state();
+  assert.deepEqual(await send({ quote: f.p, quotes: undefined }), receipt);
+  assert.deepEqual(
+    await send({
+      references: [{ id: 'r', title: 'Example', sourceLabel: 'Chat', sourceId: 'fixture' }],
+      eventReference: { title: 'Example', eventId: 'e' },
+    }),
+    receipt,
+  );
+  for (const changes of [
+    { text: 'Explain\n\nChanged context' },
+    { displayText: 'Changed' },
+    { eventReference: undefined },
+    { references: [] },
+    { quotes: [{ mode: 'message', messageId: f.p.messageId }] },
+  ]) {
+    await assert.rejects(send(changes), { code: 'conflict' });
+  }
+  await assert.rejects(send({}, { ...owner, principalId: 'bob' }), { code: 'forbidden' });
+  await unchanged(f, before);
+});
+
+test('retrying a whole native quote uses its accepted snapshot after the source disappears', async (t) => {
+  const f = await fixture(t);
+  const imported = await f.imported();
+  f.id = imported.conversationId;
+  const whole = { mode: 'message', messageId: imported.messages[0].id };
+  const submit = (id) => f.send([whole], 'Explain', id, { response: 'receipt' });
+  const first = await submit('native');
+  await f.done(3);
+  f.remote.messages = [];
+  assert.deepEqual(await submit('native'), first);
+  await assert.rejects(submit('new'), { status: 400 });
+  assert.equal(f.calls.length, 3);
+});
+
+test('a pre-upgrade receipt can still verify a native quote that has left history', async (t) => {
+  const f = await fixture(t);
+  const imported = await f.imported();
+  f.id = imported.conversationId;
+  const whole = { mode: 'message', messageId: imported.messages[0].id };
+  const quote = freeze(imported.messages[0], whole);
+  const { message } = await f.conversations.deliver(owner, {
+    conversationId: f.id,
+    clientMessageId: 'before-upgrade',
+    wake: 'now',
+    text: legacyPrompt(quote, 'Explain'),
+    displayText: 'Explain',
+    quote,
+  });
+  await f.done(3);
+  f.remote.messages = [];
+  const retry = (body) => f.send([whole], body, 'before-upgrade', { response: 'receipt' });
+  assert.deepEqual(await retry('Explain'), { messageId: message.messageId });
+  await assert.rejects(retry('Changed'), { status: 409 });
+  assert.equal(f.calls.length, 3);
+});
+
 test('a singular quote with a comment uses the ordered quote template', async (t) => {
   const f = await fixture(t);
   await f.post({ quote: f.q, text: 'Explain' });

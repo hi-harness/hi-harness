@@ -23,6 +23,7 @@ import {
   visibleQuoteText,
   readMessageQuotes,
   type MessageQuote,
+  type MessageQuoteInput,
   dataScopeKey,
   runtimeSessionConfigurationKey,
   type ChatMessage,
@@ -57,6 +58,7 @@ import {
   ContinuationUnavailable,
   ConversationPreparationError,
   createManagedConversationService,
+  quoteRequest,
   unconfirmedExecution,
   preparationTimeout,
   retryingPreparation,
@@ -165,6 +167,17 @@ async function readRun(tx: StorageTransaction, context: RequestContext, runId: s
 
 const sessionsCollection = 'conversation-runtime-sessions';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+// Do not include resolved source text or template versions in a client's request identity.
+function quoteIdentity(item: MessageQuoteInput | MessageQuote) {
+  return [
+    item.mode,
+    item.messageId,
+    item.mode === 'selection' ? item.text : null,
+    item.comment ?? null,
+  ];
+}
+
 const now = () => new Date().toISOString();
 const sidechatReviewWindowMs = 24 * 60 * 60_000;
 
@@ -2752,35 +2765,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       };
     });
   }
-  async function quotedInput(
+  async function resolveQuotes(
     context: RequestContext,
-    input: import('./chat-api.js').AppendMessageInput,
-    operation: 'send' | 'steer',
-  ): Promise<import('@hi-harness/contracts').SendMessageInput> {
-    const { quote, quotes, ...message } = input;
-    if (quote === undefined && quotes === undefined) return message;
-    const items = parseMessageQuoteFields({ quote, quotes });
-    if (!items.length) return message;
-    if (
-      typeof message.text !== 'string' ||
-      (message.displayText !== undefined && typeof message.displayText !== 'string')
-    )
-      throw new ApplicationError('invalid_request', 'Invalid message body');
-    const body = message.text.trim() ? message.text : '';
-    let minimumLength = body.length;
-    if (minimumLength > messageInputLimit)
-      throw new ApplicationError('invalid_request', 'Message too long');
-    const id = input.conversationId;
-    const display = message.displayText ?? body;
-    // An SDK retry after an upgrade can turn a legacy quote into a one-element quotes array.
-    const legacyCompatible = items.length === 1 && !items[0]!.comment && !!body && !!display.trim();
-    const { purpose, legacyQuote } = await quoteContext(
-      context,
-      id,
-      quote === undefined && legacyCompatible
-        ? { clientMessageId: input.clientMessageId, operation }
-        : undefined,
-    );
+    id: string,
+    purpose: ConversationView['purpose'],
+    items: MessageQuoteInput[],
+    bodyLength: number,
+  ) {
+    let minimumLength = bodyLength;
     // A native merge or a synthesized legacy final can supply a bubble without a stored row.
     const full = purpose === 'history' || items.some((q) => q.messageId.startsWith('assistant-'));
     const sources = new Map<string, ChatMessage>();
@@ -2816,10 +2808,57 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ...(comment ? { comment } : {}),
       });
     }
-    // Delivery fingerprints and steer retries include the exact rendered text of legacy requests.
-    const singular = quote !== undefined || legacyQuote ? snapshots[0] : undefined;
+    return snapshots;
+  }
+
+  async function quotedInput(
+    context: RequestContext,
+    input: import('./chat-api.js').AppendMessageInput,
+    operation: 'send' | 'steer',
+  ): Promise<import('@hi-harness/contracts').SendMessageInput & { [quoteRequest]?: string }> {
+    const { quote, quotes, ...message } = input;
+    if (quote === undefined && quotes === undefined) return message;
+    const items = parseMessageQuoteFields({ quote, quotes });
+    if (!items.length) return message;
+    if (
+      typeof message.text !== 'string' ||
+      (message.displayText !== undefined && typeof message.displayText !== 'string')
+    )
+      throw new ApplicationError('invalid_request', 'Invalid message body');
+    const body = message.text.trim() ? message.text : '';
+    if (body.length > messageInputLimit)
+      throw new ApplicationError('invalid_request', 'Message too long');
+    const id = input.conversationId;
+    const display = message.displayText ?? body;
+    const displayText = display.trim() ? display : '';
+    // Delivery checks display text and reference metadata separately after schema validation.
+    const fingerprint = hash([body, items.map(quoteIdentity)]);
+    const {
+      purpose,
+      saved,
+      fingerprint: previous,
+    } = await quoteContext(context, id, input.clientMessageId, operation);
+    if (saved && previous === fingerprint) {
+      return {
+        ...message,
+        text: saved.text,
+        displayText,
+        [quoteRequest]: fingerprint,
+        ...(saved.quotes?.length
+          ? { quotes: saved.quotes }
+          : saved.quote && { quote: saved.quote }),
+      };
+    }
+    // A pre-fingerprint receipt must still verify the submitted body against its prompt.
+    // Only use frozen source data when the ordered selection and comments match exactly.
+    const prior = saved && readMessageQuotes(saved);
+    const reuse =
+      prior?.length === items.length && hash([body, prior.map(quoteIdentity)]) === fingerprint;
+    const snapshots = reuse ? prior : await resolveQuotes(context, id, purpose, items, body.length);
+    const useSingular = reuse ? !saved?.quotes?.length : quote !== undefined;
+    const singular = useSingular ? snapshots[0] : undefined;
     const rendered =
-      singular && legacyCompatible
+      singular && !singular.comment && body && displayText
         ? await createPromptService().render({
             id: 'conversation.message-quote',
             version: '1.1.0',
@@ -2831,8 +2870,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     return {
       ...message,
       text: rendered.text,
-      displayText: display.trim() ? display : '',
-      ...(singular ? { quote: singular } : { quotes: snapshots }),
+      displayText,
+      [quoteRequest]: fingerprint,
+      ...(singular ? { quote: singular } : { quotes: [...snapshots] }),
     };
   }
   const sidechatSources = (context: RequestContext) =>

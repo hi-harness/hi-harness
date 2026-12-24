@@ -310,17 +310,43 @@ function quotesKey(quotes: readonly MessageQuote[] | undefined) {
   return quotes?.length ? JSON.stringify(quotes) : undefined;
 }
 
+// Only the chat adapter can supply this identity. It must never come from a wire field.
+export const quoteRequest = Symbol('quoteRequest');
+type QuotedRequest = { [quoteRequest]?: string };
+
+function sameMessageContent(
+  message: MessageView,
+  input: SendMessageInput,
+  sameQuoteRequest = false,
+) {
+  return (
+    (sameQuoteRequest ||
+      (message.text === input.text &&
+        JSON.stringify(message.quote) === JSON.stringify(input.quote) &&
+        quotesKey(message.quotes) === quotesKey(input.quotes))) &&
+    message.displayText === input.displayText &&
+    JSON.stringify(message.references) === JSON.stringify(input.references) &&
+    JSON.stringify(message.eventReference) === JSON.stringify(input.eventReference)
+  );
+}
+
 function deliveryFingerprint(
   context: RequestContext,
   input: DeliverMessageInput,
-  transcriptOnly: boolean = input.transcriptOnly === true,
+  {
+    transcriptOnly = input.transcriptOnly,
+    content = input,
+  }: {
+    transcriptOnly?: boolean;
+    content?: Pick<MessageView, 'text' | 'quote' | 'quotes'>;
+  } = {},
 ) {
   return digest([
-    input.text,
-    ...(input.quotes?.length
-      ? [input.quotes, input.displayText]
-      : input.quote
-        ? [input.quote, input.displayText]
+    content.text,
+    ...(content.quotes?.length
+      ? [content.quotes, input.displayText]
+      : content.quote
+        ? [content.quote, input.displayText]
         : input.displayText !== undefined
           ? [input.displayText]
           : []),
@@ -353,7 +379,7 @@ async function matchesLegacyTranscriptReceipt(
     !input.transcriptOnly ||
     !input.legacyTranscriptReceipt ||
     previous.status !== 'held' ||
-    previous.fingerprint !== deliveryFingerprint(context, input, false)
+    previous.fingerprint !== deliveryFingerprint(context, input, { transcriptOnly: false })
   )
     return false;
   const { messageKey, sourceRef } = input.legacyTranscriptReceipt(previous.messageId);
@@ -672,6 +698,7 @@ export function createManagedConversationService(
     principalId: string,
     message: MessageView,
     runId: string,
+    quoteFingerprint?: string,
   ) {
     await state.insert(activeSteeringCollection, requestKey, {
       conversationId: message.conversationId,
@@ -681,6 +708,7 @@ export function createManagedConversationService(
     });
     await state.insert('conversation-steering', requestKey, {
       messageId: message.messageId,
+      ...(quoteFingerprint && { quoteFingerprint }),
       principalId,
       runId,
       phase: 'pending',
@@ -1895,12 +1923,7 @@ export function createManagedConversationService(
         if ((background || previous.background) && !sameAuthority(previous.origin, context))
           throw new ApplicationError('forbidden', 'Background owner mismatch');
         if (
-          message.text !== input.text ||
-          message.displayText !== input.displayText ||
-          JSON.stringify(message.references) !== JSON.stringify(input.references) ||
-          JSON.stringify(message.quote) !== JSON.stringify(input.quote) ||
-          quotesKey(message.quotes) !== quotesKey(input.quotes) ||
-          JSON.stringify(message.eventReference) !== JSON.stringify(input.eventReference) ||
+          !sameMessageContent(message, input) ||
           JSON.stringify(previous.trigger) !== JSON.stringify(input.trigger) ||
           JSON.stringify(previous.background) !== JSON.stringify(background)
         )
@@ -2672,7 +2695,7 @@ export function createManagedConversationService(
         return { status: 'deferred' };
       return candidate;
     },
-    async deliver(context, input, dispatchPermission) {
+    async deliver(context, input: DeliverMessageInput & QuotedRequest, dispatchPermission) {
       if (input.eventReference !== undefined) {
         const parsed = MessageEventReferenceSchema.safeParse(input.eventReference);
         if (!parsed.success)
@@ -2706,6 +2729,7 @@ export function createManagedConversationService(
       await deps.authorizeDispatch(context);
       const requestKey = digest([input.conversationId, input.clientMessageId]);
       const fingerprint = deliveryFingerprint(context, input);
+      const quoteFingerprint = input[quoteRequest];
       const pause = backgroundTrigger(input.trigger)
         ? await checkBackgroundPause(context)
         : undefined;
@@ -2746,10 +2770,15 @@ export function createManagedConversationService(
         if (previous) {
           if (!sameAuthority(previous.origin, context))
             throw new ApplicationError('forbidden', 'Delivery owner mismatch');
-          if (
-            previous.fingerprint !== fingerprint &&
-            !(await matchesLegacyTranscriptReceipt(state, context, input, previous))
-          )
+          let matches = previous.fingerprint === fingerprint;
+          if (!matches && quoteFingerprint && previous.quoteFingerprint === quoteFingerprint) {
+            // Another encoding can win the race after quoteContext read an empty slot.
+            // Substitute only its frozen prompt and quotes. All other delivery fields must match.
+            const saved = (await state.message(input.conversationId, previous.messageId))!;
+            matches =
+              previous.fingerprint === deliveryFingerprint(context, input, { content: saved });
+          }
+          if (!matches && !(await matchesLegacyTranscriptReceipt(state, context, input, previous)))
             throw new ApplicationError('conflict', 'Message key reused with different content');
           return { duplicate: true };
         }
@@ -2769,12 +2798,7 @@ export function createManagedConversationService(
           if (
             oldWork.background ||
             input.wake !== 'now' ||
-            message.text !== input.text ||
-            message.displayText !== input.displayText ||
-            JSON.stringify(message.references) !== JSON.stringify(input.references) ||
-            JSON.stringify(message.quote) !== JSON.stringify(input.quote) ||
-            quotesKey(message.quotes) !== quotesKey(input.quotes) ||
-            JSON.stringify(message.eventReference) !== JSON.stringify(input.eventReference) ||
+            !sameMessageContent(message, input) ||
             JSON.stringify(oldWork.trigger) !== JSON.stringify(input.trigger)
           )
             throw new ApplicationError('conflict', 'Message key reused with different content');
@@ -2872,6 +2896,7 @@ export function createManagedConversationService(
         const status = runId ? 'steering' : input.wake === 'now' ? 'queued' : 'held';
         await state.insert('conversation-deliveries', requestKey, {
           fingerprint,
+          ...(quoteFingerprint && { quoteFingerprint }),
           origin: structuredClone(context),
           messageId: message.messageId,
           status,
@@ -3484,7 +3509,8 @@ export function createManagedConversationService(
         });
       });
     },
-    async steer(context, input) {
+    async steer(context, input: SendMessageInput & { runId: string } & QuotedRequest) {
+      const quoteFingerprint = input[quoteRequest];
       if (input.eventReference !== undefined) {
         const parsed = MessageEventReferenceSchema.safeParse(input.eventReference);
         if (!parsed.success)
@@ -3519,15 +3545,12 @@ export function createManagedConversationService(
           if (previous.principalId !== context.principalId)
             throw new ApplicationError('forbidden', 'Steering owner mismatch');
           const message = (await state.message(input.conversationId, previous.messageId))!;
-          if (
-            message.text !== input.text ||
-            message.displayText !== input.displayText ||
-            JSON.stringify(message.references) !== JSON.stringify(input.references) ||
-            JSON.stringify(message.quote) !== JSON.stringify(input.quote) ||
-            quotesKey(message.quotes) !== quotesKey(input.quotes) ||
-            JSON.stringify(message.eventReference) !== JSON.stringify(input.eventReference) ||
-            message.steering?.runId !== input.runId
-          )
+          const matches = sameMessageContent(
+            message,
+            input,
+            !!quoteFingerprint && quoteFingerprint === previous.quoteFingerprint,
+          );
+          if (!matches || message.steering?.runId !== input.runId)
             throw new ApplicationError('conflict', 'Steering key reused');
           return { message, dispatch: false as const };
         }
@@ -3571,7 +3594,14 @@ export function createManagedConversationService(
           ...(input.quotes?.length ? { quotes: structuredClone(input.quotes) } : {}),
           steering: { runId: input.runId, receipt: { status: 'unknown' } },
         });
-        await admitSteer(state, requestKey, context.principalId, message, input.runId);
+        await admitSteer(
+          state,
+          requestKey,
+          context.principalId,
+          message,
+          input.runId,
+          quoteFingerprint,
+        );
         return { message, dispatch: true as const, requestKey };
       });
       if (!admitted.dispatch) return admitted.message;
@@ -3783,15 +3813,15 @@ export function createManagedConversationService(
   function quoteContext(
     context: RequestContext,
     conversationId: string,
-    retry?: { clientMessageId: string; operation: 'send' | 'steer' },
+    clientMessageId: string,
+    operation: 'send' | 'steer',
   ) {
     return read(context, async (state) => {
       const { purpose } = await requireConversation(state, conversationId);
-      if (!retry) return { purpose, legacyQuote: false };
-      // Only select the original encoding. Delivery and steering still check ownership and content.
+      // Reuse an accepted snapshot even if the original native message has since disappeared.
       const receipt = await state.get(
-        retry.operation === 'send' ? 'conversation-deliveries' : 'conversation-steering',
-        digest([conversationId, retry.clientMessageId]),
+        operation === 'send' ? 'conversation-deliveries' : 'conversation-steering',
+        digest([conversationId, clientMessageId]),
       );
       if (
         !receipt ||
@@ -3799,9 +3829,9 @@ export function createManagedConversationService(
           ? !sameAuthority(receipt.origin, context)
           : receipt.principalId !== context.principalId)
       )
-        return { purpose, legacyQuote: false };
+        return { purpose };
       const saved = await state.message(conversationId, receipt.messageId);
-      return { purpose, legacyQuote: !!saved?.quote && !saved.quotes?.length };
+      return { purpose, saved, fingerprint: receipt.quoteFingerprint };
     });
   }
   return { service, quoteContext };
