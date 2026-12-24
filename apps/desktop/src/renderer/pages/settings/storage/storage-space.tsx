@@ -2,7 +2,7 @@ import { FeedbackToast } from '../../../ui/result-toast.js';
 import { desktopBridge, installedWindows, windowsRequest } from '../../../host/desktop-bridge.js';
 import { t } from '../../../i18n/locale.js';
 import { LoadingLabel } from '../../../ui/loading.js';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { desktopIdentity } from '../../../host/account-client.js';
 import { SettingsFormDialog } from '../settings-form-dialog.js';
 import { StorageInstancesSection } from './storage-instances.js';
@@ -73,9 +73,11 @@ export function useStorageSpace(active: boolean) {
   const [notice, setNotice] = useState('');
   const [previewValid, setPreviewValid] = useState(false);
   const running = useRef(false);
+  const visit = useRef<symbol | null>(null);
 
   const update = useCallback(async (cleanup?: { kind: CleanupKind; id: string }) => {
-    if (running.current) return;
+    const startedIn = visit.current;
+    if (running.current || !startedIn) return;
     running.current = true;
     setBusy(cleanup?.kind ?? 'refresh');
     setError('');
@@ -85,21 +87,29 @@ export function useStorageSpace(active: boolean) {
       if (cleanup) {
         try {
           const result = await request<CleanupResult>('cleanStorageSpace', cleanup);
-          if (result.removed)
+          if (startedIn === visit.current && result.removed)
             setNotice(t('settings.storageSpace.removedFiles', { removed: result.removed }));
-          if (result.skipped || result.failed)
+          if (startedIn === visit.current && (result.skipped || result.failed))
             setError(t('settings.storageSpace.someFilesCouldNotBe'));
         } catch {
-          setError(t('settings.storageSpace.theCleanupResultIsUnconfirmed'));
+          if (startedIn === visit.current)
+            setError(t('settings.storageSpace.theCleanupResultIsUnconfirmed'));
         }
       }
       try {
         setSnapshot(await request<Snapshot>('storageSpace'));
         setPreviewValid(true);
       } catch {
-        setError((previous) =>
-          [previous, t('settings.storageSpace.couldNotReadStorageUsage')].filter(Boolean).join(''),
-        );
+        // Cleanup feedback belongs to its original visit, but every visit needs a fresh preview.
+        if (visit.current) {
+          setError((previous) =>
+            [previous, t('settings.storageSpace.couldNotReadStorageUsage')]
+              .filter(Boolean)
+              .join(''),
+          );
+        } else {
+          setSnapshot(undefined);
+        }
       }
     } finally {
       running.current = false;
@@ -114,7 +124,8 @@ export function useStorageSpace(active: boolean) {
     if (active && !snapshot) void update();
   }, [active, snapshot, update]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    visit.current = active ? Symbol() : null;
     if (!active) {
       setNotice('');
       setError('');
