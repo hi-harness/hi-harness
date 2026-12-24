@@ -2618,6 +2618,11 @@ export const zhCN = {
   'desktop.goal.create': '创建目标',
   'desktop.goal.createDescription':
     '把需要持续推进的事交给小嗨。它会整理进展、跟进待办，并在需要你确认时提醒你。',
+  'desktop.goal.template.repo': '公开 GitHub 仓库',
+  'desktop.goal.template.repoHint': '输入 owner/repo 或粘贴 GitHub 仓库链接。',
+  'desktop.goal.template.repoError':
+    '请填写仓库名（如 octocat/Hello-World）或对应的 https://github.com/ 仓库链接。',
+  'desktop.goal.template.placeholder': '所选仓库',
   'desktop.goal.reviewInMainChat': '去主聊确认',
   'desktop.goal.outcome': '你想达成什么？',
   'desktop.goal.assistance': '希望 hi harness 怎样帮你',
@@ -6566,6 +6571,11 @@ export const en = {
   'desktop.goal.create': 'Create goal',
   'desktop.goal.createDescription':
     'Give hi bot something to keep moving forward. It will summarize progress, follow up on to-dos, and let you know when it needs your input.',
+  'desktop.goal.template.repo': 'Public GitHub repository',
+  'desktop.goal.template.repoHint': 'Enter owner/repo or paste a GitHub repository URL.',
+  'desktop.goal.template.repoError':
+    'Use a name like octocat/Hello-World or its https://github.com/ repository URL.',
+  'desktop.goal.template.placeholder': 'the selected repository',
   'desktop.goal.reviewInMainChat': 'Review in Main Chat',
   'desktop.goal.outcome': 'What would you like to achieve?',
   'desktop.goal.assistance': 'How would you like hi harness to help?',
