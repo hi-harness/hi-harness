@@ -1,5 +1,28 @@
-import { CronExpressionParser } from 'cron-parser';
+import { CronDate, CronExpressionParser } from 'cron-parser';
 import { ApplicationError, type ScheduleFields } from '@hi-harness/contracts';
+
+const dayMs = 86_400_000;
+
+function transitionWindow(at: number, timezone: string) {
+  const offset = (time: number) => new CronDate(time, timezone).getUTCOffset();
+  let before = at - dayMs;
+  let after = at + dayMs;
+  const previous = offset(before);
+  const current = offset(after);
+  if (previous === current) return;
+
+  // Locate the offset change without iterating cron occurrences.
+  while (after - before > 1) {
+    const middle = before + Math.floor((after - before) / 2);
+    if (offset(middle) === previous) before = middle;
+    else after = middle;
+  }
+  const shift = Math.abs(current - previous) * 60_000;
+  return {
+    start: current < previous ? after - shift : after,
+    end: after + shift,
+  };
+}
 
 /** Calculate strictly after the cursor. Interval cursors preserve their original phase. */
 export function nextFire(
@@ -44,11 +67,29 @@ export function latestFire(
     const period = rule.seconds * 1000;
     return new Date(anchor + Math.floor((through - anchor) / period) * period).toISOString();
   }
-  return CronExpressionParser.parse(rule.expression, {
-    currentDate: new Date(through + 1),
-    tz: timezone,
-    hashSeed: seed,
-  })
-    .prev()
-    .toISOString()!;
+  const parse = (at: number) =>
+    CronExpressionParser.parse(rule.expression, {
+      currentDate: new Date(at),
+      tz: timezone,
+      hashSeed: seed,
+    });
+  const candidate = Math.max(
+    anchor,
+    parse(through + 1)
+      .prev()
+      .getTime(),
+  );
+  const window = transitionWindow(candidate, timezone);
+  let start = candidate;
+  let latest = candidate;
+  if (window && candidate > anchor && candidate >= window.start && candidate < window.end) {
+    // Replay only the affected interval, with the stored occurrence as the lower bound.
+    start = Math.max(anchor, window.start - 1000);
+    latest = start === anchor ? anchor : Math.max(anchor, parse(window.start).prev().getTime());
+  }
+  const cron = parse(start);
+  for (let next = cron.next().getTime(); next <= through; next = cron.next().getTime()) {
+    latest = next;
+  }
+  return new Date(latest).toISOString();
 }
