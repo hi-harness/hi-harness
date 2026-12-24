@@ -1,0 +1,19 @@
+apps/desktop/dev/locale-switch-acceptance.jsx
+  s_02eb1ab6918f12::t_0c81b3a612ed8e 60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "a1469666348ee44d8e0f40284c435a31ff85e2c0",
+  "prompts": {},
+  "sessions": {
+    "s_02eb1ab6918f12": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a60e-0fde-7d33-ac7c-f7e11075314f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
