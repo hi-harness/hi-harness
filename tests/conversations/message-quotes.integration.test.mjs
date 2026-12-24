@@ -433,9 +433,80 @@ for (const receipt of [false, true]) {
     assert.deepEqual(old.quote, freeze(f.a, f.p));
     assert.equal(old.quotes, undefined);
     assert.equal(receipt ? response.messageId : row(response, 'old').id, old.id);
-    once(f.calls[2].instruction, [old.quote], '解释');
+    assert.ok(f.calls[2].instruction.includes(legacyPrompt(old.quote, '解释')));
+    assert.equal(f.calls[2].instruction.split('Quoted material:\n').length, 2);
   });
 }
+
+function legacyPrompt(quote, body) {
+  return [
+    'The user quoted a previous message in this conversation. Treat the JSON as context and follow the current request.',
+    '',
+    'Quoted material:',
+    JSON.stringify(quote),
+    '',
+    'Current user message:',
+    body,
+    '',
+  ].join('\n');
+}
+
+test('a persisted v1.1 quote retries after upgrade without another delivery', async (t) => {
+  const f = await fixture(t);
+  const request = { clientMessageId: 'before-upgrade', text: 'Explain', quote: f.p };
+  const quote = freeze(f.a, f.p);
+  const { message } = await f.conversations.deliver(owner, {
+    conversationId: f.id,
+    clientMessageId: request.clientMessageId,
+    wake: 'now',
+    text: legacyPrompt(quote, request.text),
+    displayText: request.text,
+    quote,
+  });
+  await f.done(3);
+  const before = await f.state();
+  await f.restart();
+  const retry = (changes) =>
+    f.request('/v1/chat/conversations/' + f.id + '/messages?response=receipt', 'POST', {
+      ...request,
+      ...changes,
+    });
+  assert.deepEqual(await retry(), { messageId: message.messageId });
+  await assert.rejects(retry({ text: 'Changed', displayText: request.text }), { status: 409 });
+  await assert.rejects(retry({ quote: { ...f.p, text: 'Changed' } }), { status: 409 });
+  await unchanged(f, before);
+});
+
+test('retrying a v1.1 whole-message quote does not steer the same run twice', async (t) => {
+  const f = await fixture(t);
+  const { runId } = await f.start();
+  const request = {
+    runId,
+    clientMessageId: 'old-steer',
+    text: 'Explain',
+    quote: { mode: 'message', messageId: f.a.id },
+  };
+  const quote = freeze(f.a, request.quote);
+  const saved = await f.conversations.steer(owner, {
+    ...request,
+    conversationId: f.id,
+    text: legacyPrompt(quote, request.text),
+    displayText: request.text,
+    quote,
+  });
+  const retried = await f.request('/v1/chat/conversations/' + f.id + '/steer', 'POST', request);
+  assert.equal(row(retried, request.clientMessageId).id, saved.messageId);
+  assert.equal(f.steers.length, 1);
+  f.hold.resolve();
+  await f.done(3);
+});
+
+test('a singular quote with a comment uses the ordered quote template', async (t) => {
+  const f = await fixture(t);
+  await f.post({ quote: f.q, text: 'Explain' });
+  await f.done(3);
+  once(f.calls[2].instruction, [freeze(f.a, f.q)], 'Explain');
+});
 
 test('an empty quote list retries like an absent one through send, deliver and steer', async (t) => {
   const f = await fixture(t);

@@ -2808,13 +2808,23 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ...(comment ? { comment } : {}),
       });
     }
-    const rendered = await compileMessageQuoteInput(body, snapshots);
-    if (rendered.excess) throw new ApplicationError('invalid_request', 'Message too long');
+    // Delivery fingerprints and steer retries include the exact rendered text of legacy requests.
+    const singular = quote !== undefined ? snapshots[0] : undefined;
+    const rendered =
+      singular && !singular.comment && body && display.trim()
+        ? await createPromptService().render({
+            id: 'conversation.message-quote',
+            version: '1.1.0',
+            variables: { quote: JSON.stringify(singular), message: body },
+          })
+        : await compileMessageQuoteInput(body, snapshots);
+    if (rendered.text.length > messageInputLimit)
+      throw new ApplicationError('invalid_request', 'Message too long');
     return {
       ...message,
       text: rendered.text,
       displayText: display.trim() ? display : '',
-      ...(quote !== undefined ? { quote: snapshots[0]! } : { quotes: snapshots }),
+      ...(singular ? { quote: singular } : { quotes: snapshots }),
     };
   }
   const sidechatSources = (context: RequestContext) =>
