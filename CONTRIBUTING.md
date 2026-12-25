@@ -31,6 +31,12 @@ Follow the developer contribution guide ([English](docs/developers/contribute.md
 
 The [Code of Conduct](CODE_OF_CONDUCT.md) applies to all community spaces.
 
+## Contributor License Agreement
+
+The [hi harness Individual Contributor License Agreement](CLA.md) is a draft for review. You do not need to sign it to open or merge a pull request. Submitting a pull request does not count as signing the draft.
+
+Unless you explicitly state otherwise, contributions you intentionally submit for inclusion in hi harness are covered by [Section 5 of the Apache License 2.0](LICENSE).
+
 ## Run the CI checks locally
 
 Use the Node.js version in `.nvmrc` and the pnpm version in `package.json`. From the repository root, run `pnpm install --frozen-lockfile`, then:
