@@ -20,7 +20,7 @@ Runtime 通过有待办记录的投影把已提交结果接到下述 Store；生
 
 `USER.md` 自动维护区上限为 5000 个 Unicode 字符，包括标记、置信度和 Wiki 链接。宿主校验排序结果后按完整条目装入，放不下的条目留在库中供检索，不阻塞写入。保留全文件 8000 字符的写入上限。人工内容不截断，也不计入自动区的 5000 字符预算。已常驻写入 `USER.md` 的条目（`residentIds`）在会话自动召回注入时按 `memoryId` 去重且不占用 Top-5 名额，溢出条目与显式本地检索仍可正常召回。
 
-Saving the full profile turns the visible entries into user-authored Markdown. On save or the next projection, the service records their IDs in `customizedIds` and excludes them from future rewrites while they remain promoted. New entries can still appear in a new managed block. Editing the profile leaves the underlying memories searchable and does not change their Wiki files. Use the memory library to correct or forget a source record.
+Saving the full profile turns the visible entries into user-authored Markdown. On save or the next projection, the service records their IDs in `customizedIds` and excludes them from automatic conversation recall and future rewrites while they remain promoted. New entries can still appear in a new managed block. Editing the profile leaves the underlying memories searchable and does not change their Wiki files. Use the memory library to correct or forget a source record.
 
 SQLite 迁移 36 重建列表索引，手工记录和有来源的生成记录不再要求旧评分。召回投影根据当前可见性补建历史索引，无置信度的历史记录保留中性权重。
 

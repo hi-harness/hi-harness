@@ -2652,7 +2652,9 @@ async function startWithProvider(
         const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
         const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
         const residentMemory = await projection?.residentMemorySnapshot(context);
-        const residentCount = residentMemory?.ids.length ?? 0;
+        const residentCount = residentMemory
+          ? residentMemory.ids.length + residentMemory.customizedIds.length
+          : 0;
         const recallLimit = Math.min(50, 5 + residentCount);
         const maxContentChars = Math.min(20_000, 4_000 + residentCount * 400);
         const result = await publishedMemoryStore.recall(context, {

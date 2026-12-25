@@ -1,4 +1,9 @@
-import { readMemory, writeMemory } from '../../packages/context/dist/index.js';
+import { transformConversationPrompt } from '../../apps/runtime-service/dist/bootstrap/conversations/conversation-prompts.js';
+import {
+  compileConversationContext,
+  readMemory,
+  writeMemory,
+} from '../../packages/context/dist/index.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -1269,4 +1274,50 @@ test('manual profile headings and blank fields survive repeated editor saves', a
     await writeMemory(agent, 'user', editable + extra, text);
   }
   assert.equal(await readFile(join(workspace, 'USER.md'), 'utf8'), custom + '补充！');
+});
+
+test('a follow-up uses the edited profile and keeps the old preference searchable only', async (t) => {
+  const { root, svc, store, storage, corroborate, user } = await setup(t);
+  await corroborate('style', '写汇报默认用短句。', '我喜欢简短汇报。', [{ global: true }]);
+  const projection = createMemoryGenerationProjection(storage, store);
+  await projection.flush(ctx);
+  const conversation = { conversationId: 'one', purpose: 'main', goalId: null };
+  const trigger = { messageId: 'next', seq: 2, role: 'user', text: '写汇报', createdAt: stamp };
+  const input = {
+    conversation,
+    trigger,
+    messages: [trigger],
+    agentDefinition: { workspace: root, scope: ctx.scope, name: 'Test' },
+  };
+  const baseline = await compileConversationContext(ctx, input);
+  const before = await user();
+  assert.match(before, /短句/);
+  await svc.saveUserProfile(ctx, () =>
+    writeMemory({ workspace: root }, 'user', '写汇报请详细展开。', before),
+  );
+  const result = await store.recall(ctx, {
+    query: trigger.text,
+    mode: 'keyword',
+    rerank: false,
+    topK: 5,
+  });
+  const items = await projection.filterForConversation(ctx, result.items, conversation);
+  assert.ok(items.some((item) => item.content.includes('短句')));
+  const pack = await compileConversationContext(ctx, {
+    ...input,
+    previousContextSnapshot: baseline.contextSnapshot,
+  });
+  const next = await transformConversationPrompt(
+    { transformPrompt: async (_, req) => ({ text: req.text, applied: [], memoryRecalls: [] }) },
+    ctx,
+    input,
+    pack,
+    {
+      local: { source: 'pa', partial: false, items },
+      residentMemory: await projection.residentMemorySnapshot(ctx),
+    },
+  );
+  assert.match(next.continuation, /详细展开/);
+  assert.doesNotMatch(next.continuation, /短句/);
+  assert.doesNotMatch(next.instruction, /短句/);
 });
