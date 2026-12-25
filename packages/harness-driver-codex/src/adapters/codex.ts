@@ -1915,7 +1915,12 @@ export class CodexDriver implements DriverPort {
       )
         return { ...result, status: 'failed', failureReason: 'runtime_wake_interrupted' };
       return result.nativeId ? result : { ...result, nativeId: turnId };
-    } catch {
+    } catch (error) {
+      // A rejection that provably happened before the turn started is not an
+      // unknown outcome: the native server answered the request, so the next
+      // run can dispatch normally. (Codex side chat: #611)
+      if (error instanceof NativeRpcError && error.rejectedBeforeExecution)
+        return { nativeId: turnId, status: 'failed', text, failureReason: 'runtime_rejected' };
       return {
         nativeId: turnId,
         status: 'unknown',
