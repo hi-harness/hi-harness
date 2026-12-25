@@ -516,8 +516,7 @@ svg:not(
   top: 5px;
   right: 4px;
 }
-.chat-drawer > button > .unread-dot,
-.goal-session-rows > button > .unread-dot {
+.chat-drawer > button > .unread-dot {
   margin-left: auto;
 }
 .nav-button.emoji {
@@ -949,6 +948,9 @@ button .hh-loading {
   color: var(--muted);
   font-size: 12px;
   margin-top: 5px;
+}
+.steering-status.danger {
+  color: var(--danger);
 }
 .bubble {
   font-size: 14px;
@@ -1953,8 +1955,7 @@ button .hh-loading {
   align-items: center;
   margin-bottom: 18px;
 }
-.chat-drawer > button,
-.goal-session-rows > button {
+.chat-drawer > button {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1966,41 +1967,12 @@ button .hh-loading {
   font-size: var(--session-list-font-size);
   overflow-wrap: anywhere;
 }
-.chat-drawer > button svg,
-.goal-session-rows > button svg {
+.chat-drawer > button svg {
   width: 18px;
   height: 18px;
 }
 .chat-drawer .selected {
   background: var(--hover);
-}
-.goal-session-group {
-  --goal-session-text-inset: calc(var(--spacing) * 1.5);
-}
-.goal-session-group > .session-section-title {
-  margin: 14px var(--goal-session-text-inset) 4px;
-}
-.goal-session-rows {
-  display: grid;
-  gap: 4px;
-}
-.goal-session-group .goal-session-rows > button {
-  min-height: 36px;
-  padding-inline-start: var(--goal-session-text-inset);
-  padding-block: 8px;
-  margin-bottom: 0;
-}
-.goal-session-rows > button > svg {
-  flex: none;
-}
-.goal-session-label {
-  min-width: 0;
-}
-.goal-session-title {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .drawer-brand {
   margin-top: auto;
@@ -2279,13 +2251,6 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   color: var(--muted);
   margin: 24px 12px 10px;
 }
-.goal-session-rows > button small {
-  display: block;
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .ingestion-page {
   width: min(920px, calc(100% - 48px));
   overflow-y: auto;
@@ -6443,56 +6408,39 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   display: grid;
   gap: 12px;
 }
-.goal-rule.tab-card {
-  --tab-card-padding: calc(var(--spacing) * 4);
-  width: 100%;
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: baseline;
-  line-height: 1.6;
+.goal-rule-list {
+  gap: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
-.goal-rule > span:nth-child(2) {
+.goal-rule-list li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0 12px 5px;
+  min-height: 64px;
+  border-bottom: 1px solid var(--border);
+  line-height: 1.65;
+  font-size: 14px;
+}
+.goal-rule-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .goal-rule-number {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.goal-rule-edit {
-  color: var(--blue);
-  font-size: 11px;
-}
-.goal-rule:disabled {
-  cursor: default;
-  opacity: var(--hh-disabled-opacity);
-}
-.goal-rule-editor {
-  padding: 16px;
-  border: var(--hh-card-border-width) solid var(--border);
-  border-radius: var(--hh-card-radius);
-  background: var(--surface);
-}
-.goal-rule-editor label {
-  display: block;
-  margin-bottom: 8px;
-  font-size: 12px;
-  color: var(--muted);
+.goal-rule-edit svg {
+  width: 15px;
+  height: 15px;
 }
 .goal-rule-editor textarea {
-  width: 100%;
-  padding: var(--hh-field-padding-y) var(--hh-field-padding-x);
-  border: var(--hh-control-border-width) solid var(--field-border);
-  border-radius: var(--hh-control-radius);
   resize: vertical;
-  min-height: 100px;
-  color: var(--field-foreground);
-  background: var(--field-background);
-  box-shadow: var(--hh-control-shadow);
-  line-height: 20px;
-  font-size: var(--hh-font-size-base);
+  min-height: 76px;
+  line-height: 22px;
+  font-size: 14px;
 }
 .goal-rule-actions {
   display: flex;
@@ -6551,7 +6499,7 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   list-style: none;
 }
 .goal-task-summary:focus-visible,
-.goal-rule.tab-card:focus-visible {
+.goal-rule-edit:focus-visible {
   box-shadow: none;
 }
 .goal-task-summary::-webkit-details-marker {
@@ -6667,22 +6615,6 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
 }
 .goal-task-editor textarea {
   resize: vertical;
-}
-.goal-task-editor fieldset {
-  border: var(--hh-card-border-width) solid var(--line);
-  border-radius: var(--hh-control-radius);
-  max-height: 180px;
-  overflow-y: auto;
-}
-.goal-task-editor legend {
-  color: var(--muted);
-  font-size: 12px;
-}
-.goal-task-dependency-choice {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 8px 0;
 }
 .goal-criterion {
   border: none;
@@ -7864,9 +7796,6 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   color: var(--red);
   font-size: 12px;
   line-height: 1.6;
-}
-.goal-session-label {
-  flex: 1;
 }
 @media (prefers-reduced-motion: reduce) {
   .account-dropdown {

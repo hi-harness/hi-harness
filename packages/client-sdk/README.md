@@ -63,6 +63,8 @@ ChatClient 提供 pluginCatalog/plugins/configurePlugin/setPluginEnabled/pluginU
 
 `setGoalState(goalId, state, expectedRevision)` 直接暂停、恢复或结束关注，返回已保存的 Goal；使用版本校验，不自动重试。
 
+`editGoal(goalId, {title, description, rules}, expectedRevision)` 一次保存完整目标表单。冲突保留草稿，成功返回的 `notificationUnconfirmed` 仅表示相应会话尚未确认收到变更。
+
 `goals(cursor?)` 支持完整分页；`followGoal({title, description, rules})` 经 POST /v1/goals 创建持续关注目标。所有权、ongoing 类型和主聊归属由宿主绑定；调用本身不启动模型或执行，未知结果不自动重试。
 
 respondApproval 支持 allow-always，仅用于支持长期授权的 Computer Use 应用访问请求。computerUseApps / revokeComputerUseApp 读取、撤销当前身份的已保存授权；不提供直接新增授权的接口，不自动重试。

@@ -54,6 +54,8 @@ AccountController 提供本机注册、登录、退出与登录状态；注册�
 
 插件 UI 发现 `/v1/plugins/ui` 和版本化资源路由沿普通账号认证，独立于管理授权；仅当前 Agent 已启用项可下发资源，清单路径白名单、SHA-256 与 activationId 共同控制有效资源。协议见 [插件装载与 UI](../../docs/api/plugin-loading-ui.md)。
 
+POST /v1/goals/:goalId/edit 接受 title、description、完整 rules 数组和 expectedRevision，一次保存进行中或已暂停的目标，空数组清空规则。冲突或目标已结束返回 409。保存成功后若 notificationUnconfirmed 非空，保留新版本并提示对应会话尚未确认收到变更。
+
 POST /v1/goals/:goalId/state 接受 state（active/paused）和 expectedRevision，复用 goals_edit 的主体归属、版本及状态流转校验。直接暂停／恢复，不创建会话或调用模型；不存在返回 404，版本冲突和非法流转返回 409。暂停不终止在途执行。
 
 POST /v1/goals 只接受 title、description、rules，复用绑定当前主体和主聊的 goals_create，直接保存 ongoing Goal，不调用模型或创建执行。拒绝客户端指定归属或类型；未知结果不得直接重试。

@@ -153,7 +153,6 @@ private final class DesktopTitlebarDragView: NSView {
     private var imagePreviews: [DesktopImagePreview] = []
     private lazy var pets = DesktopPets(accounts: accounts, config: config)
     private lazy var companion = DesktopCompanion(accounts: accounts, config: config, pets: pets)
-    private var visibleConversationId: String? { didSet { if oldValue != visibleConversationId { queuePresence() } } }
     private var visibleTaskId: String? { didSet { if oldValue != visibleTaskId { queuePresence() } } }
     private var presenceTimer: Timer?
     private var presenceSend: Task<Void, Never>?
@@ -166,7 +165,7 @@ private final class DesktopTitlebarDragView: NSView {
             let foreground = self.isUpdateWindowActive
             var body: [String: Any] = ["deviceId": self.config.deviceId, "observedAt": Int(Date().timeIntervalSince1970 * 1000),
                 "foreground": foreground, "active": CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .init(rawValue: UInt32.max)!) < 60]
-            if foreground { body["conversationId"] = self.visibleConversationId; body["taskId"] = self.visibleTaskId }
+            if foreground { body["conversationId"] = self.companionNavigation.visibleConversationId; body["taskId"] = self.visibleTaskId }
             // Presence is transient. The heartbeat repairs a dropped sample.
             _ = try? await self.request("/v1/outputs/presence", post: true, body: body, credential: credential)
         }
@@ -175,9 +174,12 @@ private final class DesktopTitlebarDragView: NSView {
         presenceTimer?.invalidate(); presenceTimer = nil; presenceSend?.cancel()
     }
     private let webContentRecovery = DesktopWebContentRecovery()
-    private var companionNavigation = CompanionNavigation()
+    private var companionNavigation = CompanionNavigation() {
+        didSet {
+            if oldValue.visibleConversationId != companionNavigation.visibleConversationId { queuePresence() }
+        }
+    }
     private var companionStarted = false
-    private var pendingPetSettings = false
     private var pendingPetImport: URL?
     private var petLinkBusy = false
     private var unreadPublisher = CompanionUnreadPublisher()
@@ -444,33 +446,9 @@ private final class DesktopTitlebarDragView: NSView {
         }
         positionWindowButtons()
         web.load(URLRequest(url: location.entry(page: initialPage)))
-        companion.onOpen = { [weak self] item in
-            guard let self else { return }
-            if item != nil { self.visibleConversationId = nil }
-            self.companionNavigation.enqueue(.attention(item))
-            if self.window.isMiniaturized { self.window.deminiaturize(nil) }
-            self.window.makeKeyAndOrderFront(nil)
-            NSApplication.shared.activate(ignoringOtherApps: true)
-            self.openCompanionTarget()
-        }
-        companion.onOpenBudget = { [weak self] in
-            guard let self else { return }
-            self.companionNavigation.enqueue(.budget)
-            if self.window.isMiniaturized { self.window.deminiaturize(nil) }
-            self.window.makeKeyAndOrderFront(nil)
-            NSApplication.shared.activate(ignoringOtherApps: true)
-            self.openCompanionTarget()
-        }
-        companion.isViewing = { [weak self] item in
-            guard let self, NSApplication.shared.isActive, self.window.isKeyWindow,
-                  self.window.isVisible, !self.window.isMiniaturized,
-                  self.visibleConversationId == item.conversationId else { return false }
-            return true
-        }
-        companion.isForeground = { [weak self] in
-            guard let self else { return false }
-            return NSApplication.shared.isActive && self.window.isVisible && !self.window.isMiniaturized
-        }
+        companion.onOpen = { [weak self] item in self?.showCompanionTarget(.attention(item)) }
+        companion.onOpenBudget = { [weak self] in self?.showCompanionTarget(.budget) }
+        companion.bindMainWindow(window) { [weak self] in self?.companionNavigation.visibleConversationId }
         companion.onUnreadChanged = { [weak self] in self?.publishUnread() }
         pets.onChanged = { [weak self] in self?.publishPetChanged() }
         companion.onPetVisibilityChanged = { [weak self] visible in
@@ -480,11 +458,7 @@ private final class DesktopTitlebarDragView: NSView {
             web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hh-pet-visibility-changed', {detail: visible}));", arguments: ["visible": visible], in: nil, in: .page, completionHandler: nil)
         }
         companion.onPetFrameChanged = { [weak self] in self?.updatePetDock() }
-        companion.onManagePets = { [weak self] in
-            guard let self else { return }
-            self.window.makeKeyAndOrderFront(nil); NSApplication.shared.activate(ignoringOtherApps: true)
-            self.webView?.callAsyncJavaScript("location.hash = 'pets'", arguments: [:], in: nil, in: .page) { _ in }
-        }
+        companion.onManagePets = { [weak self] in self?.openPetSettings() }
         CollectorApp.petAppLink?.attach(self)
     }
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -492,13 +466,15 @@ private final class DesktopTitlebarDragView: NSView {
     }
     func openPetSettings(link: URL? = nil) {
         if let link, link.host == "pets", link.path == "/import" { pendingPetImport = link }
-        pendingPetSettings = true
+        showCompanionTarget(.petSettings)
+    }
+    private func showCompanionTarget(_ target: CompanionNavigation.Target) {
+        companionNavigation.enqueue(target)
+        // Queue the renderer's read pause before WebKit receives the focus change.
+        openCompanionTarget()
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
-        guard companionNavigation.ready else { return }
-        pendingPetSettings = false
-        webView?.callAsyncJavaScript("window.dispatchEvent(new Event('hh-open-pets'))", arguments: [:], in: nil, in: .page) { _ in }
     }
     var isUpdateWindowActive: Bool {
         NSApp.isActive && window?.isKeyWindow == true && window?.isMiniaturized == false
@@ -584,6 +560,15 @@ private final class DesktopTitlebarDragView: NSView {
         }) else { return }
         // 缩放真实系统控件的原绘制坐标，不替换 target/action、无障碍或悬停行为。
         // 缓存原 bounds 防止更新时重复缩小；未知尺寸保持系统布局，全屏位置也交给系统。
+        // A scaled button can read back as 13.999999999999998 pt instead of 14.
+        // Reapplying the same geometry on every update resets WebKit's cursor.
+        func needsLayout(_ current: NSRect, _ target: NSRect) -> Bool {
+            let tolerance = 0.5 / window.backingScaleFactor
+            return abs(current.minX - target.minX) >= tolerance ||
+                abs(current.minY - target.minY) >= tolerance ||
+                abs(current.width - target.width) >= tolerance ||
+                abs(current.height - target.height) >= tolerance
+        }
         for (index, button) in buttons.enumerated() {
             guard let parent = button.superview else { continue }
             let id = ObjectIdentifier(button)
@@ -596,8 +581,8 @@ private final class DesktopTitlebarDragView: NSView {
                 y: content.isFlipped ? content.bounds.minY + 9 : content.bounds.maxY - 9 - height,
                 width: width, height: height)
             let frame = parent.convert(target, from: content)
-            if button.frame != frame { button.frame = frame }
-            if button.bounds != bounds { button.bounds = bounds }
+            if needsLayout(button.frame, frame) { button.frame = frame }
+            if needsLayout(button.bounds, bounds) { button.bounds = bounds }
         }
     }
     private func nativeTitlebarInset() -> CGFloat {
@@ -665,7 +650,6 @@ private final class DesktopTitlebarDragView: NSView {
         cancelSpeechCapture()
         clearChatPetFrames()
         visibleTaskId = nil
-        visibleConversationId = nil
         sync.close()
         cancelAssets()
     }
@@ -924,7 +908,10 @@ private final class DesktopTitlebarDragView: NSView {
             if let action { rememberBreadcrumb(["phase": "command", "action": action, "state": "started"]) }
             do {
                 guard !fromDeveloperTools || source === developerToolsWebView else { throw BridgeError(code: "unavailable") }
-                if method == "companionReady", page != companionNavigation.page { throw BridgeError(code: "unavailable") }
+                if page != companionNavigation.page,
+                   ["companionReady", "companionContext", "companionNavigationHandled"].contains(method) {
+                    throw BridgeError(code: "unavailable")
+                }
                 let result = try await perform(method, input, exportWindow: fromDeveloperTools ? developerToolsWindow : window)
                 if let action, actionIdentity == identity.revision { rememberBreadcrumb(["phase": "command", "action": action, "state": "completed"]) }
                 replyHandler(result, nil)
@@ -1233,7 +1220,7 @@ private final class DesktopTitlebarDragView: NSView {
             let id = input["conversationId"] as? String
             guard input["conversationId"] == nil || input["conversationId"] is NSNull || id != nil else { throw BridgeError(code: "invalid_request") }
             guard id == nil || id!.range(of: "^[A-Za-z0-9_-]{1,160}$", options: .regularExpression) != nil else { throw BridgeError(code: "invalid_request") }
-            visibleConversationId = id
+            companionNavigation.reportConversation(id, deliveryId: input["deliveryId"] as? String)
             companion.viewingDidChange()
             return NSNull()
         case "chatPetOverlap":
@@ -1293,7 +1280,6 @@ private final class DesktopTitlebarDragView: NSView {
                 }
             }
             companionNavigation.ready = true
-            if pendingPetSettings { openPetSettings() }
             publishUnread(force: true)
             openCompanionTarget()
             return NSNull()
@@ -1572,20 +1558,23 @@ private final class DesktopTitlebarDragView: NSView {
                 guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
                 return source
             }
-            guard DesktopLocation.allowsSkillRoute(verb: verb, path: path) ||
+            guard DesktopLocation.allowsHarnessInstallRoute(verb: verb, path: path) ||
+                  DesktopLocation.allowsSkillRoute(verb: verb, path: path) ||
+                  DesktopLocation.allowsPagedChat(verb: verb, path: path) ||
                   DesktopLocation.allowsGoalUpdatesV2Route(verb: verb, path: path) ||
                   (path.count < 600 && (
+                      (verb == "POST" && path.range(of: #"\A/v1/conversations/[a-zA-Z0-9_-]+/turns/[a-f0-9-]{36}/cancel\z"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && path.range(of: #"\A/v1/chat/conversations/[a-zA-Z0-9_-]+/preview-file\z"#, options: .regularExpression) != nil) ||
+                      (verb == "POST" && path.range(of: #"^/v1/goals/[a-zA-Z0-9_-]+/edit$"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")) ||
                       ((verb == "GET" || verb == "POST") && path == "/v1/devices/push/settings") ||
                       (verb == "POST" && path == "/v1/devices/push/settings/test") ||
                       (verb == "POST" && (path == "/v1/notifications/read" || path == "/v1/notifications/items/read")) ||
                       (verb == "GET" && (path == "/v1/direct-access/status" || path == "/v1/devices" || path == "/v1/harness-installations/progress")) ||
                       (verb == "GET" && path.range(of: #"^/v1/channel-applications(?:\?logos=deferred(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,3}|/[a-z][a-z0-9-]{0,63}/logos/[a-f0-9]{64})$"#, options: .regularExpression) != nil) ||
-                      (verb == "POST" && path.range(of: #"^/v1/harness-installations/(pi|codex|openclaw|opencode|antigravity|gemini|claude-code|dsh)/install/cancel$"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/(?:revoke|rename)$"#, options: .regularExpression) != nil)) ||
                       path == "/v1/sidechat-title/settings" || path == "/v1/browser/pairing" || (verb == "POST" && path == "/v1/browser/revoke") ||
-                      path.range(of: #"^/v1/(outputs/(?:settings|review-models)|notifications/voice-call/(?:providers|settings|verify/(?:start|confirm)|test|records(?:/[a-zA-Z0-9_-]+(?:/cancel)?|\?(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)(?:&(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)){0,3})?|watches(?:/[a-zA-Z0-9_-]+/cancel)?)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|themes(?:/current|/apply|/[a-z][a-z0-9-]{0,63}/delete)?|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me(?:/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode|antigravity|gemini)/(?:install|connect|status)|/opencode/setup|/claude-code/(?:install|status)|/dsh/(?:install|status|setup|configure(?:/cancel)?)|/(?:gemini|antigravity)/(?:setup|configure))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code|antigravity|gemini|dsh)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions(?:/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages(?:\?response=receipt)?|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil
+                      path.range(of: #"^/v1/(outputs/(?:settings|review-models)|notifications/voice-call/(?:providers|settings|verify/(?:start|confirm)|test|records(?:/[a-zA-Z0-9_-]+(?:/cancel)?|\?(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)(?:&(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)){0,3})?|watches(?:/[a-zA-Z0-9_-]+/cancel)?)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|themes(?:/current|/apply|/[a-z][a-z0-9-]{0,63}/delete)?|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me(?:/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code)/(?:install|connect|status)|/opencode/setup|/claude-code/(?:install|status)|/dsh/(?:install|status|setup|configure(?:/cancel)?)|/(?:gemini|antigravity)/(?:setup|configure))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code|antigravity|gemini|dsh|qwen-code)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions(?:/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules/[a-zA-Z0-9_-]+/runs(?:\?cursor=[a-zA-Z0-9%_.~-]+)?|schedules/[a-zA-Z0-9_-]+/edit|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages(?:\?response=receipt)?|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil
                   )) else { throw BridgeError(code: "invalid_request") }
             if verb == "GET", path == "/v1/harness-installations",
                try identity.current()?.local == true, let scan = onboardingInstallationsScan {
@@ -1691,9 +1680,12 @@ private final class DesktopTitlebarDragView: NSView {
         let script: String
         let arguments: [String: Any]
         switch destination {
-        case .budget:
-            script = "location.hash = 'background-budget'"
-            arguments = [:]
+        case .petSettings, .budget:
+            let event: String
+            if case .petSettings = destination { event = "hh-open-pets" }
+            else { event = "hh-open-budget" }
+            script = "window.dispatchEvent(new CustomEvent(eventName, {detail: {deliveryId}}))"
+            arguments = ["eventName": event, "deliveryId": id.uuidString]
         case .attention(let item):
             var target: [String: Any] = ["identity": identity.revision, "deliveryId": id.uuidString]
             if let item {
@@ -1725,7 +1717,6 @@ private final class DesktopTitlebarDragView: NSView {
             closeImagePreviews()
             cancelAssets()
             sync.close()
-            visibleConversationId = nil
             visibleTaskId = nil
             queuePresence()
             companionNavigation = CompanionNavigation()

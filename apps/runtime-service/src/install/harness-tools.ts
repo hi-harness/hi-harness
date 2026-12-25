@@ -14,7 +14,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { devNull, homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   hashLocalFile,
   localFileRevision,
@@ -46,7 +46,12 @@ import {
   systemTool,
 } from './codex.js';
 import { antigravityRelease, antigravityCliVersion } from './antigravity.js';
-import { installEnvironment, npmMetadataTimeoutMs, shellArgument } from './environment.js';
+import {
+  installEnvironment,
+  npmMetadataTimeoutMs,
+  shellArgument,
+  windowsShimCommand,
+} from './environment.js';
 import { createNpmBootstrap } from './npm-bootstrap.js';
 import {
   estimatedBytes,
@@ -59,12 +64,32 @@ import type { RuntimeLaunchInput } from '../launch/control.js';
 const exec = promisify(execFile);
 const windows = process.platform === 'win32';
 const platform = (windows ? 'windows' : process.platform) + '-' + process.arch;
+const qwenConfigFiles = [
+  'settings.json',
+  'oauth_creds.json',
+  'google_accounts.json',
+  'mcp-oauth-tokens.json',
+  'mcp-oauth-tokens-v2.json',
+  'extension-secrets-v1.json',
+  'subscription_credentials.json',
+] as const;
+function qwenConfigFilePaths(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string[] {
+  const dir = resolve(env.QWEN_HOME?.trim() || join(homedir(), '.qwen'));
+  return qwenConfigFiles.map((name) => join(dir, name));
+}
 /** Identify both the executable and the installed script behind a Node launcher. */
 export async function acpEntryIdentity(
   entry: { command: string; args: readonly string[]; version: string } | undefined,
+  options: {
+    kind?: InstallKind;
+    env?: Readonly<Record<string, string | undefined>>;
+  } = {},
 ) {
   if (!entry) return null;
   const files = [entry.command, ...entry.args.filter(isAbsolute)];
+  if (options.kind === 'qwen-code') files.push(...qwenConfigFilePaths(options.env));
   const revisions = await Promise.all(files.map(localFileRevision));
   return JSON.stringify([entry.command, entry.args, entry.version, revisions]);
 }
@@ -73,7 +98,11 @@ export type InstallKind = InstallableHarnessKind;
 // Keep the original four installable statuses while including optional drivers selected by the distribution.
 export const harnessKinds = installableHarnessKinds.filter(
   (kind) =>
-    (kind !== 'dsh' && kind !== 'antigravity' && kind !== 'claude-code' && kind !== 'gemini') ||
+    (kind !== 'dsh' &&
+      kind !== 'antigravity' &&
+      kind !== 'claude-code' &&
+      kind !== 'gemini' &&
+      kind !== 'qwen-code') ||
     selectedHarnesses().includes(kind),
 );
 type ManagedInstallKind = Exclude<InstallKind, 'codex'>;
@@ -81,6 +110,10 @@ type Entry = { command: string; args: string[] };
 export function claudeCodeLoginCommand(entry: Entry) {
   const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
   return (windows ? '& ' : '') + command + ' auth login';
+}
+export function qwenCodeSignInCommand(entry: Entry) {
+  const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
+  return (windows ? '& ' : '') + command;
 }
 
 const direct = (command: string): Entry => ({ command, args: [] });
@@ -91,7 +124,9 @@ const executableNames = (kind: InstallKind): readonly string[] =>
       ? ['claude']
       : kind === 'opencode'
         ? ['opencode', 'opencode2']
-        : [kind];
+        : kind === 'qwen-code'
+          ? ['qwen']
+          : [kind];
 const versions: Record<ManagedInstallKind, string> = {
   dsh: '0.2.2-rc.5',
   pi: '1.5.2',
@@ -101,6 +136,7 @@ const versions: Record<ManagedInstallKind, string> = {
   openclaw: '2026.10.9',
   antigravity: antigravityCliVersion,
   gemini: '0.73.0',
+  'qwen-code': '0.30.9',
 };
 const piHashes: Record<string, string> = {
   'darwin-arm64': '56b5e194d485ced555667b8ba3276157a8272e9ecde9e001e428af80985bdd9b',
@@ -132,6 +168,27 @@ function* executableEntries(dir: string, name: string) {
   }
 }
 
+/**
+ * The DeepSeek Harness desktop app bundles its CLI as `resources/runtime/cli/bin/dsh.cmd`.
+ * The installer publishes it under Programs (default) and a `deepseek-harness/bin` shim.
+ */
+export function dshDesktopCommands(localAppData: string, installDirs: readonly string[] = []) {
+  return [
+    ...new Set([
+      join(localAppData, 'Programs/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd'),
+      join(localAppData, 'deepseek-harness/bin/dsh.cmd'),
+      ...installDirs.map((dir) => join(dir, 'resources/runtime/cli/bin/dsh.cmd')),
+    ]),
+  ];
+}
+
+async function isHarnessExecutableFile(command: string) {
+  // Batch launchers are plain files; Windows starts them through cmd.exe.
+  return windows && /\.(cmd|bat)$/i.test(command)
+    ? isLocalRegularFile(command)
+    : isLocalExecutableFile(command);
+}
+
 function managedEntry(kind: ManagedInstallKind, root: string): Entry {
   if (kind === 'antigravity') return direct(join(root, windows ? 'agy.exe' : 'antigravity'));
   if (kind === 'pi') return direct(join(root, 'pi', windows ? 'pi.exe' : 'pi'));
@@ -142,7 +199,9 @@ function managedEntry(kind: ManagedInstallKind, root: string): Entry {
       ? '@deepseek-ai/dsh/lib/bin.js'
       : kind === 'gemini'
         ? '@google/gemini-cli/bundle/gemini.js'
-        : 'openclaw/openclaw.mjs';
+        : kind === 'qwen-code'
+          ? '@qwen-code/qwen-code/cli-entry.js'
+          : 'openclaw/openclaw.mjs';
   return {
     command: join(root, 'runtime', 'node_modules', 'node', 'bin', windows ? 'node.exe' : 'node'),
     args: [join(root, 'node_modules', script)],
@@ -356,7 +415,7 @@ export async function installPluginPackage(
 }
 
 function usesPrivateNode(kind: InstallKind) {
-  return kind === 'dsh' || kind === 'gemini' || kind === 'openclaw';
+  return kind === 'dsh' || kind === 'gemini' || kind === 'qwen-code' || kind === 'openclaw';
 }
 
 async function installPackage(
@@ -424,7 +483,13 @@ async function installPackage(
       true,
     );
     const packageName =
-      kind === 'dsh' ? '@deepseek-ai/dsh' : kind === 'gemini' ? '@google/gemini-cli' : 'openclaw';
+      kind === 'dsh'
+        ? '@deepseek-ai/dsh'
+        : kind === 'gemini'
+          ? '@google/gemini-cli'
+          : kind === 'qwen-code'
+            ? '@qwen-code/qwen-code'
+            : 'openclaw';
     await installWith(managedEntry(kind, stage).command, stage, [
       packageName + '@' + versions[kind],
     ]);
@@ -443,12 +508,14 @@ export function openCodeTransport(version: string) {
 
 // This lightweight probe only reads a CLI version.
 async function cliVersion(entry: Entry, cwd: string, env: NodeJS.ProcessEnv) {
-  const { stdout } = await exec(entry.command, [...entry.args, '--version'], {
+  const shim = windowsShimCommand(entry.command);
+  const { stdout } = await exec(shim.command, [...entry.args, '--version'], {
     timeout: 5000,
     windowsHide: true,
     maxBuffer: 65536,
     cwd,
     env,
+    ...(shim.shell ? { shell: true } : {}),
   });
   return parseCliVersion(stdout);
 }
@@ -487,7 +554,13 @@ async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSig
         }
       });
     }
-    if (kind === 'pi' || kind === 'dsh' || kind === 'antigravity' || kind === 'gemini') {
+    if (
+      kind === 'pi' ||
+      kind === 'dsh' ||
+      kind === 'antigravity' ||
+      kind === 'gemini' ||
+      kind === 'qwen-code'
+    ) {
       return await withPrivateTempDirectory(async (cwd) => {
         const env = installEnvironment(cwd);
         if (kind === 'dsh') {
@@ -623,6 +696,63 @@ export function createHarnessInstallations(
   const darwinShellPathTtlMs = 30 * 60_000;
   let darwinShellPathCache: { dirs: string[]; expiresAt: number } | undefined;
   let darwinShellPathPending: Promise<string[]> | undefined;
+  const dshDesktopInstallTtlMs = 30 * 60_000;
+  let dshDesktopInstallCache: { dirs: string[]; expiresAt: number } | undefined;
+  let dshDesktopInstallPending: Promise<string[]> | undefined;
+  // Custom DeepSeek Harness install locations are recorded by the installer's uninstall entry.
+  function refreshDshDesktopInstallDirs(): Promise<string[]> {
+    if (!dshDesktopInstallPending) {
+      const systemRoot = process.env.SystemRoot;
+      const pending = (
+        systemRoot
+          ? exec(
+              join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+              [
+                '-NoProfile',
+                '-NonInteractive',
+                '-Command',
+                [
+                  "$ErrorActionPreference = 'SilentlyContinue'",
+                  "$keys = @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')",
+                  "Get-ItemProperty -Path $keys | Where-Object { $_.DisplayName -like 'DeepSeek Harness*' -and $_.InstallLocation } | ForEach-Object { $_.InstallLocation }",
+                ].join('\n'),
+              ],
+              { timeout: 10_000, windowsHide: true, maxBuffer: 65536 },
+            ).then(({ stdout }) =>
+              stdout
+                .split(/\r?\n/)
+                .map((line) => line.trim().replace(/^"(.*)"$/, '$1'))
+                .filter(isAbsolute),
+            )
+          : Promise.resolve<string[]>([])
+      )
+        .catch(() => [])
+        .then((dirs) => {
+          dshDesktopInstallCache = { dirs, expiresAt: now() + dshDesktopInstallTtlMs };
+          return dirs;
+        })
+        .finally(() => {
+          dshDesktopInstallPending = undefined;
+        });
+      dshDesktopInstallPending = pending;
+    }
+    return dshDesktopInstallPending;
+  }
+  async function dshDesktopInstallDirs(signal?: AbortSignal): Promise<string[]> {
+    if (dshDesktopInstallCache) {
+      if (now() >= dshDesktopInstallCache.expiresAt) void refreshDshDesktopInstallDirs();
+      return dshDesktopInstallCache.dirs;
+    }
+    const pending = refreshDshDesktopInstallDirs();
+    if (!signal) return pending;
+    if (signal.aborted) return [];
+    return Promise.race([
+      pending,
+      new Promise<string[]>((resolve) => {
+        signal.addEventListener('abort', () => resolve([]), { once: true });
+      }),
+    ]);
+  }
   function refreshDarwinLoginPath(home: string): Promise<string[]> {
     if (!darwinShellPathPending) {
       const shellEnv = { ...installEnvironment(home) };
@@ -747,6 +877,12 @@ export function createHarnessInstallations(
           for (const nodeDir of directories)
             yield { command: join(nodeDir, 'node.exe'), args: [script] };
       }
+      if (windows && kind === 'qwen-code') {
+        const script = join(dir, 'node_modules/@qwen-code/qwen-code/cli-entry.js');
+        if (await isLocalRegularFile(script))
+          for (const nodeDir of directories)
+            yield { command: join(nodeDir, 'node.exe'), args: [script] };
+      }
       if (windows && kind === 'pi')
         yield {
           command: process.execPath,
@@ -774,6 +910,26 @@ export function createHarnessInstallations(
             yield direct(
               join(apps, app, 'Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'),
             );
+      }
+    }
+    if (windows && kind === 'dsh') {
+      // The desktop app's bundled dsh.cmd is not found by the .exe-only PATH scan above.
+      const configured = process.env.LOCALAPPDATA?.trim();
+      const localAppData =
+        configured && isAbsolute(configured) ? configured : join(home, 'AppData/Local');
+      const commands = new Set<string>();
+      if (isAbsolute(localAppData)) {
+        for (const command of dshDesktopCommands(localAppData)) {
+          commands.add(command);
+          if (await isLocalRegularFile(command)) yield direct(command);
+        }
+      }
+      for (const dir of await dshDesktopInstallDirs(signal)) {
+        const command = join(dir, 'resources/runtime/cli/bin/dsh.cmd');
+        if (!commands.has(command) && (await isLocalRegularFile(command))) {
+          commands.add(command);
+          yield direct(command);
+        }
       }
     }
   }
@@ -811,7 +967,8 @@ export function createHarnessInstallations(
       kind !== 'antigravity' &&
       kind !== 'gemini' &&
       kind !== 'dsh' &&
-      kind !== 'claude-code'
+      kind !== 'claude-code' &&
+      kind !== 'qwen-code'
         ? kind === 'codex'
           ? versionForStatus(entry.command)
           : probeHarnessVersion(entry)
@@ -849,7 +1006,7 @@ export function createHarnessInstallations(
     signal?: AbortSignal,
   ) {
     const cacheKey = JSON.stringify([kind, versionOnly, entry.command, entry.args]);
-    const revision = await acpEntryIdentity({ ...entry, version: '' });
+    const revision = await acpEntryIdentity({ ...entry, version: '' }, { kind });
     const cached = verifiedProbes.get(cacheKey);
     if (cached && cached.revision === revision) {
       if (now() >= cached.expiresAt && !refreshingProbes.has(cacheKey)) {
@@ -908,7 +1065,7 @@ export function createHarnessInstallations(
         if (!path || seen.has(path)) continue;
         seen.add(path);
       } else if (
-        !(await isLocalExecutableFile(entry.command)) ||
+        !(await isHarnessExecutableFile(entry.command)) ||
         (entry.args[0] && !(await isLocalRegularFile(entry.args[0])))
       )
         continue;

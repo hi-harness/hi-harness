@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { setImmediate } from 'node:timers/promises';
 import { dataScopeKey } from '@hi-harness/contracts';
 import type {
   RequestContext,
@@ -39,7 +40,6 @@ interface Observation {
   // The last distinct text item is the reply. Earlier items are progress.
   items: Set<string>;
   latest?: string;
-  hasText: boolean;
 }
 
 function observe(adapter: RuntimeAdapter, handle: RuntimeRunHandle): Observation {
@@ -47,7 +47,6 @@ function observe(adapter: RuntimeAdapter, handle: RuntimeRunHandle): Observation
     iterator: adapter.observe(handle)[Symbol.asyncIterator](),
     reading: undefined,
     items: new Set(),
-    hasText: false,
   };
 }
 
@@ -55,14 +54,15 @@ function trackText(stream: Observation, event: TextEvent) {
   if (!stream.items.has(event.itemId)) {
     stream.items.add(event.itemId);
     stream.latest = event.itemId;
-    stream.hasText = false;
   }
-  // An empty append keeps the previous text. A replacement can clear it.
-  if (stream.latest === event.itemId && (event.mode === 'replace' || !stream.hasText))
-    stream.hasText = !!event.text.trim();
+}
+
+function steerKey({ inputId, attemptId }: { inputId?: string; attemptId?: string }) {
+  return JSON.stringify([inputId, attemptId]);
 }
 
 interface Job {
+  pendingSteers?: Set<string>;
   release?: () => void;
   budget?: Deadline;
   beforeSend?: AbortController;
@@ -75,7 +75,7 @@ interface Job {
     saving?: Promise<void>;
     reply?: TextEvent;
     streamSucceeded?: boolean;
-    lastItem?: string;
+    needsText?: boolean;
     finishText?: () => void;
     receipt?: Promise<unknown>;
   };
@@ -84,6 +84,7 @@ interface Job {
   handle?: RuntimeRunHandle;
   work: Promise<void>;
 }
+const eventSliceMs = 16;
 
 // Observation and reconciliation may finish in either order. Only the
 // first confirmed outcome should return this run's place to the queue.
@@ -218,8 +219,9 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
 
   // A lookup may confirm success while the last text is still in flight.
   // Only the reply waits for the original stream. The queue can move on.
-  async function finishReply(context: RequestContext, run: Run, job: Job) {
+  async function finishReply(context: RequestContext, run: Run, job: Job, awaitingText: boolean) {
     const recovery = job.recovery!;
+    recovery.needsText = awaitingText;
     if (!closed && recovery.iterator) {
       await bounded(
         controlTimeoutMs,
@@ -234,29 +236,16 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     const disconnected = !recovery.iterator && !closed && !recovery.streamSucceeded;
     stopRecovery(job);
     if (recovery.receipt) await recovery.receipt;
-    if (recovery.reply?.text.trim()) {
-      const saved = await saveReply(context, run, {
-        event: recovery.reply,
-        complete: !!recovery.streamSucceeded,
-        provisional: disconnected,
-      });
-      return disconnected && saved;
-    }
-    if (recovery.lastItem) {
-      // The complete item may already be in the transcript from before expiry.
-      await saveReply(context, run, {
-        complete: true,
-        event: {
-          type: 'text',
-          sequence: 0,
-          nativeRunId: job.handle!.nativeRunId,
-          itemId: recovery.lastItem,
-          mode: 'append',
-          text: '',
-        },
-      });
-    }
-    return false;
+    if (!awaitingText) return false;
+    // A successful terminal does not turn earlier progress into an answer.
+    // With no fresh text, only the original handle can fill the gap.
+    if (!recovery.reply?.text.trim()) return !!recovery.streamSucceeded;
+    const saved = await saveReply(context, run, {
+      event: recovery.reply,
+      complete: !!recovery.streamSucceeded && !job.adapter?.reconcilePersisted,
+      provisional: disconnected,
+    });
+    return disconnected && saved;
   }
 
   function nativeAnswer(run: Run, handle: RuntimeRunHandle, text: string): TextEvent {
@@ -319,16 +308,13 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       const reply =
         answer ??
         (success && !awaitingText && recovery?.reply?.text.trim() ? recovery.reply : undefined);
-      const incomplete =
-        success &&
-        !answer &&
-        !!recovery &&
-        (!recovery.streamSucceeded || (!reply && !recovery.lastItem));
-      const replyWrite = reply && { event: reply, complete: !incomplete, provisional: incomplete };
+      // A fresh stream item can be displayed on success, but a missed final
+      // delta can still be repaired by an explicit check of the original run.
+      const provisional = success && !answer && (!recovery?.streamSucceeded || !reply);
+      const needsHistory =
+        success && !answer && (provisional || !!job?.adapter?.reconcilePersisted);
+      const replyWrite = reply && { event: reply, complete: !needsHistory, provisional };
       const unsaved = replyWrite && (await deliverReply(context, run, replyWrite)) === 'failed';
-      // A disconnected stream or a persisted handle can confirm success without
-      // an answer. Keep progress provisional for as long as the reply is pending.
-      const replyPending = awaitingText || !!unsaved || (!job && success && !answer) || incomplete;
       await options.onEvent(
         context,
         run.owner,
@@ -341,12 +327,12 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
           ...(result.failureReason ? { failureReason: result.failureReason } : {}),
           ...(result.failureDetails ? { failureDetails: result.failureDetails } : {}),
         },
-        replyPending,
+        provisional || !!unsaved,
       );
       const record = await update(context, id, (r) => {
         r.native ??= handle;
         r.run.state = state;
-        if (replyPending) r.replyPending = true;
+        if (needsHistory || unsaved) r.replyPending = true;
         if (unsaved) r.unsavedReply = replyWrite;
       });
       unresolved.delete(k);
@@ -355,12 +341,14 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       if (job) {
         release(job);
         job.recovery?.resolve(confirmed);
-        if (awaitingText) {
-          const done = finishReply(context, run, job)
+        // A complete answer can precede the receipt for an in-flight steer.
+        // Drain that receipt without replacing the answer or holding a slot.
+        if (awaitingText || (success && recovery?.iterator && job.pendingSteers?.size)) {
+          const done = finishReply(context, run, job, awaitingText)
             .finally(() => lateReplies.delete(k))
             .then(async (checkHistory) => {
-              // A disconnected fragment may already have a complete counterpart
-              // in native history. Share one read with any concurrent check.
+              // Missing text or a disconnected fragment may already have a
+              // complete counterpart in history. Share one read with callers.
               if (checkHistory && !closed) await service.reconcile(context, id);
             })
             .catch((error) => options.onReplyError?.(context, run, error));
@@ -424,12 +412,17 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
               recovery.receipt = options.onEvent(context, run.owner, run.runId, event);
               try {
                 await recovery.receipt;
+                if (event.type === 'steer_updated' && event.receipt.status !== 'unknown') {
+                  job.pendingSteers?.delete(steerKey(event));
+                  if (!job.pendingSteers?.size && !job.release && !recovery.needsText) return;
+                }
               } finally {
                 delete recovery.receipt;
               }
               continue;
             }
             if (event.type === 'text') {
+              if (recovery.needsText === false) continue;
               trackText(stream, event);
               if (stream.latest !== event.itemId) continue;
               const reply = recovery.reply;
@@ -441,10 +434,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             if (event.type !== 'terminal') continue;
             delete recovery.iterator;
             void finishObservation(iterator, true);
-            if (event.state === 'succeeded') {
-              recovery.streamSucceeded = true;
-              if (stream.hasText && stream.latest) recovery.lastItem = stream.latest;
-            }
+            if (event.state === 'succeeded') recovery.streamSucceeded = true;
             if (!job.release) return;
             if (event.state === 'unknown_outcome') break;
             if (event.state === 'succeeded') {
@@ -590,6 +580,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
             await remember(handle);
             if (closed || job.cancelOnSend) void interrupt(job);
             const pendingApprovals = new Set<string>();
+            let yieldAt = performance.now() + eventSliceMs;
             const observation = observe(adapter, handle);
             stream = observation;
             while (!observedTerminal) {
@@ -603,6 +594,8 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
               if (event.type === 'approval_required') pendingApprovals.add(event.approvalRef);
               if (event.type === 'approval_resolved') pendingApprovals.delete(event.approvalRef);
               await options.onEvent(context, input.owner, id, event);
+              if (event.type === 'steer_updated' && event.receipt.status !== 'unknown')
+                job.pendingSteers?.delete(steerKey(event));
               await update(context, id, (r) => {
                 if (event.type === 'terminal') {
                   r.run.state = event.state;
@@ -614,6 +607,12 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
                 else if (event.type === 'approval_resolved')
                   r.run.state = pendingApprovals.size ? 'awaiting_approval' : 'running';
               });
+              // A buffered adapter and synchronous SQLite can drain entirely in microtasks.
+              // Give other turns' I/O and deadlines a chance between committed events.
+              if (event.type !== 'terminal' && performance.now() >= yieldAt) {
+                await setImmediate();
+                yieldAt = performance.now() + eventSliceMs;
+              }
             }
           } catch (error) {
             if (!observedTerminal) {
@@ -689,7 +688,11 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       const job = jobs.get(key(context, id));
       if (!job?.adapter || !job.handle)
         return { status: 'not_supported', reason: 'run_not_active' };
-      return job.adapter.steer(job.handle, instruction, options);
+      const token = options?.inputId ? steerKey(options) : undefined;
+      if (token) (job.pendingSteers ??= new Set()).add(token);
+      const receipt = await job.adapter.steer(job.handle, instruction, options);
+      if (token && receipt.status !== 'unknown') job.pendingSteers?.delete(token);
+      return receipt;
     },
     async cancel(context, id) {
       await read(context, id);

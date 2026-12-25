@@ -143,7 +143,17 @@ export interface GatewayServices {
   updates?: import('@hi-harness/notifications').GoalUpdateService;
   /** Authenticated desktop edits, including source-labelled conversation updates. */
   goalEdits?: Pick<import('@hi-harness/tools').ToolService, 'invoke'>;
+  editGoalSchedule?(
+    context: RequestContext,
+    id: string,
+    body: unknown,
+  ): Promise<import('@hi-harness/contracts').Schedule | { upcoming: string[] }>;
   scheduler?: Pick<import('@hi-harness/scheduler').SchedulerService, 'list'>;
+  scheduleRuns?(
+    context: RequestContext,
+    scheduleId: string,
+    cursor?: string,
+  ): Promise<import('@hi-harness/contracts').Page<import('@hi-harness/contracts').GoalScheduleRun>>;
   runtimes?: import('@hi-harness/runtime').ConfiguredRuntimeHost;
   memory?: GatewayMemory;
   /** Searchable local resource memory, separate from AGENT.md / USER.md. */
@@ -188,7 +198,12 @@ export interface GatewayMemory {
   read(
     context: RequestContext,
     file: 'agent' | 'user',
-  ): Promise<{ text: string; updatedAt?: string; configuredSoul?: string }>;
+  ): Promise<{
+    text: string;
+    updatedAt?: string;
+    configuredSoul?: string;
+    profileEntries?: Array<{ memoryId: string; title: string; summary: string }>;
+  }>;
   write(
     context: RequestContext,
     file: 'agent' | 'user',

@@ -4,12 +4,17 @@ import { createGoalTaskService, type GoalTaskService } from '@hi-harness/goals';
 import { createDesktopGoals } from './goals/desktop-goals.js';
 import { selectedHarnesses } from '@hi-harness/harness-adapter';
 import { createHarnessRuntime, runHarnessInference } from '@hi-harness/execution';
-import { renderDeviceEnvironment } from './device-environment.js';
+import { readAppDisplayLanguage, renderDeviceEnvironment } from './device-environment.js';
 import { currentRuntimeName } from './current-runtime.js';
 import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
 import { createChatInlineImages } from './conversations/chat-inline-images.js';
-import { artifactItems, previewArtifactFile, resolveProgressMediaForOrigin } from './artifacts.js';
+import {
+  artifactItems,
+  previewArtifactFile,
+  resolveProgressMediaForOrigin,
+  verifyProgressMedia,
+} from './artifacts.js';
 import { createComputerUseAccess } from '@hi-harness/policy';
 import { createRuntimeSecretStore, prepareLocalCodexLogin } from '@hi-harness/credentials';
 import { randomBytes, generateKeyPairSync, createHash, randomUUID } from 'node:crypto';
@@ -54,10 +59,15 @@ import {
 } from '@hi-harness/contracts';
 import { createUnifiedOutput } from './conversations/unified-output.js';
 import { createRuntimeVoiceCalls } from './conversations/voice-calls.js';
-import { createSidechatDispatchToolService } from './conversations/sidechat-dispatch-tools.js';
+import {
+  createSidechatDispatchToolService,
+  createSidechatResultDelivery,
+  sidechatHandoffReminder,
+} from './conversations/sidechat-dispatch-tools.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { bindGoalTools } from './goals/goal-tool-binding.js';
 import { withGoalContext } from './goals/goal-context.js';
+import { createHumanTaskNoticeSync } from './goals/human-task-notice.js';
 import { withGoalWorkspace } from './goals/goal-workspace.js';
 import { compileConversationContext, readCommunicationLanguage } from '@hi-harness/context';
 import { resolveConfigPath, resolveCommand } from '../config-paths.js';
@@ -118,6 +128,15 @@ const schema = z.strictObject({
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('gemini'),
+        scope: scope.optional(),
+        cwd: filePath,
+        model: z.string().optional(),
+        command: z.string().optional(),
+        commandArgs: z.array(z.string()).optional(),
+      }),
+      z.strictObject({
+        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        kind: z.literal('qwen-code'),
         scope: scope.optional(),
         cwd: filePath,
         model: z.string().optional(),
@@ -278,7 +297,8 @@ export async function assembleRuntime(
               kind === 'antigravity' ||
               kind === 'gemini' ||
               kind === 'claude-code' ||
-              kind === 'dsh',
+              kind === 'dsh' ||
+              kind === 'qwen-code',
           )
           .map((kind) => ({ profileId: kind, kind, cwd: dirname(resolve(configurationPath)) }));
       const configuredProfiles = raw.profiles as unknown[];
@@ -312,7 +332,11 @@ export async function assembleRuntime(
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'pi') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
-      } else if (profile.kind === 'antigravity' || profile.kind === 'gemini') {
+      } else if (
+        profile.kind === 'antigravity' ||
+        profile.kind === 'gemini' ||
+        profile.kind === 'qwen-code'
+      ) {
         profile.cwd = resolveConfigPath(profile.cwd, base);
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'claude-code') {
@@ -374,6 +398,7 @@ export async function assembleRuntime(
         profile.kind === 'antigravity' ||
         profile.kind === 'gemini' ||
         profile.kind === 'claude-code' ||
+        profile.kind === 'qwen-code' ||
         profile.kind === 'opencode' ||
         profile.kind === 'openclaw',
       nativeHistory: profile.kind === 'codex' || profile.kind === 'pi' || profile.kind === 'dsh',
@@ -449,7 +474,11 @@ export async function assembleRuntime(
           historyDirectory: join(storage.databasePath, '..', '..', 'native', 'pi'),
         },
       });
-    else if (profile.kind === 'antigravity' || profile.kind === 'gemini')
+    else if (
+      profile.kind === 'antigravity' ||
+      profile.kind === 'gemini' ||
+      profile.kind === 'qwen-code'
+    )
       profiles.push({
         ...common,
         driver: {
@@ -602,6 +631,19 @@ export async function assembleRuntime(
     }
     return integration?.onGoalCreated?.(request, goalId);
   };
+  const humanTaskNotices = createHumanTaskNoticeSync({
+    storage,
+    operations: goalTasks,
+    conversations: () => bundle.conversations,
+    locale: () =>
+      integration?.deviceEnvironmentFile
+        ? readAppDisplayLanguage(integration.deviceEnvironmentFile)
+        : 'en',
+    onError: (error) =>
+      log.warn('human_task_notice.reconcile_failed', {
+        errorType: error instanceof Error ? error.name : 'Unknown',
+      }),
+  });
   const boundTools = bindGoalTools(
     withGoalWorkspace(
       createGoalToolService(
@@ -614,6 +656,7 @@ export async function assembleRuntime(
             onProgressCreated: integration.reminderEvents.onProgressCreated,
           }),
           ...(integration?.onTaskChanged ? { onTaskChanged: integration.onTaskChanged } : {}),
+          createTask: humanTaskNotices.createTask,
           ...(integration?.memoryEvidence
             ? { issuedEvidence: integration.memoryEvidence.has }
             : {}),
@@ -624,6 +667,8 @@ export async function assembleRuntime(
               ? { goalId: conversation.goalId! }
               : { conversationId: conversation.conversationId };
           },
+          verifyProgressMedia: (request, meta) =>
+            verifyProgressMedia(request, meta, bundle.conversations),
           resolveProgressMedia: (request, origin, callId, mediaInput) =>
             resolveProgressMediaForOrigin(request, origin, callId, mediaInput, {
               conversations: bundle.conversations,
@@ -749,28 +794,13 @@ export async function assembleRuntime(
   });
   const sidechatDispatchTools = createSidechatDispatchToolService({
     historySources: (ctx) => bundle.chat.historySources(ctx),
-    createDraft: (ctx, profileId, clientConversationId) =>
-      bundle.chat.createHistoryDraft(ctx, profileId, clientConversationId),
+    createDraft: (...args) => bundle.chat.createHistoryDraft(...args),
+    mainConversation: (ctx) => bundle.chat.mainConversation(ctx),
     rename: (ctx, conversationId, name) =>
       bundle.chat.manageSidechats(ctx, { action: 'rename', conversationId, name }),
-    mainPermission: async (ctx) => (await bundle.conversations.main(ctx)).runtimePermission,
-    setPermission: (ctx, conversationId, profileId, permission) =>
-      bundle.chat.selectRuntime(ctx, conversationId, { profileId, permission }),
-    getSnapshot: (ctx, conversationId) => bundle.chat.get(ctx, conversationId),
-    notifyMainOnComplete: async (ctx, done) => {
-      const main = await bundle.conversations.main(ctx);
-      const summary = done.replyText
-        ? `旁聊「${done.title}」（${done.harness}，ID: ${done.sidechatId}）已执行完成（状态：${done.status}）。请基于以下结果直接向用户清晰汇报（包含「${done.title}」以便展示下钻索引，如有图片或文件路径请一并附给用户）：\n\n${done.replyText}`
-        : `旁聊「${done.title}」（${done.harness}，ID: ${done.sidechatId}）已结束（状态：${done.status}），请简要向用户同步结果并附上「${done.title}」以便下钻查看。`;
-      await bundle.conversations.deliver(ctx, {
-        conversationId: main.conversationId,
-        clientMessageId: `sidechat-done-${done.sidechatId}-${Date.now()}`,
-        text: summary,
-        displayText: '',
-        wake: 'now',
-      });
-    },
-    append: (ctx, input) => bundle.chat.append(ctx, input, 'receipt'),
+    ...createSidechatResultDelivery({
+      conversations: () => bundle.conversations,
+    }),
     sidechats: (ctx, page) => bundle.chat.sidechats(ctx, page),
   });
   const combined = combineToolServices(() => [
@@ -835,7 +865,7 @@ export async function assembleRuntime(
     const [system, main, goal, goals, artifacts] = await Promise.all([
       render('conversation.system', '1.29.0'),
       render('conversation.main-rules', '1.24.0'),
-      render('conversation.goal-rules', '1.22.0'),
+      render('conversation.goal-rules', '1.23.0'),
       integration?.registry?.policy('hh-goals')?.enabled === false
         ? ''
         : render('runtime.goals', '1.22.4'),
@@ -913,7 +943,7 @@ export async function assembleRuntime(
       : {}),
     ...(integration?.messageExtension ? { messageExtension: integration.messageExtension } : {}),
     async deliverReplyFallback(context, text, origin) {
-      await outputs.request(
+      return outputs.request(
         context,
         { content: { type: 'text', text } },
         { origin, callId: 'host-reply-fallback' },
@@ -1051,6 +1081,8 @@ export async function assembleRuntime(
           ...(additionalSkillWorkspace ? { additionalSkillWorkspace } : {}),
         });
         const runtime = { ...settings, ...pack.runtime };
+        // Only the allocation below authorizes temporary native workspace hooks.
+        delete runtime.managedWorkspace;
         if (profileId && excludedTools.length) {
           const tools =
             runtime.toolNames ??
@@ -1089,6 +1121,16 @@ export async function assembleRuntime(
               pack.nativeInstruction = (pack.nativeInstruction ?? input.trigger.text) + reminder;
             else pack.continuation = (pack.continuation ?? input.trigger.text) + reminder;
           }
+          // The opening turn is the dispatched work itself, so it has no result to describe yet.
+          if (nativeSidechat && input.trigger.seq > 1) {
+            const handoff = await bundle.conversations.sidechatHandoff(
+              request,
+              input.conversation.conversationId,
+            );
+            if (handoff)
+              pack.nativeInstruction =
+                (pack.nativeInstruction ?? input.trigger.text) + sidechatHandoffReminder(handoff);
+          }
         }
         runtime.systemPrompt = [runtime.systemPrompt, device.fields].filter(Boolean).join('\n\n');
         if (input.conversation.purpose === 'goal') {
@@ -1109,6 +1151,7 @@ export async function assembleRuntime(
             : join(workspace, 'main');
           runtime.cwd = cwd;
           const kind = profile?.kind;
+          if (kind === 'antigravity') runtime.managedWorkspace = true;
           const native = kind ? legacyNativeSkillDirectory[kind] : undefined;
           await observePreparation('runtime.prepare_workspace', () => prepareAgentWorkspace(cwd));
           // Goals created before workspaces existed get theirs on the next turn; cheap and idempotent.
@@ -1127,7 +1170,8 @@ export async function assembleRuntime(
           profile?.driver.kind === 'antigravity' ||
           profile?.driver.kind === 'gemini' ||
           profile?.driver.kind === 'claude-code' ||
-          profile?.driver.kind === 'dsh'
+          profile?.driver.kind === 'dsh' ||
+          profile?.driver.kind === 'qwen-code'
             ? profile.driver.options.cwd
             : profile?.driver.kind === 'opencode'
               ? profile.driver.options.directory
@@ -1322,6 +1366,7 @@ export async function assembleRuntime(
         await migrateProfile?.(context, bundle.conversations, runtimes.list(context));
         await upgradeConversationModels(context);
         await bundle.conversations.resume(context);
+        await humanTaskNotices.resume(context);
         await outputs.resume(context);
         await voiceCalls.resume(context);
         const recoveringSubagents = subagentResults.resume(context);
@@ -1337,6 +1382,7 @@ export async function assembleRuntime(
     tryPauseForRestart: () =>
       bundle.tryPauseForRestart(
         () =>
+          humanTaskNotices.isIdle() &&
           outputs.isIdle() &&
           voiceCalls.isIdle() &&
           subagentResults.isIdle() &&
@@ -1346,6 +1392,7 @@ export async function assembleRuntime(
     followups,
     updates,
     async close() {
+      await humanTaskNotices.drain();
       await voiceCalls.close();
       await outputs.close();
       await conversationIntegration?.close();

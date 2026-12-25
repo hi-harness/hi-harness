@@ -46,15 +46,33 @@ export interface ChatNavigationTurn {
   reply?: Pick<ChatMessage, 'id' | 'text'>;
 }
 
+function assistantReply(message: ChatMessage): string {
+  if (message.role !== 'assistant' || message.card || message.userInputRequest) return '';
+  if (
+    message.source?.kind !== 'speak' &&
+    (message.source || (message.origin && message.origin !== 'agent'))
+  )
+    return '';
+  return message.text.trim();
+}
+
 export function latestAssistantReply(messages: readonly ChatMessage[]): string {
   for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index]!;
-    if (message.role !== 'assistant' || message.card || message.userInputRequest) continue;
-    const spoken = message.source?.kind === 'speak';
-    if (!spoken && (message.source || (message.origin && message.origin !== 'agent'))) continue;
-    if (message.text.trim()) return message.text.trim();
+    const reply = assistantReply(messages[index]!);
+    if (reply) return reply;
   }
   return '';
+}
+
+export function assistantRepliesByRun(rows: readonly { message: ChatMessage }[]) {
+  const replies = new Map<string, string>();
+  for (const { message } of rows) {
+    const runId = message.source?.kind === 'speak' ? message.source.runId : message.runId;
+    if (!runId) continue;
+    const text = assistantReply(message);
+    if (text) replies.set(runId, text);
+  }
+  return replies;
 }
 
 export function chatNavigationTurns(

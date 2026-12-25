@@ -7,6 +7,7 @@ import {
   acpEntryIdentity,
   claudeCodeLoginCommand,
   openCodeTransport,
+  qwenCodeSignInCommand,
   harnessKinds,
   installPluginPackage,
   latestPluginRelease,
@@ -21,6 +22,7 @@ import { modelSettingsRoutes } from './conversations/inference-model-catalog.js'
 import { runtimeEnvironmentTool } from './conversations/runtime-environment.js';
 import { currentModelUsageSource, withModelUsageSource } from '@hi-harness/model-usage';
 import { createGoalTaskService } from '@hi-harness/goals';
+import { goalScheduleEditor } from './schedules/goal-schedule-editor.js';
 import { createDesktopGoals } from './goals/desktop-goals.js';
 import { createGoalWorkspace, type GoalMutationHooks } from '@hi-harness/goals';
 import { runHarnessInference } from '@hi-harness/execution';
@@ -169,6 +171,7 @@ import {
 } from '@hi-harness/contracts';
 import {
   createConversationService,
+  goalScheduleRuns,
   type ConversationContextPort,
   type ConversationExecutionPort,
   type ConversationService,
@@ -2582,7 +2585,11 @@ async function startWithProvider(
       async read(context, file) {
         const agent = await agents.getDefinition(context);
         const document = await readMemory(agent, file);
-        if (file !== 'agent' || !agent.soulPath) return document;
+        if (file === 'user') {
+          const profileEntries = await memoryWikiReader.profileEntries(context, document.text);
+          return { ...document, profileEntries };
+        }
+        if (!agent.soulPath) return document;
         const configuredSoul = await readLocalConfigText(agent.soulPath, { maxBytes: 65_536 });
         return configuredSoul ? { ...document, configuredSoul } : document;
       },
@@ -2921,18 +2928,22 @@ async function startWithProvider(
             kinds.map(async (kind) => {
               const entry = await installs.discover(kind, true);
               if (
-                requestedKind &&
-                (kind === 'dsh' || kind === 'claude-code' || kind === 'opencode')
+                kind === 'dsh' ||
+                kind === 'claude-code' ||
+                kind === 'opencode' ||
+                kind === 'qwen-code'
               )
                 await nativeRuntime?.runtimes.invalidateManagedEntry(
                   kind,
-                  await acpEntryIdentity(entry),
+                  await acpEntryIdentity(entry, { kind }),
                 );
               else if (requestedKind && (!entry || entry.unsupportedOpenCode))
                 await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
               status[kind] = Boolean(entry && !entry.unsupportedOpenCode);
               if (kind === 'claude-code' && entry && canManage)
                 status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
+              if (kind === 'qwen-code' && entry && canManage)
+                status.qwenCodeSignInCommand = qwenCodeSignInCommand(entry);
               if (kind === 'opencode' && entry?.version && !entry.unsupportedOpenCode) {
                 status.openCodeVersion = entry.version;
                 if (openCodeTransport(entry.version) === 'acp')
@@ -2956,6 +2967,7 @@ async function startWithProvider(
             kind === 'antigravity' ||
             kind === 'gemini' ||
             kind === 'dsh' ||
+            kind === 'qwen-code' ||
             (kind === 'codex' && before?.command !== entry.command)
           )
             await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
@@ -3005,6 +3017,7 @@ async function startWithProvider(
           scheduler: () => processing?.scheduler,
         });
     const voiceCalls = nativeRuntime?.voiceCalls ?? standaloneVoiceCalls!;
+    const scheduleService = processing?.scheduler;
     const baseGatewayDeps: import('@hi-harness/gateway').GatewayDependencies = {
       ...(config.gateway.tls ? { iosPush } : {}),
       testDevicePush: iosPush.test,
@@ -3141,6 +3154,21 @@ async function startWithProvider(
                 : {}),
               events: processing.events,
               scheduler: processing.scheduler,
+              ...(scheduleService && {
+                scheduleRuns: async (context, id, cursor) =>
+                  goalScheduleRuns(
+                    storage,
+                    context,
+                    await scheduleService.get(context, id),
+                    cursor,
+                  ),
+              }),
+              editGoalSchedule: goalScheduleEditor(
+                storage,
+                conversations,
+                processing.scheduler,
+                goalWorkspace,
+              ),
               ...(ingestion
                 ? { channels: ingestion.channels, authorization: ingestion.authorization }
                 : {}),

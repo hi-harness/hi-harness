@@ -170,7 +170,7 @@ export interface ConversationDependencies {
     context: RequestContext,
     text: string,
     origin: import('@hi-harness/contracts').ToolOrigin,
-  ): Promise<void>;
+  ): Promise<void | Pick<import('@hi-harness/contracts').OutputResult, 'deliveries'>>;
   previewArtifactFile?(
     root: string,
     filename: string,

@@ -28,7 +28,10 @@ import { attachmentMarkdown } from '../../packages/contracts/dist/chat-attachmen
 import { createAttentionReader } from '../../packages/notifications/dist/index.js';
 import { acpReferences } from '../../packages/runtime/dist/index.js';
 import { createChatInlineImages } from '../../apps/runtime-service/dist/bootstrap/conversations/chat-inline-images.js';
-import { createSidechatDispatchToolService } from '../../apps/runtime-service/dist/bootstrap/conversations/sidechat-dispatch-tools.js';
+import {
+  createSidechatDispatchToolService,
+  createSidechatResultDelivery,
+} from '../../apps/runtime-service/dist/bootstrap/conversations/sidechat-dispatch-tools.js';
 import { runPluginCommandFromChat } from '../../apps/runtime-service/dist/plugins/install-command.js';
 
 const owner = {
@@ -168,6 +171,47 @@ function fakeRuntimes({
   };
   return runtimes;
 }
+
+test('a buffered runtime stream yields to the event loop before draining', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const adapter = await runtimes.acquire();
+  const sequences = [];
+  const checkpoint = Promise.withResolvers();
+  adapter.observe = async function* ({ nativeRunId }) {
+    yield { nativeRunId, sequence: 1, type: 'started' };
+    setImmediate(() => checkpoint.resolve(sequences.length));
+    for (let sequence = 2; sequence <= 129; sequence++) {
+      yield { nativeRunId, sequence, type: 'text', itemId: 'reply', mode: 'append', text: 'x' };
+    }
+    yield { nativeRunId, sequence: 130, type: 'terminal', state: 'succeeded' };
+  };
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    onRunEvent: (_context, _runId, event) => sequences.push(event.sequence),
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.chat.createHistoryDraft(owner, 'codex', randomUUID());
+  await bundle.conversations.send(owner, {
+    conversationId,
+    text: 'stream',
+    clientMessageId: 'stream',
+  });
+  const processed = await checkpoint.promise;
+  await eventually(
+    async () => (await bundle.chat.get(owner, conversationId)).status === 'succeeded',
+  );
+  assert.deepEqual(
+    sequences,
+    Array.from({ length: 130 }, (_, i) => i + 1),
+  );
+  assert.ok(processed < 129, 'the entire text backlog ran before the event loop checkpoint');
+});
 
 test('live chat shows only the active run while stored tool traces remain complete', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
@@ -499,6 +543,22 @@ test('Codex selection without a default model returns the snapshot and does not 
   assert.equal((await bundle.conversations.main(owner)).runtimeProfileId, 'codex');
 });
 
+function dispatchTools(chat, conversations, beforeAppend) {
+  const delivery = createSidechatResultDelivery({ conversations: () => conversations });
+  return createSidechatDispatchToolService({
+    historySources: chat.historySources,
+    createDraft: chat.createHistoryDraft,
+    mainConversation: chat.mainConversation,
+    rename: (ctx, conversationId, name) =>
+      chat.manageSidechats(ctx, { action: 'rename', conversationId, name }),
+    append: async (ctx, input, permission) => {
+      await beforeAppend?.(input.conversationId);
+      return delivery.append(ctx, input, permission);
+    },
+    sidechats: chat.sidechats,
+  });
+}
+
 for (const [outcome, expected] of [
   ['succeeded', 'review'],
   ['failed', 'attention'],
@@ -528,14 +588,7 @@ for (const [outcome, expected] of [
       { conversations: chat, authenticate: async () => owner },
       () => 'http://localhost',
     );
-    const tools = createSidechatDispatchToolService({
-      historySources: (ctx) => chat.historySources(ctx),
-      createDraft: (ctx, profileId, id) => chat.createHistoryDraft(ctx, profileId, id),
-      rename: (ctx, conversationId, name) =>
-        chat.manageSidechats(ctx, { action: 'rename', conversationId, name }),
-      append: (ctx, input) => chat.append(ctx, input, 'receipt'),
-      sidechats: (ctx, page) => chat.sidechats(ctx, page),
-    });
+    const tools = dispatchTools(chat, bundle.conversations);
     const input = { harness: 'codex', title: 'Check release', prompt: 'Run the release checks' };
     const main = await bundle.conversations.main(owner);
     const cursor = await bundle.conversations.syncCursor(owner);
@@ -543,6 +596,7 @@ for (const [outcome, expected] of [
       name: 'sidechat_dispatch',
       callId: 'dispatch',
       runId: 'main-run',
+      origin: { conversationId: main.conversationId, runId: 'main-run', permission: 'auto' },
       input,
     });
     const { conversationId } = output;
@@ -572,6 +626,7 @@ for (const [outcome, expected] of [
     // The worker must appear before the harness even returns a native session.
     const first = await row();
     assert.equal(first.sidechatOrigin, 'hh');
+    assert.equal(first.handoff.status, 'pending');
     assert.equal(first.title, input.title);
     assert.equal(first.runtimeKind, input.harness);
     assert.equal(first.sourceLabel, 'Codex');
@@ -1410,13 +1465,20 @@ for (const [shutdown, persisted, retryDelivery] of [
   ['unknown_outcome', { state: 'succeeded', text: 'original reply' }],
   ['unknown_outcome', { state: 'succeeded', text: 'slow original reply' }],
   ['unknown_outcome', { state: 'succeeded', text: '' }],
-  ['unknown_outcome', { state: 'succeeded', text: '' }, true],
+  ['unknown_outcome', { state: 'succeeded', text: '' }, 'throw'],
+  ['unknown_outcome', { state: 'succeeded', text: '' }, 'unknown'],
+  ['unknown_outcome', { state: 'succeeded', text: '' }, 'other channel'],
+  ['unknown_outcome', { state: 'succeeded', text: '' }, 'accepted'],
+  ['unknown_outcome', { state: 'succeeded', text: '' }, 'no receipt'],
+  ['unknown_outcome', { state: 'succeeded', text: '' }, 'late append'],
   ['unknown_outcome', { state: 'unknown_outcome' }],
   ['cancelled', undefined],
 ]) {
   test(
     'restart recovers a user reply once: ' +
-      (retryDelivery ? 'delivery retry' : persisted?.text || persisted?.state || shutdown),
+      (retryDelivery
+        ? 'delivery retry ' + retryDelivery
+        : persisted?.text || persisted?.state || shutdown),
     async (t) => {
       const dataRoot = await directory(t);
       const storage = await openSqliteStorage({ dataRoot });
@@ -1453,14 +1515,37 @@ for (const [shutdown, persisted, retryDelivery] of [
       }
       const db = await openSqliteStorage({ dataRoot });
       let deliveries = 0;
+      let lateAppend;
       async function deliverReplyFallback(ctx, text, origin) {
-        if (++deliveries === 1) throw new Error('Output unavailable');
-        await restored.conversations.appendExternalMessage(ctx, {
+        const output = {
           conversationId,
           messageKey: 'fallback',
           sourceRef: `speak:${conversationId}:${origin.runId}`,
           text,
-        });
+        };
+        if (++deliveries === 1) {
+          await assert.rejects(
+            restored.conversations.appendExternalMessage(ctx, {
+              ...output,
+              beforeCommit() {
+                throw new Error('append failed');
+              },
+            }),
+            /append failed/,
+          );
+          if (retryDelivery === 'late append')
+            lateAppend = () => restored.conversations.appendExternalMessage(ctx, output);
+          if (retryDelivery === 'no receipt') return;
+          if (retryDelivery === 'accepted')
+            return { deliveries: [{ channelId: 'conversation', state: 'accepted' }] };
+          if (retryDelivery === 'throw') throw new Error('Output unavailable');
+          if (retryDelivery === 'other channel')
+            return { deliveries: [{ channelId: 'desktop', state: 'written' }] };
+          return { deliveries: [{ channelId: 'conversation', state: 'unknown_outcome' }] };
+        }
+        await restored.conversations.appendExternalMessage(ctx, output);
+        if (retryDelivery === 'accepted')
+          return { deliveries: [{ channelId: 'conversation', state: 'written' }] };
       }
       const restored = createRuntimeConversationService({
         storage: db,
@@ -1499,9 +1584,18 @@ for (const [shutdown, persisted, retryDelivery] of [
         });
         assert.deepEqual(await replies(), [retryDelivery ? 'Delayed original' : 'answer']);
       }
+      if (lateAppend) {
+        await lateAppend();
+        await lateAppend();
+        assert.deepEqual(await replies(), [expected]);
+      }
       await queue.resume(owner);
       assert.deepEqual(await replies(), [expected]);
-      if (retryDelivery) assert.equal(deliveries, 2);
+      if (retryDelivery) {
+        await queue.resume(owner);
+        assert.equal(deliveries, lateAppend ? 1 : 2);
+        assert.deepEqual(await replies(), [expected]);
+      }
       assert.equal(after.calls.length, attempts);
       if (slow) assert.equal(reads, 1);
       assert.equal(snapshot.messages.filter((m) => m.role === 'user').length, 1);
@@ -1574,6 +1668,162 @@ async function titleFixture(t, { runtimes = fakeRuntimes(), sessionModel, ...opt
     title: async () =>
       (await bundle.chat.sidechats(owner)).sessions.find((s) => s.conversationId === id).title,
   };
+}
+
+test('a timed-out sidechat retries the same input before a queued follow-up and ignores late compilation', async (t) => {
+  const runtimes = fakeRuntimes();
+  const nativeIds = [];
+  const adapter = await runtimes.acquire();
+  const createSession = adapter.createSession;
+  adapter.createSession = async (input) => {
+    const session = await createSession(input);
+    nativeIds.push(session.nativeSessionId);
+    return session;
+  };
+  const slow = Promise.withResolvers();
+  const retry = Promise.withResolvers();
+  const attempts = [];
+  const side = await titleFixture(t, {
+    runtimes,
+    preparationTimeoutMs: 500,
+    context: {
+      async compile(context, input) {
+        if (input.trigger.text === 'Earlier topic')
+          return compileConversationContext(context, input);
+        attempts.push(input.trigger.messageId);
+        if (attempts.length === 1) await slow.promise;
+        if (attempts.length === 2) await retry.promise;
+        return compileConversationContext(context, input);
+      },
+    },
+  });
+  await side.waitForTurn(await side.send('Earlier topic'), 'succeeded');
+  const first = await side.send('Which files changed?');
+  await eventually(() => attempts.length === 1);
+  const second = await side.send('Continue');
+  await eventually(() => attempts.length === 2);
+  const pending = await side.chat.get(owner, side.conversationId);
+  assert.equal(pending.status, 'queued');
+  assert.equal(pending.retryingPreparationTurnId, first);
+  assert.equal(
+    pending.turnMessageId,
+    pending.messages.find((m) => m.text === 'Which files changed?')?.id,
+  );
+  assert.deepEqual(attempts, [pending.turnMessageId, pending.turnMessageId]);
+  assert.equal(runtimes.calls.length, 1);
+  slow.resolve();
+  retry.resolve();
+  await side.waitForTurn(first, 'succeeded');
+  await side.waitForTurn(second, 'succeeded');
+  const done = await side.chat.get(owner, side.conversationId);
+  assert.equal(done.retryingPreparationTurnId, undefined);
+  assert.equal(runtimes.sessions[1].nativeSessionId, nativeIds[0]);
+  assert.equal(runtimes.sessions[2].nativeSessionId, nativeIds[1]);
+  assert.deepEqual(
+    runtimes.calls.map((call) => call.context.instruction),
+    ['Earlier topic', 'Which files changed?', 'Continue'],
+  );
+  assert.deepEqual(
+    done.messages.filter((m) => m.role === 'user').map((m) => m.id),
+    pending.messages.filter((m) => m.role === 'user').map((m) => m.id),
+  );
+});
+
+test('a previously settled sidechat timeout stays visible without replay after restart', async (t) => {
+  const runtimes = fakeRuntimes();
+  const side = await titleFixture(t, {
+    runtimes,
+    context: {
+      compile(context, input) {
+        // Reproduce the stored failure reason without firing the queue's own deadline.
+        if (input.trigger.text === 'Old question')
+          throw new Error('Conversation preparation timed out');
+        return compileConversationContext(context, input);
+      },
+    },
+  });
+  await side.waitForTurn(await side.send('Old question'), 'failed');
+  await side.restart();
+  await side.finishTurn('Continue');
+  const reopened = await side.chat.get(owner, side.conversationId);
+  assert.deepEqual(
+    reopened.messages.filter((m) => m.preparationTimedOut).map((m) => m.text),
+    ['Old question'],
+  );
+  assert.deepEqual(
+    runtimes.calls.map((call) => call.context.instruction),
+    ['Continue'],
+  );
+});
+
+for (const action of ['cancel', 'restart', 'pause', 'aborted pause']) {
+  test(`a slow sidechat preparation retry respects ${action}`, async (t) => {
+    const runtimes = fakeRuntimes();
+    const blocked = Promise.withResolvers();
+    let attempts = 0;
+    const side = await titleFixture(t, {
+      runtimes,
+      preparationTimeoutMs: 250,
+      context: {
+        async compile(context, input) {
+          if (++attempts <= 2) await blocked.promise;
+          return compileConversationContext(context, input);
+        },
+      },
+    });
+    const turn = await side.send('Original question');
+    await eventually(() => attempts === 2);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    assert.equal(attempts, 2);
+    if (action === 'cancel') {
+      const next = await side.send('Next question');
+      const gateway = await startGateway(
+        { host: '127.0.0.1', port: 0 },
+        {
+          conversations: side.conversations,
+          services: { conversations: side.chat, runtimes },
+          authenticate: async () => owner,
+          status: { protocolVersion: 1, persistence: 'sqlite', execution: 'external' },
+        },
+      );
+      t.after(() => gateway.close());
+      const desktop = createChatClient({
+        async request(path, method, body) {
+          const response = await fetch(gateway.url + path, {
+            method,
+            headers: { authorization: 'Bearer test', 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          assert.ok(response.ok, path);
+          return response.json();
+        },
+      });
+      t.after(() => desktop.close());
+      const pending = await desktop.get(side.conversationId);
+      assert.equal(pending.retryingPreparationTurnId, turn);
+      await desktop.cancelTurn(side.conversationId, pending.retryingPreparationTurnId);
+      blocked.resolve();
+      await side.waitForTurn(next, 'succeeded');
+    } else {
+      if (action.includes('pause')) {
+        let checks = 0;
+        assert.equal(
+          await side.conversations.tryPauseDispatch(() => ++checks === 1 || action === 'pause'),
+          action === 'pause',
+        );
+      }
+      if (action !== 'aborted pause') {
+        await side.restart();
+        await side.conversations.resume(owner);
+      }
+      blocked.resolve();
+    }
+    await side.waitForTurn(turn, action === 'cancel' ? 'cancelled' : 'succeeded');
+    assert.deepEqual(
+      runtimes.calls.map((call) => call.context.instruction),
+      action === 'cancel' ? ['Next question'] : ['Original question'],
+    );
+  });
 }
 
 test('forking a finished reply skips later queued inputs and cannot cross account or chat boundaries', async (t) => {
@@ -1846,6 +2096,22 @@ for (const [question, title] of [
     },
   );
 }
+
+test('side chat title suggestion excludes attachment paths from the opening message', async (t) => {
+  const runtimes = fakeRuntimes({});
+  const prompts = [];
+  runtimes.completeSidechatTitle = async (_ctx, _profile, request) => {
+    prompts.push(request.prompt);
+    return 'Chart review';
+  };
+  const side = await titleFixture(t, { runtimes });
+  await side.finishTurn(
+    'Describe this chart\n\n![demo.png](</demo/.hh-attachments/sample/demo.png>)',
+  );
+  await eventually(() => prompts.length === 1);
+  assert.match(prompts[0], /Describe this chart/);
+  assert.doesNotMatch(prompts[0], /\.hh-attachments/);
+});
 
 test('a late title cannot overwrite an explicit rename, even back to the fallback', async (t) => {
   const response = Promise.withResolvers();
@@ -2959,6 +3225,339 @@ test('a failed idle session close leaves the handoff available to the next turn'
   assert.equal(runtimes.sessions.at(-1).nativeSessionId, undefined);
 });
 
+// Bind the prepared Main request to a live host session with a controlled SDK.
+async function bindMainRun(runtimes) {
+  const result = Promise.withResolvers();
+  const host = await createHarnessRuntime({
+    context: owner,
+    profile: runtimes.list()[0],
+    extension: { tools: [] },
+    product: {},
+    activeToolNames: async () => [],
+    bindSession() {},
+    bindRun() {},
+    harness: {
+      describeCapabilities: async () => ({
+        configuration: [],
+        capabilities: {
+          'session.updateModel': { status: 'unsupported' },
+          'session.updateInstructions': { status: 'unsupported' },
+          'turn.reconcile': { status: 'unsupported' },
+        },
+      }),
+      describe: async () => ({ availability: 'ready', capabilities: { imageInput: true } }),
+      subscribeSubagents: () => () => {},
+      createConversation: async () => ({ id: randomUUID(), nativeId: randomUUID() }),
+      sessionVersion: () => undefined,
+      startRun: () => ({
+        accepted: Promise.resolve({ nativeRunId: randomUUID() }),
+        result: result.promise,
+      }),
+      getSession: () => ({}),
+      closeSession() {},
+      releaseRun() {},
+    },
+  });
+  const { runtimeSessionId } = await host.adapter.createSession(runtimes.sessions[0]);
+  await host.adapter.send({ ...runtimes.calls[0], runtimeSessionId });
+  return {
+    origin: () => host.resolveToolOrigin(runtimeSessionId),
+    async finish() {
+      result.resolve({ status: 'completed', text: 'done' });
+      await result.promise;
+      await host.close();
+    },
+  };
+}
+
+for (const [saved, defaultPermission, expected] of [
+  [undefined, 'auto', 'auto'],
+  ['ask', 'auto', 'ask'],
+  ['auto', 'ask', 'auto'],
+  ['full', 'auto', 'full'],
+  [undefined, undefined, undefined],
+]) {
+  test(`dispatch uses Main's first turn permission (saved ${saved}, default ${defaultPermission})`, async (t) => {
+    const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+    const runtimes = fakeRuntimes();
+    runtimes.list = () => [{ ...profile, defaultPermission }];
+    const { chat, conversations, close } = createRuntimeConversationService({
+      storage,
+      runtimes,
+      runtimeProfileId: 'codex',
+      pollIntervalMs: 10,
+    });
+    t.after(async () => {
+      await close();
+      await storage.close();
+    });
+    const { conversationId } = await conversations.main(owner);
+    if (saved)
+      await chat.selectRuntime(owner, conversationId, { profileId: 'codex', permission: saved });
+    await chat.append(owner, { conversationId, clientMessageId: 'main', text: 'start' });
+    await eventually(() => runtimes.calls.length);
+    const main = await bindMainRun(runtimes);
+    const tools = dispatchTools(chat, conversations);
+    const dispatch = () =>
+      tools.invoke(owner, {
+        name: 'sidechat_dispatch',
+        callId: 'dispatch',
+        runId: runtimes.calls[0].runId,
+        origin: main.origin(),
+        input: { title: 'Check', prompt: 'Run checks' },
+      });
+    assert.equal(main.origin().permission, expected ?? null);
+    const { output } = await dispatch().finally(main.finish);
+    await assert.rejects(dispatch(), /verified Main Chat run/);
+    await eventually(() => runtimes.calls.length === 2);
+    assert.equal(
+      runtimes.sessions.find((s) => s.purpose === 'sidechat').context.runtime?.permission,
+      expected,
+    );
+    assert.equal(runtimes.calls[1].context.runtime?.permission, expected);
+    assert.equal(output.permission, expected ?? null);
+    assert.equal((await conversations.main(owner)).runtimePermission, saved);
+  });
+}
+
+test('dispatch respects frozen ask and never falls back to a more permissive worker mode', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes({ wakeFailure: true });
+  let permissionModes = ['ask', 'full'];
+  runtimes.list = () => [{ ...profile, permissionModes, defaultPermission: 'full' }];
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { chat, conversations } = bundle;
+  const main = await conversations.main(owner);
+  await chat.selectRuntime(owner, main.conversationId, { profileId: 'codex', permission: 'full' });
+  let concurrentPermission = 'full';
+  const tools = dispatchTools(chat, conversations, (id) =>
+    chat.selectRuntime(owner, id, { profileId: 'codex', permission: concurrentPermission }),
+  );
+  const dispatch = (permission) =>
+    tools.invoke(owner, {
+      name: 'sidechat_dispatch',
+      callId: 'dispatch',
+      runId: 'main',
+      origin: { conversationId: main.conversationId, runId: 'main', permission },
+      input: { title: 'Check', prompt: 'Run checks' },
+    });
+  for (const permission of ['ask', 'auto']) {
+    const { output } = await dispatch(permission);
+    assert.equal(output.permission, 'ask');
+    // The first worker resumes automatically after an interrupted send.
+    if (permission === 'ask') await eventually(() => runtimes.calls.length === 2);
+    assert.equal(output.permissionFallback, permission === 'auto' ? 'ask' : undefined);
+  }
+  await eventually(() => runtimes.calls.length === 3);
+  assert.deepEqual(
+    runtimes.calls.map((call) => call.context.runtime.permission),
+    ['ask', 'ask', 'ask'],
+  );
+  assert.ok(runtimes.sessions.length >= 2);
+  for (const session of runtimes.sessions) assert.equal(session.context.runtime.permission, 'ask');
+  concurrentPermission = 'ask';
+  const { output } = await dispatch('full');
+  const failed = await eventually(async () =>
+    (await conversations.snapshot(owner, output.conversationId)).turns.find(
+      (turn) => turn.state === 'failed',
+    ),
+  );
+  assert.match(failed.reason, /permission changed/);
+  const count = async () => (await chat.sidechats(owner, { limit: 20 })).sessions.length;
+  const before = await count();
+  permissionModes = ['full'];
+  await assert.rejects(dispatch('ask'), /cannot enforce/);
+  permissionModes = [];
+  await assert.rejects(dispatch('auto'), /cannot enforce/);
+  runtimes.list = () => [{ ...profile, kind: 'claude-code', defaultPermission: 'full' }];
+  await assert.rejects(dispatch(null), /requires an explicit dispatch permission/);
+  assert.equal(await count(), before);
+  assert.equal((await conversations.main(owner)).runtimePermission, 'full');
+  assert.equal(runtimes.calls.length, 3);
+});
+
+test('digest review regression: live Main receives a digest once', async (t) => {
+  const runtimes = fakeRuntimes();
+  const packs = [];
+  const { conversations } = await titleFixture(t, {
+    runtimes,
+    context: {
+      supportsIncrementalHistory: true,
+      async compile(ctx, input) {
+        const pack = await compileConversationContext(ctx, input);
+        packs.push(pack);
+        return pack;
+      },
+    },
+  });
+  const { conversationId } = await conversations.main(owner);
+  async function ask(text) {
+    const { turn } = await conversations.send(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text,
+    });
+    await eventually(async () =>
+      (await conversations.snapshot(owner)).turns.some(
+        (x) => x.turnId === turn.turnId && x.state === 'succeeded',
+      ),
+    );
+  }
+  await ask('Hello');
+  await conversations.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'batch',
+    sourceRef: 'output-digest:batch',
+    text: '- orchard update',
+  });
+  await conversations.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'hidden',
+    sourceRef: 'private:hidden',
+    text: 'hidden receipt',
+  });
+  await ask('Tell me more about the first item');
+  const next = packs.at(-1).continuation;
+  assert.equal(next.split('orchard update').length, 2);
+  assert.doesNotMatch(next, /hidden receipt/);
+  await ask('Thanks');
+  assert.doesNotMatch(packs.at(-1).continuation, /orchard update/);
+});
+
+test('digest review regression: reviewer lists and expands only eligible digests', async (t) => {
+  const side = await titleFixture(t, {});
+  const { conversations } = side;
+  const { conversationId } = await conversations.main(owner);
+  assert.notEqual(conversationId, side.conversationId);
+  const append = (key, id = conversationId, source = 'output-digest:') =>
+    conversations.appendExternalMessage(owner, {
+      conversationId: id,
+      messageKey: key,
+      sourceRef: source + key,
+      text: '- ' + key,
+    });
+  const digest = await append('batch');
+  assert.equal(digest.role, 'system');
+  assert.equal(digest.origin, undefined);
+  const hidden = await append('hidden', conversationId, 'private:');
+  const other = await append('other', side.conversationId);
+  const list = async (refs) =>
+    (await conversations.outputMessages(owner, { conversationId, refs })).map((m) => m.messageId);
+  const refs = [digest.messageId, other.messageId];
+  assert.deepEqual(await list([]), [digest.messageId]);
+  assert.deepEqual(await list(refs), [digest.messageId]);
+  assert.deepEqual(await list([hidden.messageId]), [digest.messageId]);
+  for (let i = 0; i < 14; i++) await append('later' + i);
+  assert.ok(!(await list([])).includes(digest.messageId));
+  const expanded = await list(refs);
+  assert.equal(expanded.filter((id) => id === digest.messageId).length, 1);
+  assert.ok(!expanded.includes(other.messageId));
+});
+
+test('appendExternalMessageIf commits caller side effects atomically and skips or rolls back cleanly', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const conversations = createConversationService({
+    storage,
+    runtimeProfileId: 'test',
+    authorizeDispatch: async () => {},
+  });
+  t.after(async () => {
+    await conversations.close();
+    await storage.close();
+  });
+  const main = await conversations.main(owner);
+  const cursorBefore = await conversations.syncCursor(owner);
+
+  // 1. prepare returning null appends nothing and does not advance the conversation cursor.
+  const skipped = await conversations.appendExternalMessageIf(owner, {
+    async prepare() {
+      return null;
+    },
+  });
+  assert.equal(skipped, null);
+  assert.equal(await conversations.syncCursor(owner), cursorBefore);
+  assert.equal((await conversations.snapshot(owner)).messages.length, 0);
+
+  // 2. Seed a caller record; throwing inside onAppended rolls back BOTH the message and sidecar update.
+  await storage.transaction(owner, (tx) =>
+    tx.put('test-external-gates', {
+      id: 'gate-1',
+      expectedRevision: null,
+      value: { status: 'pending' },
+    }),
+  );
+  await assert.rejects(
+    conversations.appendExternalMessageIf(owner, {
+      async prepare(tx) {
+        const row = await tx.get('test-external-gates', 'gate-1');
+        if (!row) return null;
+        return {
+          conversationId: main.conversationId,
+          messageKey: 'cond-rollback-1',
+          sourceRef: 'test:rollback-1',
+          text: 'Must roll back',
+        };
+      },
+      async onAppended(tx, message) {
+        await tx.put('test-external-gates', {
+          id: 'gate-1',
+          expectedRevision: 1,
+          value: { status: 'done', messageId: message.messageId },
+        });
+        throw new Error('simulated_on_appended_failure');
+      },
+    }),
+    /simulated_on_appended_failure/,
+  );
+  assert.equal(
+    await conversations.findExternalMessage(owner, main.conversationId, 'cond-rollback-1'),
+    null,
+  );
+  assert.equal((await conversations.snapshot(owner)).messages.length, 0);
+  assert.equal(
+    (await storage.transaction(owner, (tx) => tx.get('test-external-gates', 'gate-1')))?.value
+      .status,
+    'pending',
+  );
+
+  // 3. Happy path commits external message and caller record update atomically in one transaction.
+  const appended = await conversations.appendExternalMessageIf(owner, {
+    async prepare(tx) {
+      const row = await tx.get('test-external-gates', 'gate-1');
+      if (!row || row.value.status !== 'pending') return null;
+      return {
+        conversationId: main.conversationId,
+        messageKey: 'cond-commit-1',
+        sourceRef: 'test:commit-1',
+        text: 'Committed atomically',
+      };
+    },
+    async onAppended(tx, message) {
+      await tx.put('test-external-gates', {
+        id: 'gate-1',
+        expectedRevision: 1,
+        value: { status: 'done', messageId: message.messageId },
+      });
+    },
+  });
+  assert.ok(appended);
+  assert.equal(appended.text, 'Committed atomically');
+  const gateAfter = await storage.transaction(owner, (tx) =>
+    tx.get('test-external-gates', 'gate-1'),
+  );
+  assert.deepEqual(gateAfter?.value, { status: 'done', messageId: appended.messageId });
+  assert.equal((await conversations.snapshot(owner)).messages.length, 1);
+});
+
 test('a human turn passes an older background turn waiting on another account', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes({ shutdown: 'succeeded' });
@@ -3409,7 +4008,11 @@ test('closing a replaced session cannot dispatch an expired request or evict its
   assert.equal(runtimes.calls.length, 2);
 });
 
-for (const [purpose, delivery, lateTool = false] of [
+for (const [purpose, delivery, lateTool = false, missedTimeout = false] of [
+  ['main', 'before', false, true],
+  ['goal', 'before', false, true],
+  ['main', 'after', true, true],
+  ['goal', 'after', true, true],
   ['main', 'before'],
   ['goal', 'before'],
   ['main', 'after'],
@@ -3417,7 +4020,7 @@ for (const [purpose, delivery, lateTool = false] of [
   ['goal', 'after', true],
 ]) {
   test(
-    `one visible ${purpose} reply across restart when output arrives ${delivery} late success${lateTool ? ' with a delayed tool event' : ''}`,
+    `one visible ${purpose} reply across restart when output arrives ${delivery} late success${missedTimeout ? ' between polls' : ''}${lateTool ? ' with a delayed tool event' : ''}`,
     { timeout: 7000 },
     async (t) => {
       const dataRoot = await directory(t);
@@ -3452,13 +4055,13 @@ for (const [purpose, delivery, lateTool = false] of [
         };
         yield { type: 'terminal', sequence: 4, nativeRunId, state: 'succeeded' };
       };
-      adapter.reconcile = async () => ({ state: 'unknown_outcome' });
+      adapter.reconcile = async () => ({ state: missedTimeout ? 'succeeded' : 'unknown_outcome' });
       const open = () =>
         createRuntimeConversationService({
           storage,
           runtimes,
           runtimeProfileId: 'codex',
-          pollIntervalMs: 10,
+          pollIntervalMs: missedTimeout ? 400 : 10,
           runTimeoutMs: 200,
         });
       let bundle = open();
@@ -3487,14 +4090,15 @@ for (const [purpose, delivery, lateTool = false] of [
           text: 'Chart saved',
         });
       if (delivery === 'before') await deliver();
-      await eventually(async () => (await read()).outcomeUnconfirmed);
-      if (lateTool) {
+      if (missedTimeout) await eventually(async () => (await read()).state === 'succeeded');
+      else await eventually(async () => (await read()).outcomeUnconfirmed);
+      if (lateTool && !missedTimeout) {
         adapter.reconcile = async () => ({ state: 'succeeded' });
         await queue.reconcileTurn(owner, conversationId, turn.turnId);
       }
       finish.resolve();
       await eventually(async () => (await read()).state === 'succeeded');
-      if (lateTool)
+      if (lateTool || missedTimeout)
         await eventually(async () =>
           (await queue.snapshot(owner, conversationId)).runtimeRuns[0].events.some(
             (e) => e.type === 'text' && e.text === 'internal final',
@@ -3814,7 +4418,7 @@ for (const disconnect of ['end', 'error']) {
   );
 }
 
-for (const { name, before, delta, lookupFirst, disconnect, complete, available } of [
+for (const { name, before, delta, lookupFirst, disconnect, available } of [
   {
     name: 'blank answer after progress',
     before: 'Working',
@@ -3838,11 +4442,17 @@ for (const { name, before, delta, lookupFirst, disconnect, complete, available }
     available: true,
   },
   {
-    name: 'empty append to a complete answer',
+    name: 'empty append to an answer confirmed by history',
     before: 'Saved once',
     delta: { text: '' },
     lookupFirst: true,
-    complete: true,
+    available: true,
+  },
+  {
+    name: 'empty append cannot confirm earlier progress',
+    before: 'Working',
+    delta: { text: '' },
+    lookupFirst: true,
   },
 ]) {
   test(`incomplete text after timeout: ${name}`, { timeout: 6000 }, async (t) => {
@@ -3873,15 +4483,13 @@ for (const { name, before, delta, lookupFirst, disconnect, complete, available }
         .map((m) => m.text);
     const messages = async () =>
       (await snapshot()).runtimeRuns[0].run.messages.filter((m) => m.role === 'assistant');
-    // A stream-first success wakes the original check. A dropped stream
-    // after status-only success also checks the saved handle once.
+    // Missing text and disconnected fragments both check the original handle.
     const runId = (await read()).runId;
-    if (!lookupFirst || disconnect) await eventually(() => reads.length);
-    assert.deepEqual(reads, !lookupFirst || disconnect ? [runId] : []);
-    if (complete || available) await eventually(async () => (await replies()).length);
-    assert.deepEqual(await replies(), complete || available ? ['Saved once'] : []);
-    if (!complete && !available)
-      assert.ok((await messages()).every((m) => m.phase === 'commentary'));
+    await eventually(() => reads.length);
+    assert.deepEqual(reads, [runId]);
+    if (available) await eventually(async () => (await replies()).length);
+    assert.deepEqual(await replies(), available ? ['Saved once'] : []);
+    if (!available) assert.ok((await messages()).every((m) => m.phase === 'commentary'));
     if (disconnect)
       assert.ok(
         (await messages()).some(
@@ -3892,10 +4500,93 @@ for (const { name, before, delta, lookupFirst, disconnect, complete, available }
     ready = true;
     await check();
     await check();
-    assert.deepEqual(reads, complete || available ? [] : [runId]);
+    assert.deepEqual(reads, available ? [] : [runId]);
     assert.deepEqual(await replies(), ['Saved once']);
     assert.equal(runtimes.calls.length, 1);
   });
+}
+
+for (const [before, fragment, historyOnReopen, streamFirst] of [
+  ['Working', ''],
+  ['Sav', ''],
+  ['Working', 'Sav'],
+  ['Working', 'Saved once'],
+  ['Working', 'Sav', false, true],
+  ['Processing', '', true],
+]) {
+  test(
+    `late original answer after status and stream success (${before} / ${fragment || 'no delta'} / ${streamFirst ? 'stream first' : 'lookup first'})`,
+    { timeout: 6000 },
+    async (t) => {
+      const dataRoot = await directory(t);
+      let storage = await openSqliteStorage({ dataRoot });
+      const runtimes = fakeRuntimes();
+      const adapter = await runtimes.acquire();
+      const finish = Promise.withResolvers(),
+        ended = Promise.withResolvers();
+      const checked = [];
+      let ready = false;
+      adapter.observe = async function* ({ nativeRunId }) {
+        const part = { type: 'text', nativeRunId, mode: 'append' };
+        yield { ...part, sequence: 1, itemId: 'first', text: before };
+        await finish.promise;
+        if (fragment) yield { ...part, sequence: 2, itemId: 'second', text: fragment };
+        yield { type: 'terminal', sequence: 3, nativeRunId, state: 'succeeded' };
+        ended.resolve();
+      };
+      adapter.reconcile = async () => ({ state: 'unknown_outcome' });
+      const history = async (h) => {
+        checked.push(h.runId);
+        return ready ? { state: 'succeeded', text: 'Saved once' } : { state: 'succeeded' };
+      };
+      if (!historyOnReopen) adapter.reconcilePersisted = history;
+      const open = () =>
+        createRuntimeConversationService({
+          storage,
+          runtimes,
+          runtimeProfileId: 'codex',
+          runTimeoutMs: 180,
+          pollIntervalMs: 10,
+        });
+      let bundle = open();
+      t.after(async () => {
+        finish.resolve();
+        await bundle.close();
+        await storage.close();
+      });
+      const q = bundle.conversations;
+      const { conversationId } = await q.main(owner);
+      const input = { conversationId, clientMessageId: 'same', text: 'Save once' };
+      const { turn } = await q.send(owner, input);
+      const read = async () => (await q.snapshot(owner, conversationId)).turns[0];
+      const replies = async () =>
+        (await bundle.chat.get(owner, conversationId)).messages
+          .filter((m) => m.role === 'assistant')
+          .map((m) => m.text);
+      await eventually(async () => (await read()).outcomeUnconfirmed);
+      const runId = (await read()).runId;
+      adapter.reconcile = async () => ({ state: 'succeeded' });
+      if (!streamFirst) await q.reconcileTurn(owner, conversationId, turn.turnId);
+      finish.resolve();
+      await ended.promise;
+      await eventually(async () => (await read()).state === 'succeeded');
+      await bundle.close();
+      await storage.close();
+      storage = await openSqliteStorage({ dataRoot });
+      bundle = open();
+      adapter.reconcilePersisted = history;
+      // Fresh stream text is usable, but may be missing its final delta.
+      assert.deepEqual(await replies(), fragment ? [fragment] : []);
+      ready = true;
+      checked.length = 0;
+      const again = () => bundle.conversations.send(owner, input);
+      assert.equal((await again()).duplicate, true);
+      await again();
+      assert.deepEqual(await replies(), ['Saved once']);
+      assert.deepEqual(checked, [runId]);
+      assert.equal(runtimes.calls.length, 1);
+    },
+  );
 }
 
 for (const initial of ['empty', 'partial', 'progress', 'complete']) {
@@ -3926,6 +4617,8 @@ for (const initial of ['empty', 'partial', 'progress', 'complete']) {
       adapter.reconcile = async () => ({ state: 'succeeded', text: '  \n' });
       await queue.reconcileTurn(owner, conversationId, turn.turnId);
       await eventually(async () => (await read()).state === 'succeeded');
+      if (initial === 'complete')
+        adapter.reconcilePersisted = async () => ({ state: 'succeeded', text: 'Saved once' });
       if (initial === 'progress')
         assert.equal(
           (await chat.get(owner, conversationId)).messages.some((m) => m.text === 'Working'),
@@ -3946,51 +4639,68 @@ for (const initial of ['empty', 'partial', 'progress', 'complete']) {
   );
 }
 
-test(
-  'a steering receipt after confirmed success still updates only its original attempt',
-  { timeout: 5000 },
-  async (t) => {
-    const { queue, adapter, runtimes, start, finish } = await timedConversation(t);
-    let steer;
-    adapter.steer = async (_handle, _text, options) => {
-      steer = options;
-      return { status: 'unknown' };
-    };
-    adapter.observe = async function* ({ nativeRunId }) {
-      yield { type: 'started', sequence: 1, nativeRunId };
-      await finish.promise;
-      yield {
-        type: 'steer_updated',
-        sequence: 2,
-        nativeRunId,
-        ...steer,
-        receipt: { status: 'accepted' },
+for (const text of ['', 'Authoritative answer'])
+  test(
+    `a steering receipt after confirmed success updates its original attempt (${text || 'status only'})`,
+    { timeout: 5000 },
+    async (t) => {
+      const { queue, adapter, runtimes, start, finish } = await timedConversation(t);
+      let steer;
+      adapter.steer = async (_handle, _text, options) => {
+        steer = options;
+        return { status: 'unknown' };
       };
-      yield { type: 'terminal', sequence: 3, nativeRunId, state: 'succeeded' };
-    };
-    const { conversationId, turn, read, snapshot } = await start();
-    const runId = await eventually(async () => {
-      const row = await read();
-      return row?.state === 'running' && row.runId;
-    });
-    const original = await queue.steer(owner, {
-      conversationId,
-      runId,
-      clientMessageId: 'blue',
-      text: 'Use blue',
-    });
-    await eventually(async () => (await read()).outcomeUnconfirmed);
-    adapter.reconcile = async () => ({ state: 'succeeded' });
-    await queue.reconcileTurn(owner, conversationId, turn.turnId);
-    finish.resolve();
-    await eventually(
-      async () =>
-        (await snapshot()).messages.find((m) => m.messageId === original.messageId)?.steering
-          .receipt.status === 'accepted',
-    );
-    assert.equal(runtimes.calls.length, 1);
-  },
-);
+      adapter.observe = async function* ({ nativeRunId }) {
+        yield { type: 'started', sequence: 1, nativeRunId };
+        await finish.promise;
+        yield {
+          type: 'steer_updated',
+          sequence: 2,
+          nativeRunId,
+          ...steer,
+          receipt: { status: 'accepted' },
+        };
+        yield {
+          type: 'text',
+          sequence: 3,
+          nativeRunId,
+          itemId: 'answer',
+          mode: 'replace',
+          text: 'Late draft',
+        };
+        yield { type: 'terminal', sequence: 4, nativeRunId, state: 'succeeded' };
+      };
+      const { conversationId, turn, read, snapshot } = await start();
+      const runId = await eventually(async () => {
+        const row = await read();
+        return row?.state === 'running' && row.runId;
+      });
+      const original = await queue.steer(owner, {
+        conversationId,
+        runId,
+        clientMessageId: 'blue',
+        text: 'Use blue',
+      });
+      await eventually(async () => (await read()).outcomeUnconfirmed);
+      adapter.reconcile = async () => ({ state: 'succeeded', text });
+      await queue.reconcileTurn(owner, conversationId, turn.turnId);
+      finish.resolve();
+      await eventually(
+        async () =>
+          (await snapshot()).messages.find((m) => m.messageId === original.messageId)?.steering
+            .receipt.status === 'accepted',
+        1400,
+      );
+      if (text)
+        assert.deepEqual(
+          (await snapshot()).runtimeRuns[0].events
+            .filter((e) => e.type === 'text')
+            .map((e) => e.text),
+          [text],
+        );
+      assert.equal(runtimes.calls.length, 1);
+    },
+  );
 
 test(
   'missing text can be checked after the grace period without reopening the turn',

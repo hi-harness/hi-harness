@@ -44,9 +44,11 @@ New goals follow the main chat. For example, choosing Pi in the Friday release g
 
 Claude Code and Antigravity list the models reported by their CLIs on the Runtime host. Claude Code uses its local permissions unless you select a session permission mode. Antigravity shows the available reasoning levels and keeps each model’s original execution ID.
 
-If Models reports an unavailable assistant, check the connection or choose another assistant there. Closing Settings dismisses the warning from the chat view.
+If the main chat model is unavailable, choose another model beside Send or check the connection in Runtime settings.
 
 Select the model for the conversation. In the main chat, send “Reply with the word ready.” After a reply, continue to [Track your first goal](first-goal.md). If it stalls, check [My assistant does not reply](../troubleshooting/no-reply.md) before changing connector permissions.
+
+If Main Chat says **Message not sent** before a text request leaves the app, check the draft and send it again. If you already started typing another message, your new text stays in the composer and the unsent text remains in the chat. If delivery is uncertain, check the conversation before retrying.
 
 While the assistant is working, type a follow-up and click the send arrow or press Enter. Once the assistant accepts it, the message shows “The assistant accepted your additional instructions.”
 
@@ -56,7 +58,7 @@ To start a side chat with Pi, add a usable model under **Settings → Runtime �
 
 A new side chat initially uses the beginning of your first message as its title. As soon as that message is saved, the harness that opened the chat makes one background attempt to name it in the language of your request. The title can appear while the first turn is waiting for approval.
 
-Under **Settings → Models → Side chat title model**, you can pick a lightweight model. Leave the setting at its default to use the first turn’s model. If the opening harness cannot use the selected model or generation fails, the chat keeps its temporary title. In v1.2.0, Codex and Pi support background title generation. Other runtimes keep the temporary title. You can rename the chat at any time. A generated title never replaces a name you set.
+By default, side chats use the first turn’s model to generate the title. Existing title model overrides still apply. If the opening harness cannot use the selected model or generation fails, the chat keeps its temporary title. In v1.2.0, Codex and Pi support background title generation. Other runtimes keep the temporary title. You can rename the chat at any time. A generated title never replaces a name you set.
 
 ## Fork a side chat
 
@@ -91,7 +93,7 @@ Open **Model usage → Background quota** in Settings to see the current cycle's
 
 ## Development builds
 
-The following changes are available in builds from `main` after v1.2.0. These builds also support [Gemini CLI](../reference/runtimes.md#antigravity-and-gemini-cli-credentials).
+The following changes are available in builds from `main` after v1.2.0. These builds also support [Gemini CLI](../reference/runtimes.md#antigravity-and-gemini-cli-credentials), and Qwen Code (`qwen`).
 
 In **Settings → Runtime**, the current runtime is listed first, followed by runtimes ready to use and runtimes that need setup or are unavailable. Open a runtime row for its connection status and settings.
 
@@ -122,6 +124,12 @@ If the Runtime cannot read a saved Antigravity or Gemini CLI key, it keeps the f
 With an API key, hi harness adds chat models from the Gemini API only when the installed CLI accepts their IDs in a temporary session. If a page fails to load, the picker keeps the CLI models and any models it has already loaded. It retries the catalog on the next refresh.
 
 Saving or clearing an API key keeps your existing Antigravity side chats and host settings. Development builds install CLI version 1.5.31. The new **Accept edits** mode lets Antigravity edit files in the workspace automatically. Other actions, including commands, keep their approval rules.
+
+### Qwen Code in development builds
+
+Qwen Code uses `qwen --acp`. If no working CLI is available, select **Install** to install a private copy without changing the system `PATH`. Qwen Code reuses the provider configuration and sign-in saved in `~/.qwen/settings.json` or environment variables. To sign in or change providers, run `qwen` on the Runtime host and complete `/auth`, then select **Check again**.
+
+The driver keeps the CLI's native model list and reasoning options. Permission rules follow the selected in-session mode: **Request approval** uses the CLI default or plan rules, **Auto** maps to auto-edit when available, and **Full access** maps to the CLI's YOLO mode after confirmation.
 
 ### Claude Code in development builds
 

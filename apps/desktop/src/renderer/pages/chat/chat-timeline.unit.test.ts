@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ChatMessage, ConversationRunSummary } from '@hi-harness/contracts';
+import { ChatSubmissions } from './chat-submissions.js';
 import {
+  assistantRepliesByRun,
   chatNavigationTurns,
   unreadQuestion,
   retainOpeningPage,
@@ -32,6 +34,26 @@ const reply = (id: string) =>
   message(id, {
     source: { kind: 'speak', conversationId: 'main-chat', runId: mainRun.runId },
   });
+
+test('run previews use the last visible reply of the originating run', () => {
+  const messages = [
+    message('prompt', { role: 'user', runId: 'a' }),
+    message('working', { runId: 'a' }),
+    message('final', { runId: 'a' }),
+    message('internal', { runId: 'a', origin: 'platform' }),
+    message('question', { runId: 'a', userInputRequest: { runId: 'a', requestId: 'q' } }),
+    message('prompt only', { role: 'user', runId: 'b' }),
+    message('unlinked'),
+    { ...reply('spoken'), runId: 'delivery' },
+  ];
+  assert.deepEqual(
+    [...assistantRepliesByRun(messages.map((message) => ({ message })))],
+    [
+      ['a', 'final'],
+      [mainRun.runId, 'spoken'],
+    ],
+  );
+});
 
 test('native history matches partially linked messages within the current question', () => {
   const question = (id: string, runId?: string) =>
@@ -279,6 +301,63 @@ test('failed and uncertain submissions stay at their original boundary across re
     failed.message,
     ...later,
   ]);
+});
+
+const pendingMessage = {
+  conversationId: 'a',
+  clientMessageId: 'local',
+  message: message('local', { role: 'user', clientMessageId: 'local' }),
+  pendingTurn: true,
+  status: 'desktop.chat.sending' as const,
+};
+
+test('a reopened side chat keeps its pending bubble and receives the confirmation once', () => {
+  const submissions = new ChatSubmissions();
+  const close = submissions.subscribe('a', () => {});
+  submissions.start(pendingMessage);
+  close();
+  assert.deepEqual(submissions.get('b'), { pending: false, messages: [] });
+  const settled: boolean[] = [];
+  const reopen = submissions.subscribe('a', (done) => settled.push(done));
+  assert.deepEqual(submissions.get('a'), { pending: true, messages: [pendingMessage] });
+  const confirmed = { ...pendingMessage.message, id: 'server' };
+  submissions.finish('a', 'local', { confirmed });
+  assert.deepEqual(settled, [true]);
+  const { messages, pending } = submissions.get('a');
+  assert.equal(pending, false);
+  assert.deepEqual(mergeSubmissions([], 'a', messages).messages, [confirmed]);
+  const merged = mergeSubmissions([confirmed], 'a', messages);
+  assert.deepEqual(merged.messages, [confirmed]);
+  submissions.reconcile('a', messages, merged.remaining);
+  assert.deepEqual(submissions.get('a').messages, []);
+  reopen();
+});
+
+test('background sends release the lock and preserve only unconfirmed messages in their chat', () => {
+  const submissions = new ChatSubmissions();
+  submissions.start(pendingMessage);
+  submissions.start({ ...pendingMessage, conversationId: 'b' });
+  submissions.finish('a', 'local', { failure: 'desktop.chat.deliveryUnconfirmed' });
+  assert.deepEqual(submissions.get('a'), {
+    pending: false,
+    messages: [
+      { ...pendingMessage, pendingTurn: false, status: 'desktop.chat.deliveryUnconfirmed' },
+    ],
+  });
+  assert.equal(submissions.get('b').pending, true);
+  submissions.finish('b', 'local', { confirmed: pendingMessage.message });
+  assert.deepEqual(submissions.get('b'), { pending: false, messages: [] });
+});
+
+test('a history update before the send response prevents a late error from restoring the bubble', () => {
+  const submissions = new ChatSubmissions();
+  submissions.start(pendingMessage);
+  const { messages } = submissions.get('a');
+  const merged = mergeSubmissions([pendingMessage.message], 'a', messages);
+  submissions.reconcile('a', messages, merged.remaining);
+  assert.deepEqual(submissions.get('a'), { pending: true, messages: [] });
+  submissions.finish('a', 'local', { failure: 'desktop.chat.deliveryUnconfirmed' });
+  assert.deepEqual(submissions.get('a'), { pending: false, messages: [] });
 });
 
 test('a synced plugin command retains progress until its operation completes', () => {

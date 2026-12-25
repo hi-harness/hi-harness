@@ -60,6 +60,7 @@ export interface ChatService {
     context: RequestContext,
     profileId: string,
     clientConversationId: string,
+    dispatchPermission?: import('@hi-harness/contracts').RuntimePermission | null,
   ): Promise<ChatSnapshot>;
   historySessions(
     context: RequestContext,
@@ -194,7 +195,7 @@ export interface RuntimeConversationOptions {
     context: RequestContext,
     text: string,
     origin: import('@hi-harness/contracts').ToolOrigin,
-  ): Promise<void>;
+  ): Promise<void | Pick<import('@hi-harness/contracts').OutputResult, 'deliveries'>>;
   sidechatTitleModel?(
     context: RequestContext,
   ): Promise<import('@hi-harness/contracts').OutputReviewModel | null>;

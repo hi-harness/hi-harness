@@ -299,6 +299,12 @@ export async function routeRuntime(
       const timezone = url.searchParams.get('tz') ?? undefined;
       const rawDays = url.searchParams.get('days');
       const rawLimit = url.searchParams.get('limit');
+      const goalId = url.searchParams.get('goalId');
+      if (
+        goalId !== null &&
+        (!/^[a-zA-Z0-9_-]{1,128}$/.test(goalId) || url.searchParams.getAll('goalId').length !== 1)
+      )
+        throw new ChannelError('invalid_input');
       const rawAfterSeq = url.searchParams.get('afterSeq');
       const days = rawDays === null ? undefined : Number(rawDays);
       const limit = rawLimit === null ? undefined : Number(rawLimit);
@@ -312,6 +318,7 @@ export async function routeRuntime(
       }
       send(
         await services.updates.feedV2(context, {
+          ...(goalId ? { goalId } : {}),
           ...(cursor ? { cursor } : {}),
           ...(timezone ? { timezone } : {}),
           ...(days !== undefined ? { days } : {}),
@@ -900,6 +907,30 @@ export async function routeRuntime(
     send(await services.runtimes.definition(context));
     return true;
   }
+  if (
+    services.scheduleRuns &&
+    request.method === 'GET' &&
+    parts.length === 4 &&
+    parts[0] === 'v1' &&
+    parts[1] === 'schedules' &&
+    parts[3] === 'runs'
+  ) {
+    send(
+      await services.scheduleRuns(context, parts[2]!, url.searchParams.get('cursor') ?? undefined),
+    );
+    return true;
+  }
+  if (
+    services.editGoalSchedule &&
+    request.method === 'POST' &&
+    parts.length === 4 &&
+    parts[0] === 'v1' &&
+    parts[1] === 'schedules' &&
+    parts[3] === 'edit'
+  ) {
+    send(await services.editGoalSchedule(context, parts[2]!, await input()));
+    return true;
+  }
   if (services.scheduler && url.pathname === '/v1/schedules' && request.method === 'GET') {
     const cursor = url.searchParams.get('cursor');
     const goalId = url.searchParams.get('goalId');
@@ -1113,49 +1144,21 @@ export async function routeRuntime(
       parts.length === 4 &&
       parts[0] === 'v1' &&
       parts[1] === 'goals' &&
-      (parts[3] === 'state' || parts[3] === 'rules')
+      (parts[3] === 'state' || parts[3] === 'rules' || parts[3] === 'edit')
     ) {
       const v = await input();
+      if (parts[3] === 'edit' && !services.desktopGoals) throw new ChannelError('unavailable');
+      const { expectedRevision, ...fields } = v;
       if (
-        Object.keys(v).some(
-          (key) =>
-            ![
-              'expectedRevision',
-              ...(parts[3] === 'rules' ? ['number', 'text', 'remove', 'append'] : ['state']),
-            ].includes(key),
-        ) ||
-        (parts[3] === 'rules'
-          ? (v.append === true
-              ? v.number !== undefined || v.remove !== undefined
-              : v.append !== undefined || !Number.isSafeInteger(v.number)) ||
-            (v.append !== true && (v.number as number) < 1) ||
-            (v.remove === true
-              ? v.text !== undefined
-              : v.remove !== undefined || typeof v.text !== 'string' || !v.text.trim())
-          : v.state !== 'active' && v.state !== 'paused' && v.state !== 'cancelled') ||
-        typeof v.expectedRevision !== 'number' ||
-        !Number.isSafeInteger(v.expectedRevision) ||
-        v.expectedRevision < 1
+        typeof expectedRevision !== 'number' ||
+        !Number.isSafeInteger(expectedRevision) ||
+        expectedRevision < 1
       )
         throw new ChannelError('invalid_input');
       const result = await goals.updateGoal({
         goalId: parts[2]!,
-        expectedRevision: v.expectedRevision,
-        patch:
-          parts[3] === 'rules'
-            ? {
-                rules:
-                  v.append === true
-                    ? { append: [(v.text as string).trim()] }
-                    : v.remove === true
-                      ? { remove: [v.number as number] }
-                      : {
-                          replace: [
-                            { number: v.number as number, text: (v.text as string).trim() },
-                          ],
-                        },
-              }
-            : { state: v.state as 'active' | 'paused' | 'cancelled' },
+        expectedRevision,
+        patch: desktopGoalPatch(parts[3], fields),
       });
       if (result.isError) {
         const error = result.output as { error?: string };
@@ -1800,6 +1803,43 @@ export async function routeRuntime(
     return true;
   }
   return false;
+}
+
+function desktopGoalPatch(
+  action: 'state' | 'rules' | 'edit',
+  fields: Record<string, JsonValue>,
+): Record<string, JsonValue> {
+  const only = (...allowed: string[]) => Object.keys(fields).every((key) => allowed.includes(key));
+  if (action === 'edit') {
+    const { title, description, rules } = fields;
+    if (
+      !only('title', 'description', 'rules') ||
+      typeof title !== 'string' ||
+      !title.trim() ||
+      typeof description !== 'string' ||
+      !description.trim() ||
+      !Array.isArray(rules) ||
+      rules.some((rule) => typeof rule !== 'string' || !rule.trim())
+    )
+      throw new ChannelError('invalid_input');
+    return { title, description, rules: { set: rules } };
+  }
+  if (action === 'state') {
+    const { state } = fields;
+    if (!only('state') || (state !== 'active' && state !== 'paused' && state !== 'cancelled'))
+      throw new ChannelError('invalid_input');
+    return { state };
+  }
+
+  const { append, remove, number, text } = fields;
+  if (only('append', 'text') && append === true && typeof text === 'string' && text.trim())
+    return { rules: { append: [text.trim()] } };
+  if (typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1)
+    throw new ChannelError('invalid_input');
+  if (only('number', 'remove') && remove === true) return { rules: { remove: [number] } };
+  if (only('number', 'text') && typeof text === 'string' && text.trim())
+    return { rules: { replace: [{ number, text: text.trim() }] } };
+  throw new ChannelError('invalid_input');
 }
 
 // Older gateway embedders can still provide the original tool-only ports during migration.

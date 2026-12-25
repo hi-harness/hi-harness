@@ -42,6 +42,8 @@ onunhandledrejection = e => { document.querySelector('#result').textContent = St
   for (const [screen, mode] of [
     ['tasks', 'empty'],
     ['tasks', 'data'],
+    ['tasks', 'edit'],
+    ['runs', 'completion'],
     ['tasks', 'toast'],
     ['tasks', 'confirmation'],
     ['runtime', 'error'],

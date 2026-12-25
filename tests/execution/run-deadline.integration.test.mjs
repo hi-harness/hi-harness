@@ -515,6 +515,76 @@ for (const first of ['stream', 'lookup']) {
 }
 
 test(
+  'a full answer drains outstanding steering attempts once, ignoring stale receipts and drafts',
+  { timeout: 5000 },
+  async (t) => {
+    const { service, adapter, release, calls, events } = await fixture(
+      t,
+      {
+        steer: async () => ({ status: 'unknown' }),
+        reconcile: async () => ({ state: 'succeeded', text: 'Confirmed' }),
+      },
+      400,
+    );
+    const started = Promise.withResolvers();
+    const attempts = [
+      { inputId: 'color', attemptId: 'current' },
+      { inputId: 'style', attemptId: 'second' },
+    ];
+    const stopped = Promise.withResolvers();
+    adapter.observe = async function* ({ nativeRunId }) {
+      started.resolve();
+      await release.promise;
+      let sequence = 0;
+      try {
+        for (const ids of [{ inputId: 'color', attemptId: 'stale' }, ...attempts]) {
+          yield {
+            type: 'text',
+            nativeRunId,
+            sequence: ++sequence,
+            itemId: 'old',
+            mode: 'replace',
+            text: 'Draft',
+          };
+          yield {
+            type: 'steer_updated',
+            nativeRunId,
+            sequence: ++sequence,
+            ...ids,
+            receipt: { status: 'accepted' },
+          };
+        }
+        throw new Error('unexpected extra read');
+      } finally {
+        stopped.resolve();
+      }
+    };
+    const { runId } = await service.submit(context, input);
+    await started.promise;
+    for (const attempt of attempts) await service.steer(context, runId, 'Change', attempt);
+    await until(async () => (await service.get(context, runId)).state === 'unknown_outcome');
+    assert.equal((await service.reconcile(context, runId)).state, 'succeeded');
+    release.resolve();
+    await stopped.promise;
+    await until(() => service.isIdle());
+    assert.deepEqual(
+      events.filter((e) => e.type === 'steer_updated').map((e) => e.attemptId),
+      ['stale', 'current', 'second'],
+    );
+    assert.deepEqual(
+      events.filter((e) => e.type === 'text').map((e) => e.text),
+      ['Confirmed'],
+    );
+    assert.deepEqual(
+      events.filter((e) => e.type === 'terminal').map((e) => e.state),
+      ['unknown_outcome', 'succeeded'],
+    );
+    assert.equal(await service.hasPendingReply(context, runId), false);
+    assert.equal(calls.length, 1);
+  },
+);
+
+test(
   'a late steering receipt survives timeout and a disconnected observer checks the original handle',
   { timeout: 4000 },
   async (t) => {
@@ -736,9 +806,8 @@ test(
   },
 );
 
-test('persisted read can fill an empty cached success while the adapter remains live', async () => {
-  const reads = [];
-  const { adapter } = await createHarnessRuntime({
+function harnessFixture(overrides) {
+  return createHarnessRuntime({
     context,
     profile: { profileId: 'codex', kind: 'codex', hostId: 'local' },
     extension: { tools: [] },
@@ -760,18 +829,67 @@ test('persisted read can fill an empty cached success while the adapter remains 
       sessionVersion: () => undefined,
       describe: async () => ({ availability: 'ready', capabilities: { imageInput: true } }),
       createConversation: async () => ({ id: 'session', nativeId: 'native-session' }),
-      startRun(sessionId) {
-        return {
-          id: 'live',
-          sessionId,
-          accepted: Promise.resolve({ nativeRunId: 'native-run' }),
-          result: Promise.resolve({ status: 'completed', nativeId: 'native-run', text: '' }),
-        };
-      },
-      async reconcilePersisted(s, r) {
-        reads.push([s, r]);
-        return { status: 'completed', nativeId: r, text: 'FINAL' };
-      },
+      ...overrides,
+    },
+  });
+}
+
+for (const retry of [false, true]) {
+  test(
+    `shutdown joins an in-flight session close (retry: ${retry})`,
+    { timeout: 4000 },
+    async () => {
+      const gate = Promise.withResolvers();
+      let calls = 0;
+      const runtime = await harnessFixture({
+        getSession: () => ({ outcomeUnknown: false }),
+        async closeSession() {
+          if (++calls === 1) await gate.promise;
+        },
+      });
+      const session = await runtime.adapter.createSession({
+        context: input.context,
+        tools: [],
+        sessionBindingId: 'sidechat',
+      });
+      const retiring = runtime.adapter.closeSession(session);
+      const closing = runtime.close();
+      await assert.rejects(
+        runtime.adapter.closeSession({ ...session, nativeSessionId: 'wrong' }),
+        /not_owned/,
+      );
+      if (retry) gate.reject(new Error('close failed'));
+      else gate.resolve();
+      const outcomes = await Promise.allSettled([retiring, closing]);
+      assert.equal(calls, 1);
+      assert.deepEqual(
+        outcomes.map((r) => r.status),
+        retry ? ['rejected', 'rejected'] : ['fulfilled', 'fulfilled'],
+      );
+      if (retry) {
+        assert.equal(runtime.idle(), false);
+        await runtime.close();
+        assert.equal(calls, 2);
+      }
+      assert.equal(runtime.idle(), true);
+    },
+  );
+}
+
+test('persisted read can fill an empty cached success while the adapter remains live', async () => {
+  const reads = [];
+  const { adapter } = await harnessFixture({
+    startRun(sessionId) {
+      return {
+        id: 'live',
+        sessionId,
+        accepted: Promise.resolve({ nativeRunId: 'native-run' }),
+        result: Promise.resolve({ status: 'completed', nativeId: 'native-run', text: '' }),
+      };
+    },
+    async reconcilePersisted(s, r) {
+      reads.push([s, r]);
+      return { status: 'completed', nativeId: r, text: 'FINAL' };
     },
   });
   const { runtimeSessionId } = await adapter.createSession({

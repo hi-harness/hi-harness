@@ -54,11 +54,13 @@ import {
   preparationTimeout,
   createManagedConversationService,
   unconfirmedExecution,
+  retryingPreparation,
   backgroundExpired,
 } from './service.js';
 import { messageReferenceMetadata } from './message-references.js';
 import { applyEvent, summarize } from './record.js';
 import { initialSidechatPermission } from './runtime-selection.js';
+import { readSidechatHandoffs } from './sidechat-handoffs.js';
 import { snapshotEvents } from './snapshot-events.js';
 import { getRunDetail, putRunDetail } from './run-details.js';
 import {
@@ -164,7 +166,7 @@ const sidechatReviewWindowMs = 24 * 60 * 60_000;
 async function sidechatActivity(
   tx: StorageTransaction,
   session: SidechatSummary,
-): Promise<Pick<SidechatSummary, 'status' | 'updatedAt'>> {
+): Promise<Pick<SidechatSummary, 'status' | 'updatedAt'> & { turnId?: string }> {
   const { conversationId } = session;
   // The empty message window selects just nonterminal turns and the latest turn by index.
   // A native session may stay open between turns, or not exist yet for an accepted message.
@@ -216,6 +218,7 @@ async function sidechatActivity(
     case 'cancelled':
       if (queued) return { status: 'running', updatedAt: queued.updatedAt };
       return {
+        turnId: turn.turnId,
         status:
           state === 'succeeded' && Date.now() - Date.parse(updatedAt) < sidechatReviewWindowMs
             ? 'review'
@@ -287,7 +290,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       profile?.kind === 'codex' ||
       profile?.kind === 'claude-code' ||
       profile?.kind === 'gemini' ||
-      profile?.kind === 'antigravity'
+      profile?.kind === 'antigravity' ||
+      profile?.kind === 'qwen-code'
     )
       return ['ask', 'auto', 'full'];
     return [];
@@ -1879,10 +1883,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const destinations = sidechatRuntimeIds(context, conversation);
     let fileRoots: string[] | undefined;
     const rejectedMessages = new Set<string>();
-    if (codexSidechat) {
+    const timedOutInputs = new Set<string>();
+    if (conversation.purpose === 'history') {
       for (const turn of turns) {
-        if (turn.state === 'failed' && !turn.runId && turn.reason === 'runtime_session_busy')
+        if (turn.state !== 'failed' || turn.runId) continue;
+        if (codexSidechat && turn.reason === 'runtime_session_busy')
           rejectedMessages.add(turn.messageId);
+        if (turn.reason === preparationTimeout) timedOutInputs.add(turn.messageId);
       }
     }
     const canFork =
@@ -1956,6 +1963,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           : [];
         return {
           id: m.messageId,
+          ...(m.role === 'user' &&
+            timedOutInputs.has(m.messageId) && {
+              preparationTimedOut: true as const,
+            }),
           ...(m.forkedFromConversationId && {
             forkedFromConversationId: m.forkedFromConversationId,
           }),
@@ -2309,6 +2320,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ...(runAttachments && { runAttachments }),
       status,
       ...(latest ? { turnMessageId: latest.messageId } : {}),
+      ...(latest?.state === 'queued' &&
+        latest.reason === retryingPreparation && {
+          retryingPreparationTurnId: latest.turnId,
+        }),
       ...(latest?.runId ? { runId: latest.runId } : {}),
       ...(failureReason ? { failureReason } : {}),
       userInputRequests: [...questions.values()].map((request) => ({
@@ -2468,7 +2483,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         resolvedModel = await options.defaultModel?.(context, profileId);
       } catch (error) {
         if (
-          (selectedProfile.kind !== 'pi' && selectedProfile.kind !== 'gemini') ||
+          (selectedProfile.kind !== 'pi' &&
+            selectedProfile.kind !== 'gemini' &&
+            selectedProfile.kind !== 'qwen-code') ||
           !(error instanceof ApplicationError || error instanceof ChannelError) ||
           error.code !== 'unavailable'
         )
@@ -3056,41 +3073,27 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       }
       if (sessions.length) {
         await options.storage.transaction(context, async (tx) => {
-          for (const session of sessions) {
-            Object.assign(session, await sidechatActivity(tx, session));
-          }
-        });
-        // Auto-settle completed sidechats whose outcome was already spoken back to Main Chat.
-        try {
-          const main = await conversations.main(context);
-          const mainSnap = await snapshot(context, main.conversationId, 30);
-          const assistantReplies = (mainSnap?.messages ?? []).filter(
-            (m) => m.role === 'assistant' && m.text.trim(),
+          const handoffs = await readSidechatHandoffs(
+            tx,
+            sessions.map((session) => session.conversationId),
           );
           for (const session of sessions) {
-            if (session.status === 'running' || session.status === 'attention') continue;
-            const title = session.title.trim();
-            if (!title) continue;
-            const refTime = Date.parse(session.updatedAt ?? session.createdAt);
-            const spoken = assistantReplies.some((reply) => {
-              const replyTime = Date.parse(reply.createdAt);
-              // Only a Main Chat report strictly after the worker finished settles it
-              // (never the earlier "dispatched / 已接单" acknowledgement).
-              const afterCompletion =
-                Number.isFinite(refTime) && Number.isFinite(replyTime) && replyTime >= refTime;
-              return (
-                afterCompletion &&
-                (reply.text.includes(title) || reply.text.includes(session.conversationId))
-              );
-            });
-            if (spoken) {
+            const { turnId, ...activity } = await sidechatActivity(tx, session);
+            Object.assign(session, activity);
+            const handoff = handoffs.get(session.conversationId);
+            if (!handoff) continue;
+            session.handoff = handoff;
+            // A report covers one turn. Later work in the same sidechat needs its own.
+            if (
+              handoff.status === 'reported' &&
+              handoff.turnId === turnId &&
+              (session.status === 'review' || session.status === 'done')
+            ) {
               session.autoSettled = true;
               session.settledReason = 'spoken_to_main';
             }
           }
-        } catch {
-          // Non-fatal: skip spoken-to-main check if main conversation is unavailable.
-        }
+        });
       }
       sessions.sort(
         (a, b) =>
@@ -3118,10 +3121,30 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         initialSidechatPermission(tx, profileId, main),
       );
     },
-    async createHistoryDraft(context, profileId, clientConversationId) {
+    async createHistoryDraft(context, profileId, clientConversationId, dispatchPermission) {
       const source = sidechatSources(context).find((item) => item.profileId === profileId);
       if (!source)
         throw new ApplicationError('invalid_request', 'Runtime does not support native sidechats');
+      if (dispatchPermission === null && source.kind !== 'codex') {
+        const fallback = profile(context, profileId).defaultPermission;
+        if (fallback && fallback !== 'ask')
+          throw new ApplicationError(
+            'unavailable',
+            'Worker requires an explicit dispatch permission',
+          );
+        if (fallback) dispatchPermission = fallback;
+      }
+      if (dispatchPermission != null) {
+        const modes = permissionModes(profile(context, profileId));
+        if (!modes.includes(dispatchPermission)) {
+          if (!modes.includes('ask'))
+            throw new ApplicationError(
+              'unavailable',
+              'Worker cannot enforce the dispatched permission',
+            );
+          dispatchPermission = 'ask';
+        }
+      }
       async function findPiModel() {
         const main = await conversations.main(context);
         const current = main.runtimeProfileId === profileId ? main.runtimeModel : undefined;
@@ -3141,6 +3164,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         clientConversationId,
         title: '',
         historyProfileId: profileId,
+        ...(dispatchPermission !== undefined ? { dispatchPermission } : {}),
         ...(source.kind === 'pi'
           ? {
               async prepareHistoryModel() {
@@ -3482,6 +3506,8 @@ function harnessSourceLabel(kind: import('@hi-harness/contracts').RuntimeKind): 
       return 'Gemini CLI';
     case 'dsh':
       return 'DeepSeek Harness';
+    case 'qwen-code':
+      return 'Qwen Code';
     default:
       return kind;
   }

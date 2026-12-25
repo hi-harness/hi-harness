@@ -61,6 +61,7 @@ export async function createHarnessRuntime(
     string,
     {
       session: RuntimeSession;
+      closing?: Promise<void>;
       owner: string;
       namespace: 'direct' | 'side' | 'goal';
       configuration: string;
@@ -433,6 +434,7 @@ export async function createHarnessRuntime(
           ? {
               conversationId: input.context.owner.conversationId,
               runtimeKind: profile.kind,
+              permission: input.context.runtime?.permission ?? null,
               ...(input.context.backgroundTask
                 ? { backgroundTask: structuredClone(input.context.backgroundTask) }
                 : {}),
@@ -786,21 +788,32 @@ export async function createHarnessRuntime(
       const binding = sessions.get(session.runtimeSessionId);
       if (!binding || binding.session.nativeSessionId !== session.nativeSessionId)
         throw new Error('runtime_session_not_owned');
-      await sdk.closeSession(session.runtimeSessionId);
-      toolOrigins.delete(session.runtimeSessionId);
-      sessions.delete(session.runtimeSessionId);
-      bindingInput.bindSession(session.runtimeSessionId, false);
-      for (const [id, run] of runs)
-        if (run.handle.sessionId === session.runtimeSessionId) {
-          sdk.releaseRun(run.handle.id);
-          runs.delete(id);
-          bindRun(id, false);
-        }
-      for (const [id, expired] of expiredRuns)
-        if (expired.receipt.nativeSessionId === session.nativeSessionId) {
-          expiredRuns.delete(id);
-          bindRun(id, false);
-        }
+      // A sidechat retires its writer after each turn. Shutdown can arrive
+      // before that close finishes and must join it before disposing the SDK.
+      if (binding.closing) return binding.closing;
+      binding.closing = (async () => {
+        await sdk.closeSession(session.runtimeSessionId);
+        toolOrigins.delete(session.runtimeSessionId);
+        sessions.delete(session.runtimeSessionId);
+        bindingInput.bindSession(session.runtimeSessionId, false);
+        for (const [id, run] of runs)
+          if (run.handle.sessionId === session.runtimeSessionId) {
+            sdk.releaseRun(run.handle.id);
+            runs.delete(id);
+            bindRun(id, false);
+          }
+        for (const [id, expired] of expiredRuns)
+          if (expired.receipt.nativeSessionId === session.nativeSessionId) {
+            expiredRuns.delete(id);
+            bindRun(id, false);
+          }
+      })();
+      try {
+        await binding.closing;
+      } finally {
+        // A failed close still owns the session and can be retried.
+        delete binding.closing;
+      }
     },
   };
   function validateContext(pack: import('@hi-harness/contracts').ContextPack) {
