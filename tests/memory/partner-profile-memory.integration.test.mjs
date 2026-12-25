@@ -139,12 +139,16 @@ test('an older edit cannot replace a newer Wiki or recreate a forgotten Wiki', a
   await assert.rejects(memory.get(context, prior.memoryId), { code: 'not_found' });
 });
 
-test('general preferences stated in a goal session are persisted to USER.md', async (t) => {
+test('legacy goal preferences need corroboration before entering USER.md', async (t) => {
   const { userFile, remember } = await fixture(t, { wiki: true });
   const saved = await remember('以后所有任务先给结论。', 'goal-msg-1', {
     sourcePatch: { conversationId: 'goal-conv-1', goalId: 'goal-1' },
   });
   assert.ok(saved);
-  assert.equal(saved.preferenceScope, 'general');
+  assert.equal(saved.preferenceScope, 'situational');
+  assert.doesNotMatch(await readFile(userFile, 'utf8'), /先给结论/);
+  const confirmed = await remember('以后所有任务先给结论！', 'goal-msg-2');
+  assert.equal(confirmed.memoryId, saved.memoryId);
+  assert.equal(confirmed.preferenceScope, 'general');
   assert.match(await readFile(userFile, 'utf8'), /先给结论/);
 });
