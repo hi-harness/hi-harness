@@ -1,10 +1,10 @@
 import { constants } from 'node:fs';
 import { join, relative, isAbsolute, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { lstat, open, unlink, rename, link } from 'node:fs/promises';
+import { lstat, open, unlink, rename, link, type FileHandle } from 'node:fs/promises';
 
 // Windows lacks O_NOFOLLOW. Bind the regular directory entry to the opened file ID.
-export async function openRegular(path: string) {
+export async function openRegular(path: string): Promise<FileHandle> {
   if (process.platform !== 'win32')
     return open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   const entry = await lstat(path, { bigint: true });
