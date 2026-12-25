@@ -12,6 +12,7 @@ import {
 } from '@hi-harness/harness-adapter/driver-acp';
 import type { RunFailureReason, Snapshot, TokenUsage } from '@hi-harness/harness-adapter/driver';
 import type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
+import { missingPlanModel, isStaleModelError } from './antigravity-executor-error.js';
 import { observeSubagents } from './antigravity-hooks.js';
 import { AntigravityKeySettings } from './antigravity-settings.js';
 export type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
@@ -53,8 +54,11 @@ export class AntigravityDriver extends AcpSessionDriver {
     return args;
   }
 
-  protected override readonly modelStartupDiagnostic =
-    'failed to construct executor: plan model not specified; you must specify a valid model';
+  protected override readonly modelStartupDiagnostic = missingPlanModel;
+
+  protected override isStaleModelError(error: unknown, requested: string): boolean {
+    return error instanceof AcpRpcError && isStaleModelError(error.message, requested);
+  }
 
   async prepareRun(nativeId: string): Promise<void> {
     // Reject before dispatch so a retired worker never leaves the outcome unknown.

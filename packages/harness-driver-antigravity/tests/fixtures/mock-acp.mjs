@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const fault = process.env.MOCK_MODEL_FAULT;
 const diagnostic =
-  'failed to construct executor: plan model not specified; you must specify a valid model';
+  '\n⚠ failed to construct executor: plan model not specified; you must specify a valid model\n';
 let resumed = false;
 const configOnly = process.env.MOCK_ACP_CONFIG_ONLY === '1';
 const noHttpMcp = process.env.MOCK_ACP_NO_HTTP_MCP === '1';
@@ -68,6 +68,27 @@ rl.on('line', async (line) => {
         error: {
           code: -32000,
           message: 'Expected API key authentication in the host session directory',
+        },
+      });
+      return;
+    }
+    if (
+      (msg.method === 'session/set_model' || msg.method === 'session/set_config_option') &&
+      fault?.startsWith('stale') &&
+      (!configOnly || msg.method === 'session/set_config_option') &&
+      (!resumed || fault === 'stale-always')
+    ) {
+      const model = msg.params.modelId ?? msg.params.value;
+      appendFileSync(
+        process.env.MOCK_ACP_PROMPT_LOG,
+        JSON.stringify({ model, pid: process.pid }) + '\n',
+      );
+      send({
+        jsonrpc: '2.0',
+        id: msg.id,
+        error: {
+          code: -32602,
+          message: 'Unknown model ID: ' + (process.env.MOCK_REPORTED_MODEL ?? model),
         },
       });
       return;
@@ -168,6 +189,11 @@ rl.on('line', async (line) => {
       }
       case 'session/resume': {
         resumed = true;
+        if (fault?.startsWith('stale'))
+          appendFileSync(
+            process.env.MOCK_ACP_PROMPT_LOG,
+            JSON.stringify({ resume: msg.params.sessionId, pid: process.pid }) + '\n',
+          );
         if (fault === 'once') currentModel = 'different-default';
         if (fault === 'disconnect') process.exit(1);
         if (fault === 'cancel') {
@@ -185,7 +211,9 @@ rl.on('line', async (line) => {
           id: msg.id,
           result: {
             sessionId: sid,
-            models: { currentModelId: currentModel, availableModels: [] },
+            ...(configOnly
+              ? { configOptions: [{ id: 'model', category: 'model', currentValue: currentModel }] }
+              : { models: { currentModelId: currentModel, availableModels: [] } }),
             modes: { currentModeId: currentMode, availableModes: [] },
           },
         });
@@ -258,21 +286,43 @@ rl.on('line', async (line) => {
           fault &&
           text === 'Hello' &&
           fault !== 'empty' &&
-          !(resumed && ['once', 'rpc'].includes(fault))
+          !(
+            resumed &&
+            ['once', 'rpc', 'short', 'crlf', 'bare', 'bare-lf', 'bare-crlf'].includes(fault)
+          )
         ) {
           const update = (update) =>
             send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update } });
           const emit = (text) =>
             update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+          update({ sessionUpdate: 'available_commands_update', availableCommands: [] });
+          if (fault === 'once') {
+            update({ sessionUpdate: 'current_mode_update', currentModeId: currentMode });
+            update({ sessionUpdate: 'config_option_update', configOptions: [] });
+            update({ sessionUpdate: 'usage_update', used: 0, size: 100 });
+          }
           if (fault === 'rpc') {
             send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: diagnostic } });
             break;
           }
           if (fault === 'tool')
             update({ sessionUpdate: 'tool_call', toolCallId: 'example', status: 'completed' });
-          emit(diagnostic.slice(0, 24));
-          emit(diagnostic.slice(24));
-          if (fault === 'quote') emit(' — this is the error you asked about.');
+          const frame =
+            {
+              bare: diagnostic.slice(3, -1),
+              'bare-lf': diagnostic.slice(3),
+              'bare-crlf': diagnostic.slice(3).replace('\n', '\r\n'),
+              short: diagnostic.slice(1, diagnostic.indexOf(';')),
+              crlf: diagnostic.replaceAll('\n', '\r\n'),
+            }[fault] ?? diagnostic;
+          emit(frame.slice(0, 2));
+          emit(frame.slice(2, 24));
+          emit(frame.slice(24, -1));
+          emit(frame.slice(-1));
+          if (fault === 'quote') {
+            emit('\n — this is the error you asked about.');
+            emit(' More details.');
+          }
           send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
           break;
         }

@@ -23,9 +23,13 @@ import { fileURLToPath } from 'node:url';
 import {
   ActionUnavailableError,
   createHarness,
+  Harness,
   RunNotActiveError,
 } from '@hi-harness/harness-adapter';
 import { observeSubagents } from '../dist/adapters/antigravity-hooks.js';
+
+import { AcpRpcError } from '@hi-harness/harness-adapter/driver-acp';
+import { AntigravityDriver } from '../dist/index.js';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures/mock-acp.mjs');
 
@@ -1099,7 +1103,20 @@ test('Antigravity includes cachedReadTokens in total inputTokens for usage updat
   await harness.closeSession(session.id);
 });
 
-for (const fault of ['empty', 'once', 'rpc', 'persistent', 'tool', 'quote', 'disconnect']) {
+for (const fault of [
+  'empty',
+  'once',
+  'rpc',
+  'short',
+  'crlf',
+  'bare',
+  'bare-lf',
+  'bare-crlf',
+  'persistent',
+  'tool',
+  'quote',
+  'disconnect',
+]) {
   test('Antigravity model startup: ' + fault, async (t) => {
     const prompts = recordPrompts(t);
     const harness = createScriptedHarness({
@@ -1112,9 +1129,13 @@ for (const fault of ['empty', 'once', 'rpc', 'persistent', 'tool', 'quote', 'dis
     });
     const handle = harness.startRun(session.id, 'Hello');
     let streamed = '';
+    const deltas = [];
     let tools = 0;
     for await (const event of handle.events()) {
-      if (event.type === 'text.delta') streamed += event.text;
+      if (event.type === 'text.delta') {
+        streamed += event.text;
+        deltas.push(event.text);
+      }
       if (event.type === 'tool.started') tools++;
     }
     const result = await handle.result;
@@ -1127,13 +1148,22 @@ for (const fault of ['empty', 'once', 'rpc', 'persistent', 'tool', 'quote', 'dis
       assert.match(
         result.text,
         fault === 'quote'
-          ? /plan model not specified.*you asked about/
+          ? /plan model not specified.*you asked about/s
           : /model=claude-opus-5-5-high mode=accept-edits.*msg=Hello/,
       );
     }
     assert.equal(streamed, result.text);
+    if (fault === 'quote') {
+      assert.equal(deltas.length, 2);
+      assert.equal(deltas[1], ' More details.');
+    } else assert.doesNotMatch(streamed, /plan model not specified/);
     const attempts = prompts.read();
-    assert.equal(attempts.length, ['once', 'rpc', 'persistent'].includes(fault) ? 2 : 1);
+    assert.equal(
+      attempts.length,
+      ['once', 'rpc', 'short', 'crlf', 'bare', 'bare-lf', 'bare-crlf', 'persistent'].includes(fault)
+        ? 2
+        : 1,
+    );
     if (fault === 'once') {
       assert.notEqual(attempts[0].pid, attempts[1].pid);
       assert.equal(attempts[0].sid, session.nativeId);
@@ -1251,5 +1281,74 @@ test('Antigravity keeps a standalone startup error separate from a subsequent st
   await handle.accepted;
   await harness.steer(handle.id, 'STEER_AFTER_MODEL_TEXT');
   assert.equal((await handle.result).status, 'failed');
+  assert.equal(prompts.read().length, 2);
+});
+
+for (const [target, reported, config, expected] of [
+  ['next', 'next', false, 'ok'],
+  ['next', 'next:high', true, 'ok'],
+  ['next', 'next-high', false, 'ok'],
+  ['next', 'next', true, 'persistent'],
+  ['next', 'nextgen', false, 'reject'],
+  ['next', 'next-other', false, 'reject'],
+  ['next', 'next:other', true, 'reject'],
+  ['MODEL_PLACEHOLDER_1', 'MODEL_PLACEHOLDER_1', false, 'reject'],
+]) {
+  test('Antigravity stale model ' + reported + ' ' + expected, async (t) => {
+    const log = recordPrompts(t);
+    const harness = createScriptedHarness({
+      env: {
+        ...log.env,
+        MOCK_MODEL_FAULT: expected === 'persistent' ? 'stale-always' : 'stale-model',
+        MOCK_ACP_CONFIG_ONLY: config ? '1' : '',
+        MOCK_REPORTED_MODEL: reported,
+      },
+    });
+    t.after(() => harness.dispose());
+    const session = await harness.createConversation();
+    const change = harness.setSessionModel(session.id, { id: target });
+    if (expected === 'ok') await change;
+    else await assert.rejects(change, /Unknown model ID/);
+    const events = log.read();
+    assert.equal(events.length, expected === 'persistent' ? 3 : expected === 'reject' ? 1 : 2);
+    if (expected !== 'reject') {
+      assert.equal(events[1].resume, session.nativeId);
+      assert.notEqual(events[1].pid, events[0].pid);
+    }
+    if (expected === 'ok')
+      assert.match((await harness.run(session.id, 'Next')).text, /model=next /);
+    if (expected === 'persistent') await assert.rejects(harness.run(session.id, 'Next'), /resume/i);
+  });
+}
+
+test('A late stale-model rejection cannot retire a worker running another prompt', async (t) => {
+  const gate = Promise.withResolvers();
+  class DelayedDriver extends AntigravityDriver {
+    async applySessionModel(client, id, model, ...args) {
+      if (model !== 'next') return super.applySessionModel(client, id, model, ...args);
+      await gate.promise;
+      throw new AcpRpcError(-32602, 'Unknown model ID: next');
+    }
+  }
+  const prompts = recordPrompts(t);
+  const driver = new DelayedDriver({
+    cwd: process.cwd(),
+    command: process.execPath,
+    commandArgs: [fixture, 'acp'],
+    env: prompts.env,
+  });
+  const harness = new Harness(driver);
+  t.after(() => harness.dispose());
+  const session = await harness.createConversation();
+  // Exercise the driver directly, bypassing the Harness model-switch lock.
+  const change = driver.setModel(session.nativeId, { id: 'next' });
+  const handle = harness.startRun(session.id, 'STEERABLE');
+  await waitForEvent(handle, (event) => event.type === 'text.delta');
+  gate.resolve();
+  await assert.rejects(change, /busy/);
+  await assert.rejects(driver.setModel(session.nativeId, { id: 'next' }), /busy/);
+  assert.equal(prompts.read().length, 1);
+  assert.equal((await harness.steer(handle.id, 'finish')).status, 'accepted');
+  assert.equal((await handle.result).status, 'completed');
   assert.equal(prompts.read().length, 2);
 });
