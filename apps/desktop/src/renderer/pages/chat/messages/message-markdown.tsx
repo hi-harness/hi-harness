@@ -1,6 +1,6 @@
 import { useResultToast } from '../../../ui/result-toast.js';
 import { chatInlineImagePath, numberFootnoteIdentifiers } from '@hi-harness/client-sdk';
-import type { ChatMessage } from '@hi-harness/contracts';
+import { localPreviewPolicy, type ChatMessage } from '@hi-harness/contracts';
 import type { FileScope } from '../../../host/native-channels.js';
 import type { ImageSource } from '../../../host/chat-client.js';
 import { desktopBridge, installedWindows, windowsRequest } from '../../../host/desktop-bridge.js';
@@ -198,10 +198,31 @@ export function FileReference({
 }) {
   const native = typeof window !== 'undefined' && Boolean(desktopBridge());
   const { showToast, toast } = useResultToast();
-  async function activate() {
+  const preview = onPreview && localPreviewPolicy(path) ? onPreview : undefined;
+  const folder = /[\\/]$/.test(path);
+  async function copyPath() {
     try {
-      const { activateFileReference } = await import('../../../host/native-channels.js');
-      const result = await activateFileReference(path, fileScope);
+      if (native) {
+        const { attachmentRequest } = await import('../attachments.js');
+        await attachmentRequest('copyText', { text: path });
+      } else await navigator.clipboard.writeText(path);
+      showToast(t('desktop.markdown.pathCopied'));
+    } catch {
+      showToast(t('desktop.markdown.copyPathFailed'), 'danger');
+    }
+  }
+  const copyOnly = Boolean(onPreview && !preview && !fileScope);
+  async function activate() {
+    if (copyOnly) return copyPath();
+    try {
+      if (preview && (!fileScope || !('conversationId' in fileScope))) return preview();
+      const { activateFileReference, routeChatFile } = await import(
+        '../../../host/native-channels.js'
+      );
+      const result =
+        preview && fileScope && 'conversationId' in fileScope
+          ? await routeChatFile(path, fileScope, preview)
+          : await activateFileReference(path, fileScope);
       if (result === 'copied') showToast(t('desktop.markdown.pathCopied'));
     } catch (error) {
       const code = error instanceof Error ? error.message : String(error);
@@ -216,13 +237,17 @@ export function FileReference({
     }
   }
   const absolute = path.startsWith('/') || windowsDrivePath.test(path);
-  const action = onPreview
-    ? t('desktop.artifacts.previewAction')
-    : installedWindows()
-      ? t('desktop.markdown.revealInExplorer')
-      : native
-        ? t('desktop.markdown.revealInFinder')
-        : t('desktop.markdown.copyPath');
+  const action = copyOnly
+    ? t('desktop.markdown.copyPath')
+    : folder && (native || installedWindows())
+      ? t('desktop.markdown.openDirectory')
+      : preview
+        ? t('desktop.artifacts.previewAction')
+        : installedWindows()
+          ? t('desktop.markdown.revealInExplorer')
+          : native
+            ? t('desktop.markdown.revealInFinder')
+            : t('desktop.markdown.copyPath');
   return (
     <span>
       <button
@@ -234,19 +259,29 @@ export function FileReference({
         }
         data-ui-tooltip={`${action}：${path}`}
         aria-label={`${action}：${path}`}
-        onClick={onPreview ?? (() => void activate())}
+        onClick={() => void activate()}
       >
         <Icon name="file" />
         <span className="markdown-file-link-label">{children}</span>
       </button>
-      {!native && !onPreview && (
+      {!native && !installedWindows() && !preview && (
         <>
           {' '}
           <code>{path}</code>
         </>
       )}
       {toast}
-      {native && absolute && fileScope && 'conversationId' in fileScope && (
+      {(native || installedWindows()) && fileScope && 'conversationId' in fileScope && (
+        <button
+          type="button"
+          className="markdown-file-download"
+          aria-label={t('desktop.markdown.copyPath')}
+          onClick={() => void copyPath()}
+        >
+          <Icon name="copy" />
+        </button>
+      )}
+      {(native || installedWindows()) && !folder && fileScope && 'conversationId' in fileScope && (
         <button
           type="button"
           className="markdown-file-download"
@@ -461,7 +496,10 @@ function componentsFor(
           );
         }
       }
-      if (href && (href.startsWith('/') || windowsDriveHref.test(href))) {
+      if (
+        href &&
+        (href.startsWith('/') || windowsDriveHref.test(href) || (fileScope && /^file:/i.test(href)))
+      ) {
         const path = fileLinkPath(href);
         return path ? (
           <FileReference path={path} fileScope={fileScope}>

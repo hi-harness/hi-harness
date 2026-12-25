@@ -39,10 +39,14 @@ test('image preview returns the original bytes and matching MIME type', async (t
   t.after(() => rm(directory, { recursive: true, force: true }));
   const image = join(directory, 'report.png');
   await writeFile(image, Buffer.from([1, 2, 3]));
+  assert.equal((await previewArtifactFile(directory, image)).reasonCode, 'unsupported_type');
+  const png =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  await writeFile(image, Buffer.from(png, 'base64'));
   assert.deepEqual(await previewArtifactFile(directory, image), {
     kind: 'image',
     mimeType: 'image/png',
-    base64: 'AQID',
+    base64: png,
   });
 });
 
@@ -63,4 +67,26 @@ test('artifact preview resolves symlinked workspace root aliases while still blo
   const outside = join(directory, 'secret.md');
   await writeFile(outside, 'secret');
   assert.equal((await previewArtifactFile(aliasRoot, outside)).kind, 'unavailable');
+});
+
+test('local preview uses the last suffix, bounded UTF-8 and inert SVG source', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hh-policy-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const [name, content, expected] of [
+    ['file.DMG', 'hi', 'unsupported_type'],
+    ['file.txt.exe', 'hi', 'unsupported_type'],
+    ['archive.zip', 'hi', 'unsupported_type'],
+    ['code.Swift', 'let a = 1', 'text'],
+    ['README.MD', '# hello', 'markdown'],
+    ['diagram.svg', '<svg onload="x()"/>', 'text'],
+    ['bad.txt', 'abc\0def', 'unsupported_type'],
+    ['bad.log', Buffer.from([255]), 'invalid_utf8'],
+    ['too.txt', 'x'.repeat(1048577), 'too_large'],
+    ['limit.txt', 'x'.repeat(1048576), 'text'],
+  ]) {
+    const file = join(dir, name);
+    await writeFile(file, content);
+    const result = await previewArtifactFile(dir, file);
+    assert.equal(result.reasonCode ?? result.kind, expected, name);
+  }
 });

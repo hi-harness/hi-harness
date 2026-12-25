@@ -1130,6 +1130,11 @@ button .hh-loading {
   color: var(--blue);
   font-size: 12px;
 }
+.message-markdown .markdown-file-download svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+}
 .message-markdown .markdown-file-download:hover {
   background: var(--subtle);
 }

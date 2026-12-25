@@ -4,7 +4,12 @@ import { t } from '../../../i18n/locale.js';
 import { LoadingLabel } from '../../../ui/loading.js';
 import { attachmentRequest } from '../attachments.js';
 import { useEffect, useState } from 'react';
-import type { ArtifactPreview, ChatMessage, ConversationArtifact } from '@hi-harness/contracts';
+import {
+  localPreviewPolicy,
+  type ArtifactPreview,
+  type ChatMessage,
+  type ConversationArtifact,
+} from '@hi-harness/contracts';
 import { ArtifactMenu } from './artifact-menu.js';
 import { IconButton, Drawer, Icon } from '../../../ui/components.js';
 import type { FileScope, ChatFileSource } from '../../../host/native-channels.js';
@@ -43,6 +48,17 @@ export function ArtifactCards({
   onAddFile?: ((path: string, source: ChatFileSource) => void) | undefined;
 }) {
   const [error, setError] = useState('');
+  async function activate(artifact: ConversationArtifact) {
+    if (!artifact.path) return onOpen(artifact);
+    try {
+      const { routeChatFile } = await import('../../../host/native-channels.js');
+      await routeChatFile(artifact.path, { conversationId, artifactId: artifact.id }, () =>
+        onOpen(artifact),
+      );
+    } catch {
+      setError(t('desktop.files.openFailed'));
+    }
+  }
   return (
     <div className="artifact-cards" aria-label={t('desktop.artifacts.currentRun')}>
       {artifacts.map((artifact) => (
@@ -50,7 +66,7 @@ export function ArtifactCards({
           key={artifact.id}
           artifact={artifact}
           conversationId={conversationId}
-          onPreview={() => onOpen(artifact)}
+          onPreview={() => void activate(artifact)}
           onQuote={onQuote}
           onAddFile={onAddFile}
           onError={(message) => setError(message ? `${artifact.title}：${message}` : '')}
@@ -58,15 +74,24 @@ export function ArtifactCards({
           <button
             type="button"
             className="artifact-card-main"
-            onClick={() => onOpen(artifact)}
-            aria-label={t('desktop.artifacts.previewTitle', { name: String(artifact.title) })}
+            onClick={() => void activate(artifact)}
+            aria-label={
+              artifact.path && !localPreviewPolicy(artifact.path)
+                ? artifact.title
+                : t('desktop.artifacts.previewTitle', { name: String(artifact.title) })
+            }
           >
             <span className="artifact-card-icon">
               <Icon name="file" />
             </span>
             <span className="artifact-card-copy">
               <strong>{artifact.title}</strong>
-              <span>{artifact.summary || t('desktop.artifacts.clickToPreview')}</span>
+              <span>
+                {artifact.summary ||
+                  (artifact.path && !localPreviewPolicy(artifact.path)
+                    ? artifact.path
+                    : t('desktop.artifacts.clickToPreview'))}
+              </span>
               <small>{(artifact.subtype || artifact.type).toUpperCase()}</small>
             </span>
           </button>
@@ -274,13 +299,13 @@ export function ArtifactPreviewPanel({
           )}
           {path && (
             <div className="artifact-location message-markdown">
-              {path.startsWith('/') || /^[a-z]:\//i.test(path) ? (
-                <FileReference path={path} fileScope={fileScope}>
-                  {t('desktop.artifacts.originalFile')}
-                </FileReference>
-              ) : (
-                <code>{path}</code>
-              )}
+              <FileReference path={path} fileScope={fileScope}>
+                {desktopBridge()
+                  ? t('desktop.markdown.revealInFinder')
+                  : windowsHost()
+                    ? t('desktop.markdown.revealInExplorer')
+                    : t('desktop.markdown.copyPath')}
+              </FileReference>
             </div>
           )}
           {'appCode' in artifact && artifact.appCode && (

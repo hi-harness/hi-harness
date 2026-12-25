@@ -1065,6 +1065,69 @@ private final class DesktopTitlebarDragView: NSView {
         }
         return file
     }
+    private func chatPathAction(_ method: String, path: String, input: [String: Any]) async throws -> Any {
+        let revision = identity.revision
+        let roots = try await authorizedFileRoots(input)
+        guard revision == identity.revision, let root = roots.first, input["attachmentId"] == nil,
+              !path.contains("\\"), !path.split(separator: "/").contains(".."),
+              !path.unicodeScalars.contains(where: { $0.properties.isBidiControl })
+        else { throw BridgeError(code: "invalid_request") }
+        let absolute = path.hasPrefix("/")
+        let url = (absolute ? URL(fileURLWithPath: path, isDirectory: false) : root.appendingPathComponent(path, isDirectory: false)).standardizedFileURL
+        let inScope = roots.contains { url.path == $0.path || url.path.hasPrefix($0.path + "/") }
+        let target: URL
+        if !inScope {
+            // No external stat or read. Only a native, one-shot user decision can reveal this path.
+            guard absolute else { throw BridgeError(code: "invalid_request") }
+            if method == "inspectChatFile" { return "reveal" }
+            if method == "downloadFile" {
+                let picker = NSOpenPanel()
+                picker.message = DesktopLanguage.text("请选择要另存的原文件：", "Select the original file to save a copy:") + "\n" + url.path
+                picker.allowsMultipleSelection = false
+                guard await picker.beginSheetModal(for: window) == .OK, let chosen = picker.url else { return ["cancelled": true] }
+                guard chosen.standardizedFileURL.path == url.path else { throw BridgeError(code: "file_outside_workspace") }
+                guard revision == identity.revision, let canonical = DesktopAttachmentFile.canonicalURL(chosen) else { throw BridgeError(code: "invalid_request") }
+                target = canonical
+            } else {
+                let alert = NSAlert()
+                alert.messageText = DesktopLanguage.text("在 Finder 中查看工作目录外的路径？", "Show a path outside the working folder in Finder?")
+                alert.informativeText = url.path
+                alert.addButton(withTitle: DesktopLanguage.text("取消", "Cancel"))
+                alert.addButton(withTitle: DesktopLanguage.text("在 Finder 中显示", "Show in Finder"))
+                guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn else { return NSNull() }
+                target = url
+            }
+        } else if roots.contains(where: { $0.path == url.path }) {
+            target = url
+        } else {
+            guard FileManager.default.fileExists(atPath: url.path) else { throw BridgeError(code: "not_found") }
+            guard let resolved = DesktopAttachmentFile.resolve(url, within: roots) else { throw BridgeError(code: "file_outside_workspace") }
+            target = resolved
+        }
+        guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+        guard FileManager.default.fileExists(atPath: target.path) else { throw BridgeError(code: "not_found") }
+        if method == "inspectChatFile" {
+            return try DesktopAttachmentFile.previewAction(target, limit: input["maxBytes"] as? Int ?? 0)
+        }
+        if method == "downloadFile" {
+            let expected = try DesktopAttachmentFile.regularFileIdentity(target)
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = target.lastPathComponent
+            guard await panel.beginSheetModal(for: window) == .OK, let destination = panel.url else { return ["cancelled": true] }
+            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+            try await Task.detached(priority: .utility) {
+                try DesktopAttachmentFile.copyRegularFile(target, to: destination, expected: expected)
+            }.value
+            return ["cancelled": false]
+        }
+        if try DesktopAttachmentFile.isFolder(target) {
+            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: target.path)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([target])
+        }
+        return NSNull()
+    }
+
     private func importAttachments(_ urls: [URL], root: URL) throws -> [[String: String]] {
         guard urls.count <= 8 else { throw BridgeError(code: "too_many_attachments") }
         return try urls.map { url in
@@ -1510,15 +1573,18 @@ private final class DesktopTitlebarDragView: NSView {
                 return try DesktopAttachmentFile.save(data, name: name, root: root)
             }
             return NSNull()
-        case "readWorkspaceImage", "downloadFile", "revealAuthorizedFile", "openLocalFile", "revealLocalFile":
-            guard let path = input["path"] as? String, path.count <= 8192,
-                  path.hasPrefix("/"), !path.hasPrefix("//"),
+        case "readWorkspaceImage", "inspectChatFile", "downloadFile", "revealAuthorizedFile", "openLocalFile", "revealLocalFile":
+            let scoped = method == "inspectChatFile" || method == "downloadFile" || method == "revealAuthorizedFile" ||
+                (method == "revealLocalFile" && input["conversationId"] != nil)
+            guard let path = input["path"] as? String, !path.isEmpty, path.count <= 8192,
+                  (scoped || path.hasPrefix("/")), !path.hasPrefix("//"),
                   !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
             else { throw BridgeError(code: "invalid_request") }
             let revision = identity.revision
+            if scoped { return try await chatPathAction(method, path: path, input: input) }
             let url = URL(fileURLWithPath: path).standardizedFileURL
             let local = method == "openLocalFile" || method == "revealLocalFile"
-            if local || method == "revealAuthorizedFile" {
+            if local {
                 let target: URL
                 if local && ["conversationId", "messageId", "artifactId", "runId", "attachmentId"].allSatisfy({ input[$0] == nil }) {
                     // Non-chat actions such as revealing a configured extension folder.
@@ -1533,17 +1599,9 @@ private final class DesktopTitlebarDragView: NSView {
                 } else { NSWorkspace.shared.activateFileViewerSelecting([target]) }
                 return NSNull()
             }
-            let roots = method == "readWorkspaceImage" ? [try await attachmentRoot()] : try await authorizedFileRoots(input)
+            let root = try await attachmentRoot()
             guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-            let data = try DesktopAttachmentFile.read(url, roots: roots)
-            if method == "readWorkspaceImage" {
-                return try DesktopAttachmentFile.imageSource(data)
-            }
-            let panel = NSSavePanel()
-            panel.nameFieldStringValue = url.lastPathComponent
-            guard await panel.beginSheetModal(for: window) == .OK, let destination = panel.url else { return ["cancelled": true] }
-            try data.write(to: destination, options: .atomic)
-            return ["cancelled": false]
+            return try DesktopAttachmentFile.imageSource(DesktopAttachmentFile.read(url, roots: [root]))
         case "chatRequest":
             guard let path = input["path"] as? String,
                   let verb = input["verb"] as? String, ["GET", "POST"].contains(verb)

@@ -4,7 +4,7 @@ import { desktopBridge } from '../../../host/desktop-bridge.js';
 import { t } from '../../../i18n/locale.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { ConversationArtifact } from '@hi-harness/contracts';
+import { localPreviewPolicy, type ConversationArtifact } from '@hi-harness/contracts';
 import { Icon } from '../../../ui/components.js';
 import { attachmentRequest } from '../attachments.js';
 import { FileMenuItems } from './file-menu-items.js';
@@ -204,9 +204,11 @@ export function ArtifactMenu({
                   ]?.focus();
                 }}
               >
-                <button type="button" role="menuitem" onClick={() => select(onPreview)}>
-                  {t('desktop.artifacts.previewAction')}
-                </button>
+                {(!artifact.path || localPreviewPolicy(artifact.path)) && (
+                  <button type="button" role="menuitem" onClick={() => select(onPreview)}>
+                    {t('desktop.artifacts.previewAction')}
+                  </button>
+                )}
                 {artifact.path && (
                   <FileMenuItems
                     path={artifact.path}

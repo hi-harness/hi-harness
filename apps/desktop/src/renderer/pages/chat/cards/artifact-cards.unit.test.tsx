@@ -5,6 +5,7 @@ import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatMessage, ConversationArtifact } from '@hi-harness/contracts';
 import {
+  ArtifactCards,
   ArtifactPreviewPanel,
   ArtifactPreviewContent,
   artifactsByMessage,
@@ -96,6 +97,8 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
       hh: {
         async postMessage(input: unknown) {
           calls.push(input);
+          if ((input as { method: string }).method === 'inspectChatFile')
+            return (input as { path: string }).path.endsWith('large.txt') ? 'reveal' : 'preview';
           return { kind: 'markdown', content: '[More](/project/more.md)' };
         },
       },
@@ -151,6 +154,59 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
   });
 
   const { MessageMarkdown } = await import('../messages/message-markdown.js');
+  let opened = 0;
+  for (const file of [
+    '/Downloads/build.DMG',
+    '/Downloads/',
+    '/work/large.txt',
+    '/work/report.md',
+  ]) {
+    const before = calls.length;
+    await act(async () =>
+      root.render(
+        <MessageMarkdown
+          text={'[link](' + file + ')'}
+          conversationId="sidechat"
+          messageId="reply"
+          onPreview={() => {
+            opened++;
+          }}
+        />,
+      ),
+    );
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('.markdown-file-link')!.click(),
+    );
+    const actions = calls.slice(before).map((call) => (call as { method: string }).method);
+    assert.deepEqual(
+      actions,
+      file.endsWith('report.md')
+        ? ['inspectChatFile']
+        : file.endsWith('large.txt')
+          ? ['inspectChatFile', 'revealAuthorizedFile']
+          : ['revealAuthorizedFile'],
+    );
+    if (file.endsWith('/'))
+      assert.equal(document.querySelectorAll('button.markdown-file-download').length, 1);
+  }
+  assert.equal(opened, 1);
+  await act(async () =>
+    root.render(
+      <ArtifactCards
+        conversationId="sidechat"
+        artifacts={[{ ...artifact, path: '/Downloads/build.dmg' }]}
+        onOpen={() => assert.fail('installer must not preview')}
+      />,
+    ),
+  );
+  await act(async () => document.querySelector<HTMLButtonElement>('.artifact-card-main')!.click());
+  assert.deepEqual(calls.at(-1), {
+    method: 'revealAuthorizedFile',
+    identity: null,
+    path: '/Downloads/build.dmg',
+    conversationId: 'sidechat',
+    artifactId: artifact.id,
+  });
   await act(async () =>
     root.render(
       <MessageMarkdown text="[File](/project/report.md)" conversationId="sidechat" runId="run-1" />,
@@ -182,6 +238,16 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
   );
   await act(async () => {
     document.querySelectorAll<HTMLButtonElement>('button')[2]!.click();
+  });
+  assert.deepEqual(calls.at(-1), {
+    method: 'downloadFile',
+    identity: null,
+    path,
+    conversationId: 'main',
+    artifactId: artifact.id,
+  });
+  await act(async () => {
+    document.querySelectorAll<HTMLButtonElement>('button')[3]!.click();
   });
   assert.deepEqual(calls.at(-1), {
     path,
