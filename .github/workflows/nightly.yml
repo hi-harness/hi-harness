@@ -1,0 +1,100 @@
+name: Nightly packages
+
+on:
+  workflow_dispatch:
+  # One manual test on this PR before workflow_dispatch is available on main.
+  pull_request:
+    types: [ready_for_review]
+    branches: [main]
+    paths: ['.github/workflows/nightly.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS arm64 DMG
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node-version: '22.22.3'
+      - name: Build the ad-hoc signed test app and disk image
+        run: |
+          config=distributions/public/config
+          jq --arg suffix "$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER" \
+            '{version, build, testVersion: (.version + "-sit." + $suffix)}' \
+            "$config/desktop-release.json" > "$RUNNER_TEMP/test-release.json"
+          pnpm package:mac:unsigned "$RUNNER_TEMP/dmg" \
+            "$config/desktop-bundle.json" "$RUNNER_TEMP/test-release.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/dmg/*.dmg
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Windows x64 test installer
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node-version: '22.22.3'
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the installer with a temporary code signing certificate
+        env:
+          HH_MSIX_PUBLISHER: CN=HH Desktop Local Test
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $env:HH_MSIX_PUBLISHER `
+            -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable -HashAlgorithm SHA256
+          $env:HH_MSIX_CERT_SHA1 = $cert.Thumbprint
+          # Only the public certificate is needed for SignTool verification on this runner.
+          $public = Export-Certificate -Cert $cert -FilePath "$env:RUNNER_TEMP\publisher.cer"
+          Import-Certificate -FilePath $public.FullName -CertStoreLocation Cert:\LocalMachine\Root
+          pnpm package:win:exe --test-zip
+      - uses: actions/upload-artifact@v7
+        with:
+          path: .runtime/windows-dist/*-x64-TEST.zip
+          include-hidden-files: true
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    name: Android release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: pnpm --filter @hi-harness/contracts build && pnpm --filter @hi-harness/client-sdk build && pnpm --filter @hi-harness/design-tokens build && pnpm --filter @hi-harness/secure-transport build
+      - run: pnpm --filter @hi-harness/mobile exec expo prebuild --platform android --no-install
+      - name: Assemble Android Release APK
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64
+      - uses: actions/upload-artifact@v7
+        with:
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
