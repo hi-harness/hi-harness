@@ -61,15 +61,15 @@ test('HTML previews isolate the document from the desktop host', () => {
   assert.doesNotMatch(html, /allow-scripts|allow-same-origin/);
 });
 
-test('message web previews isolate the page and keep an original link', () => {
+test('web previews never embed external pages and keep an original link', () => {
   const html = renderToStaticMarkup(
     <ArtifactPreviewPanel
       conversationId="chat"
       artifact={{ webUrl: 'https://example.com/', title: 'Example' }}
     />,
   );
-  assert.match(html, /<iframe[^>]*sandbox=""/);
-  assert.match(html, /referrerPolicy="no-referrer"/i);
+  assert.doesNotMatch(html, /<iframe/);
+  assert.match(html, /rel="noreferrer"/);
   assert.match(html, /href="https:\/\/example.com\/"/);
   assert.doesNotMatch(html, /allow-scripts|allow-same-origin/);
 });
@@ -165,10 +165,11 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
   await act(async () => mode.click());
   assert.ok(document.querySelector('[data-file-path="/project/more.md"]'));
   const { MessageMarkdown } = await import('../messages/message-markdown.js');
-  for (const [url, embed] of [
+  for (const [url, modified] of [
     ['https://github.com/example/project/pull/42', false],
     ['https://www.github.com/example/project', false],
-    ['https://github.com.example.org/page', true],
+    ['https://github.com.example.org/page', false],
+    ['https://example.org/page', false],
     ['https://example.org/page', true],
   ] as const) {
     let previewed = false;
@@ -188,10 +189,11 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
     assert.equal(link.getAttribute('href'), url);
     const click = new window.Event('click', { bubbles: true, cancelable: true });
     await act(async () => {
+      Object.assign(click, { ctrlKey: modified });
       link.dispatchEvent(click);
     });
-    assert.equal(Boolean(click.defaultPrevented), embed);
-    assert.equal(previewed, embed);
+    assert.equal(Boolean(click.defaultPrevented), !modified);
+    assert.equal(previewed, !modified);
   }
   let opened = 0;
   for (const file of [
@@ -202,6 +204,14 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
     '/Downloads/',
     '/work/large.txt',
     '/work/report.md',
+    '/work/year.PDF',
+    '/work/plan.ppt',
+    '/work/plan.pptx',
+    'figures.xls',
+    'figures.xlsx',
+    '/work/draft.docx',
+    '/work/draft.doc',
+    '/work/bad.pdf.exe',
   ]) {
     const before = calls.length;
     await act(async () =>
@@ -222,7 +232,7 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
     const actions = calls.slice(before).map((call) => (call as { method: string }).method);
     assert.deepEqual(
       actions,
-      file.endsWith('report.md')
+      /[.](?:md|pdf|pptx?|xlsx?|docx?)$/i.test(file)
         ? ['inspectChatFile']
         : file.endsWith('large.txt')
           ? ['inspectChatFile', 'revealAuthorizedFile']
@@ -231,7 +241,7 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
     assert.equal(document.querySelectorAll('button').length, 2);
     assert.ok(document.querySelector('button.markdown-file-copy'));
   }
-  assert.equal(opened, 1);
+  assert.equal(opened, 8);
   await act(async () =>
     root.render(
       <ArtifactCards
@@ -361,4 +371,234 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
       });
     }
   }
+});
+
+test('native preview opens scoped documents, releases the old view and ignores stale results', async (t) => {
+  const { window, document } = parseHTML('<html><body></body></html>');
+  const calls: Record<string, unknown>[] = [];
+  let schedule: FrameRequestCallback | undefined;
+  Object.assign(globalThis, {
+    window,
+    document,
+    innerWidth: 1000,
+    innerHeight: 800,
+    Node: window.Node,
+    Element: window.Element,
+    HTMLElement: window.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    MutationObserver: window.MutationObserver,
+    ResizeObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    requestAnimationFrame: (cb: FrameRequestCallback) => {
+      schedule = cb;
+      return 1;
+    },
+    cancelAnimationFrame: () => {
+      schedule = undefined;
+    },
+  });
+  Object.assign(window.HTMLElement.prototype, {
+    getClientRects(this: HTMLElement) {
+      return this.hidden ? [] : [{}];
+    },
+    getBoundingClientRect: () => ({ left: 400, top: 80, width: 600, height: 720 }),
+  });
+  window.webkit = {
+    messageHandlers: {
+      hh: {
+        async postMessage(input: unknown) {
+          const payload = input as Record<string, unknown>;
+          calls.push(payload);
+          if (payload.method !== 'chatPreview') throw new Error('unexpected runtime read');
+          return null;
+        },
+      },
+    },
+  };
+  const { createRoot } = await import('react-dom/client');
+  const root = createRoot(document.body);
+  t.after(() => act(() => root.unmount()));
+  const web = { webUrl: 'https://example.org/', title: 'site' };
+  await act(async () => root.render(<ArtifactPreviewPanel conversationId="c" artifact={web} />));
+  const first = calls.at(-1)!;
+  assert.equal(first.operation, 'open');
+  assert.equal(first.url, web.webUrl);
+  assert.deepEqual(first.bounds, { left: 0.4, top: 0.1, width: 0.6, height: 0.9 });
+  assert.equal(document.querySelector('iframe'), null);
+  function report(previewId: unknown, status: string) {
+    window.dispatchEvent(
+      new window.CustomEvent('hh-preview', {
+        detail: { previewId, status, host: 'new.example.org' },
+      }),
+    );
+  }
+  await act(async () => report(first.previewId, 'ready'));
+  assert.match(document.querySelector('header')!.textContent!, /new[.]example[.]org/);
+  assert.equal(calls.length, 1);
+  const dialog = document.createElement('dialog');
+  dialog.setAttribute('open', '');
+  await act(async () => {
+    document.body.append(dialog);
+  });
+  await act(async () => schedule?.(1));
+  assert.equal(calls.at(-1)?.operation, 'layout');
+  assert.equal(calls.at(-1)?.bounds, null);
+  await act(async () => {
+    dialog.hidden = true;
+  });
+  await act(async () => schedule?.(2));
+  await act(async () => dialog.remove());
+  assert.deepEqual(calls.at(-1)?.bounds, first.bounds);
+  await act(async () =>
+    root.render(
+      <ArtifactPreviewPanel
+        key="file"
+        conversationId="c"
+        artifact={{ ...artifact, path: 'report.xlsx' }}
+      />,
+    ),
+  );
+  const file = calls.at(-1)!;
+  assert.equal(calls.at(-2)?.operation, 'close');
+  assert.equal(calls.at(-2)?.previewId, first.previewId);
+  assert.equal(file.operation, 'open');
+  assert.equal(file.conversationId, 'c');
+  assert.equal(file.artifactId, artifact.id);
+  assert.equal(file.path, 'report.xlsx');
+  assert.notEqual(first.previewId, file.previewId);
+  await act(async () => report(first.previewId, 'failed'));
+  assert.equal(calls.at(-1), file);
+  await act(async () => report(file.previewId, 'failed'));
+  assert.equal(calls.at(-1)?.operation, 'close');
+  assert.match(document.querySelector('[role=status]')!.textContent!, /无法预览|Could not preview/);
+  await act(async () => document.querySelector<HTMLButtonElement>('header .icon-button')!.click());
+  assert.equal(calls.at(-1)?.operation, 'open');
+  assert.notEqual(calls.at(-1)?.previewId, file.previewId);
+  await act(async () =>
+    root.render(
+      <ArtifactPreviewPanel
+        key="invalid"
+        conversationId="c"
+        artifact={{ ...web, webUrl: 'https://name:password@example.org/' }}
+      />,
+    ),
+  );
+  assert.equal(calls.at(-1)?.operation, 'close');
+  assert.equal(document.querySelector('a'), null);
+
+  // Installed Windows sends the same target over the WebView2 transport.
+  delete window.webkit;
+  const bridge = Object.assign(new window.EventTarget(), {
+    postMessage(value: unknown) {
+      const request = value as { action: string; value: string; id: string };
+      assert.equal(request.action, 'chatPreview');
+      calls.push(JSON.parse(request.value));
+      bridge.dispatchEvent(
+        Object.assign(new window.Event('message'), { data: { id: request.id, value: null } }),
+      );
+    },
+  });
+  window.__hhWindowsHost = true;
+  window.__hhInstalledWindows = true;
+  window.chrome = { webview: bridge };
+  try {
+    const attachment = {
+      title: 'plan.pptx',
+      path: 'C:/workspace/plan.pptx',
+      attachmentId: 'upload',
+    };
+    await act(async () =>
+      root.render(
+        <ArtifactPreviewPanel key="attachment" conversationId="c" artifact={attachment} />,
+      ),
+    );
+    const opened = calls.at(-1)!;
+    assert.equal(opened.operation, 'open');
+    assert.equal(opened.path, attachment.path);
+    assert.equal(opened.attachmentId, 'upload');
+    assert.ok(!('conversationId' in opened));
+    await act(async () => {
+      bridge.dispatchEvent(
+        Object.assign(new window.Event('message'), {
+          data: { previewId: opened.previewId, status: 'ready' },
+        }),
+      );
+    });
+    assert.equal(document.querySelector('[role=status]')!.textContent, '');
+    await act(async () => root.render(null));
+    assert.equal(calls.at(-1)?.operation, 'close');
+    assert.equal(calls.at(-1)?.previewId, opened.previewId);
+  } finally {
+    delete window.__hhWindowsHost;
+    delete window.__hhInstalledWindows;
+    delete window.chrome;
+  }
+});
+
+test('one pane switches tabs, closes neighbours and restores chat on close all', async (t) => {
+  const { window, document } = parseHTML('<html><body></body></html>');
+  Object.assign(globalThis, {
+    window,
+    document,
+    Node: window.Node,
+    Element: window.Element,
+    HTMLElement: window.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  delete window.webkit;
+  const { createRoot } = await import('react-dom/client');
+  const { PreviewPane } = await import('./preview-pane.js');
+  const { useState } = await import('react');
+  const tabs = ['one', 'two', 'three'].map((title) => ({
+    title,
+    webUrl: 'https://example.org/' + title,
+  }));
+  const root = createRoot(document.body);
+  t.after(() => act(() => root.unmount()));
+  function Scene() {
+    const [selection, setSelection] = useState<
+      import('./preview-pane.js').PreviewSelection | undefined
+    >({ tabs, artifact: tabs[0]!, conversationId: 'c' });
+    return (
+      <div className="app-main">
+        <div className="chat-view">
+          {selection && (
+            <PreviewPane
+              selection={selection}
+              onChange={setSelection}
+              onClose={() => setSelection(undefined)}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
+  await act(async () => root.render(<Scene />));
+  const buttons = () => document.querySelectorAll<HTMLButtonElement>('[role=tab]');
+  const active = () => document.querySelector('[aria-selected=true]')?.textContent;
+  assert.equal(buttons().length, 3);
+  await act(async () => buttons()[1]!.click());
+  assert.equal(active(), 'two');
+  assert.equal(document.querySelector('[role=tabpanel] a')?.getAttribute('href'), tabs[1]!.webUrl);
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>('.preview-tab[data-active=true] .icon-button')!
+      .click(),
+  );
+  assert.equal(active(), 'three');
+  assert.equal(buttons().length, 2);
+  const key = Object.assign(new window.Event('keydown', { bubbles: true, cancelable: true }), {
+    key: 'ArrowLeft',
+  });
+  await act(async () => {
+    buttons()[1]!.dispatchEvent(key);
+  });
+  assert.equal(active(), 'one');
+  await act(async () => document.querySelector<HTMLButtonElement>('.preview-expand')!.click());
+  assert.equal(document.querySelector('aside')?.dataset.expanded, 'true');
+  await act(async () => document.querySelector<HTMLButtonElement>('.preview-close-all')!.click());
+  assert.equal(document.querySelector('aside'), null);
+  assert.ok(document.querySelector('.chat-view'));
 });

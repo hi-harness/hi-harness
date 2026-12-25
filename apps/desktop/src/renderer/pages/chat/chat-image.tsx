@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
+import { OpenChatPreview } from './cards/preview-context.js';
 import { chatAttachmentContentPath } from '@hi-harness/client-sdk';
 import {
   attachmentIdFromPath,
@@ -63,6 +64,17 @@ export function imageActions(target: Element) {
   return action ? { ...action, path: element.dataset.imagePath } : undefined;
 }
 
+export async function previewChatImage(image: ImageSource) {
+  const identity = desktopIdentity();
+  const key = JSON.stringify([identity, image.route ?? image.filePath]);
+  const data = previews.get(key) ?? (await loadImage(key, image, identity));
+  return {
+    kind: 'image',
+    mimeType: data.slice(5, data.indexOf(';')),
+    base64: data.slice(data.indexOf(',') + 1),
+  } as const;
+}
+
 export function ChatImage({
   image,
   name,
@@ -73,6 +85,7 @@ export function ChatImage({
   linked?: boolean;
 }) {
   const identity = desktopIdentity();
+  const openPreview = useContext(OpenChatPreview);
   const key = JSON.stringify([identity, image?.route ?? image?.filePath]);
   const [loaded, setLoaded] = useState<{ key: string; source?: string }>();
   const [error, setError] = useState('');
@@ -109,8 +122,9 @@ export function ChatImage({
   }
   function preview() {
     if (!source || identity !== desktopIdentity()) return;
-    if (!desktopBridge()) return setExpanded(true);
     const title = image?.filePath?.split('/').pop() || name;
+    if (openPreview && image) return openPreview({ title, image });
+    if (!desktopBridge()) return setExpanded(true);
     void attachmentRequest(
       'previewArtifactImage',
       {

@@ -55,13 +55,13 @@ import {
 } from './attachments.js';
 import {
   ArtifactCards,
-  ArtifactPreviewPanel,
   artifactsByMessage,
-  chatPreviewKey,
   addPreviewTab,
   type ChatPreview,
 } from './cards/artifact-cards.js';
 import type { PreparedSessionReference } from '@hi-harness/contracts';
+import { PreviewPane, type PreviewSelection } from './cards/preview-pane.js';
+import { OpenChatPreview } from './cards/preview-context.js';
 import './cards/artifacts.css';
 import './chat-layout.css';
 import {
@@ -984,11 +984,7 @@ export function ChatView({
     [panelOpen, setPanelOpen] = useState(false),
     [stopping, setStopping] = useState(false),
     [panelTab, setPanelTab] = useState<'runs' | 'schedules' | 'archive'>('runs'),
-    [previewSelection, setPreviewSelection] = useState<{
-      conversationId: string;
-      artifact: ChatPreview;
-      tabs: ChatPreview[];
-    }>(),
+    [previewSelection, setPreviewSelection] = useState<PreviewSelection>(),
     [allRuns, setAllRuns] = useState(Boolean(embedded)),
     [visibleRunCount, setVisibleRunCount] = useState(30),
     [runId, setRunId] = useState(''),
@@ -1927,10 +1923,6 @@ export function ChatView({
       ? previewSelection.artifact
       : undefined;
   const artifactOpener = useRef<HTMLElement | null>(null);
-  const artifactClose = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    artifactClose.current?.parentElement?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [selectedArtifact]);
   const stopRequested = useRef(false);
   useEffect(() => {
     if (!archiveRequest) return;
@@ -1986,7 +1978,6 @@ export function ChatView({
         artifact,
         tabs: addPreviewTab(prev?.conversationId === conversationId ? prev.tabs : [], artifact),
       }));
-      requestAnimationFrame(() => artifactClose.current?.focus());
     },
     [conversationId],
   );
@@ -3301,7 +3292,7 @@ export function ChatView({
       </OverlayPresence>
     </>
   );
-  return (
+  const chatContent = (
     <section
       data-hh-retain={
         initialDraft ||
@@ -4218,72 +4209,12 @@ export function ChatView({
           </form>
         </div>
       </div>
-      {selectedArtifact && chat && (
-        <aside
-          className="chat-artifact-panel"
-          aria-label={t('desktop.chat.artifactPreview')}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && !event.defaultPrevented) {
-              event.preventDefault();
-              closeArtifact();
-            }
-          }}
-        >
-          <header className="chat-artifact-header">
-            <div className="preview-tabs">
-              {previewSelection?.tabs.map((tab, index) => {
-                const active = tab === selectedArtifact;
-                return (
-                  <div key={chatPreviewKey(tab)} className="preview-tab" data-active={active}>
-                    <button
-                      type="button"
-                      aria-pressed={active}
-                      data-ui-tooltip={tab.title}
-                      onClick={() => setPreviewSelection({ ...previewSelection, artifact: tab })}
-                    >
-                      <Icon name={'webUrl' in tab ? 'globe' : 'file'} />
-                      <span>{tab.title}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label={t('desktop.chat.closeArtifactPreview') + ' · ' + tab.title}
-                      ref={active ? artifactClose : undefined}
-                      onClick={() => {
-                        const tabs = previewSelection.tabs.filter((item) => item !== tab);
-                        if (!tabs.length) return closeArtifact();
-                        setPreviewSelection({
-                          ...previewSelection,
-                          tabs,
-                          artifact: active
-                            ? tabs[Math.min(index, tabs.length - 1)]!
-                            : selectedArtifact,
-                        });
-                        requestAnimationFrame(() =>
-                          artifactClose.current?.focus({ preventScroll: true }),
-                        );
-                      }}
-                    >
-                      <Icon name="close" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-            {previewSelection && previewSelection.tabs.length > 1 && (
-              <IconButton
-                icon="close"
-                label={t('desktop.chat.closeArtifactPreview')}
-                onClick={closeArtifact}
-              />
-            )}
-          </header>
-          <ArtifactPreviewPanel
-            key={chat.conversationId + ':' + chatPreviewKey(selectedArtifact)}
-            conversationId={chat.conversationId}
-            artifact={selectedArtifact}
-          />
-        </aside>
+      {selectedArtifact && previewSelection && chat && (
+        <PreviewPane
+          selection={previewSelection}
+          onChange={setPreviewSelection}
+          onClose={closeArtifact}
+        />
       )}
       <OverlayPresence>
         {profilePopup && !hidden && (
@@ -4310,4 +4241,5 @@ export function ChatView({
       {!profilePopup && executionDetails}
     </section>
   );
+  return <OpenChatPreview.Provider value={openArtifact}>{chatContent}</OpenChatPreview.Provider>;
 }

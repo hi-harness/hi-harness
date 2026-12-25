@@ -31,6 +31,22 @@ struct BridgeError: Error { let code: String }
                         resource.replacingOccurrences(of: "native%3A1%2Fabc%20%28%E5%9B%BE%29", with: "%00")] {
             precondition(!DesktopLocation.allowsChatImage(verb: "GET", path: invalid))
         }
+        for value in ["https://example.org/", "http://localhost:8000/sample.pdf"] {
+            precondition(DesktopPreview.allowsWebsite(URL(string: value)))
+        }
+        for value in ["file:///tmp/test", "hh://app/index.html", "javascript:alert(1)", "data:text/plain,x",
+                      "https://name:secret@example.org/", "https://name@example.org/"] {
+            precondition(!DesktopPreview.allowsWebsite(URL(string: value)))
+        }
+        let pdf = Data("%PDF-1.7".utf8)
+        let zip = Data([0x50, 0x4b, 3, 4])
+        precondition(DesktopPreview.matches(pdf, suffix: "pdf"))
+        precondition(!DesktopPreview.matches(zip, suffix: "pdf"))
+        precondition(!DesktopPreview.matches(zip, suffix: "exe"))
+        for ext in ["xlsx", "docx", "pptx"] {
+            precondition(DesktopPreview.matches(zip, suffix: ext))
+            precondition(!DesktopPreview.matches(pdf, suffix: ext))
+        }
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent("hh-attachment-test-" + UUID().uuidString)
         let outside = root.appendingPathExtension("outside")

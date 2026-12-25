@@ -11,6 +11,22 @@ namespace HH.Desktop.Windows;
 
 internal static class WindowsChatFiles
 {
+    internal static async Task<string> DocumentPath(InstalledRuntime runtime, JsonElement args, Func<bool> current)
+    {
+        var path = args.GetProperty("path").GetString();
+        var identity = args.GetProperty("identity").GetString();
+        if (path is not { Length: > 0 and <= 8192 })
+            throw new InvalidDataException();
+        var attachment = args.TryGetProperty("attachmentId", out _);
+        var target = await Target(runtime, args, path, identity, !attachment);
+        await runtime.RequireIdentity(identity, default);
+        if (!current()) throw new OperationCanceledException();
+        if (attachment) return target.GetString() ?? throw new InvalidDataException();
+        if (target.TryGetProperty("external", out _) || target.GetProperty("directory").GetBoolean() ||
+            target.GetProperty("size").GetInt64() > 20 * 1024 * 1024) throw new InvalidDataException();
+        return target.GetProperty("path").GetString() ?? throw new InvalidDataException();
+    }
+
     internal static async Task<string?> Act(InstalledRuntime runtime, string input, Func<bool> current, Window owner)
     {
         using var json = JsonDocument.Parse(input);
@@ -37,18 +53,7 @@ internal static class WindowsChatFiles
             throw new InvalidDataException();
         var scoped = args.TryGetProperty("conversationId", out _) && method != "openLocalFile";
         if (!scoped && method == "inspectChatFile") throw new InvalidDataException();
-        var query = "?path=" + Uri.EscapeDataString(path);
-        if (args.TryGetProperty("attachmentId", out var attachment)) {
-            if (args.TryGetProperty("conversationId", out _)) throw new InvalidDataException();
-            query += "&attachmentId=" + Uri.EscapeDataString(attachment.GetString()!);
-        } else if (args.TryGetProperty("conversationId", out var conv)) {
-            query += "&conversationId=" + Uri.EscapeDataString(conv.GetString()!);
-            var key = args.TryGetProperty("messageId", out _) ? "messageId" :
-                args.TryGetProperty("runId", out _) ? "runId" : "artifactId";
-            query += "&" + key + "=" + Uri.EscapeDataString(args.GetProperty(key).GetString()!);
-        }
-        if (scoped) query += "&action=chatTarget";
-        var response = await runtime.Request("/windows-host/file" + query, identity, null, default);
+        var response = await Target(runtime, args, path, identity, scoped);
         string value;
         if (scoped) {
             await runtime.RequireIdentity(identity, default);
@@ -88,5 +93,21 @@ internal static class WindowsChatFiles
             if (folder == null || !await Launcher.LaunchFolderAsync(folder, options)) throw new IOException();
         } else if (!await Launcher.LaunchFileAsync(file)) throw new IOException();
         return null;
+    }
+
+    private static async Task<JsonElement> Target(InstalledRuntime runtime, JsonElement args, string path, string? identity, bool scoped)
+    {
+        var query = "?path=" + Uri.EscapeDataString(path);
+        if (args.TryGetProperty("attachmentId", out var attachment)) {
+            if (args.TryGetProperty("conversationId", out _)) throw new InvalidDataException();
+            query += "&attachmentId=" + Uri.EscapeDataString(attachment.GetString()!);
+        } else if (args.TryGetProperty("conversationId", out var conv)) {
+            query += "&conversationId=" + Uri.EscapeDataString(conv.GetString()!);
+            var key = args.TryGetProperty("messageId", out _) ? "messageId" :
+                args.TryGetProperty("runId", out _) ? "runId" : "artifactId";
+            query += "&" + key + "=" + Uri.EscapeDataString(args.GetProperty(key).GetString()!);
+        }
+        if (scoped) query += "&action=chatTarget";
+        return await runtime.Request("/windows-host/file" + query, identity, null, default);
     }
 }

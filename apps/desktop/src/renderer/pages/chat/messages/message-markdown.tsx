@@ -1,9 +1,16 @@
+import { OpenChatPreview } from '../cards/preview-context.js';
+import { chatPreviewPolicy, previewUrl } from '../../../host/preview-policy.js';
 import { useResultToast } from '../../../ui/result-toast.js';
 import { chatInlineImagePath, numberFootnoteIdentifiers } from '@hi-harness/client-sdk';
-import { localPreviewPolicy, type ChatMessage } from '@hi-harness/contracts';
+import { type ChatMessage } from '@hi-harness/contracts';
 import type { FileScope } from '../../../host/native-channels.js';
 import type { ImageSource } from '../../../host/chat-client.js';
-import { desktopBridge, installedWindows, windowsRequest } from '../../../host/desktop-bridge.js';
+import {
+  desktopBridge,
+  installedWindows,
+  windowsHost,
+  windowsRequest,
+} from '../../../host/desktop-bridge.js';
 import { desktopIdentity } from '../../../host/account-client.js';
 import { t } from '../../../i18n/locale.js';
 import Markdown, {
@@ -200,7 +207,7 @@ export function FileReference({
 }) {
   const native = typeof window !== 'undefined' && Boolean(desktopBridge());
   const { showToast, toast } = useResultToast();
-  const preview = onPreview && localPreviewPolicy(path) ? onPreview : undefined;
+  const preview = onPreview && chatPreviewPolicy(path) ? onPreview : undefined;
   const folder = /[\\/]$/.test(path);
   async function copyPath() {
     try {
@@ -427,7 +434,9 @@ function componentsFor(
     h2({ node: _node, id, ...props }) {
       return <h2 {...props} id={id === 'footnote-label' ? footnotePrefix + 'label' : id} />;
     },
-    a({ node, href, children, title, ...props }) {
+    a: function MessageAnchor({ node, href, children, title, ...props }) {
+      const pane = useContext(OpenChatPreview);
+      const openWeb = onPreview ?? pane;
       const footnoteRef = node?.properties.dataFootnoteRef === true;
       if (href && (footnoteRef || node?.properties.dataFootnoteBackref === '')) {
         return (
@@ -495,26 +504,18 @@ function componentsFor(
           <>{children}</>
         );
       }
-      let url: URL;
-      try {
-        url = new URL(href ?? '');
-      } catch {
-        return <>{children}</>;
-      }
-      if (url.username || url.password) return <>{children}</>;
-      // GitHub disallows framing. Leave its links to the native navigation handler.
-      const external = /^(?:www\.)?github\.com\.?$/i.test(url.hostname);
-      return url.protocol === 'http:' || url.protocol === 'https:' ? (
+      const url = previewUrl(href ?? '');
+      return url ? (
         <a
           href={url.href}
           data-ui-tooltip={title ?? url.href}
           rel="noreferrer"
           onClick={
-            onPreview && !external
+            openWeb && (desktopBridge() || windowsHost())
               ? (event) => {
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   event.preventDefault();
-                  onPreview({ title: textOfChildren(children) || url.hostname, webUrl: url.href });
+                  openWeb({ title: textOfChildren(children) || url.hostname, webUrl: url.href });
                 }
               : undefined
           }

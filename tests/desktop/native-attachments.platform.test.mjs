@@ -133,6 +133,7 @@ test(
         'apps/desktop/native/RuntimeLog.swift',
         'apps/desktop/native/DesktopLocation.swift',
         'apps/desktop/native/DesktopAttachments.swift',
+        'apps/desktop/native/DesktopPreview.swift',
         'tests/desktop/native-attachments.swift',
         '-o',
         executable,

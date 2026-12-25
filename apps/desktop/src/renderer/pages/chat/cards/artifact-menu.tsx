@@ -1,10 +1,11 @@
+import { chatPreviewPolicy } from '../../../host/preview-policy.js';
 import type { ChatFileSource } from '../../../host/native-channels.js';
 import { OverlayPresence } from '../../../ui/overlay-presence.js';
 import { desktopBridge } from '../../../host/desktop-bridge.js';
 import { t } from '../../../i18n/locale.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { localPreviewPolicy, type ConversationArtifact } from '@hi-harness/contracts';
+import { type ConversationArtifact } from '@hi-harness/contracts';
 import { Icon } from '../../../ui/components.js';
 import { attachmentRequest } from '../attachments.js';
 import { FileMenuItems } from './file-menu-items.js';
@@ -204,7 +205,7 @@ export function ArtifactMenu({
                   ]?.focus();
                 }}
               >
-                {(!artifact.path || localPreviewPolicy(artifact.path)) && (
+                {(!artifact.path || chatPreviewPolicy(artifact.path)) && (
                   <button type="button" role="menuitem" onClick={() => select(onPreview)}>
                     {t('desktop.artifacts.previewAction')}
                   </button>

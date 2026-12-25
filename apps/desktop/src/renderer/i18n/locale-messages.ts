@@ -3681,6 +3681,8 @@ export const zhCN = {
   'desktop.chat.stopRun': '停止本次执行',
   'desktop.chat.artifactPreview': '内容预览栏',
   'desktop.chat.closeArtifactPreview': '关闭内容预览',
+  'desktop.chat.closeAllPreviews': '关闭所有预览',
+  'desktop.chat.resizePreview': '调整预览栏宽度',
   'desktop.chat.assistantPanel': '助手面板',
   'desktop.chat.collapseAssistantPanel': '收起助手面板',
 
@@ -3763,9 +3765,11 @@ export const zhCN = {
   'desktop.artifacts.refreshPreview': '刷新预览',
   'desktop.artifacts.viewSource': '查看源码',
   'desktop.artifacts.originalFile': '原文件',
-  'desktop.artifacts.webPreviewHint': '预览已禁用脚本。若页面显示不完整，请打开原链接。',
+  'desktop.artifacts.webFailed': '无法加载网页。请刷新或打开原链接。',
+  'desktop.artifacts.documentFailed':
+    '无法预览此文档。请确认文件有效且系统支持预览，或点击上方文件名定位原文件。',
   'desktop.artifacts.appId': '应用标识：{code}',
-  'desktop.artifacts.loading': '正在读取产物…',
+  'desktop.artifacts.loading': '正在加载预览…',
   'desktop.artifacts.maximize': '放大预览',
   'desktop.artifacts.restore': '还原大小',
   'desktop.artifacts.copyFailed': '复制失败，请重试。',
@@ -8059,6 +8063,8 @@ export const en = {
   'desktop.chat.stopRun': 'Stop this run',
   'desktop.chat.artifactPreview': 'Content preview panel',
   'desktop.chat.closeArtifactPreview': 'Close content preview',
+  'desktop.chat.closeAllPreviews': 'Close all previews',
+  'desktop.chat.resizePreview': 'Resize preview pane',
   'desktop.chat.assistantPanel': 'Assistant panel',
   'desktop.chat.collapseAssistantPanel': 'Collapse assistant panel',
 
@@ -8145,10 +8151,11 @@ export const en = {
   'desktop.artifacts.refreshPreview': 'Refresh preview',
   'desktop.artifacts.viewSource': 'View source',
   'desktop.artifacts.originalFile': 'Original file',
-  'desktop.artifacts.webPreviewHint':
-    'Scripts are disabled in previews. If content is missing, open the original link.',
+  'desktop.artifacts.webFailed': 'Could not load this page. Refresh or open the original link.',
+  'desktop.artifacts.documentFailed':
+    'Could not preview this document. Check the file and system preview support, or select its name above to locate it.',
   'desktop.artifacts.appId': 'App ID: {code}',
-  'desktop.artifacts.loading': 'Loading output…',
+  'desktop.artifacts.loading': 'Loading preview…',
   'desktop.artifacts.maximize': 'Expand preview',
   'desktop.artifacts.restore': 'Restore size',
   'desktop.artifacts.copyFailed': 'Copy failed. Try again.',
