@@ -1118,6 +1118,20 @@ test('Antigravity child activity prevents replay after a missing plan model', as
   assert.match(result.failureDetails, /plan model not specified/);
 });
 
+test('Antigravity fails without replay for a missing plan model on an accepted steer', async (t) => {
+  const prompts = recordPrompts(t);
+  const harness = createScriptedHarness({ env: prompts.env });
+  t.after(() => harness.dispose());
+  const session = await harness.createConversation();
+  const handle = harness.startRun(session.id, 'HANG');
+  await handle.accepted;
+  assert.equal((await harness.steer(handle.id, 'STEER_MODEL_ERROR')).status, 'accepted');
+  const result = await handle.result;
+  assert.equal(prompts.read().length, 2);
+  assert.equal(result.status, 'failed');
+  assert.match(result.failureDetails, /plan model not specified/);
+});
+
 for (const control of ['STEER_AFTER_NETWORK', 'STEER_NETWORK']) {
   test('Antigravity retains a network failure across batched prompts: ' + control, async (t) => {
     const prompts = recordPrompts(t);

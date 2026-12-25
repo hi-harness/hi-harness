@@ -352,7 +352,7 @@ rl.on('line', async (line) => {
             });
           const unsupported =
             "Can't add this prompt to session " + sid + ': steering not supported';
-          if (text === 'STEER_AFTER_NETWORK' || text === 'STEER_NETWORK') {
+          if (['STEER_AFTER_NETWORK', 'STEER_NETWORK', 'STEER_MODEL_ERROR'].includes(text)) {
             const chunk = (text) => ({
               method: 'session/update',
               params: {
@@ -361,10 +361,11 @@ rl.on('line', async (line) => {
               },
             });
             const originalFailed = text === 'STEER_AFTER_NETWORK';
+            const steerError = text === 'STEER_MODEL_ERROR' ? diagnostic : networkFrame;
             const frames = [
               chunk(originalFailed ? networkFrame : 'Original answer'),
               { id: activePromptId, result: { stopReason: 'end_turn' } },
-              chunk(originalFailed ? 'Follow-up answer' : networkFrame),
+              chunk(originalFailed ? 'Follow-up answer' : steerError),
               { id: msg.id, result: { stopReason: 'end_turn' } },
             ];
             activePromptId = null;

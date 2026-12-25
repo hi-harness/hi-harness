@@ -1533,15 +1533,17 @@ export abstract class AcpSessionDriver implements DriverPort {
     let failureDetails: string | undefined;
     const onPromptResult = (result: AcpPromptResult) => {
       // Split synchronously before a steer can append text in the same stdout read.
-      failureDetails ??= this.terminalFailure?.(text.slice(promptStart));
+      const promptText = text.slice(promptStart);
+      failureDetails ??= this.terminalFailure?.(promptText);
       if (failureDetails) replaySafe = false;
       if (
         diagnostic &&
-        diagnostic.matches(held) &&
+        diagnostic.matches(promptText) &&
         (result?.stopReason === 'end_turn' || result?.stopReason === undefined)
       ) {
         startupText = true;
-        text = held = '';
+        text = text.slice(0, promptStart);
+        held = '';
       }
       promptStart = text.length;
     };
