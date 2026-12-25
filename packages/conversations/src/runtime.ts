@@ -288,6 +288,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       profile?.kind === 'codex' ||
       profile?.kind === 'claude-code' ||
       profile?.kind === 'gemini' ||
+      profile?.kind === 'qodercn' ||
       profile?.kind === 'antigravity' ||
       profile?.kind === 'qwen-code'
     )
@@ -579,6 +580,25 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       async (tx) => (await tx.get<ConversationSession[]>(sessionsCollection, id))?.value ?? [],
     );
   }
+  async function hasPersistedUnresolvedSession(
+    tx: StorageTransaction,
+    conversationId: string,
+    sessionIds: ReadonlySet<string>,
+  ): Promise<boolean> {
+    const work = await tx.conversationRows<Work>({
+      kind: 'work',
+      conversationId,
+      unresolvedOutcome: true,
+    });
+    if (!work.length) return false;
+    const runIds = new Set<string>();
+    for (const { value } of work) {
+      if (!value.view.runId) return true;
+      runIds.add(value.view.runId);
+    }
+    const runs = await tx.getConversationRuns([...runIds]);
+    return runs.length !== runIds.size || runs.some(({ value }) => sessionIds.has(value.sessionId));
+  }
   function liveContinuationSession(
     context: RequestContext,
     id: string,
@@ -754,6 +774,24 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const latest = last ?? root;
       const switched =
         latest && (latest.profileId !== profileId || (last && last.kind !== selectedProfile.kind));
+      // A process restart loses the live writer guard. Check its persisted turns
+      // before resuming the same native side chat, regardless of driver.
+      if (last && !switched) {
+        const relatedIds = new Set(
+          history
+            .filter(
+              (item) =>
+                item.profileId === last.profileId &&
+                item.kind === last.kind &&
+                item.nativeSessionId === last.nativeSessionId,
+            )
+            .map((item) => item.sessionId),
+        );
+        const unresolved = await options.storage.transaction(context, (tx) =>
+          hasPersistedUnresolvedSession(tx, id, relatedIds),
+        );
+        if (unresolved) throw new Error(unconfirmedExecution);
+      }
       const binding = switched ? undefined : latest;
       const historyRoot =
         selectedProfile.kind === 'codex' &&
@@ -2062,8 +2100,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ? 'runtime_connection_lost'
         : undefined) ??
       (latest?.state === 'failed' && !latest.runId
-        ? latest.reason === 'runtime_session_busy'
-          ? 'runtime_session_busy'
+        ? latest.reason === 'runtime_session_busy' ||
+          latest.reason === 'runtime_session_validation_unavailable'
+          ? latest.reason
           : 'runtime_preparation_failed'
         : undefined);
     const status = latest?.state === 'cancelling' ? 'starting' : (latest?.state ?? 'idle');
@@ -3445,6 +3484,8 @@ function harnessSourceLabel(kind: import('@hi-harness/contracts').RuntimeKind): 
       return 'OpenCode';
     case 'claude-code':
       return 'Claude Code';
+    case 'qodercn':
+      return 'Qoder CN';
     case 'gemini':
       return 'Gemini CLI';
     case 'dsh':

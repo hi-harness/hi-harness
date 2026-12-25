@@ -24,6 +24,7 @@ import {
   saveGeminiApiKey,
   geminiLaunch,
 } from '../../apps/runtime-service/dist/install/gemini-setup.js';
+import { createQoderCnSetupManager } from '../../apps/runtime-service/dist/install/qodercn-setup.js';
 import { provisionBundledCodex } from '../../apps/runtime-service/dist/install/codex.js';
 import { piCli } from '../fixtures/pi-cli.mjs';
 import { cliFixture, cliName } from '../support/cli-fixture.mjs';
@@ -264,6 +265,232 @@ function usePath(t, ...directories) {
     else process.env.PATH = previous;
   });
 }
+
+test('Qoder CN discovery verifies the CN peer in the allowlisted environment for both command names including rejected peers', async (t) => {
+  const root = await temporary(t);
+  usePath(t, root);
+  const previousHome = process.env.HOME;
+  const previousUserProfile = process.env.USERPROFILE;
+  const previousSecret = process.env.HH_INSTALL_TEST_SECRET;
+  process.env.HOME = root;
+  process.env.USERPROFILE = root;
+  process.env.HH_INSTALL_TEST_SECRET = 'qoder-discovery-secret';
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    if (previousUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = previousUserProfile;
+    if (previousSecret === undefined) delete process.env.HH_INSTALL_TEST_SECRET;
+    else process.env.HH_INSTALL_TEST_SECRET = previousSecret;
+  });
+  const trace = join(root, 'probes');
+  async function install(name, peer) {
+    const path = join(root, cliName(name));
+    await writeFile(
+      path,
+      await cliFixture(`
+      if (!process.argv.includes('--acp')) process.exit(1);
+      require('node:readline').createInterface({input: process.stdin}).on('line',line=>{
+        const {id,method}=JSON.parse(line);
+        require('node:fs').appendFileSync(${JSON.stringify(trace)},JSON.stringify({
+          name:${JSON.stringify(name)},
+          peer:${JSON.stringify(peer)},
+          method,
+          secret:process.env.HH_INSTALL_TEST_SECRET ?? null
+        })+'\\n');
+        console.log(JSON.stringify({jsonrpc:'2.0',id,result:{
+          protocolVersion:1,agentInfo:{name:${JSON.stringify(peer)},version:'1.2.3'},
+          agentCapabilities:{sessionCapabilities:{resume:{}},mcpCapabilities:{http:true}}
+        }}));
+      });
+    `),
+      { mode: 0o700 },
+    );
+    return path;
+  }
+  const alias = await install('qoderclicn', 'qoder-cli-cn');
+  const primary = await install('qodercn', 'qoder-cli');
+  const manager = createHarnessInstallations(
+    root,
+    root,
+    {},
+    { darwinLoginPathDirs: async () => [] },
+  );
+  assert.equal((await manager.discover('qodercn', true)).command, alias);
+  await install('qodercn', 'qoder-cli-cn');
+  assert.equal((await manager.discover('qodercn')).command, primary);
+  // Also reject an international peer under the alias command name with no secret leakage.
+  await rm(primary);
+  await install('qoderclicn', 'qoder-cli');
+  assert.equal(await manager.discover('qodercn', true), undefined);
+  const events = (await readFile(trace, 'utf8'))
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.equal(events.length, 4);
+  assert.deepEqual(
+    events.map((event) => [event.name, event.peer, event.method]),
+    [
+      ['qodercn', 'qoder-cli', 'initialize'],
+      ['qoderclicn', 'qoder-cli-cn', 'initialize'],
+      ['qodercn', 'qoder-cli-cn', 'initialize'],
+      ['qoderclicn', 'qoder-cli', 'initialize'],
+    ],
+  );
+  for (const event of events) {
+    assert.equal(event.secret, null, `Secret leaked to ${event.name} (${event.peer})`);
+  }
+});
+
+test('Qoder CN probe cancellation terminates an initializing CLI process promptly', async (t) => {
+  const root = await temporary(t);
+  const pidFile = join(root, 'probe.pid');
+  const hang = join(root, cliName('qoderclicn'));
+  await writeFile(
+    hang,
+    await cliFixture(`
+      if (!process.argv.includes('--acp')) process.exit(1);
+      require('node:readline').createInterface({input: process.stdin}).on('line',() => {
+        require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+      });
+      setInterval(() => {}, 60_000);
+    `),
+    { mode: 0o700 },
+  );
+  const controller = new AbortController();
+  const started = Date.now();
+  const pending = probeHarness('qodercn', { command: hang, args: [] }, controller.signal);
+  let pid;
+  for (let i = 0; i < 100 && !pid; i++) {
+    const raw = await readFile(pidFile, 'utf8').catch(() => '');
+    if (raw.trim()) pid = Number(raw.trim());
+    else await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.ok(Number.isInteger(pid) && pid > 0, 'Expected hanging probe child to start');
+  controller.abort();
+  const version = await pending;
+  assert.equal(version, undefined);
+  assert.ok(Date.now() - started < 10_000, 'Aborted probe should not wait for handshake timeout');
+  let alive = true;
+  for (let i = 0; i < 40 && alive; i++) {
+    try {
+      process.kill(pid, 0);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } catch (error) {
+      if (error?.code === 'ESRCH') alive = false;
+    }
+  }
+  assert.equal(alive, false, 'Initializing probe child process should exit after abort');
+});
+
+test('Qoder CN setup separates failed status probes from confirmed sign-out transitions', async (t) => {
+  const root = await temporary(t);
+  const modeFile = join(root, 'mode');
+  const loginLog = join(root, 'logins');
+  const cli = join(root, 'qoder-status-fixture.mjs');
+  await writeFile(
+    cli,
+    `import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+const [modeFile, loginLog, ...args] = process.argv.slice(2);
+const mode = readFileSync(modeFile, 'utf8').trim();
+if (args[0] === 'status') {
+  if (mode === 'signed-in') {
+    console.log(JSON.stringify({ logged_in: true }));
+    process.exit(0);
+  }
+  if (mode === 'signed-out') {
+    console.log(JSON.stringify({ logged_in: false }));
+    process.exit(0);
+  }
+  if (mode === 'malformed') {
+    console.log('not-json');
+    process.exit(0);
+  }
+  if (mode === 'missing-bool') {
+    console.log(JSON.stringify({ ok: true }));
+    process.exit(0);
+  }
+  process.exit(2);
+}
+if (args[0] === 'login') {
+  appendFileSync(loginLog, 'login\\n');
+  writeFileSync(modeFile, 'signed-in');
+  process.exit(0);
+}
+process.exit(1);
+`,
+  );
+  let invalidations = 0;
+  const entry = { command: process.execPath, args: [cli, modeFile, loginLog] };
+  const manager = createQoderCnSetupManager({
+    discover: async () => entry,
+    localRuntime: true,
+    invalidate: async () => {
+      invalidations++;
+    },
+  });
+  t.after(() => manager.dispose());
+
+  const loginCount = async () =>
+    (await readFile(loginLog, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).length;
+
+  // 1. Confirmed signed-in probe establishes baseline without invalidating.
+  await writeFile(modeFile, 'signed-in');
+  assert.equal((await manager.status()).modelReady, true);
+  assert.equal(invalidations, 0);
+
+  // 2. Transient probe failures (exit error, malformed output, missing boolean) must neither
+  // invalidate cached runtime connections nor launch a login subprocess.
+  for (const mode of ['exit-error', 'malformed', 'missing-bool']) {
+    await writeFile(modeFile, mode);
+    const failedStatus = await manager.status();
+    assert.equal(failedStatus.installed, true);
+    assert.equal(failedStatus.modelReady, false);
+    assert.equal(invalidations, 0, `Unexpected invalidation on ${mode}`);
+
+    const failedStart = await manager.start();
+    assert.equal(failedStart.status, 'failed');
+    assert.equal(failedStart.setup.actionPending, false);
+    assert.equal(invalidations, 0, `Unexpected invalidation on start() during ${mode}`);
+    assert.equal(await loginCount(), 0, `Unexpected login subprocess during ${mode}`);
+  }
+
+  // 3. Returning to confirmed signed-in preserves baseline with zero spurious invalidation.
+  await writeFile(modeFile, 'signed-in');
+  assert.equal((await manager.status()).modelReady, true);
+  assert.equal(invalidations, 0);
+  assert.equal(await loginCount(), 0);
+
+  // 4. Confirmed signed-out triggers a single invalidation and allows start() to launch login.
+  await writeFile(modeFile, 'signed-out');
+  assert.equal((await manager.status()).modelReady, false);
+  assert.equal(invalidations, 1);
+  assert.equal((await manager.status()).modelReady, false);
+  assert.equal(invalidations, 1);
+
+  // A fresh manager observing confirmed signed-out on its first status check invalidates once.
+  let freshInvalidations = 0;
+  const freshManager = createQoderCnSetupManager({
+    discover: async () => entry,
+    localRuntime: true,
+    invalidate: async () => {
+      freshInvalidations++;
+    },
+  });
+  t.after(() => freshManager.dispose());
+  assert.equal((await freshManager.status()).modelReady, false);
+  assert.equal(freshInvalidations, 1);
+  assert.equal((await freshManager.status()).modelReady, false);
+  assert.equal(freshInvalidations, 1);
+
+  const started = await manager.start();
+  assert.equal(started.status, 'started');
+  await t.waitFor(async () => assert.equal((await manager.status()).modelReady, true), {
+    timeout: 10_000,
+  });
+  assert.equal(await loginCount(), 1);
+  assert.equal(invalidations, 2);
+});
 
 test('discovery reuses an earlier managed CLI and keeps Runtime credentials out of probes', async (t) => {
   const dir = await temporary(t);

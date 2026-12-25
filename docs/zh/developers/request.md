@@ -10,6 +10,14 @@
 
 设备建立加密连接后，通过 `session()` 读取 Runtime、账号和可用加密路径。保存连接时按 Runtime 和账号区分。切换路径继续校验同一主机密钥。撤销设备后，两条路径都无法继续访问。
 
+## 登录 Qoder CN
+
+本机管理员可通过 `GET /v1/harness-installations/qodercn/status` 检查安装状态，通过 `POST /v1/harness-installations/qodercn/install` 请求安装。调用 `client.startQoderCnLogin()`（`POST /v1/harness-installations/qodercn/configure`）可复用 CLI 登录状态或启动浏览器登录。
+
+当 `actionPending` 为 true 时，轮询 `client.harnessSetupStatus('qodercn')`（`GET /v1/harness-installations/qodercn/setup`）。调用 `client.cancelQoderCnLogin()`（`POST /v1/harness-installations/qodercn/configure/cancel`）可取消登录。CLI 在 Runtime 主机上打开浏览器，凭证和登录链接留在该主机上。
+
+Runtime 重启后，继续使用原来的 hi harness 对话 ID。例如，用 `client.send(conversationId, text, clientMessageId)` 发送下一条主聊或 Goal 消息时，预期会得到新的 `nativeSessionId`。上一轮执行结果已确认的旁聊可以复用原生会话 ID。
+
 ## 管理 Runtime 主机上的 Gemini API Key
 
 以下密钥管理接口适用于从 `main` 分支构建的开发版。v1.2.0 的 Antigravity 沿用 CLI 登录，尚未包含 Gemini CLI。
