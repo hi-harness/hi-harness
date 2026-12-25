@@ -1,5 +1,6 @@
 import { artifactItems, previewArtifactFile } from '../dist/bootstrap/artifacts.js';
 import test from 'node:test';
+import { crc32 } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm, symlink, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -81,12 +82,55 @@ test('local preview uses the last suffix, bounded UTF-8 and inert SVG source', a
     ['diagram.svg', '<svg onload="x()"/>', 'text'],
     ['bad.txt', 'abc\0def', 'unsupported_type'],
     ['bad.log', Buffer.from([255]), 'invalid_utf8'],
-    ['too.txt', 'x'.repeat(1048577), 'too_large'],
-    ['limit.txt', 'x'.repeat(1048576), 'text'],
+    ['too.txt', 'x'.repeat(5 * 1024 * 1024 + 1), 'too_large'],
+    ['limit.txt', 'x'.repeat(5 * 1024 * 1024), 'text'],
   ]) {
     const file = join(dir, name);
     await writeFile(file, content);
     const result = await previewArtifactFile(dir, file);
     assert.equal(result.reasonCode ?? result.kind, expected, name);
+  }
+});
+
+test('image and WAV previews accept 20 MiB and reject one extra byte', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hh-media-limit-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const limit = 20 * 1024 * 1024;
+  for (const [name, kind] of [
+    ['sample.png', 'image'],
+    ['sample.wav', 'audio'],
+  ]) {
+    const file = join(dir, name);
+    const data = Buffer.alloc(limit + 1);
+    if (kind === 'image') {
+      // Add a correctly sized ancillary chunk before IEND in a one-pixel PNG.
+      const png = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'base64',
+      );
+      const start = png.length - 12;
+      png.copy(data, 0, 0, start);
+      data.writeUInt32BE(limit - png.length - 12, start);
+      data.write('npAD', start + 4);
+      data.writeUInt32BE(crc32(data.subarray(start + 4, limit - 16)), limit - 16);
+      png.copy(data, limit - 12, start);
+    } else {
+      data.write('RIFF');
+      data.writeUInt32LE(limit - 8, 4);
+      data.write('WAVEfmt ', 8);
+      data.writeUInt32LE(16, 16);
+      data.writeUInt16LE(1, 20);
+      data.writeUInt16LE(1, 22);
+      data.writeUInt32LE(16000, 24);
+      data.writeUInt32LE(32000, 28);
+      data.writeUInt16LE(2, 32);
+      data.writeUInt16LE(16, 34);
+      data.write('data', 36);
+      data.writeUInt32LE(limit - 44, 40);
+    }
+    await writeFile(file, data.subarray(0, limit));
+    assert.equal((await previewArtifactFile(dir, file)).kind, kind);
+    await writeFile(file, data);
+    assert.equal((await previewArtifactFile(dir, file)).reasonCode, 'too_large');
   }
 });

@@ -518,13 +518,15 @@ function componentsFor(
         return <>{children}</>;
       }
       if (url.username || url.password) return <>{children}</>;
+      // GitHub disallows framing. Leave its links to the native navigation handler.
+      const external = /^(?:www\.)?github\.com\.?$/i.test(url.hostname);
       return url.protocol === 'http:' || url.protocol === 'https:' ? (
         <a
           href={url.href}
           data-ui-tooltip={title ?? url.href}
           rel="noreferrer"
           onClick={
-            onPreview
+            onPreview && !external
               ? (event) => {
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   event.preventDefault();

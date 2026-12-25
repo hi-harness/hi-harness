@@ -127,6 +127,6 @@ export function localPreviewPolicy(path: string) {
   return {
     kind,
     suffix,
-    maxBytes: (kind === 'image' || kind === 'audio' ? 16 : 1) * 1024 * 1024,
+    maxBytes: (kind === 'image' || kind === 'audio' ? 20 : 5) * 1024 * 1024,
   } as const;
 }

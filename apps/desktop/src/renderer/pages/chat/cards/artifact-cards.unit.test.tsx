@@ -163,6 +163,34 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
   await act(async () => mode.click());
   assert.ok(document.querySelector('[data-file-path="/project/more.md"]'));
   const { MessageMarkdown } = await import('../messages/message-markdown.js');
+  for (const [url, embed] of [
+    ['https://github.com/example/project/pull/42', false],
+    ['https://www.github.com/example/project', false],
+    ['https://github.com.example.org/page', true],
+    ['https://example.org/page', true],
+  ] as const) {
+    let previewed = false;
+    await act(async () =>
+      root.render(
+        <MessageMarkdown
+          text={'[link](' + url + ')'}
+          messageId="reply"
+          conversationId="sidechat"
+          onPreview={() => {
+            previewed = true;
+          }}
+        />,
+      ),
+    );
+    const link = document.querySelector('a')!;
+    assert.equal(link.getAttribute('href'), url);
+    const click = new window.Event('click', { bubbles: true, cancelable: true });
+    await act(async () => {
+      link.dispatchEvent(click);
+    });
+    assert.equal(Boolean(click.defaultPrevented), embed);
+    assert.equal(previewed, embed);
+  }
   let opened = 0;
   for (const file of [
     '/Downloads/build.DMG',
