@@ -399,7 +399,7 @@ export interface DriverPort {
     modelSelection?: boolean;
     permission?: boolean;
   };
-  listModels?(): Promise<readonly HarnessModel[]>;
+  listModels?(refresh?: boolean): Promise<readonly HarnessModel[]>;
   readRateLimits?(): Promise<readonly HarnessRateLimit[]>;
   subscribeSubagents?(listener: (activity: SubagentActivity) => void): () => void;
   readSubagentResult?(nativeThreadId: string): Promise<RunResult | null>;

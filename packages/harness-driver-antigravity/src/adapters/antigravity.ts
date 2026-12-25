@@ -62,6 +62,29 @@ export class AntigravityDriver extends AcpSessionDriver {
     return reason;
   }
 
+  override async listModels(refresh = false) {
+    if (!refresh) return super.listModels();
+    // A check started before a login change cannot confirm the new credentials.
+    if (this.modelDiscovering) await this.modelDiscovering.catch(() => undefined);
+    delete this.cachedModels;
+    try {
+      return await super.listModels();
+    } catch (error) {
+      if (
+        error instanceof AcpRpcError &&
+        error.code === -32000 &&
+        /^(authentication required|login required|session expired|token expired)[.!]?$/i.test(
+          error.message.trim(),
+        )
+      ) {
+        throw Object.assign(new Error('Authentication required'), {
+          code: 'antigravity_login_required',
+        });
+      }
+      throw error;
+    }
+  }
+
   protected override async launchClient(options: AcpStartOptions) {
     if (!this.useGeminiApiKey && !this.requireAuthenticatedCatalog)
       return super.launchClient(options);

@@ -167,10 +167,36 @@ test('new side chats wait for usable Antigravity models without displacing Codex
     resolve = done;
   });
   let catalog = () => pending;
+  let loginRequired = false;
+  const drafts: string[] = [];
+  const receipts: string[] = [];
+  let codex = async () => models;
+  let loseReceipt = true;
+  const calls: string[] = [];
+  let releaseDraft: () => void = () => {};
+  const holdDraft = new Promise<void>((done) => {
+    releaseDraft = done;
+  });
   const client = {
-    profiles: async () => sources,
-    models: async (id: string) => (id === 'antigravity' ? catalog() : models),
-  } as React.ComponentProps<typeof NewSidechatPage>['client'];
+    profiles: async () =>
+      sources.map((p) => (p.kind === 'codex' ? { ...p, availability: 'unavailable' } : p)),
+    models: async () => codex(),
+    sidechatModels: async () => ({ models: await catalog(), loginRequired }),
+    createHistoryDraft: async (id: string, key: string) => {
+      drafts.push(key);
+      calls.push('draft:' + id);
+      await holdDraft;
+      return { conversationId: 'draft' };
+    },
+    selectRuntime: async (_: string, patch: ExecutionSelectionPatch) => {
+      calls.push('select:' + patch.profileId);
+    },
+    send: async (_: string, _text: string, key: string) => {
+      receipts.push(key);
+      calls.push('send');
+      if (loseReceipt) throw new Error('Lost receipt');
+    },
+  } as unknown as React.ComponentProps<typeof NewSidechatPage>['client'];
   const render = (revision: number) =>
     act(async () =>
       root.render(
@@ -193,20 +219,209 @@ test('new side chats wait for usable Antigravity models without displacing Codex
   assert.ok(trigger.querySelector('img[src*="codex"]'));
   await click('.model-picker-trigger');
   const tab = '[aria-label="Antigravity"]';
-  assert.equal(document.querySelector(tab), null);
+  assert.ok(document.querySelector(tab));
+  await click(tab);
+  assert.match(find('.model-picker-list').textContent!, /Checking available/);
+  assert.equal(document.querySelector('.model-picker-choice'), null);
   await act(async () => resolve([{ ...models[0]!, available: false }]));
-  assert.equal(document.querySelector(tab), null);
+  assert.match(find('.model-picker-list').textContent!, /No models/);
+  assert.ok(document.querySelector(tab));
   catalog = async () => {
     throw new Error('login required');
   };
   await render(1);
-  assert.equal(document.querySelector(tab), null);
+  assert.ok(document.querySelector(tab));
+  assert.match(find('.model-picker-list').textContent!, /Check your connection/);
+  assert.doesNotMatch(find('.model-picker-list').textContent!, /Sign in/);
   catalog = async () => models;
+  let finishCodex!: (items: RuntimeModel[]) => void;
+  codex = () =>
+    new Promise((done) => {
+      finishCodex = done;
+    });
   await render(2);
   assert.ok(trigger.querySelector('img[src*="codex"]'));
   await click(tab);
   await click('.model-picker-choice');
   assert.ok(trigger.querySelector('img[src*="antigravity"]'));
+  await act(async () => finishCodex(models));
+  codex = async () => models;
+  assert.ok(trigger.querySelector('img[src*="antigravity"]'));
+  const input = find('textarea') as HTMLTextAreaElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      input,
+      'keep my selection',
+    );
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const send = find('button.send') as HTMLButtonElement;
+  assert.equal(send.disabled, false);
+  catalog = () =>
+    new Promise<RuntimeModel[]>((done) => {
+      resolve = done;
+    });
+  await render(3);
+  assert.equal(send.disabled, true);
+  assert.ok(trigger.querySelector('img[src*="antigravity"]'));
+  const submit = () =>
+    find('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  const enter = () =>
+    input.dispatchEvent(
+      Object.assign(new Event('keydown', { bubbles: true, cancelable: true }), { key: 'Enter' }),
+    );
+  await act(async () => {
+    enter();
+    submit();
+  });
+  assert.deepEqual(calls, []);
+  loginRequired = true;
+  catalog = async () => [];
+  await render(4);
+  await act(async () => resolve(models));
+  assert.equal(send.disabled, true);
+  assert.match(find('.new-sidechat-notice').textContent!, /agy acp --login/);
+  assert.equal(input.value, 'keep my selection');
+  loginRequired = false;
+  catalog = async () => models;
+  await click('.new-sidechat-notice button');
+  assert.equal(send.disabled, false);
+  catalog = async () => [];
+  await act(async () => {
+    enter();
+    submit();
+  });
+  assert.deepEqual(calls, []);
+  assert.equal(send.disabled, true);
+  catalog = async () => models;
+  await render(5);
+  await act(async () => {
+    submit();
+    submit();
+  });
+  assert.deepEqual(calls, ['draft:antigravity']);
+  await render(6);
+  await act(async () => releaseDraft());
+  assert.deepEqual(calls, ['draft:antigravity']);
+  await act(async () => {
+    submit();
+    submit();
+  });
+  assert.deepEqual(calls, ['draft:antigravity', 'draft:antigravity', 'select:antigravity', 'send']);
+  loseReceipt = false;
+  if (!document.querySelector('.model-picker-choice')) await click('.model-picker-trigger');
+  await click('.model-picker-choice');
+  await act(async () => {
+    submit();
+  });
+  assert.equal(receipts.length, 2);
+  assert.equal(new Set(receipts).size, 1);
+  assert.equal(new Set(drafts).size, 1);
+  assert.ok(trigger.querySelector('img[src*="antigravity"]'));
+});
+
+test('new side chats probe unmanaged Codex, skip failed connections and invalidate a removed effort', async (t) => {
+  t.mock.method(globalThis, 'BroadcastChannel', EventTarget);
+  const { NewSidechatPage } = await import('../chat/new-sidechat-page.js');
+  const { createNavigationIntentGuard } = await import('../chat/conversation-search.js');
+  const root = createRoot(find('#app'));
+  t.after(async () => {
+    await act(async () => root.unmount());
+  });
+  const sources = [
+    { kind: 'codex', profileId: 'codex', hostId: 'local', availability: 'unavailable' as const },
+  ];
+  let managed = true;
+  let items = [{ ...models[0]!, configurationId: 'local', defaultReasoningEffort: 'high' }];
+  const probes: string[] = [];
+  const drafts: string[] = [];
+  const messages: string[] = [];
+  const client = {
+    profiles: async () => sources.map((p) => ({ ...p, desktopDefaultConnection: managed })),
+    models: async (id: string) => {
+      probes.push(id);
+      return items;
+    },
+    createHistoryDraft: async (_: string, key: string) => {
+      drafts.push(key);
+      return { conversationId: 'retry' };
+    },
+    selectRuntime: async () => {},
+    send: async (_: string, _text: string, key: string) => {
+      messages.push(key);
+      throw new Error('Lost receipt');
+    },
+  } as unknown as React.ComponentProps<typeof NewSidechatPage>['client'];
+  const render = (revision: number) =>
+    act(async () =>
+      root.render(
+        <NewSidechatPage
+          client={client}
+          navigationGuard={createNavigationIntentGuard()}
+          scopeKey="local"
+          agentName="Test"
+          sources={sources}
+          harnessRevision={revision}
+          modelSettingsRevision={0}
+          onCreated={stub}
+          onClearProject={stub}
+          onOpenSettings={stub}
+        />,
+      ),
+    );
+  await render(0);
+  assert.match(find('.new-sidechat-notice').textContent!, /No runtime/);
+  assert.deepEqual(probes, []);
+  managed = false;
+  await render(1);
+  assert.deepEqual(probes, ['codex']);
+  const input = find('textarea') as HTMLTextAreaElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      input,
+      'keep',
+    );
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const send = find('button.send') as HTMLButtonElement;
+  assert.equal(send.disabled, false);
+  const submit = () =>
+    act(async () => {
+      find('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+  await submit();
+  await click('.model-picker-trigger');
+  await click('.model-picker-choice');
+  await submit();
+  const edit = (value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        input,
+        value,
+      );
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  await edit('keep ');
+  await submit();
+  assert.equal(messages.length, 3);
+  assert.equal(new Set(messages).size, 1);
+  assert.equal(new Set(drafts).size, 1);
+  await edit('updated');
+  await submit();
+  assert.equal(new Set(messages).size, 2);
+  assert.equal(new Set(drafts).size, 2);
+  items = [{ ...items[0]!, reasoningEfforts: ['low'] }];
+  await render(2);
+  assert.equal(send.disabled, true);
+  items = [{ ...items[0]!, id: 'replaced', reasoningEfforts: ['high'] }];
+  await render(3);
+  assert.equal(send.disabled, true);
+  await act(async () => {
+    find('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  assert.equal(drafts.length, 4);
+  assert.equal(input.value, 'updated');
+  assert.deepEqual(probes, ['codex', 'codex', 'codex']);
 });
 
 test('trigger shows icon and effort, browsing only loads until a model is chosen', async (t) => {

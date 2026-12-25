@@ -354,6 +354,31 @@ for (const [mode, options] of [
   });
 }
 
+test('new side chat checks distinguish an expired Antigravity login from discovery failures', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-agy-catalog-'));
+  const errorFile = join(root, 'discovery-error');
+  await writeFile(errorFile, '');
+  const { client } = await startService(t, root, [
+    {
+      profileId: 'antigravity',
+      kind: 'antigravity',
+      cwd: root,
+      command: process.execPath,
+      commandArgs: [mockAcp, 'acp', '--mock-discovery-error', errorFile],
+    },
+  ]);
+  assert.ok((await client.models('antigravity')).length);
+  await writeFile(errorFile, 'Authentication required');
+  assert.deepEqual(await client.sidechatModels('antigravity'), { models: [], loginRequired: true });
+  await assert.rejects(client.models('antigravity'));
+  await writeFile(errorFile, 'antigravity_login_required');
+  await assert.rejects(client.sidechatModels('antigravity'));
+  await writeFile(errorFile, 'Network unavailable');
+  await assert.rejects(client.sidechatModels('antigravity'));
+  await writeFile(errorFile, '');
+  assert.ok((await client.sidechatModels('antigravity')).models.length);
+});
+
 test('Runtime Service supports creating and continuing multi-turn sidechats on Antigravity, Claude Code, and OpenCode 1.x while keeping native history gated', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-sidechat-runtimes-e2e-'));
   const openCode = await startMockOpenCodeServer(t);

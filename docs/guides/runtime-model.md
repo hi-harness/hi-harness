@@ -115,7 +115,7 @@ OpenCode 2.x also supports background side chat title generation in these builds
 
 ### Antigravity in development builds
 
-When you start a new side chat, Antigravity appears in the picker once the Runtime lists at least one available model. If only Codex is configured, the new chat uses Codex while the model list loads. You can switch to Antigravity once it appears.
+Installed Antigravity remains visible while its models are checked. A new side chat defaults to a runtime with an available model. If your chosen model becomes unavailable, your draft and selection stay in place. Check again after signing in or select another model to send.
 
 In **Settings → Runtime → Antigravity**, you can use the existing CLI sign-in or enter a Gemini API key and choose **Verify and save**. The Runtime checks access to the model catalog without sending a chat message. If verification fails, the previous key stays in use.
 

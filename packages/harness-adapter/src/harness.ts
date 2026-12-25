@@ -438,11 +438,11 @@ export class Harness {
     return typeof this.driver.listModels === 'function';
   }
 
-  listModels(): Promise<readonly HarnessModel[]> {
+  listModels(refresh?: boolean): Promise<readonly HarnessModel[]> {
     return this.observer.async('api.models.list', {}, async () => {
       this.active();
       if (!this.driver.listModels) throw new Error('Model discovery unsupported');
-      return structuredClone(await this.driver.listModels());
+      return structuredClone(await this.driver.listModels(refresh));
     });
   }
 
