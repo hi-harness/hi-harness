@@ -9,6 +9,8 @@ import type {
 } from '@hi-harness/contracts';
 
 export interface SubmitRunInput {
+  /** Assigned by the host from the trigger. Omitted callers use the background lane. */
+  priority?: 'interactive' | 'background';
   owner: RunOwner;
   idempotencyKey: string;
   context: ContextPack;
@@ -28,7 +30,12 @@ export interface ExecutionService {
   ): Promise<RuntimeControlReceipt>;
   canSteerCurrent(context: RequestContext, runId: string): Promise<boolean>;
   /** profileId is supplied from the stored Conversation Session for legacy Run records. */
-  reconcile(context: RequestContext, runId: string, profileId?: string): Promise<Run>;
+  reconcile(
+    context: RequestContext,
+    runId: string,
+    profileId?: string,
+    onPending?: (completion: Promise<Run>) => void,
+  ): Promise<Run>;
   respondUserInput(
     context: RequestContext,
     runId: string,
@@ -41,16 +48,25 @@ export interface ExecutionService {
     approvalId: string,
     decision: 'allow' | 'deny' | 'allow-always',
   ): Promise<void>;
+  /** True only for confirmed success with a reply still to recover. */
+  hasPendingReply?(context: RequestContext, runId: string): Promise<boolean>;
   isIdle(): boolean;
   close(): Promise<void>;
 }
 export interface ExecutionServiceOptions {
+  /** Absolute budget from execution admission through the terminal receipt, including approvals. */
+  runTimeoutMs?: number;
+  /** Defaults to four across the service. Above one, reserve one place for interactive runs. */
+  maxConcurrentRuns?: number;
   storage: import('@hi-harness/storage').StorageService;
   runtimes: import('@hi-harness/runtime').ConfiguredRuntimeHost;
+  /** Keep progress provisional while awaitingReply. Return stale for an older text snapshot. */
   onEvent(
     context: RequestContext,
     owner: RunOwner,
     runId: string,
     event: RuntimeEvent,
-  ): Promise<void>;
+    awaitingReply?: boolean,
+  ): Promise<void | 'stale'>;
+  onReplyError?(context: RequestContext, run: Run, error: unknown): void;
 }

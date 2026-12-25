@@ -1,3 +1,4 @@
+import { waitUntil } from './wait-until.js';
 import { withModelUsageSource } from '@hi-harness/model-usage';
 import { extractAttachmentLinks } from '@hi-harness/contracts/chat-attachment';
 import { forkTranscript, requireSidechatOwner } from './sidechat-fork.js';
@@ -151,6 +152,7 @@ function dispatchWork(work: Work | undefined) {
     phase: work.phase,
     forceFullHistory: work.forceFullHistory,
     dispatchPermission: work.dispatchPermission,
+    recoveringAfterRestart: work.recoveringAfterRestart,
     enqueuedAt: work.enqueuedAt,
     view: {
       turnId: work.view.turnId,
@@ -408,7 +410,9 @@ export function createManagedConversationService(
   >();
   const retention = Math.max(10, deps.changeRetention ?? 1000);
   let closed = false;
-  const titleShutdown = new AbortController();
+  const shutdown = new AbortController();
+  const watched = new WeakSet<Promise<unknown>>();
+  const lateUpdates = new Set<Promise<unknown>>();
   let stopping = false;
   let closing: Promise<void> | undefined;
   let dispatchPaused = false;
@@ -465,8 +469,10 @@ export function createManagedConversationService(
     if (
       receipt.duplicate &&
       'turn' in receipt &&
-      receipt.turn.outcomeUnconfirmed &&
-      receipt.turn.runId
+      receipt.turn.runId &&
+      (receipt.turn.outcomeUnconfirmed ||
+        (receipt.turn.state === 'succeeded' &&
+          (await deps.execution?.hasPendingReply?.(context, receipt.turn.runId))))
     ) {
       const { conversationId, turnId } = receipt.turn;
       try {
@@ -567,8 +573,18 @@ export function createManagedConversationService(
         digest: digest(input),
         messageId: message.messageId,
       });
-      if (!input.transcriptOnly && evidenceRefs?.length && input.sourceRef.startsWith(prefix))
-        await reportSidechatResults(state, message, evidenceRefs);
+      if (!input.transcriptOnly && input.sourceRef.startsWith(prefix)) {
+        // An earlier delivery attempt may have returned an unknown outcome.
+        // Commit the visibility change with the actual conversation message.
+        const runId = input.sourceRef.slice(prefix.length);
+        const pending = await state.tx.get<ReplyFallback>('conversation-reply-fallbacks', runId);
+        const original = pending && continuationOf(pending.value.origin);
+        if (original && pending.value.origin.conversationId === input.conversationId) {
+          await recordContinuationReply(state, input.conversationId, original);
+          await state.tx.delete('conversation-reply-fallbacks', runId);
+        }
+        if (evidenceRefs?.length) await reportSidechatResults(state, message, evidenceRefs);
+      }
     }
     if (input.sourceRef.startsWith(prefix)) {
       const deadline = performance.now() + 100;
@@ -890,6 +906,21 @@ export function createManagedConversationService(
     text: string;
     origin: import('@hi-harness/contracts').ToolOrigin;
   };
+  function continuationOf(origin: ReplyFallback['origin']) {
+    return origin.trigger?.kind === 'platform' && origin.trigger.sourceId === 'hh.wake-continue'
+      ? origin.replyToRunId
+      : undefined;
+  }
+  // A continuation can replace an interrupted reply only after delivery.
+  // Keep the original visible if the continuation fails or has no output.
+  async function recordContinuationReply(
+    state: ConversationRows,
+    conversationId: string,
+    runId: string,
+  ) {
+    const [original] = await state.work({ conversationId, runIds: [runId], limit: 1 });
+    if (original?.recoveringAfterRestart) original.hideRecoveredFinal = true;
+  }
   async function deliverReplyFallbacks(context: RequestContext) {
     if (!deps.deliverReplyFallback) return;
     let cursor: string | undefined;
@@ -914,7 +945,23 @@ export function createManagedConversationService(
         };
       });
       for (const row of page.items) {
-        await deps.deliverReplyFallback(row.value.context, row.value.text, row.value.origin);
+        const { origin } = row.value;
+        const receipt = await deps.deliverReplyFallback(row.value.context, row.value.text, origin);
+        const original = continuationOf(origin);
+        if (original) {
+          // A resolved request can still mean failed or deferred delivery.
+          // A matching chat append also clears the pending row atomically.
+          if (
+            receipt?.deliveries.some(
+              (delivery) => delivery.channelId === 'conversation' && delivery.state === 'written',
+            )
+          )
+            await transaction(context, async (state) => {
+              await recordContinuationReply(state, origin.conversationId, original);
+              await state.tx.delete('conversation-reply-fallbacks', row.id);
+            });
+          continue;
+        }
         await deps.storage.transaction(context, (tx) =>
           tx.delete('conversation-reply-fallbacks', row.id),
         );
@@ -923,7 +970,7 @@ export function createManagedConversationService(
     } while (cursor);
   }
   async function suggestTitle(context: RequestContext, input: SidechatTitleInput) {
-    const signal = AbortSignal.any([titleShutdown.signal, AbortSignal.timeout(30_000)]);
+    const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(30_000)]);
     await deps.authorizeDispatch(context);
     if ((await checkBackgroundPause(context)) || signal.aborted) return;
     if (
@@ -945,7 +992,33 @@ export function createManagedConversationService(
       await change(state, { type: 'conversation.created', conversation: view });
     });
   }
-  async function accept(context: RequestContext, turnId: string, result: ConversationRunUpdate) {
+  function watchInspection(
+    context: RequestContext,
+    conversationId: string,
+    turnId: string,
+    completion: NonNullable<ConversationRunUpdate['pendingInspection']>,
+  ) {
+    if (watched.has(completion)) return;
+    watched.add(completion);
+    void completion
+      .then(async (run) => {
+        if (stopping || !terminal(run.state)) return;
+        // Reuse the owner and attempt checks for settled turns. Never deliver a second reply.
+        const write = service.reconcileTurn(context, conversationId, turnId);
+        lateUpdates.add(write);
+        try {
+          await write;
+        } finally {
+          lateUpdates.delete(write);
+        }
+      })
+      .catch((error: unknown) =>
+        deps.onError?.(error, context, conversationId, 'conversation.reconcile'),
+      );
+  }
+  async function accept(context: RequestContext, turnId: string, receipt: ConversationRunUpdate) {
+    const { pendingInspection, ...result } = receipt;
+    let origin: RequestContext | undefined;
     if (dataScopeKey(result.scope) !== dataScopeKey(context.scope))
       throw new ApplicationError('conflict', 'Result scope does not match submitted work');
     await transaction(context, async (state) => {
@@ -956,6 +1029,7 @@ export function createManagedConversationService(
         result.owner.conversationId !== work.view.conversationId
       )
         throw new ApplicationError('conflict', 'Result owner does not match submitted work');
+      origin = work.origin;
       identifier(result.resultId);
       identifier(result.runId);
       identifier(result.attemptId);
@@ -1042,7 +1116,7 @@ export function createManagedConversationService(
         });
       if (result.state === 'unknown_outcome') {
         await settleUnconfirmed(state, work, result.reason || unconfirmedExecution, result.runId);
-        if (!work.recoveringAfterRestart) return;
+        if (pendingInspection || !work.recoveringAfterRestart) return;
       } else {
         work.phase = terminal(result.state) ? 'settled' : 'submitted';
         await update(state, work, {
@@ -1079,13 +1153,33 @@ export function createManagedConversationService(
         !work.cancelRequested &&
         !spoken &&
         !outputAttempted;
+      // The deadline and the successful lookup can both land between queue
+      // polls. The recorded timeout survives even if no poll saw it live.
+      const deadlineElapsed = result.detail?.events.some(
+        (e) => e.type === 'terminal' && e.sequence === 0 && e.failureReason === 'runtime_timeout',
+      );
+      // The queue may have stopped before it recorded the timeout. The output
+      // tool can still deliver, so never ask the model for a replacement here.
+      if (
+        deadlineElapsed &&
+        result.state === 'succeeded' &&
+        !work.background &&
+        conversation.purpose !== 'history' &&
+        (work.requestRef.usesOutputTool || outputAttempted || spoken)
+      ) {
+        work.hideRecoveredFinal = true;
+        return;
+      }
       const restartInterrupted =
         recoverUserReply &&
+        !deadlineElapsed &&
         (result.state === 'unknown_outcome' ||
           result.state === 'cancelled' ||
           (result.state === 'succeeded' && !resultText(result).trim()));
       const wakeInterrupted =
-        result.state === 'failed' && result.reason === 'runtime_wake_interrupted';
+        !deadlineElapsed &&
+        result.state === 'failed' &&
+        result.reason === 'runtime_wake_interrupted';
       if (
         restartInterrupted ||
         (wakeInterrupted &&
@@ -1201,6 +1295,11 @@ export function createManagedConversationService(
           work.outputIds.push(output.outputItemId);
         }
       if (result.state !== 'succeeded' || work.cancelRequested || !work.requestRef) return;
+      if (
+        continuedRunId &&
+        (spoken || outputs.some((output) => (output.displayText ?? output.text).trim()))
+      )
+        await recordContinuationReply(state, conversation.conversationId, continuedRunId);
       if (work.background || conversation.purpose === 'history' || trigger.replyToRunId) return;
       const humanMessages = await humanInputsForTurn(state, work, trigger, result.runId);
       if (!humanMessages.length || spoken || (recoveredReply && fallback)) return;
@@ -1251,6 +1350,8 @@ export function createManagedConversationService(
         message,
       );
     });
+    if (pendingInspection && origin)
+      watchInspection(origin, result.owner.conversationId, turnId, pendingInspection);
     await deliverReplyFallbacks(context);
   }
   async function expireQueued(context: RequestContext, conversationId: string) {
@@ -1806,6 +1907,16 @@ export function createManagedConversationService(
       let result = work.view.runId
         ? await execution.reconcile(work.origin, work.view.runId)
         : await execution.submit(work.origin, request);
+      if (result.pendingInspection && work.recoveringAfterRestart) {
+        // A poll expiring is not evidence that the original reply was lost.
+        // Give the same read a bounded recovery window before settling without replay.
+        const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(30_000)]);
+        const finished = await waitUntil(result.pendingInspection, signal);
+        if (stopping) return;
+        if (finished && terminal(finished.state))
+          result = await execution.reconcile(work.origin, result.runId);
+        else if (finished) delete result.pendingInspection;
+      }
       await accept(context, work.view.turnId, result);
       const cancel = await read(
         context,
@@ -1858,6 +1969,7 @@ export function createManagedConversationService(
           state: preparationReason === backgroundExpired ? 'cancelled' : 'failed',
           reason:
             preparationReason === unconfirmedExecution ||
+            preparationReason === preparationTimeout ||
             preparationReason === 'runtime_session_busy' ||
             preparationReason === backgroundExpired
               ? preparationReason
@@ -3245,9 +3357,11 @@ export function createManagedConversationService(
             ).map((view) => withRuntimeSelection(state, view)),
           ),
           messages,
-          ...(historical && {
+          ...((historical || work.some((w) => w.hideRecoveredFinal)) && {
             recordedOutputRunIds: work.flatMap((w) =>
-              w.view.runId && w.outputIds.length ? [w.view.runId] : [],
+              w.view.runId && (w.hideRecoveredFinal || (historical && w.outputIds.length))
+                ? [w.view.runId]
+                : [],
             ),
           }),
           cardResponses: responseMessages.flatMap((m) => (m.cardResponse ? [m.cardResponse] : [])),
@@ -3392,7 +3506,7 @@ export function createManagedConversationService(
       return read(context, async (state) => (await state.get('conversation-work', turnId))!.view);
     },
     async reconcileTurn(context, conversationId, turnId) {
-      const view = await transaction(context, async (state) => {
+      const { view, origin } = await transaction(context, async (state) => {
         let work: Work | undefined;
         if (turnId === undefined) {
           await requireConversation(state, conversationId);
@@ -3402,7 +3516,10 @@ export function createManagedConversationService(
             latest: true,
             limit: 1,
           });
-          if (!work) throw new ApplicationError('conflict', 'No unknown execution');
+          if (!work && deps.execution?.hasPendingReply)
+            [work] = await state.work({ conversationId, latest: true, limit: 1 });
+          if (!work || (!work.outcomeUnconfirmed && work.view.state !== 'succeeded'))
+            throw new ApplicationError('conflict', 'No unknown execution');
         } else {
           work = await state.get('conversation-work', turnId);
         }
@@ -3417,16 +3534,29 @@ export function createManagedConversationService(
           );
         if (work.phase === 'blocked' && !work.outcomeUnconfirmed)
           work.phase = work.requestRef ? 'dispatching' : 'queued';
-        return work.view;
+        return { view: work.view, origin: work.origin };
       });
       if (!view.outcomeUnconfirmed) {
+        if (
+          view.state === 'succeeded' &&
+          view.runId &&
+          deps.execution &&
+          (await deps.execution.hasPendingReply?.(origin, view.runId))
+        ) {
+          await deps.authorizeDispatch(origin);
+          await deps.execution.reconcile(origin, view.runId);
+          return view;
+        }
+        if (turnId === undefined) throw new ApplicationError('conflict', 'No unknown execution');
         wake(context);
         return view;
       }
       // The queue closed this turn to allow independent inputs. Only inspect its original run.
       if (!view.runId || !deps.execution) return view;
-      await deps.authorizeDispatch(context);
-      const result = await deps.execution.reconcile(context, view.runId);
+      await deps.authorizeDispatch(origin);
+      const result = await deps.execution.reconcile(origin, view.runId);
+      if (result.pendingInspection)
+        watchInspection(origin, conversationId, view.turnId, result.pendingInspection);
       if (!terminal(result.state)) return view;
       return transaction(context, async (state) => {
         const work = (await state.get('conversation-work', view.turnId))!;
@@ -3438,6 +3568,23 @@ export function createManagedConversationService(
           dataScopeKey(result.scope) !== dataScopeKey(context.scope)
         )
           throw new ApplicationError('conflict', 'Result execution does not match');
+        // The tool reply may be on another page or still committing. Store
+        // the visibility decision with success, even if native text arrives later.
+        if (
+          result.state === 'succeeded' &&
+          (await requireConversation(state, conversationId)).purpose !== 'history'
+        ) {
+          const requested = result.detail?.events.some(
+            (event) => event.type === 'tool_started' && event.name === 'request_output',
+          );
+          const sourceRef = `speak:${conversationId}:${result.runId}`;
+          if (
+            work.requestRef?.usesOutputTool ||
+            requested ||
+            (await state.messages({ conversationId, sourceRef, limit: 1 })).length
+          )
+            work.hideRecoveredFinal = true;
+        }
         // No requeue, output delivery or binding change, even for a late receipt.
         delete work.outcomeUnconfirmed;
         delete work.view.outcomeUnconfirmed;
@@ -3743,10 +3890,11 @@ export function createManagedConversationService(
       return (closing ??= (async () => {
         stopping = true;
         for (const cancel of retryCancels) cancel();
-        titleShutdown.abort();
+        shutdown.abort();
         clearInterval(timer);
         try {
           await Promise.allSettled([...lanes.values()]);
+          await Promise.allSettled(lateUpdates);
           // Usage and terminal events still read their conversation while execution drains.
           await deps.execution?.close?.();
         } finally {

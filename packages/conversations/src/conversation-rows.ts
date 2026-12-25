@@ -63,6 +63,8 @@ export interface Work {
   cancelRequested: boolean;
   receipts: Record<string, string>;
   outputIds: string[];
+  /** A recovered Main/Goal final belongs to the output tool, even on another page. */
+  hideRecoveredFinal?: true;
   trigger?: RunTrigger;
   background?: BackgroundRunPolicy;
   /** Isolated background receipts must not replace the conversation's live binding. */

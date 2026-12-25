@@ -46,6 +46,7 @@ export function applyEvent(
   event: RuntimeEvent,
   nextSeq: () => number,
   now: string,
+  awaitingReply = false,
 ): void {
   const run = record.run;
   const terminal = ['succeeded', 'failed', 'cancelled'].includes(run.status);
@@ -67,13 +68,21 @@ export function applyEvent(
   };
   if (event.type === 'token_usage') run.tokenUsage = structuredClone(event.usage);
   else if (event.type === 'text') {
+    // Text can arrive from either source after status-only success. Correct
+    // the recorded final in place, keeping its identity and transcript order.
+    const corrected = run.status === 'succeeded' && event.sequence === 0;
     let message = run.messages.find((m) => m.id === record.items[event.itemId]);
+    if (corrected && !awaitingReply && !message)
+      message = run.messages.find((m) => m.phase === 'final_answer');
     if (!message) {
       message = push('assistant', [{ type: 'text', text: '' }], 'agent');
       record.items[event.itemId] = message.id;
     }
+    if (corrected) message.phase = awaitingReply ? 'commentary' : 'final_answer';
     const part = message.content[0] as { type: 'text'; text: string };
-    part.text = event.mode === 'append' ? part.text + event.text : event.text;
+    // A new answer item must not append to an earlier progress message.
+    const append = event.mode === 'append' && record.items[event.itemId] === message.id;
+    part.text = append ? part.text + event.text : event.text;
     if (run.trigger.kind === 'human') {
       const id = 'assistant-' + run.runId;
       let display = snapshot.messages.find((m) => m.id === id);
@@ -137,7 +146,8 @@ export function applyEvent(
       (m) => m.role === 'assistant' && m.content.some((part) => part.type === 'text'),
     );
     for (const m of texts) m.phase = 'commentary';
-    if (event.state === 'succeeded' && texts.length) texts.at(-1)!.phase = 'final_answer';
+    if (event.state === 'succeeded' && !awaitingReply && texts.length)
+      texts.at(-1)!.phase = 'final_answer';
   }
   const summary = summarize(run);
   const runs = (snapshot.runs ??= []);

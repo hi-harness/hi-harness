@@ -6,6 +6,12 @@
 
 `createExecutionService({ storage, runtimes, onEvent })` 是唯一 Run 服务。复用既有主聊派发与执行记录，先持久化，再经 Runtime Host 执行；按可信 owner 回投事件。
 
+同一 ExecutionService 的所有账号和会话共用 `maxConcurrentRuns` 个执行名额，默认 4 个。会话层将用户直接发起的消息标为 `interactive`，其他来源和未标注的请求进入 `background`。并发上限大于 1 时，为用户保留一个名额，默认后台最多同时运行 3 个。只有一个名额时两类请求共用它。已开始的请求不会被抢占。
+
+两队各按到达顺序派发。后台有请求在等时，连续派发 3 个交互请求后，下一个可供后台使用的名额优先给后台。保留的用户名额不受这条规则限制。
+
+先持久化 `queued`，获得名额后写入 `starting`，再调用原生执行器。等待时可以取消，超过 `latestStartAt` 的请求不会发出。发送中尚未取得原生句柄时，取消先记为 `cancelling`，拿到句柄后再中断。中断回执不能代替最终结果。关停会取消等待者。重启发现遗留的 `queued` 请求时将其标为取消，不自动重发。已取得原生回执但结果未知时，本实例保留名额，直到核对到终态。此限制不涵盖会话准备和独立推理调用。
+
 - `submit(context, { owner, idempotencyKey, context: pack, runtimeProfileId, runtimeSessionId })`：一次请求一次派发。当前只支持 conversation owner，其他 owner 显式拒绝。
 - `executionRunId(context, owner, idempotencyKey)`：消息层与执行层共用的稳定身份计算。
 - `get` / `reconcile(context, runId, profileId?)`：读取执行记录，核对原执行并按确认结果落库。重启后从同一 scope / 主体的账本加载 Profile 和原生 Session/Run 回执，交给 Runtime Host 只读核对；旧记录的 Profile 由持久 Conversation Session 补齐。缺少身份、原生结果仍未知或适配器不支持时保留 unknown_outcome，不重派发。
@@ -40,3 +46,15 @@ Run 与 ContextPack 必须同 scope；同幂等键不同冻结请求拒绝。工
 `canSteerCurrent(context, runId)` 和 `steer` 使用同一个在途 Run 句柄，Runtime Host 据此找到执行该 Run 的连接。即使其他会话触发了空闲连接回收，仍向原连接查询当前轮追加能力。没有在途句柄或缺少能力字段时视为不支持。若检查后 Run 已结束或在途句柄已释放，`steer` 返回 `not_supported/run_not_active`，表示本次追加尚未交给执行器。
 
 网关接纳事件只保存关联，不提前把 Run 记为 running；收到 started 才推进。结果未知的执行可通过只读操作核对，未确认时保持 unknown_outcome。
+
+## Run deadlines
+
+The host starts one absolute clock when a run enters execution. Set `runTimeoutMs` on `createExecutionService` or `createRuntimeConversationService` to override the one-hour default. The budget includes adapter acquisition, dispatch, progress and approval waits. It does not cover conversation preparation, storage transactions or a blocked event sink.
+
+Before dispatch, expiry ends the run as `failed`. After dispatch, the host requests interruption and records `unknown_outcome` with `runtime_timeout`. An accepted interrupt alone cannot establish cancellation. If the handle arrives late while the service is open, the host saves it and observes the original attempt without waiting for the interrupt to return. Some adapters need an active observer to acknowledge cancellation. If observation has already started, recovery keeps its pending read. A late terminal event can release the slot even when the last poll returned `running` or `unknown_outcome`. Observation and reconciliation share a single settlement for the original attempt. Use `reconcile` to check the original run. Each control wait is capped at five seconds or the run budget, whichever is shorter. Further polls share an unfinished lookup. A confirmed result updates the original run and returns its slot once, even if all the callers have stopped polling. Without a receipt, the outcome can remain unknown indefinitely.
+
+An adapter can continue native work after the host stops waiting. If a lookup confirms success without an answer, the host releases the slot immediately and keeps the original stream open for at most one control interval. When the stream ends, the interval expires or the host shuts down, it saves the buffered text once and requests cleanup without waiting for a blocked read. On restart the host can only look up a persisted native identity when its adapter supports that operation.
+
+A confirmed success can still be missing its answer. A successful terminal without new text leaves pre-timeout progress as commentary. Fresh text from a successful stream can be shown immediately. An explicit check can still recover a missing final delta from the same native run. If the stream stops before it finishes, a subsequent check can read the original native result, including after restart. The host ignores blank answers and shorter prefixes of a saved reply. A failed reply write is retried once with the same item ID. If the second write also fails and the execution ledger is writable, the ledger retains the pending event for the next check. A check never submits a new run.
+
+After a timeout, steering receipts still apply to their original inputs. A disconnected observer checks the original handle and can retry a failed read once. The host never resends the task. If the stream confirms success while a lookup is pending, the host waits at most one control interval for the complete answer. A slower answer can correct the same reply while the service remains open, without a second terminal event or slot release. Shutdown saves handles received while outstanding run writes drain, without waiting for a missing receipt.

@@ -32,6 +32,14 @@ The Gateway resolves uploaded attachment IDs on the Runtime host. The conversati
 
 For runtimes that accept image blocks or image links, a turn can include up to eight distinct images of up to 20 MiB each. Inline images have a combined limit of 40 MiB before Base64 encoding. If preparation rejects a new image, correct the attachment and send again. When delivery is uncertain, retrying the same message ID checks the original execution without replaying it.
 
+## When a run times out
+
+Session setup has a separate 30-second budget by default. Waiting for an old session to close, acquiring the adapter and opening the next session all share that budget. If setup times out, the host does not send the request. It closes any session that opens late and waits for confirmation before reusing the same binding. Other conversations can continue.
+
+By default, a run has one hour from execution admission, including time spent waiting for approval. Progress updates do not reset the clock. Before dispatch the host can report failure. After dispatch it requests cancellation and marks the outcome unconfirmed until the executor confirms what happened. A late confirmation updates the original run automatically. If you need to check again, reuse the same message ID. A new ID could repeat an action that already took effect.
+
+A success notice can arrive before the reply finishes. The next task can start immediately while the host waits up to five more seconds for the text. If the stream ends without new text, earlier progress stays in the transcript as progress. If the reply is still incomplete, retry the same request with its original message ID. The host can restore a saved reply or check the original run if the executor supports history lookups. If neither source has the missing text, the reply may stay incomplete. Main Chat and Goals configured to use `request_output` show only the message sent through that tool during recovery.
+
 ## Format an assistant reply
 
 Desktop, Web and mobile render Markdown in assistant replies. They preserve line breaks in prose and support six heading levels, bold, italics, strikethrough, quotes, horizontal rules, nested lists, read-only task lists, aligned tables, HTTP(S) links and inline or fenced code. On mobile, link labels support inline formatting, and an escaped pipe in a table code span displays as a single pipe. User messages keep their original formatting characters. Raw HTML does not run.

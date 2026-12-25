@@ -9,12 +9,14 @@ const collection = 'conversation-work-requests';
 /** What a turn keeps of its frozen request: enough for receipt and stale-binding checks. */
 export interface WorkRequestRef {
   fingerprint: string;
+  usesOutputTool?: true;
   binding?: ConversationBinding;
 }
 
 function requestRef(request: ConversationRunRequest): WorkRequestRef {
   return {
     fingerprint: createHash('sha256').update(JSON.stringify(request)).digest('hex'),
+    ...(request.context.runtime?.toolNames?.includes('request_output') && { usesOutputTool: true }),
     ...(request.binding ? { binding: structuredClone(request.binding) } : {}),
   };
 }

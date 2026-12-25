@@ -14,6 +14,7 @@ import type {
   ConversationView,
   MessageView,
   RequestContext,
+  Run,
   RunState,
   RunTrigger,
   ConversationRunDetail,
@@ -51,10 +52,13 @@ export interface ConversationRunUpdate {
   outputs: readonly { outputItemId: string; text: string; displayText?: string }[];
   reason?: string;
   detail?: ConversationRunDetail;
+  /** Local only. Never part of a durable result receipt. */
+  pendingInspection?: Promise<Run>;
 }
 export interface ConversationExecutionPort {
   /** Durable idempotency: same key and payload returns the original execution. */
   submit(context: RequestContext, request: ConversationRunRequest): Promise<ConversationRunUpdate>;
+  hasPendingReply?(context: RequestContext, runId: string): Promise<boolean>;
   reconcile(context: RequestContext, runId: string): Promise<ConversationRunUpdate>;
   cancel(context: RequestContext, runId: string): Promise<ConversationRunUpdate>;
   canSteerCurrent?(context: RequestContext, runId: string): Promise<boolean>;
@@ -166,7 +170,7 @@ export interface ConversationDependencies {
     context: RequestContext,
     text: string,
     origin: import('@hi-harness/contracts').ToolOrigin,
-  ): Promise<void>;
+  ): Promise<void | Pick<import('@hi-harness/contracts').OutputResult, 'deliveries'>>;
   previewArtifactFile?(
     root: string,
     filename: string,

@@ -182,6 +182,7 @@ export interface ConversationQuery {
 }
 
 export interface RuntimeConversationOptions {
+  maxConcurrentRuns?: number;
   prepareSessionInstructions?(
     context: RequestContext,
     input: Parameters<import('./ports.js').ConversationContextPort['compile']>[1],
@@ -194,7 +195,7 @@ export interface RuntimeConversationOptions {
     context: RequestContext,
     text: string,
     origin: import('@hi-harness/contracts').ToolOrigin,
-  ): Promise<void>;
+  ): Promise<void | Pick<import('@hi-harness/contracts').OutputResult, 'deliveries'>>;
   sidechatTitleModel?(
     context: RequestContext,
   ): Promise<import('@hi-harness/contracts').OutputReviewModel | null>;
@@ -239,6 +240,9 @@ export interface RuntimeConversationOptions {
     profileId: string,
   ): Promise<import('@hi-harness/contracts').RuntimeModelSelection | undefined>;
   pollIntervalMs?: number;
+  /** Separate budgets for context preparation and native session setup, including a session switch. */
   preparationTimeoutMs?: number;
+  /** Absolute budget from execution admission through the terminal receipt, including approvals. */
+  runTimeoutMs?: number;
   onPreparationAborted?(context: RequestContext, conversationId: string): void | Promise<void>;
 }

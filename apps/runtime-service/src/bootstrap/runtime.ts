@@ -943,7 +943,7 @@ export async function assembleRuntime(
       : {}),
     ...(integration?.messageExtension ? { messageExtension: integration.messageExtension } : {}),
     async deliverReplyFallback(context, text, origin) {
-      await outputs.request(
+      return outputs.request(
         context,
         { content: { type: 'text', text } },
         { origin, callId: 'host-reply-fallback' },
