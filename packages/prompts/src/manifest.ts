@@ -2,6 +2,13 @@ import type { PromptDescriptor } from './api.js';
 
 export const promptManifest = [
   {
+    id: 'conversation.sidechat-handoff',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/sidechat-handoff.v1.md',
+    variables: ['source', 'transcript', 'snapshot', 'status'],
+  },
+  {
     id: 'conversation.sidechat-title',
     version: '1.1.0',
     status: 'draft',
@@ -250,6 +257,13 @@ export const promptManifest = [
   },
   {
     id: 'schedule.goal-checkin.en',
+    version: '1.2.0',
+    status: 'draft',
+    templatePath: 'templates/schedule/goal-checkin.en.v1.2.md',
+    variables: ['goalId', 'conversationId', 'workspace', 'timezone'],
+  },
+  {
+    id: 'schedule.goal-checkin.en',
     version: '1.1.0',
     status: 'draft',
     templatePath: 'templates/schedule/goal-checkin.en.v1.1.md',
@@ -260,6 +274,13 @@ export const promptManifest = [
     version: '1.0.0',
     status: 'draft',
     templatePath: 'templates/schedule/goal-checkin.en.v1.md',
+    variables: ['goalId', 'conversationId', 'workspace', 'timezone'],
+  },
+  {
+    id: 'schedule.goal-checkin',
+    version: '1.2.0',
+    status: 'draft',
+    templatePath: 'templates/schedule/goal-checkin.v1.2.md',
     variables: ['goalId', 'conversationId', 'workspace', 'timezone'],
   },
   {
@@ -1134,9 +1155,9 @@ export const promptManifest = [
 
   {
     id: 'conversation.goal-rules',
-    version: '1.22.0',
+    version: '1.23.0',
     status: 'draft',
-    templatePath: 'templates/conversation/goal-rules.v1.22.md',
+    templatePath: 'templates/conversation/goal-rules.v1.23.md',
     variables: [],
   },
   {
@@ -1221,6 +1242,13 @@ export const promptManifest = [
     version: '1.3.0',
     status: 'draft',
     templatePath: 'templates/output/review.v1.3.md',
+    variables: ['evidence'],
+  },
+  {
+    id: 'output.review',
+    version: '1.6.0',
+    status: 'draft',
+    templatePath: 'templates/output/review.v1.6.md',
     variables: ['evidence'],
   },
   {

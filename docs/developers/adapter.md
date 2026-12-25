@@ -16,6 +16,12 @@ Use the adapter when your application needs an agent runtime directly. Use the c
 
 Call `await source.transferConversation(target, nativeId, { model })` to create a new conversation with the visible history in chronological order. A driver returns the newest page first, with messages ordered from oldest to newest within each page. For example, if a correction appears on the newest page and the original instruction on an older page, the target receives the instruction before the correction. The transfer itself makes no model request.
 
+## Resume or fork an older Codex side chat
+
+Codex inherits the original tool declarations on resume and fork. If a thread saved the earlier `memory_get` description with the `M1` and `M3` examples, the Runtime binds that wording for this thread when the input schema matches. The Adapter still checks the full tool list. New threads use the current description.
+
+Continue the original chat without editing its history. Use the tags from the latest recall or an explicit memory path. Expired tags stay expired.
+
 ## Runtime instructions in OpenCode 2.x and DeepSeek Harness
 
 These ACP drivers send `systemPrompt` as part of a native user message. A confirmed delivery carries over to later turns and OpenCode forks. After detecting successful context compaction, the driver sends the current instructions with the next prompt.
@@ -60,6 +66,12 @@ For example, create a reader with `createHarness('claude-code', { cwd, historyOn
 ## DeepSeek Harness attachments
 
 DSH can receive a file as an ACP resource link. For a PNG added or dropped into the composer, HH sends inline image data when the route advertises image input. Otherwise DSH can use its native image reader on the validated attachment in the workspace.
+
+## Antigravity subagent activity
+
+For Main and Goal sessions in a workspace provisioned by the Runtime, the host passes an explicit `cwd` and `managedWorkspace: true`. Antigravity creates a temporary plugin under `.agents/plugins` and removes it when the last client closes. It leaves existing project and global hooks in place. Side chats and user-selected directories do not enable the observer.
+
+When supported by the CLI, child `PreInvocation` and `Stop` events reset the active parent turn’s idle timer. ACP still determines the result. A child that emits no activity for the full idle interval (180 seconds by default) can still time out. Cancellation keeps its own deadline.
 
 ## Interpret the result
 
