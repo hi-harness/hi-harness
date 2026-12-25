@@ -246,6 +246,17 @@ export async function routeRuntime(
       }
       if (supportsGeminiKey && parts[3] === 'configure' && service.configureGemini) {
         const value = await input();
+        if ('cliAction' in value) {
+          if (
+            kind !== 'antigravity' ||
+            !service.antigravityLogin ||
+            Object.keys(value).length !== 1 ||
+            (value.cliAction !== 'check' && value.cliAction !== 'login')
+          )
+            throw new ChannelError('invalid_input');
+          send(await service.antigravityLogin(value.cliAction));
+          return true;
+        }
         const apiKey = typeof value.apiKey === 'string' ? value.apiKey : undefined;
         const clear = value.clear === true;
         if (

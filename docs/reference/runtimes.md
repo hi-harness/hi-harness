@@ -38,3 +38,9 @@ In **Settings → Runtime**, an administrator can save a separate Gemini API key
 Antigravity verifies keys in a temporary directory. Chats use the host’s permission rules and session history. Verifying or using a key leaves the host’s saved CLI sign-in method unchanged. Gemini CLI uses a separate settings and session directory while its key is active. For a custom catalog endpoint, set `GOOGLE_GEMINI_BASE_URL` for Antigravity or `GEMINI_API_BASE_URL` for Gemini CLI.
 
 Saving, replacing, or clearing a key refreshes new connections for that CLI, including profiles with a custom executable path. Clearing the key restores the original CLI environment and leaves the other CLI unchanged. An existing CLI sign-in can work without a saved key. Settings shows an unverified sign-in when it cannot confirm that login.
+
+### Check Antigravity sign-in
+
+**CLI available** means the Runtime can find the CLI. Select **Check sign-in** to run `agy login --status` on the Runtime host. If the check fails, check the network and CLI version and retry. A verified API key and a CLI sign-in are separate. Neither tests a model response.
+
+If the CLI reports missing or expired credentials, **Sign in to Antigravity** opens browser sign-in on a desktop-managed local Runtime and checks again when the command finishes. For a remote Runtime or if the browser cannot open, copy the displayed command, run it as the Runtime user on the service host, then select **Check sign-in** again.

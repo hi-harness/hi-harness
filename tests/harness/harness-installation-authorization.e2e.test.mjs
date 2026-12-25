@@ -649,6 +649,17 @@ test('the desktop proxy supports Antigravity setup and Claude Code installation 
   const setup = await client.harnessSetupStatus('antigravity');
   assert.equal(setup.kind, 'antigravity');
   assert.equal(setup.installed, true);
+  assert.equal(
+    (await request(member.token, '/antigravity/configure', { cliAction: 'login' })).status,
+    403,
+  );
+  assert.equal(
+    (await request(admin.token, '/antigravity/configure', { cliAction: 'login', clear: true }))
+      .status,
+    400,
+  );
+  assert.equal((await client.antigravityLogin('check')).state, 'unverified');
+  assert.equal((await client.antigravityLogin('login')).state, 'manual');
   const cleared = await client.configureGemini({ clear: true }, 'antigravity');
   assert.equal(cleared.status, 'completed');
   assert.equal(cleared.setup.kind, 'antigravity');

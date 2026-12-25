@@ -331,6 +331,7 @@ async function main(
         }),
         deferBackgroundStartup,
         bundledResources,
+        desktopOwned: Boolean(launch),
         harnessInstallations: installations,
         openCodeSetup: harnesses.openCodeSetup,
         connectManagedHarness: harnesses.connect,

@@ -5,10 +5,14 @@ let chat;
 export function configureAntigravity(screen) {
   if (screen === 'runtime') {
     let saved = false;
+    let remote = false;
     let unreadable = true;
     const status = () => ({
       kind,
       installed: true,
+      localRuntime: !remote,
+      commandHint: remote ? 'remote-agy acp --login' : 'agy acp --login',
+      canLoginInteractively: true,
       canManage: true,
       savedCredentialUnreadable: unreadable,
       providerConfigured: saved,
@@ -24,9 +28,17 @@ export function configureAntigravity(screen) {
       }
       return status();
     };
+    let checks = 0;
+    client.antigravityLogin = async (action) => ({
+      state: action === 'login' ? 'signedIn' : checks++ ? 'required' : 'unverified',
+    });
     client.configureGemini = async (input, id) => {
       if (id !== kind) throw Error('Wrong credential target');
       if (unreadable && !input.clear) throw Error('Expected an explicit reset');
+      if (input.clear && saved) {
+        remote = true;
+        checks = 0;
+      }
       if (input.clear) unreadable = false;
       if (input.apiKey === 'invalid') return { status: 'failed', setup: status() };
       saved = !input.clear && input.apiKey === 'test-secret';
@@ -82,7 +94,23 @@ export async function verifyAntigravity(screen, waitFor, changeLanguage) {
     await changeLanguage('zh-CN');
     await waitFor(() => text().includes('已保存的密钥无法读取'));
     (await button('.runtime-inspector button', '重置密钥')).click();
-    await waitFor(() => field()?.type === 'password' && text().includes('agy acp --login'));
+    const inspector = () => document.querySelector('.runtime-inspector').innerText;
+    await waitFor(() => field()?.type === 'password' && inspector().includes('CLI 登录状态未验证'));
+    if (inspector().includes('agy acp --login')) throw Error('Prompted login before checking');
+    const auth = (label) => button('.runtime-inspector button', label);
+    if (text().includes('Runtime 已连接')) throw Error('CLI availability implies sign-in');
+    (await auth('检查登录')).click();
+    await waitFor(() => text().includes('请检查网络'));
+    if (/登录 Antigravity|agy acp --login|复制登录命令/.test(inspector()))
+      throw Error('Transient error prompted login');
+    (await auth('检查登录')).click();
+    await waitFor(() => text().includes('CLI 未登录或凭据已过期'));
+    await changeLanguage('en');
+    (await auth('Sign in to Antigravity')).click();
+    await waitFor(
+      () => text().includes('CLI signed in') && text().includes('Model response not tested'),
+    );
+    await changeLanguage('zh-CN');
     const enter = (value) => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field(), value);
       field().dispatchEvent(new Event('input', { bubbles: true }));
@@ -112,6 +140,25 @@ export async function verifyAntigravity(screen, waitFor, changeLanguage) {
     await waitFor(
       () => text().includes('已清除已保存的 Gemini API Key') && !text().includes('test••••cret'),
     );
+    await waitFor(() => inspector().includes('remote-agy acp --login'));
+    (await auth('检查登录')).click();
+    await waitFor(() => inspector().includes('请检查网络'));
+    if (/登录 Antigravity|agy acp --login|复制登录命令/.test(inspector()))
+      throw Error('Remote network failure prompted login');
+    (await auth('检查登录')).click();
+    await waitFor(() => inspector().includes('CLI 未登录或凭据已过期'));
+    if (inspector().includes('登录 Antigravity')) throw Error('Remote login enabled');
+    let copied;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (value) => {
+          copied = value;
+        },
+      },
+    });
+    (await auth('复制登录命令')).click();
+    await waitFor(() => copied === 'remote-agy acp --login');
     return;
   }
   const trigger = () => document.querySelector('.permission-trigger:not(:disabled)');

@@ -83,6 +83,10 @@ export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, b
   /** Only present when OpenCode was found but no CLI compatible with the local driver was found. */
   unsupportedOpenCode?: { version: string; managedVersion: string };
 };
+export interface AntigravityLoginResult {
+  state: 'signedIn' | 'required' | 'unverified' | 'manual' | 'failed';
+}
+
 export interface NativeCliSetupStatus {
   kind: 'dsh' | 'gemini' | 'antigravity';
   installed: boolean;
@@ -105,6 +109,8 @@ export interface NativeCliSetupStatus {
   commandHint?: string;
   canManage: boolean;
   localRuntime: boolean;
+  /** Only a desktop-owned service can open an interactive Antigravity login. */
+  canLoginInteractively?: boolean;
 }
 export interface NativeCliActionResult {
   status: 'completed' | 'cancelled' | 'started' | 'failed';

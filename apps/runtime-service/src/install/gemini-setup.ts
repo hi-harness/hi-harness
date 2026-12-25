@@ -10,6 +10,7 @@ import {
   withPrivateTempDirectory,
 } from '@hi-harness/fs';
 import { createHarness } from '@hi-harness/harness-adapter';
+import { createAntigravityLogin, loginCommand } from './antigravity-login.js';
 import { localHarnessEnvironment } from '../launch/environment.js';
 
 type GeminiRuntime = 'gemini' | 'antigravity';
@@ -162,11 +163,16 @@ export function createGeminiSetupManager(options: {
   kind?: GeminiRuntime;
   discover(kind: GeminiRuntime): Promise<DiscoveredEntry | undefined>;
   localRuntime: boolean;
+  interactiveLogin?: boolean;
   invalidate(): Promise<void>;
   failureProbeTtlMs?: number;
   now?: () => number;
 }) {
   const target = options.kind ?? 'gemini';
+  const login = createAntigravityLogin(
+    () => options.discover('antigravity'),
+    options.localRuntime && options.interactiveLogin === true,
+  );
   const failureProbeTtlMs = options.failureProbeTtlMs ?? DEFAULT_FAILURE_PROBE_TTL_MS;
   const now = options.now ?? Date.now;
   let generation = 0;
@@ -240,6 +246,11 @@ export function createGeminiSetupManager(options: {
       configHome: join((kind === 'gemini' && effectiveEnv.GEMINI_CLI_HOME) || homedir(), '.gemini'),
       ...(savedKey ? { maskedCredential: maskApiKey(savedKey) } : {}),
       ...(unreadable && { savedCredentialUnreadable: true }),
+      ...(kind === 'antigravity' &&
+        entry && {
+          commandHint: loginCommand(entry),
+          canLoginInteractively: login.interactive,
+        }),
       ...(kind === 'gemini' && { commandHint: 'export GEMINI_API_KEY="<your-api-key>"' }),
       canManage,
       localRuntime: options.localRuntime,
@@ -311,5 +322,5 @@ export function createGeminiSetupManager(options: {
     };
   }
 
-  return { status, configure };
+  return { status, configure, login };
 }
