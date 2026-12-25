@@ -265,6 +265,9 @@ rl.on('line', async (line) => {
         send({ jsonrpc: '2.0', id: msg.id, result: {} });
         break;
       case 'session/prompt': {
+        const networkFrame =
+          '\n⚠ There was a network issue connecting to the server, please try again.\n';
+
         const sid = msg.params?.sessionId;
         const blocks = Array.isArray(msg.params?.prompt) ? msg.params.prompt : [];
         if (process.env.MOCK_ACP_PROMPT_LOG) {
@@ -305,10 +308,13 @@ rl.on('line', async (line) => {
             send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: diagnostic } });
             break;
           }
-          if (fault === 'tool')
+          if (fault === 'tool' || fault === 'network-tool')
             update({ sessionUpdate: 'tool_call', toolCallId: 'example', status: 'completed' });
           const frame =
             {
+              network: networkFrame,
+              'network-tool': networkFrame,
+              'network-quote': networkFrame,
               bare: diagnostic.slice(3, -1),
               'bare-lf': diagnostic.slice(3),
               'bare-crlf': diagnostic.slice(3).replace('\n', '\r\n'),
@@ -319,7 +325,7 @@ rl.on('line', async (line) => {
           emit(frame.slice(2, 24));
           emit(frame.slice(24, -1));
           emit(frame.slice(-1));
-          if (fault === 'quote') {
+          if (fault === 'quote' || fault === 'network-quote') {
             emit('\n — this is the error you asked about.');
             emit(' More details.');
           }
@@ -346,6 +352,27 @@ rl.on('line', async (line) => {
             });
           const unsupported =
             "Can't add this prompt to session " + sid + ': steering not supported';
+          if (text === 'STEER_AFTER_NETWORK' || text === 'STEER_NETWORK') {
+            const chunk = (text) => ({
+              method: 'session/update',
+              params: {
+                sessionId: sid,
+                update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
+              },
+            });
+            const originalFailed = text === 'STEER_AFTER_NETWORK';
+            const frames = [
+              chunk(originalFailed ? networkFrame : 'Original answer'),
+              { id: activePromptId, result: { stopReason: 'end_turn' } },
+              chunk(originalFailed ? 'Follow-up answer' : networkFrame),
+              { id: msg.id, result: { stopReason: 'end_turn' } },
+            ];
+            activePromptId = null;
+            process.stdout.write(
+              frames.map((frame) => JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n').join(''),
+            );
+            return;
+          }
           if (text === 'STEER_AFTER_MODEL_TEXT') {
             emit(diagnostic);
             complete(activePromptId, 'end_turn');
@@ -742,6 +769,19 @@ rl.on('line', async (line) => {
             if (output.length) throw new Error('Unexpected hook response');
           }
           await sleep(600);
+          if (fault === 'child-model' && !resumed) {
+            send({
+              jsonrpc: '2.0',
+              method: 'session/update',
+              params: {
+                sessionId: sid,
+                update: {
+                  sessionUpdate: 'agent_message_chunk',
+                  content: { type: 'text', text: diagnostic },
+                },
+              },
+            });
+          }
           send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
           activePromptId = null;
           activePromptSessionId = null;

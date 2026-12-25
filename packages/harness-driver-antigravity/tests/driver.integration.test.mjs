@@ -1103,6 +1103,70 @@ test('Antigravity includes cachedReadTokens in total inputTokens for usage updat
   await harness.closeSession(session.id);
 });
 
+test('Antigravity child activity prevents replay after a missing plan model', async (t) => {
+  const { cwd, options } = activityWorkspace(t);
+  const prompts = recordPrompts(t);
+  const harness = createScriptedHarness({
+    cwd,
+    env: { ...prompts.env, MOCK_MODEL_FAULT: 'child-model' },
+  });
+  t.after(() => harness.dispose());
+  const session = await harness.createConversation(options);
+  const result = await harness.run(session.id, 'CHILD_ACTIVITY');
+  assert.equal(prompts.read().length, 1);
+  assert.equal(result.status, 'failed');
+  assert.match(result.failureDetails, /plan model not specified/);
+});
+
+for (const control of ['STEER_AFTER_NETWORK', 'STEER_NETWORK']) {
+  test('Antigravity retains a network failure across batched prompts: ' + control, async (t) => {
+    const prompts = recordPrompts(t);
+    const harness = createScriptedHarness({ env: prompts.env });
+    t.after(() => harness.dispose());
+    const session = await harness.createConversation();
+    const handle = harness.startRun(session.id, 'HANG');
+    await handle.accepted;
+    assert.equal((await harness.steer(handle.id, control)).status, 'accepted');
+    const result = await handle.result;
+    assert.equal(prompts.read().length, 2);
+    assert.match(
+      result.text,
+      control === 'STEER_NETWORK'
+        ? /Original answer.*network issue/s
+        : /network issue.*Follow-up answer/s,
+    );
+    assert.equal(result.status, 'failed');
+    assert.equal(result.failureReason, 'model_service_unavailable');
+  });
+}
+
+for (const fault of ['network', 'network-tool', 'network-quote']) {
+  test('Antigravity offline notice: ' + fault, async (t) => {
+    const prompts = recordPrompts(t);
+    const harness = createScriptedHarness({ env: { ...prompts.env, MOCK_MODEL_FAULT: fault } });
+    t.after(() => harness.dispose());
+    const session = await harness.createConversation({ model: { id: 'claude-opus-5-5-high' } });
+    const handle = harness.startRun(session.id, 'Hello');
+    let tools = 0;
+    let streamed = '';
+    for await (const event of handle.events()) {
+      if (event.type === 'tool.started') tools++;
+      if (event.type === 'text.delta') streamed += event.text;
+    }
+    const result = await handle.result;
+    assert.equal(prompts.read().length, 1);
+    assert.equal(tools, fault === 'network-tool' ? 1 : 0);
+    assert.equal(streamed, result.text);
+    if (fault === 'network-quote') {
+      assert.equal(result.status, 'completed');
+      assert.match(result.text, /network issue.*you asked about/s);
+    } else {
+      assert.equal(result.status, 'failed');
+      assert.match(result.failureDetails, /network issue connecting to the server/);
+    }
+  });
+}
+
 for (const fault of [
   'empty',
   'once',

@@ -671,6 +671,7 @@ export interface AcpManagedSession {
     pendingSteer?: ActivePrompt;
     steering?: Promise<ControlReceipt>;
     activity(): void;
+    childActivity(): void;
     notifyPeerActivity(): void;
     requestAbort(): void;
   };
@@ -971,6 +972,9 @@ export abstract class AcpSessionDriver implements DriverPort {
     matches(text: string): boolean;
     isPrefix(text: string): boolean;
   };
+
+  /** Check each completed prompt for a terminal notice that must never trigger replay. */
+  protected readonly terminalFailure?: (text: string) => string | undefined;
 
   protected isStaleModelError(_error: unknown, _requested: string): boolean {
     return false;
@@ -1525,7 +1529,12 @@ export abstract class AcpSessionDriver implements DriverPort {
     let held = '';
     let streaming = false;
     let startupText = false;
+    let promptStart = 0;
+    let failureDetails: string | undefined;
     const onPromptResult = (result: AcpPromptResult) => {
+      // Split synchronously before a steer can append text in the same stdout read.
+      failureDetails ??= this.terminalFailure?.(text.slice(promptStart));
+      if (failureDetails) replaySafe = false;
       if (
         diagnostic &&
         diagnostic.matches(held) &&
@@ -1534,6 +1543,7 @@ export abstract class AcpSessionDriver implements DriverPort {
         startupText = true;
         text = held = '';
       }
+      promptStart = text.length;
     };
     const invoke: ToolInvoker = (...args) => {
       replaySafe = false;
@@ -1548,6 +1558,10 @@ export abstract class AcpSessionDriver implements DriverPort {
       approvals: new Set(),
       callTool,
       ...(execution ? { execution } : {}),
+      childActivity() {
+        replaySafe = false;
+        run.activity();
+      },
       activity() {
         clearTimeout(idleTimer);
         if (!run.finished && (run.cancelled || run.approvals.size === 0)) {
@@ -1745,7 +1759,7 @@ export abstract class AcpSessionDriver implements DriverPort {
     };
 
     const attach = () => {
-      if (diagnostic) session.client.onPromptResult = onPromptResult;
+      if (diagnostic || this.terminalFailure) session.client.onPromptResult = onPromptResult;
       session.client.onNotification = onNotification;
       session.client.onServerRequest = onServerRequest;
       session.bridge?.activate(invoke);
@@ -1897,6 +1911,15 @@ export abstract class AcpSessionDriver implements DriverPort {
       const stopReason = promptResult?.stopReason;
       if (run.cancelled || stopReason === 'cancelled') {
         return { nativeId: run.id, status: 'cancelled', text };
+      }
+      if (failureDetails) {
+        return {
+          nativeId: run.id,
+          status: 'failed',
+          text,
+          failureReason: 'model_service_unavailable',
+          failureDetails,
+        };
       }
       if (stopReason === undefined || stopReason === 'end_turn') {
         return { nativeId: run.id, status: 'completed', text };

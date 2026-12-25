@@ -6,6 +6,13 @@ function unwrapAntigravityWarningFrame(text: string): string | undefined {
   return /^\r?\n⚠ ([^\r\n]+)\r?\n$/.exec(text)?.[1];
 }
 
+const networkNotice = 'There was a network issue connecting to the server, please try again.';
+
+// agy already retried the request. Replaying the prompt could repeat tool effects.
+export function networkFailure(text: string): string | undefined {
+  return unwrapAntigravityWarningFrame(text) === networkNotice ? networkNotice : undefined;
+}
+
 export const missingPlanModel = {
   message: fullMessage,
   matches(text: string): boolean {
