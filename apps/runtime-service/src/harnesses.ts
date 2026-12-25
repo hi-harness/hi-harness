@@ -148,7 +148,7 @@ function configureRuntimeProfile(
     return {
       ...launch,
       ...(kind === 'dsh' || kind === 'claude-code' || kind === 'opencode' || kind === 'qwen-code'
-        ? { entryIdentity: await acpEntryIdentity(selected) }
+        ? { entryIdentity: await acpEntryIdentity(selected, { kind, env: baseEnv }) }
         : {}),
       command: selected.command,
       commandArgs,

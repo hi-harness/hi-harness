@@ -14,7 +14,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { devNull, homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   hashLocalFile,
   localFileRevision,
@@ -64,12 +64,32 @@ import type { RuntimeLaunchInput } from '../launch/control.js';
 const exec = promisify(execFile);
 const windows = process.platform === 'win32';
 const platform = (windows ? 'windows' : process.platform) + '-' + process.arch;
+const qwenConfigFiles = [
+  'settings.json',
+  'oauth_creds.json',
+  'google_accounts.json',
+  'mcp-oauth-tokens.json',
+  'mcp-oauth-tokens-v2.json',
+  'extension-secrets-v1.json',
+  'subscription_credentials.json',
+] as const;
+function qwenConfigFilePaths(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string[] {
+  const dir = resolve(env.QWEN_HOME?.trim() || join(homedir(), '.qwen'));
+  return qwenConfigFiles.map((name) => join(dir, name));
+}
 /** Identify both the executable and the installed script behind a Node launcher. */
 export async function acpEntryIdentity(
   entry: { command: string; args: readonly string[]; version: string } | undefined,
+  options: {
+    kind?: InstallKind;
+    env?: Readonly<Record<string, string | undefined>>;
+  } = {},
 ) {
   if (!entry) return null;
   const files = [entry.command, ...entry.args.filter(isAbsolute)];
+  if (options.kind === 'qwen-code') files.push(...qwenConfigFilePaths(options.env));
   const revisions = await Promise.all(files.map(localFileRevision));
   return JSON.stringify([entry.command, entry.args, entry.version, revisions]);
 }
@@ -986,7 +1006,7 @@ export function createHarnessInstallations(
     signal?: AbortSignal,
   ) {
     const cacheKey = JSON.stringify([kind, versionOnly, entry.command, entry.args]);
-    const revision = await acpEntryIdentity({ ...entry, version: '' });
+    const revision = await acpEntryIdentity({ ...entry, version: '' }, { kind });
     const cached = verifiedProbes.get(cacheKey);
     if (cached && cached.revision === revision) {
       if (now() >= cached.expiresAt && !refreshingProbes.has(cacheKey)) {

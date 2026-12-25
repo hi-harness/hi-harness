@@ -2928,15 +2928,14 @@ async function startWithProvider(
             kinds.map(async (kind) => {
               const entry = await installs.discover(kind, true);
               if (
-                requestedKind &&
-                (kind === 'dsh' ||
-                  kind === 'claude-code' ||
-                  kind === 'opencode' ||
-                  kind === 'qwen-code')
+                kind === 'dsh' ||
+                kind === 'claude-code' ||
+                kind === 'opencode' ||
+                kind === 'qwen-code'
               )
                 await nativeRuntime?.runtimes.invalidateManagedEntry(
                   kind,
-                  await acpEntryIdentity(entry),
+                  await acpEntryIdentity(entry, { kind }),
                 );
               else if (requestedKind && (!entry || entry.unsupportedOpenCode))
                 await nativeRuntime?.runtimes.invalidateManagedEntry(kind);

@@ -10,6 +10,7 @@ import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { distributionRoot } from '../../scripts/dev/distribution.mjs';
 import {
+  acpEntryIdentity,
   createHarnessInstallations,
   dshDesktopCommands,
   probeHarness,
@@ -119,6 +120,26 @@ test('dsh install reuses a verified prerelease and shares its probe across concu
   assert.ok((manager.installPlans()['qwen-code'].estimatedBytes ?? 0) > 0);
   await manager.install('dsh');
   assert.notEqual(manager.progress()[0].attemptId, attempt.attemptId);
+});
+
+test('Qwen Code entry identity changes with Qwen settings and credential revisions', async (t) => {
+  const dir = await temporary(t);
+  const qwenHome = join(dir, 'qwen-home');
+  await mkdir(qwenHome, { recursive: true });
+  const env = { QWEN_HOME: qwenHome };
+  const entry = { command: process.execPath, args: [], version: '0.30.9' };
+  const initial = await acpEntryIdentity(entry, { kind: 'qwen-code', env });
+  assert.equal(await acpEntryIdentity(entry, { kind: 'qwen-code', env }), initial);
+  await writeFile(join(qwenHome, 'settings.json'), JSON.stringify({ model: { name: 'first' } }));
+  const afterSettings = await acpEntryIdentity(entry, { kind: 'qwen-code', env });
+  assert.notEqual(afterSettings, initial);
+  await writeFile(join(qwenHome, 'oauth_creds.json'), JSON.stringify({ access_token: 'token' }));
+  const afterCredentials = await acpEntryIdentity(entry, { kind: 'qwen-code', env });
+  assert.notEqual(afterCredentials, afterSettings);
+  assert.equal(
+    await acpEntryIdentity(entry, { kind: 'dsh', env }),
+    await acpEntryIdentity(entry, { kind: 'dsh', env }),
+  );
 });
 
 test('DeepSeek Harness desktop launchers cover the default and registered install locations', () => {
