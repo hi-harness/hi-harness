@@ -1,7 +1,42 @@
-import { Lexer, Marked, type Links, type MarkedToken, type Token, type Tokens } from 'marked';
+import {
+  Lexer,
+  Marked,
+  Tokenizer,
+  type Links,
+  type MarkedToken,
+  type Token,
+  type Tokens,
+} from 'marked';
 import markedCjkFriendly from 'marked-cjk-friendly';
 
 const markdown = new Marked({ gfm: true, breaks: true }, markedCjkFriendly());
+
+// Keep Marked's captures (opener, info, body) and its handling of unfinished blocks.
+// The closer must start with the full opener and contain only one kind of marker.
+function fenceRule(indent: string) {
+  const start = /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))/;
+  const end = /(?:`+|~+)[ \t]*(?=\n|$)/;
+  return new RegExp(start.source + '(?:' + indent + '(?=\\1)' + end.source + '|$)');
+}
+
+const fences = fenceRule(' {0,3}');
+// Marked strips the quote prefix before parsing its contents. A tab after "> "
+// can reach the next tab stop in just two columns, unlike a top-level tab.
+const quotedFences = fenceRule('(?: {0,3}|\\t)');
+markdown.use({
+  tokenizer: {
+    blockquote(src) {
+      if (!/^ {0,3}>/.test(src)) return false;
+      const { block } = this.rules;
+      this.rules.block = { ...block, fences: quotedFences };
+      try {
+        return Tokenizer.prototype.blockquote.call(this, src);
+      } finally {
+        this.rules.block = block;
+      }
+    },
+  },
+});
 
 export type MarkdownBlock =
   | { type: 'heading'; level: number; text: string }
@@ -108,6 +143,9 @@ export function parseMarkdownDocument(source: string) {
   // Keep definitions local to the reply for deferred inline rendering, including
   // references that precede their definition or occur in nested blocks.
   const lexer = new Lexer(markdown.defaults);
+  // Marked shares its block rules across lexers. Override only the mobile copy.
+  const rules = lexer.options.tokenizer!.rules;
+  rules.block = { ...rules.block, fences };
   const blocks = blocksFromTokens(lexer.blockTokens(source.replace(/\r\n?/g, '\n')));
   const links = lexer.tokens.links;
   return { blocks, links: Object.keys(links).length ? links : undefined };

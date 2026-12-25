@@ -44,6 +44,7 @@ test('chat renders scoped images in order, loads visible ones and previews cache
   };
   globalThis.chatHost = {
     platform,
+    copied: [],
     ListRow({ title, onPress }) {
       sheetRows.set(title, onPress);
       return null;
@@ -148,7 +149,8 @@ test('chat renders scoped images in order, loads visible ones and previews cache
     'react-native-gesture-handler': 'export const GestureHandlerRootView=({children})=>children',
     '@gorhom/bottom-sheet': 'export const BottomSheetModalProvider=({children})=>children',
     './AndroidImageZoom': 'export const {AndroidImageZoom}=globalThis.chatHost',
-    'expo-clipboard': 'export {}',
+    'expo-clipboard':
+      'export async function setStringAsync(text) { globalThis.chatHost.copied.push(text); return true }',
     'expo-file-system': `export const File = class {
       write(data,{encoding}) { if(encoding!=='base64')throw Error('expected original bytes');this.data=data;this.exists=true; }
       delete(){ this.exists=false; }
@@ -215,18 +217,69 @@ test('chat renders scoped images in order, loads visible ones and previews cache
         ),
       ),
     );
+  const stream = (streamingText) => {
+    output.length = 0;
+    buttons.delete('chat.sheet.copyText');
+    return act(async () =>
+      root.render(
+        createElement(StreamingAssistantBlock, {
+          assistantName: 'Agent',
+          status: 'running',
+          streamingText,
+        }),
+      ),
+    );
+  };
   const scroll = (top) => act(async () => viewport.scroll({ top, height: 400 }));
 
-  await act(async () =>
-    root.render(
-      createElement(StreamingAssistantBlock, {
-        assistantName: 'Agent',
-        status: 'running',
-        streamingText: '![pending](/Users/me/private',
-      }),
-    ),
-  );
+  await stream('![pending](/Users/me/private');
   assert.deepEqual(output, ['Agent', 'pending']);
+
+  await t.test('shorter and mismatched fences stay inside a tilde block with CRLF', async () => {
+    output.length = 0;
+    await render(['~~~~text', '~~~', '````', '~~~~md', '~~~~', 'After'].join('\r\n'));
+    assert.deepEqual(output, ['Agent', 'text', '~~~\n````\n~~~~md', 'After']);
+  });
+
+  const example = `![example](${path})`;
+  for (const [name, open, body, close] of [
+    [
+      'streaming and copying preserve literal Markdown image examples',
+      '```',
+      '```md\n' + example,
+      '````',
+    ],
+    ['a tilde after backticks keeps the fence literal', '```', 'line\n```~\n' + example, '```'],
+    ['a backtick after tildes keeps the fence literal', '~~~', 'line\n~~~`\n' + example, '~~~'],
+    [
+      'a four-space indent keeps the fence and following line in the code',
+      '```',
+      'before\n    ```\nafter',
+      '   ``` \t',
+    ],
+    ['a leading tab keeps a top-level fence literal', '~~~', 'before\n\t~~~\nafter', '~~~'],
+    ['a trailing tab allows the fence to close', '```', 'line', '```\t'],
+  ]) {
+    await t.test(name, async () => {
+      const partial = [open + 'text', body].join('\n');
+      const complete = [partial, close, 'After'].join('\n');
+      globalThis.chatHost.copied.length = 0;
+      await stream(partial);
+      assert.deepEqual(output, ['Agent', 'text', body]);
+      await stream(complete);
+      assert.deepEqual(output, ['Agent', 'text', body, 'After']);
+      await click('chat.sheet.copyText');
+      assert.deepEqual(globalThis.chatHost.copied, [body]);
+
+      output.length = 0;
+      buttons.delete('chat.sheet.copyText');
+      await render(complete);
+      assert.deepEqual(output, ['Agent', 'text', body, 'After']);
+      await click('chat.sheet.copyText');
+      assert.deepEqual(globalThis.chatHost.copied, [body, body]);
+    });
+  }
+
   output.length = 0;
   await render(
     `Before\n![diagram](${path})\nAfter\n\n![web](https://example.org/image.png)\n\n\`\`\`\n![code](${path})\n\`\`\``,
