@@ -1321,3 +1321,22 @@ test('a follow-up uses the edited profile and keeps the old preference searchabl
   assert.doesNotMatch(next.continuation, /短句/);
   assert.doesNotMatch(next.instruction, /短句/);
 });
+
+test('an unrelated profile edit preserves indented code after the generated block', async (t) => {
+  const { archiveDocumentContent } = await import(
+    '../../apps/desktop/dist/renderer/pages/archive/archive-document-content.js'
+  );
+  const workspace = await mkdtemp(join(tmpdir(), 'hh-profile-'));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const agent = { workspace };
+  const template = (await readMemory(agent, 'user')).text;
+  const block = '<!-- hh-memory:start -->\n## Preferences\n- Short replies\n<!-- hh-memory:end -->';
+  const code = '    first line\n    second line\n';
+  await writeFile(join(workspace, 'USER.md'), '# Notes\n' + block + '\r\n \t\r\n' + code);
+  const { text } = await readMemory(agent, 'user');
+  const { editable } = archiveDocumentContent('user', text, template);
+  await writeMemory(agent, 'user', editable.replace('# Notes', '# Updated'), text);
+  const saved = (await readMemory(agent, 'user')).text;
+  assert.equal(saved, '# Updated\n\n## Preferences\n- Short replies\n\n' + code);
+  assert.equal(archiveDocumentContent('user', saved, template).editable, saved);
+});

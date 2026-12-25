@@ -53,7 +53,9 @@ export function archiveDocumentContent(file: 'agent' | 'user', text: string, use
     prefix.replaceAll('\r\n', '\n').trimEnd() === userTemplate.replaceAll('\r\n', '\n').trimEnd()
       ? ''
       : prefix;
-  const suffix = managed ? profile.slice(managed.index + managed[0].length).trimStart() : '';
+  const suffix = managed
+    ? profile.slice(managed.index + managed[0].length).replace(/^(?:[ \t]*\r?\n)+/, '')
+    : '';
   const editable = managed ? [manual, preferences, suffix].filter(Boolean).join('\n\n') : manual;
   return {
     editable,
