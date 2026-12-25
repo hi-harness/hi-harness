@@ -153,10 +153,22 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
     path: '/project/more.md',
   });
 
+  const { addPreviewTab } = await import('./artifact-cards.js');
+  const first = { messageId: 'm', offset: 1, path: 'a.md', title: 'a.md' };
+  const second = { ...first, offset: 2, path: 'b.md', title: 'b.md' };
+  assert.deepEqual(addPreviewTab(addPreviewTab([first], second), { ...first }), [first, second]);
+  const mode = document.querySelector<HTMLButtonElement>('.preview-mode')!;
+  await act(async () => mode.click());
+  assert.equal(document.querySelector('.artifact-text')?.textContent, '[More](/project/more.md)');
+  await act(async () => mode.click());
+  assert.ok(document.querySelector('[data-file-path="/project/more.md"]'));
   const { MessageMarkdown } = await import('../messages/message-markdown.js');
   let opened = 0;
   for (const file of [
     '/Downloads/build.DMG',
+    'preview-655-2130/',
+    'samples.zip',
+    'README',
     '/Downloads/',
     '/work/large.txt',
     '/work/report.md',

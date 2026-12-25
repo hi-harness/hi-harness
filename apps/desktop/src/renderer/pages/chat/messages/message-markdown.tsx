@@ -189,8 +189,10 @@ export function FileReference({
   path,
   children,
   fileScope,
+  toolbar = false,
   onPreview,
 }: {
+  toolbar?: boolean;
   path: string;
   children: ReactNode;
   onPreview?: () => void;
@@ -261,10 +263,10 @@ export function FileReference({
         aria-label={`${action}：${path}`}
         onClick={() => void activate()}
       >
-        <Icon name="file" />
+        <Icon name={toolbar || folder ? 'folder' : 'file'} />
         <span className="markdown-file-link-label">{children}</span>
       </button>
-      {!native && !installedWindows() && !preview && (
+      {!toolbar && !native && !installedWindows() && !preview && (
         <>
           {' '}
           <code>{path}</code>

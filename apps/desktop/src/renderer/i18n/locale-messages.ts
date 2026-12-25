@@ -3761,6 +3761,7 @@ export const zhCN = {
   'desktop.artifacts.imagePreviewFailed': '暂时无法打开图片预览。',
   'desktop.artifacts.preview': '内容预览',
   'desktop.artifacts.refreshPreview': '刷新预览',
+  'desktop.artifacts.viewSource': '查看源码',
   'desktop.artifacts.originalFile': '原文件',
   'desktop.artifacts.webPreviewHint': '预览已禁用脚本。若页面显示不完整，请打开原链接。',
   'desktop.artifacts.appId': '应用标识：{code}',
@@ -8145,6 +8146,7 @@ export const en = {
   'desktop.artifacts.imagePreviewFailed': 'Could not open the image preview.',
   'desktop.artifacts.preview': 'Content preview',
   'desktop.artifacts.refreshPreview': 'Refresh preview',
+  'desktop.artifacts.viewSource': 'View source',
   'desktop.artifacts.originalFile': 'Original file',
   'desktop.artifacts.webPreviewHint':
     'Scripts are disabled in previews. If content is missing, open the original link.',

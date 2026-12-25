@@ -55,6 +55,8 @@ On desktop, select a file link such as `[Report](weekly.md)` in a reply to previ
 
 The installed desktop app previews Markdown, HTML in a sandbox, UTF-8 text and source code up to 1 MiB. SVG opens as source. PNG, JPEG, GIF, WebP and WAV previews allow up to 16 MiB. Selecting a folder opens it. Installers, archives, other unsupported files and oversized files are shown in Finder or File Explorer. Selecting an installer never runs it.
 
+Open another supported file to keep both in tabs. Select the folder icon in the path bar to locate the file. Markdown and HTML previews can switch between the rendered page and its source.
+
 For a path outside the original folder, confirm the full path in the native dialog to show it once. This grants no read access. **Save as** copies a file without the chat upload size limit. For an external file, select the matching original in the system picker first. The app does not remember that selection for other actions.
 
 An assistant can place `![Diagram](<architecture diagram.png>)` between two paragraphs. The Runtime stores the original Markdown. Mobile and Web receive a reference such as `/v1/chat/conversations/c1/messages/m1/inline-images/0`. An inline illustration does not create an attachment or an artifact.

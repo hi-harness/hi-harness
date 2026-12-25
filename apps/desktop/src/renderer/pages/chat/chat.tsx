@@ -58,6 +58,7 @@ import {
   ArtifactPreviewPanel,
   artifactsByMessage,
   chatPreviewKey,
+  addPreviewTab,
   type ChatPreview,
 } from './cards/artifact-cards.js';
 import type { PreparedSessionReference } from '@hi-harness/contracts';
@@ -986,6 +987,7 @@ export function ChatView({
     [previewSelection, setPreviewSelection] = useState<{
       conversationId: string;
       artifact: ChatPreview;
+      tabs: ChatPreview[];
     }>(),
     [allRuns, setAllRuns] = useState(Boolean(embedded)),
     [visibleRunCount, setVisibleRunCount] = useState(30),
@@ -1926,6 +1928,9 @@ export function ChatView({
       : undefined;
   const artifactOpener = useRef<HTMLElement | null>(null);
   const artifactClose = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    artifactClose.current?.parentElement?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [selectedArtifact]);
   const stopRequested = useRef(false);
   useEffect(() => {
     if (!archiveRequest) return;
@@ -1976,7 +1981,11 @@ export function ChatView({
       if (!conversationId) return;
       artifactOpener.current = document.activeElement as HTMLElement | null;
       setRunsOpen(false);
-      setPreviewSelection({ conversationId, artifact });
+      setPreviewSelection((prev) => ({
+        conversationId,
+        artifact,
+        tabs: addPreviewTab(prev?.conversationId === conversationId ? prev.tabs : [], artifact),
+      }));
       requestAnimationFrame(() => artifactClose.current?.focus());
     },
     [conversationId],
@@ -4221,17 +4230,53 @@ export function ChatView({
           }}
         >
           <header className="chat-artifact-header">
-            <Icon name={'webUrl' in selectedArtifact ? 'globe' : 'file'} />
-            <strong data-ui-tooltip={selectedArtifact.title}>{selectedArtifact.title}</strong>
-            <button
-              ref={artifactClose}
-              type="button"
-              className="icon-button"
-              aria-label={t('desktop.chat.closeArtifactPreview')}
-              onClick={closeArtifact}
-            >
-              <Icon name="close" />
-            </button>
+            <div className="preview-tabs">
+              {previewSelection?.tabs.map((tab, index) => {
+                const active = tab === selectedArtifact;
+                return (
+                  <div key={chatPreviewKey(tab)} className="preview-tab" data-active={active}>
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      data-ui-tooltip={tab.title}
+                      onClick={() => setPreviewSelection({ ...previewSelection, artifact: tab })}
+                    >
+                      <Icon name={'webUrl' in tab ? 'globe' : 'file'} />
+                      <span>{tab.title}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={t('desktop.chat.closeArtifactPreview') + ' · ' + tab.title}
+                      ref={active ? artifactClose : undefined}
+                      onClick={() => {
+                        const tabs = previewSelection.tabs.filter((item) => item !== tab);
+                        if (!tabs.length) return closeArtifact();
+                        setPreviewSelection({
+                          ...previewSelection,
+                          tabs,
+                          artifact: active
+                            ? tabs[Math.min(index, tabs.length - 1)]!
+                            : selectedArtifact,
+                        });
+                        requestAnimationFrame(() =>
+                          artifactClose.current?.focus({ preventScroll: true }),
+                        );
+                      }}
+                    >
+                      <Icon name="close" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            {previewSelection && previewSelection.tabs.length > 1 && (
+              <IconButton
+                icon="close"
+                label={t('desktop.chat.closeArtifactPreview')}
+                onClick={closeArtifact}
+              />
+            )}
           </header>
           <ArtifactPreviewPanel
             key={chat.conversationId + ':' + chatPreviewKey(selectedArtifact)}

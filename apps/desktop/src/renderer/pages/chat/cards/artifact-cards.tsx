@@ -196,9 +196,16 @@ export function ArtifactPreviewContent({
 export type ChatPreview = ConversationArtifact | MessageLink;
 
 export function chatPreviewKey(item: ChatPreview) {
-  if ('id' in item) return item.id;
-  if ('webUrl' in item) return item.webUrl;
-  return item.messageId + ':' + item.offset;
+  if ('id' in item) return 'artifact:' + item.id;
+  if ('webUrl' in item) return 'web:' + item.webUrl;
+  return 'file:' + item.messageId + ':' + item.offset;
+}
+
+export function addPreviewTab(tabs: ChatPreview[], next: ChatPreview) {
+  const key = chatPreviewKey(next);
+  const found = tabs.findIndex((tab) => chatPreviewKey(tab) === key);
+  if (found < 0) return [...tabs, next];
+  return tabs.map((tab, index) => (index === found ? next : tab));
 }
 
 export function ArtifactPreviewPanel({
@@ -219,6 +226,7 @@ export function ArtifactPreviewPanel({
   const [error, setError] = useState('');
   const [expandedImage, setExpandedImage] = useState(false);
   const [openError, setOpenError] = useState('');
+  const [source, setSource] = useState(false);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     let active = true;
@@ -263,17 +271,33 @@ export function ArtifactPreviewPanel({
   return (
     <section className="artifact-preview" aria-label={t('desktop.artifacts.preview')}>
       <header>
-        <span>
-          {'id' in artifact
-            ? (artifact.subtype || artifact.type).toUpperCase()
-            : web
-              ? new URL(artifact.webUrl).hostname
-              : artifact.title.split('.').pop()?.toUpperCase()}
-        </span>
-        {web && (
-          <a href={artifact.webUrl} rel="noreferrer" data-ui-tooltip={artifact.webUrl}>
-            {t('desktop.artifacts.openOriginalLink')}
-          </a>
+        {web ? (
+          <>
+            <span data-ui-tooltip={artifact.webUrl}>{new URL(artifact.webUrl).hostname}</span>
+            <a href={artifact.webUrl} rel="noreferrer" data-ui-tooltip={artifact.webUrl}>
+              {t('desktop.artifacts.openOriginalLink')}
+            </a>
+          </>
+        ) : path ? (
+          <div className="preview-path message-markdown">
+            <FileReference path={path} fileScope={fileScope} toolbar>
+              <bdi>
+                {path.replaceAll('\\', '/').split('/').filter(Boolean).slice(-2).join(' / ')}
+              </bdi>
+            </FileReference>
+          </div>
+        ) : (
+          <span>{artifact.title}</span>
+        )}
+        {(preview?.kind === 'markdown' || preview?.kind === 'html') && (
+          <button
+            type="button"
+            className="preview-mode"
+            aria-pressed={source}
+            onClick={() => setSource(!source)}
+          >
+            {source ? t('desktop.artifacts.previewAction') : t('desktop.artifacts.viewSource')}
+          </button>
         )}
         <IconButton
           icon="refresh"
@@ -293,20 +317,17 @@ export function ArtifactPreviewPanel({
           <p>{t('desktop.artifacts.webPreviewHint')}</p>
         </div>
       ) : (
-        <div className="artifact-preview-body">
+        <div
+          key={revision}
+          className="artifact-preview-body"
+          data-kind={
+            source && (preview?.kind === 'markdown' || preview?.kind === 'html')
+              ? 'text'
+              : preview?.kind
+          }
+        >
           {'summary' in artifact && artifact.summary && (
             <p className="artifact-summary">{artifact.summary}</p>
-          )}
-          {path && (
-            <div className="artifact-location message-markdown">
-              <FileReference path={path} fileScope={fileScope}>
-                {desktopBridge()
-                  ? t('desktop.markdown.revealInFinder')
-                  : windowsHost()
-                    ? t('desktop.markdown.revealInExplorer')
-                    : t('desktop.markdown.copyPath')}
-              </FileReference>
-            </div>
           )}
           {'appCode' in artifact && artifact.appCode && (
             <p className="artifact-location">
@@ -321,6 +342,8 @@ export function ArtifactPreviewPanel({
           {openError && <FeedbackToast tone="danger">{openError}</FeedbackToast>}
           {error ? (
             <FeedbackToast tone="danger">{error}</FeedbackToast>
+          ) : source && (preview?.kind === 'markdown' || preview?.kind === 'html') ? (
+            <pre className="artifact-text">{preview.content}</pre>
           ) : preview ? (
             <ArtifactPreviewContent
               preview={preview}
