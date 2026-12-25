@@ -1080,23 +1080,13 @@ private final class DesktopTitlebarDragView: NSView {
             // No external stat or read. Only a native, one-shot user decision can reveal this path.
             guard absolute else { throw BridgeError(code: "invalid_request") }
             if method == "inspectChatFile" { return "reveal" }
-            if method == "downloadFile" {
-                let picker = NSOpenPanel()
-                picker.message = DesktopLanguage.text("请选择要另存的原文件：", "Select the original file to save a copy:") + "\n" + url.path
-                picker.allowsMultipleSelection = false
-                guard await picker.beginSheetModal(for: window) == .OK, let chosen = picker.url else { return ["cancelled": true] }
-                guard chosen.standardizedFileURL.path == url.path else { throw BridgeError(code: "file_outside_workspace") }
-                guard revision == identity.revision, let canonical = DesktopAttachmentFile.canonicalURL(chosen) else { throw BridgeError(code: "invalid_request") }
-                target = canonical
-            } else {
-                let alert = NSAlert()
-                alert.messageText = DesktopLanguage.text("在 Finder 中查看工作目录外的路径？", "Show a path outside the working folder in Finder?")
-                alert.informativeText = url.path
-                alert.addButton(withTitle: DesktopLanguage.text("取消", "Cancel"))
-                alert.addButton(withTitle: DesktopLanguage.text("在 Finder 中显示", "Show in Finder"))
-                guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn else { return NSNull() }
-                target = url
-            }
+            let alert = NSAlert()
+            alert.messageText = DesktopLanguage.text("在 Finder 中查看工作目录外的路径？", "Show a path outside the working folder in Finder?")
+            alert.informativeText = url.path
+            alert.addButton(withTitle: DesktopLanguage.text("取消", "Cancel"))
+            alert.addButton(withTitle: DesktopLanguage.text("在 Finder 中显示", "Show in Finder"))
+            guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn else { return NSNull() }
+            target = url
         } else if roots.contains(where: { $0.path == url.path }) {
             target = url
         } else {
@@ -1108,17 +1098,6 @@ private final class DesktopTitlebarDragView: NSView {
         guard FileManager.default.fileExists(atPath: target.path) else { throw BridgeError(code: "not_found") }
         if method == "inspectChatFile" {
             return try DesktopAttachmentFile.previewAction(target, limit: input["maxBytes"] as? Int ?? 0)
-        }
-        if method == "downloadFile" {
-            let expected = try DesktopAttachmentFile.regularFileIdentity(target)
-            let panel = NSSavePanel()
-            panel.nameFieldStringValue = target.lastPathComponent
-            guard await panel.beginSheetModal(for: window) == .OK, let destination = panel.url else { return ["cancelled": true] }
-            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-            try await Task.detached(priority: .utility) {
-                try DesktopAttachmentFile.copyRegularFile(target, to: destination, expected: expected)
-            }.value
-            return ["cancelled": false]
         }
         if try DesktopAttachmentFile.isFolder(target) {
             NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: target.path)
@@ -1573,8 +1552,8 @@ private final class DesktopTitlebarDragView: NSView {
                 return try DesktopAttachmentFile.save(data, name: name, root: root)
             }
             return NSNull()
-        case "readWorkspaceImage", "inspectChatFile", "downloadFile", "revealAuthorizedFile", "openLocalFile", "revealLocalFile":
-            let scoped = method == "inspectChatFile" || method == "downloadFile" || method == "revealAuthorizedFile" ||
+        case "readWorkspaceImage", "inspectChatFile", "revealAuthorizedFile", "openLocalFile", "revealLocalFile":
+            let scoped = method == "inspectChatFile" || method == "revealAuthorizedFile" ||
                 (method == "revealLocalFile" && input["conversationId"] != nil)
             guard let path = input["path"] as? String, !path.isEmpty, path.count <= 8192,
                   (scoped || path.hasPrefix("/")), !path.hasPrefix("//"),

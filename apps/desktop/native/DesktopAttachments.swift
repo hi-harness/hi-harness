@@ -196,7 +196,7 @@ enum DesktopAttachmentFile {
     static func read(_ url: URL, root: URL) throws -> Data {
         try read(url, roots: [root])
     }
-    static func canonicalURL(_ url: URL) -> URL? {
+    private static func canonicalURL(_ url: URL) -> URL? {
         // Foundation may shorten /private/var to /var, a symlink rejected by O_NOFOLLOW_ANY.
         guard let path = realpath(url.path, nil) else { return nil }
         defer { free(path) }
@@ -223,55 +223,6 @@ enum DesktopAttachmentFile {
     static func previewAction(_ target: URL, limit: Int) throws -> String {
         let meta = try target.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         return meta.isRegularFile == true && (meta.fileSize ?? Int.max) <= limit ? "preview" : "reveal"
-    }
-
-    struct FileIdentity: Equatable, Sendable {
-        let device: dev_t
-        let inode: ino_t
-    }
-
-    static func regularFileIdentity(_ url: URL) throws -> FileIdentity {
-        var info = stat()
-        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
-            throw BridgeError(code: "invalid_request")
-        }
-        return FileIdentity(device: info.st_dev, inode: info.st_ino)
-    }
-
-    // The destination is chosen by the user. Never truncate it before the copy succeeds.
-    static func copyRegularFile(_ target: URL, to destination: URL, expected: FileIdentity) throws {
-        let fd = Darwin.open(target.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
-        guard fd >= 0 else { throw BridgeError(code: "file_outside_workspace") }
-        let source = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? source.close() }
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-              expected == FileIdentity(device: info.st_dev, inode: info.st_ino) else {
-            throw BridgeError(code: "invalid_request")
-        }
-        var existing = stat()
-        if lstat(destination.path, &existing) == 0 {
-            guard existing.st_mode & S_IFMT == S_IFREG else { throw BridgeError(code: "invalid_request") }
-            if existing.st_dev == info.st_dev && existing.st_ino == info.st_ino { return }
-        }
-        let temp = destination.deletingLastPathComponent().appendingPathComponent(".hh-save-" + UUID().uuidString)
-        let out = Darwin.open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-        guard out >= 0 else { throw BridgeError(code: "save_failed") }
-        let writer = FileHandle(fileDescriptor: out, closeOnDealloc: true)
-        defer { try? writer.close(); try? FileManager.default.removeItem(at: temp) }
-        var remaining = info.st_size
-        while remaining > 0 {
-            try Task.checkCancellation()
-            guard let data = try source.read(upToCount: min(Int(remaining), 1024 * 1024)), !data.isEmpty else {
-                throw BridgeError(code: "save_failed")
-            }
-            try writer.write(contentsOf: data)
-            remaining -= off_t(data.count)
-        }
-        // Preserve quarantine and other file security metadata when saving a copy.
-        guard fcopyfile(fd, out, nil, copyfile_flags_t(COPYFILE_XATTR)) == 0 else { throw BridgeError(code: "save_failed") }
-        try writer.close()
-        guard rename(temp.path, destination.path) == 0 else { throw BridgeError(code: "save_failed") }
     }
 
     static func read(_ url: URL, roots: [URL]) throws -> Data {

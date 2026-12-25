@@ -276,27 +276,11 @@ export function FileReference({
       {(native || installedWindows()) && fileScope && 'conversationId' in fileScope && (
         <button
           type="button"
-          className="markdown-file-download"
+          className="markdown-file-copy"
           aria-label={t('desktop.markdown.copyPath')}
           onClick={() => void copyPath()}
         >
           <Icon name="copy" />
-        </button>
-      )}
-      {(native || installedWindows()) && !folder && fileScope && 'conversationId' in fileScope && (
-        <button
-          type="button"
-          className="markdown-file-download"
-          aria-label={t('desktop.markdown.downloadTitle', { name: String(path) })}
-          onClick={() =>
-            void import('../../../host/native-channels.js').then(({ downloadAuthorizedFile }) =>
-              downloadAuthorizedFile(fileScope, path).catch(() =>
-                showToast(t('desktop.markdown.downloadFailed'), 'danger'),
-              ),
-            )
-          }
-        >
-          {t('desktop.markdown.download')}
         </button>
       )}
     </span>

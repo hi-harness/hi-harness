@@ -38,20 +38,10 @@ struct BridgeError: Error { let code: String }
         try manager.createDirectory(at: outside, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: root); try? manager.removeItem(at: outside) }
         let large = root.appendingPathComponent("archive.dmg")
-        let copy = outside.appendingPathComponent("saved.dmg")
         try Data(repeating: 42, count: 21 * 1024 * 1024).write(to: large)
         let rootIsFolder = try DesktopAttachmentFile.isFolder(root)
         let action = try DesktopAttachmentFile.previewAction(large, limit: 1024 * 1024)
         precondition(rootIsFolder && action == "reveal")
-        let expected = try DesktopAttachmentFile.regularFileIdentity(large)
-        let sourceURL = DesktopAttachmentFile.resolve(large, within: [root])!
-        try DesktopAttachmentFile.copyRegularFile(sourceURL, to: copy, expected: expected)
-        precondition(manager.contentsEqual(atPath: large.path, andPath: copy.path))
-        do {
-            try DesktopAttachmentFile.copyRegularFile(root, to: copy, expected: expected)
-            fatalError("A directory must not overwrite a file")
-        } catch {}
-        precondition(manager.contentsEqual(atPath: large.path, andPath: copy.path))
         let gif = Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")!
         let saved = try DesktopAttachmentFile.save(gif, name: "动画 [1] #?.gif", root: root)
         precondition(saved["kind"] == "image")
@@ -107,16 +97,9 @@ struct BridgeError: Error { let code: String }
         let nested = folder.appendingPathComponent(secret.lastPathComponent)
         try original.write(to: nested)
         let canonical = DesktopAttachmentFile.resolve(nested, within: [root])!
-        let beforeSave = try DesktopAttachmentFile.regularFileIdentity(canonical)
-        try manager.moveItem(at: nested, to: folder.appendingPathComponent("old"))
-        try Data([1, 2]).write(to: nested)
-        rejects { try DesktopAttachmentFile.copyRegularFile(canonical, to: copy, expected: beforeSave) }
-        precondition(manager.contentsEqual(atPath: large.path, andPath: copy.path))
         try manager.removeItem(at: folder)
         try manager.createSymbolicLink(at: folder, withDestinationURL: outside)
         rejects { _ = try DesktopAttachmentFile.readResolved(canonical) }
-        rejects { try DesktopAttachmentFile.copyRegularFile(canonical, to: copy, expected: beforeSave) }
-        try manager.removeItem(at: copy)
         try manager.removeItem(at: root.appendingPathComponent(".hh-attachments"))
         try manager.createSymbolicLink(at: root.appendingPathComponent(".hh-attachments"), withDestinationURL: outside)
         rejects { _ = try DesktopAttachmentFile.save(gif, name: "escape.gif", root: root) }

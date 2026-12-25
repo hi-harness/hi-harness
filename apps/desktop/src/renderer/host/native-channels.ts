@@ -57,24 +57,6 @@ export async function routeChatFile(path: string, scope: FileScope, preview: () 
   return activateFileReference(path, scope);
 }
 
-export async function downloadAuthorizedFile(scope: FileScope, path: string): Promise<void> {
-  const native = desktopBridge();
-  if (!native && installedWindows()) {
-    await windowsRequest(
-      'windowsFile',
-      JSON.stringify({ method: 'downloadFile', identity: desktopIdentity(), ...scope, path }),
-    );
-    return;
-  }
-  if (!native) throw new Error('unavailable');
-  await native.postMessage({
-    method: 'downloadFile',
-    identity: desktopIdentity(),
-    ...scope,
-    path,
-  });
-}
-
 export type DesktopStatus = {
   notificationDatabase: string;
   verification: boolean;

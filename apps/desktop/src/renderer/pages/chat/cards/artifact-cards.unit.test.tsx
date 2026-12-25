@@ -118,6 +118,8 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
       />,
     );
   });
+  assert.equal(document.querySelectorAll('.preview-path button').length, 2);
+  assert.ok(document.querySelector('.preview-path .markdown-file-copy'));
   await act(async () => {
     document.querySelector<HTMLButtonElement>('button.markdown-file-link')!.click();
   });
@@ -226,8 +228,8 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
           ? ['inspectChatFile', 'revealAuthorizedFile']
           : ['revealAuthorizedFile'],
     );
-    if (file.endsWith('/'))
-      assert.equal(document.querySelectorAll('button.markdown-file-download').length, 1);
+    assert.equal(document.querySelectorAll('button').length, 2);
+    assert.ok(document.querySelector('button.markdown-file-copy'));
   }
   assert.equal(opened, 1);
   await act(async () =>
@@ -276,18 +278,9 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
       />,
     ),
   );
+  assert.equal(document.querySelectorAll('[role=menuitem]').length, 3);
   await act(async () => {
     document.querySelectorAll<HTMLButtonElement>('button')[2]!.click();
-  });
-  assert.deepEqual(calls.at(-1), {
-    method: 'downloadFile',
-    identity: null,
-    path,
-    conversationId: 'main',
-    artifactId: artifact.id,
-  });
-  await act(async () => {
-    document.querySelectorAll<HTMLButtonElement>('button')[3]!.click();
   });
   assert.deepEqual(calls.at(-1), {
     path,

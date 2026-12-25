@@ -44,22 +44,6 @@ export function FileMenuItems({
           {label}
         </button>
       ))}
-      {!/[\\/]$/.test(path) && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            void import('../../../host/native-channels.js')
-              .then(({ downloadAuthorizedFile }) =>
-                downloadAuthorizedFile({ conversationId, artifactId }, path),
-              )
-              .catch(() => onError(t('desktop.markdown.downloadFailed')));
-            onDismiss();
-          }}
-        >
-          {t('desktop.markdown.download')}
-        </button>
-      )}
       {onAddFile && (
         <button
           type="button"
