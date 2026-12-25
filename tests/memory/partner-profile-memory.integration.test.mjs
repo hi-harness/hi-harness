@@ -152,3 +152,28 @@ test('legacy goal preferences need corroboration before entering USER.md', async
   assert.equal(confirmed.preferenceScope, 'general');
   assert.match(await readFile(userFile, 'utf8'), /先给结论/);
 });
+
+test('explicit correction replaces a pending general preference without promoting it', async (t) => {
+  const { memory, userFile, remember } = await fixture(t, { wiki: true });
+  const initial = await remember('默认用中文回复。', 'pending-corr-1', {
+    sourcePatch: { sourceTime: '2026-12-07T09:00:00.000Z' },
+  });
+  assert.ok(initial);
+  assert.equal(initial.preferenceScope, 'situational');
+  assert.doesNotMatch(await readFile(userFile, 'utf8'), /中文回复/);
+
+  const corrected = await remember('把默认语言改为默认用英文回复。', 'pending-corr-2', {
+    quote: '默认用英文回复。',
+    sourcePatch: { sourceTime: '2026-12-07T10:00:00.000Z' },
+  });
+  assert.ok(corrected);
+  assert.equal(corrected.memoryId, initial.memoryId);
+  assert.match(corrected.content, /英文/);
+  assert.doesNotMatch(corrected.content, /中文/);
+  assert.equal(corrected.preferenceScope, 'situational');
+  assert.doesNotMatch(await readFile(userFile, 'utf8'), /英文/);
+  const stored = await memory.get(context, initial.memoryId);
+  assert.match(stored.content, /英文/);
+  assert.doesNotMatch(stored.content, /中文/);
+  assert.equal(stored.preferenceScope, 'situational');
+});
