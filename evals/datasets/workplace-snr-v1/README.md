@@ -1,10 +1,10 @@
 # Workplace Event-Stream Noise-Scaling Benchmark (`workplace-snr-v1`)
 
-An anonymized, strictly nested 180-day workplace event-stream benchmark designed to evaluate long-term agent memory under increasing signal-to-noise degradation (`30 ⊂ 200 ⊂ 1,000` turns).
+A synthetic, strictly nested 180-day workplace event-stream benchmark designed to evaluate long-term agent memory under increasing signal-to-noise degradation (`30 ⊂ 200 ⊂ 1,000` turns).
 
 ## Dataset Structure
 
-All three tiers share the exact same 18 evaluation questions (66 atomic rubric points) and 30 core turns spanning 180 simulated days, using fictional project, service, and team names:
+All three tiers share the exact same 18 evaluation questions (66 atomic rubric points) and 30 core turns spanning 180 simulated days, using synthetic project, service, and team names:
 
 - `tier_30/`: 30 core turns (`100%` signal, 0 distractors).
 - `tier_200/`: Exact superset of `tier_30` + 170 same-domain workplace distractors (`15%` signal).
