@@ -53,6 +53,15 @@ export class AntigravityDriver extends AcpSessionDriver {
     return args;
   }
 
+  protected override readonly modelStartupDiagnostic =
+    'failed to construct executor: plan model not specified; you must specify a valid model';
+
+  async prepareRun(nativeId: string): Promise<void> {
+    // Reject before dispatch so a retired worker never leaves the outcome unknown.
+    if (!this.sessions.has(nativeId))
+      throw new Error('Native session not bound. Resume the Antigravity session before retrying.');
+  }
+
   protected override mapFailureReason(error: unknown): RunFailureReason {
     const reason = super.mapFailureReason(error);
     if (reason !== 'runtime_failed') return reason;

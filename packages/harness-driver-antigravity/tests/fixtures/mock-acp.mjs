@@ -7,6 +7,10 @@ import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const fault = process.env.MOCK_MODEL_FAULT;
+const diagnostic =
+  'failed to construct executor: plan model not specified; you must specify a valid model';
+let resumed = false;
 const configOnly = process.env.MOCK_ACP_CONFIG_ONLY === '1';
 const noHttpMcp = process.env.MOCK_ACP_NO_HTTP_MCP === '1';
 const noImage = process.env.MOCK_ACP_NO_IMAGE === '1';
@@ -125,29 +129,31 @@ rl.on('line', async (line) => {
           id: msg.id,
           result: {
             sessionId: sid,
-            ...(configOnly
-              ? {
-                  configOptions: [
-                    {
-                      id: 'model',
-                      category: 'model',
-                      currentValue: currentModel,
-                      options: [
-                        { value: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
-                        { value: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' },
+            ...(fault === 'empty'
+              ? {}
+              : configOnly
+                ? {
+                    configOptions: [
+                      {
+                        id: 'model',
+                        category: 'model',
+                        currentValue: currentModel,
+                        options: [
+                          { value: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+                          { value: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' },
+                        ],
+                      },
+                    ],
+                  }
+                : {
+                    models: {
+                      currentModelId: currentModel,
+                      availableModels: [
+                        { modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+                        { modelId: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' },
                       ],
                     },
-                  ],
-                }
-              : {
-                  models: {
-                    currentModelId: currentModel,
-                    availableModels: [
-                      { modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
-                      { modelId: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' },
-                    ],
-                  },
-                }),
+                  }),
             modes: {
               currentModeId: currentMode,
               availableModes: [
@@ -161,6 +167,13 @@ rl.on('line', async (line) => {
         break;
       }
       case 'session/resume': {
+        resumed = true;
+        if (fault === 'once') currentModel = 'different-default';
+        if (fault === 'disconnect') process.exit(1);
+        if (fault === 'cancel') {
+          appendFileSync(process.env.MOCK_ACP_PROMPT_LOG, '"resuming"\n');
+          break;
+        }
         const sid = msg.params?.sessionId;
         sessions.set(sid, {
           cwd: msg.params?.cwd,
@@ -227,7 +240,8 @@ rl.on('line', async (line) => {
         const sid = msg.params?.sessionId;
         const blocks = Array.isArray(msg.params?.prompt) ? msg.params.prompt : [];
         if (process.env.MOCK_ACP_PROMPT_LOG) {
-          appendFileSync(process.env.MOCK_ACP_PROMPT_LOG, JSON.stringify(blocks) + '\n');
+          const entry = fault === 'once' ? { pid: process.pid, sid, blocks } : blocks;
+          appendFileSync(process.env.MOCK_ACP_PROMPT_LOG, JSON.stringify(entry) + '\n');
         }
         const text = blocks.find((b) => b?.type === 'text')?.text ?? '';
         const session = sessions.get(sid);
@@ -239,6 +253,29 @@ rl.on('line', async (line) => {
               observer: Boolean(process.env.HH_AGY_ACTIVITY_PIPE),
             }),
           );
+
+        if (
+          fault &&
+          text === 'Hello' &&
+          fault !== 'empty' &&
+          !(resumed && ['once', 'rpc'].includes(fault))
+        ) {
+          const update = (update) =>
+            send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update } });
+          const emit = (text) =>
+            update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+          if (fault === 'rpc') {
+            send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: diagnostic } });
+            break;
+          }
+          if (fault === 'tool')
+            update({ sessionUpdate: 'tool_call', toolCallId: 'example', status: 'completed' });
+          emit(diagnostic.slice(0, 24));
+          emit(diagnostic.slice(24));
+          if (fault === 'quote') emit(' — this is the error you asked about.');
+          send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+          break;
+        }
 
         // Handle mid-turn steering when a prompt is already active on this session.
         if (activePromptId !== null && activePromptSessionId === sid) {
@@ -259,6 +296,21 @@ rl.on('line', async (line) => {
             });
           const unsupported =
             "Can't add this prompt to session " + sid + ': steering not supported';
+          if (text === 'STEER_AFTER_MODEL_TEXT') {
+            emit(diagnostic);
+            complete(activePromptId, 'end_turn');
+            emit('Follow-up answer');
+            complete(msg.id, 'end_turn');
+            activePromptId = null;
+            return;
+          }
+          if (text === 'STEER_AFTER_MODEL_FAILURE') {
+            clearTimeout(cancelTimer);
+            deny(activePromptId, diagnostic);
+            complete(msg.id, 'end_turn');
+            activePromptId = null;
+            return;
+          }
           if (text === 'BATCHED_REJECTION') {
             clearTimeout(cancelTimer);
             const frames = [
@@ -694,7 +746,7 @@ rl.on('line', async (line) => {
               sessionId: sid,
               update: {
                 sessionUpdate: 'agent_message_chunk',
-                content: { type: 'text', text: 'MCP=' + toolText },
+                content: { type: 'text', text: fault === 'mcp' ? diagnostic : 'MCP=' + toolText },
               },
             },
           });

@@ -1098,3 +1098,158 @@ test('Antigravity includes cachedReadTokens in total inputTokens for usage updat
 
   await harness.closeSession(session.id);
 });
+
+for (const fault of ['empty', 'once', 'rpc', 'persistent', 'tool', 'quote', 'disconnect']) {
+  test('Antigravity model startup: ' + fault, async (t) => {
+    const prompts = recordPrompts(t);
+    const harness = createScriptedHarness({
+      env: { MOCK_MODEL_FAULT: fault, MOCK_ACP_PROMPT_LOG: prompts.env.MOCK_ACP_PROMPT_LOG },
+    });
+    t.after(() => harness.dispose());
+    const session = await harness.createConversation({
+      model: { id: 'claude-opus-5-5-high' },
+      permission: 'auto',
+    });
+    const handle = harness.startRun(session.id, 'Hello');
+    let streamed = '';
+    let tools = 0;
+    for await (const event of handle.events()) {
+      if (event.type === 'text.delta') streamed += event.text;
+      if (event.type === 'tool.started') tools++;
+    }
+    const result = await handle.result;
+    if (['persistent', 'tool', 'disconnect'].includes(fault)) {
+      assert.equal(result.status, 'failed');
+      assert.match(result.failureDetails, /plan model not specified/);
+      assert.equal(tools, fault === 'tool' ? 1 : 0);
+    } else {
+      assert.equal(result.status, 'completed');
+      assert.match(
+        result.text,
+        fault === 'quote'
+          ? /plan model not specified.*you asked about/
+          : /model=claude-opus-5-5-high mode=accept-edits.*msg=Hello/,
+      );
+    }
+    assert.equal(streamed, result.text);
+    const attempts = prompts.read();
+    assert.equal(attempts.length, ['once', 'rpc', 'persistent'].includes(fault) ? 2 : 1);
+    if (fault === 'once') {
+      assert.notEqual(attempts[0].pid, attempts[1].pid);
+      assert.equal(attempts[0].sid, session.nativeId);
+      assert.equal(attempts[1].sid, session.nativeId);
+      assert.deepEqual(attempts[0].blocks, attempts[1].blocks);
+      await harness.setSessionModel(session.id);
+      assert.match((await harness.run(session.id, 'Next')).text, /model=gemini-4-neon-high/);
+    } else assert.deepEqual(attempts.at(-1), attempts[0]);
+    if (fault === 'persistent') {
+      await assert.rejects(harness.run(session.id, 'Next'), /resume/i);
+      assert.ok(!harness.getSession(session.id).outcomeUnknown);
+      const resumed = await harness.resumeSession(session, {
+        model: { id: 'claude-opus-5-5-high' },
+        permission: 'auto',
+      });
+      assert.equal((await harness.run(resumed.id, 'Next')).status, 'completed');
+    }
+  });
+}
+
+test('Antigravity discards a session when an unconfirmed model cannot be selected', async (t) => {
+  const harness = createScriptedHarness({
+    env: { MOCK_MODEL_FAULT: 'empty', MOCK_REJECT_MODEL: 'missing' },
+  });
+  t.after(() => harness.dispose());
+  await assert.rejects(
+    harness.createConversation({ model: { id: 'missing' } }),
+    /Unknown model ID/,
+  );
+  await assert.rejects(harness.createConversation(), /plan model not specified/);
+  const next = await harness.createConversation({ model: { id: 'available' } });
+  assert.match((await harness.run(next.id, 'Hello')).text, /model=available/);
+});
+
+test('Antigravity never replays after a host MCP invocation without ACP tool updates', async (t) => {
+  const harness = createScriptedHarness({ env: { MOCK_MODEL_FAULT: 'mcp' } });
+  t.after(() => harness.dispose());
+  let calls = 0;
+  harness.mount({
+    id: 'echo',
+    version: '1.0.0',
+    tools: [
+      {
+        name: 'echo_tool',
+        description: 'Echo',
+        inputSchema: { type: 'object' },
+        execute: async () => ++calls,
+      },
+    ],
+  });
+  const session = await harness.createConversation();
+  const result = await harness.run(session.id, 'CALL_MCP');
+  assert.equal(result.status, 'failed');
+  assert.equal(calls, 1);
+});
+
+test(
+  'Antigravity interrupt during worker replacement prevents replay',
+  { timeout: 5000 },
+  async (t) => {
+    const prompts = recordPrompts(t);
+    const harness = createScriptedHarness({
+      env: { MOCK_MODEL_FAULT: 'cancel', MOCK_ACP_PROMPT_LOG: prompts.env.MOCK_ACP_PROMPT_LOG },
+    });
+    t.after(() => harness.dispose());
+    const session = await harness.createConversation();
+    const handle = harness.startRun(session.id, 'Hello');
+    await handle.accepted;
+    for (let i = 0; i < 150; i++) {
+      if (existsSync(prompts.env.MOCK_ACP_PROMPT_LOG) && prompts.read().at(-1) === 'resuming')
+        break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(prompts.read().at(-1), 'resuming');
+    await harness.interrupt(handle.id);
+    assert.equal((await handle.result).status, 'cancelled');
+    assert.equal(prompts.read().length, 2);
+  },
+);
+
+test(
+  'Antigravity keeps the confirmed default and session approval across recovery',
+  { timeout: 5000 },
+  async (t) => {
+    const harness = createScriptedHarness({ env: { MOCK_MODEL_FAULT: 'once' } });
+    t.after(() => harness.dispose());
+    const session = await harness.createConversation();
+    const first = harness.startRun(session.id, 'NEED_PERMISSION');
+    const approval = await waitForEvent(first, (e) => e.type === 'approval.requested');
+    await harness.respondApproval(first.id, approval.request.id, 'allow-session');
+    assert.equal((await first.result).text, 'APPROVED');
+    assert.match((await harness.run(session.id, 'Hello')).text, /model=gemini-4-neon-high/);
+    assert.equal((await harness.run(session.id, 'NEED_PERMISSION')).text, 'APPROVED');
+  },
+);
+
+test('Antigravity keeps a startup RPC failure even if a steer was accepted', async (t) => {
+  const prompts = recordPrompts(t);
+  const harness = createScriptedHarness({ env: prompts.env });
+  t.after(() => harness.dispose());
+  const session = await harness.createConversation();
+  const handle = harness.startRun(session.id, 'STEERABLE');
+  await waitForEvent(handle, (e) => e.type === 'text.delta');
+  assert.equal((await harness.steer(handle.id, 'STEER_AFTER_MODEL_FAILURE')).status, 'accepted');
+  assert.equal((await handle.result).status, 'failed');
+  assert.equal(prompts.read().length, 2);
+});
+
+test('Antigravity keeps a standalone startup error separate from a subsequent steer reply', async (t) => {
+  const prompts = recordPrompts(t);
+  const harness = createScriptedHarness({ env: prompts.env });
+  t.after(() => harness.dispose());
+  const session = await harness.createConversation();
+  const handle = harness.startRun(session.id, 'HANG');
+  await handle.accepted;
+  await harness.steer(handle.id, 'STEER_AFTER_MODEL_TEXT');
+  assert.equal((await handle.result).status, 'failed');
+  assert.equal(prompts.read().length, 2);
+});
