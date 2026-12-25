@@ -1260,6 +1260,23 @@ for (const fault of [
   });
 }
 
+test('Antigravity accepts model and instruction changes after a retired model worker', async (t) => {
+  const harness = createScriptedHarness({ env: { MOCK_MODEL_FAULT: 'persistent' } });
+  t.after(() => harness.dispose());
+  const session = await harness.createConversation();
+  assert.equal((await harness.run(session.id, 'Hello')).status, 'failed');
+  const model = await harness.setSessionModel(session.id, { id: 'claude-opus-5-5-high' });
+  assert.equal(model.nativeId, session.nativeId);
+  assert.match((await harness.run(session.id, 'Next')).text, /model=claude-opus-5-5-high/);
+  assert.equal((await harness.run(session.id, 'Hello')).status, 'failed');
+  const updated = await harness.setSessionSystemPrompt(session.id, 'SYS_NEW');
+  assert.equal(updated.nativeId, session.nativeId);
+  assert.match(
+    (await harness.run(session.id, 'Again')).text,
+    /model=claude-opus-5-5-high .*sys=SYS_NEW/,
+  );
+});
+
 test('Antigravity discards a session when an unconfirmed model cannot be selected', async (t) => {
   const harness = createScriptedHarness({
     env: { MOCK_MODEL_FAULT: 'empty', MOCK_REJECT_MODEL: 'missing' },

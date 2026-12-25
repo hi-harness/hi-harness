@@ -1386,9 +1386,13 @@ export abstract class AcpSessionDriver implements DriverPort {
   async setSystemPrompt(nativeId: string, systemPrompt: string): Promise<void> {
     const session = this.sessions.get(nativeId);
     if (!session) throw new Error('Native session not found');
-    if (session.quarantined) throw new Error(`${this.label} session retired after cancellation`);
     if (session.run) throw new Error(`${this.label} session busy`);
     const nextSnapshot: Snapshot = { ...session.snapshot, systemPrompt };
+    if (session.quarantined === 'model') {
+      await this.track(this.open(nextSnapshot, nativeId, session));
+      return;
+    }
+    if (session.quarantined) throw new Error(`${this.label} session retired after cancellation`);
     if (session.activeSystemPrompt === systemPrompt && session.client.alive) {
       session.snapshot = nextSnapshot;
       return;
@@ -1420,7 +1424,7 @@ export abstract class AcpSessionDriver implements DriverPort {
     if (!session) throw new Error('Native session not bound');
     // The prior run is finished. Resume its configuration, never its prompt.
     if (session.quarantined === 'model' && !session.run)
-      await this.replaceWorker(nativeId, session, undefined);
+      await this.track(this.open(session.snapshot, nativeId, session));
   }
 
   // Only a previously bound worker can be stale. open() never recurses on selection failure.
@@ -1481,8 +1485,15 @@ export abstract class AcpSessionDriver implements DriverPort {
   async setModel(nativeId: string, model?: ModelSelection): Promise<void> {
     let session = this.sessions.get(nativeId);
     if (!session) throw new Error('Native session not found');
-    if (session.quarantined) throw new Error(`${this.label} session retired after cancellation`);
     if (session.run) throw new Error(`${this.label} session busy`);
+    if (session.quarantined === 'model') {
+      const snapshot = { ...session.snapshot };
+      if (model) snapshot.model = model;
+      else delete snapshot.model;
+      await this.track(this.open(snapshot, nativeId, session));
+      return;
+    }
+    if (session.quarantined) throw new Error(`${this.label} session retired after cancellation`);
     const requested = model ?? (this.options.model ? { id: this.options.model } : undefined);
     const target = requested
       ? this.resolveNativeModelId(requested, session.nativeModels)
