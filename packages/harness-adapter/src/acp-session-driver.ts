@@ -1785,14 +1785,16 @@ export abstract class AcpSessionDriver implements DriverPort {
       session.bridge?.activate(invoke);
     };
     const attachReplacement = (message: string) => {
-      if (
-        run.cancelled ||
-        this.disposed ||
-        (inputBlocks?.some((block) => block.type === 'image') &&
-          !session.capabilities?.promptCapabilities?.image)
-      ) {
+      if (run.cancelled || this.disposed) {
         session.quarantined = 'cancelled';
         throw new Error(message);
+      }
+      // A text-only replacement is still usable for subsequent turns.
+      if (
+        inputBlocks?.some((block) => block.type === 'image') &&
+        !session.capabilities?.promptCapabilities?.image
+      ) {
+        throw new Error('Replacement ACP session does not support image input');
       }
       attach();
     };

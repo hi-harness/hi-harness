@@ -1,7 +1,14 @@
 import { execSync } from 'node:child_process';
 import { connect } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { readdirSync, appendFileSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import {
+  existsSync,
+  readdirSync,
+  appendFileSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
@@ -13,7 +20,9 @@ const diagnostic =
 let resumed = false;
 const configOnly = process.env.MOCK_ACP_CONFIG_ONLY === '1';
 const noHttpMcp = process.env.MOCK_ACP_NO_HTTP_MCP === '1';
-const noImage = process.env.MOCK_ACP_NO_IMAGE === '1';
+const noImage =
+  process.env.MOCK_ACP_NO_IMAGE === '1' ||
+  (process.env.MOCK_ACP_NO_IMAGE === 'after-prompt' && existsSync(process.env.MOCK_ACP_PROMPT_LOG));
 const noAgyMeta = process.env.MOCK_ACP_NO_AGY_META === '1';
 const steerMetaFalse = process.env.MOCK_ACP_STEER_META_FALSE === '1';
 const rejectSteer = process.env.MOCK_ACP_REJECT_STEER === '1';

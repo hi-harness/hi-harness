@@ -1260,6 +1260,28 @@ for (const fault of [
   });
 }
 
+test('Antigravity keeps text turns available if the replacement loses image support', async (t) => {
+  const prompts = recordPrompts(t);
+  const harness = createScriptedHarness({
+    env: { ...prompts.env, MOCK_MODEL_FAULT: 'once', MOCK_ACP_NO_IMAGE: 'after-prompt' },
+  });
+  t.after(() => harness.dispose());
+  const session = await harness.createConversation();
+  const inputBlocks = [
+    { type: 'text', text: 'Hello' },
+    { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' },
+  ];
+  assert.equal((await harness.run(session.id, 'Hello', { inputBlocks })).status, 'failed');
+  assert.equal((await harness.run(session.id, 'Next')).status, 'completed');
+  assert.deepEqual(
+    prompts.read().map(({ sid, blocks }) => [sid, blocks]),
+    [
+      [session.nativeId, inputBlocks],
+      [session.nativeId, [{ type: 'text', text: 'Next' }]],
+    ],
+  );
+});
+
 test('Antigravity accepts model and instruction changes after a retired model worker', async (t) => {
   const harness = createScriptedHarness({ env: { MOCK_MODEL_FAULT: 'persistent' } });
   t.after(() => harness.dispose());
