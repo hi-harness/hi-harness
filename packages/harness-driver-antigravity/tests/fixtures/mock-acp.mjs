@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-const fault = process.env.MOCK_MODEL_FAULT;
+
 const diagnostic =
   '\n⚠ failed to construct executor: plan model not specified; you must specify a valid model\n';
 let resumed = false;
@@ -24,6 +24,8 @@ const hasProcessPerSession = process.argv.includes('--process-per-session');
 let currentModel = 'gemini-4-neon-high';
 const arg = (name) =>
   process.argv.includes(name) ? process.argv[process.argv.lastIndexOf(name) + 1] : undefined;
+const recoveryLog = arg('--recovery-log');
+const fault = recoveryLog ? 'persistent' : process.env.MOCK_MODEL_FAULT;
 const root = arg('--gemini-dir') ?? join(homedir(), '.gemini');
 const app = join(root, 'antigravity-cli');
 const settingsPath = join(app, arg('--cli_dir_name') ?? '', 'settings.json');
@@ -189,6 +191,15 @@ rl.on('line', async (line) => {
       }
       case 'session/resume': {
         resumed = true;
+        if (recoveryLog) appendFileSync(recoveryLog + '.resumes', msg.params.sessionId + '\n');
+        if (recoveryLog && readFileSync(recoveryLog + '.state', 'utf8') === 'down') {
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: { code: -32603, message: 'Resume unavailable' },
+          });
+          break;
+        }
         if (fault?.startsWith('stale'))
           appendFileSync(
             process.env.MOCK_ACP_PROMPT_LOG,
@@ -276,6 +287,17 @@ rl.on('line', async (line) => {
         }
         const text = blocks.find((b) => b?.type === 'text')?.text ?? '';
         const session = sessions.get(sid);
+        const message = recoveryLog
+          ? blocks
+              .flatMap((b) => b.text?.split('\n') ?? [])
+              .findLast((line) => line.startsWith('recovery:'))
+              ?.slice('recovery:'.length)
+          : text;
+        if (recoveryLog)
+          appendFileSync(
+            recoveryLog,
+            JSON.stringify({ sid, text: message, pid: process.pid }) + '\n',
+          );
         if (arg('--activity-log'))
           writeFileSync(
             arg('--activity-log'),
@@ -287,7 +309,7 @@ rl.on('line', async (line) => {
 
         if (
           fault &&
-          text === 'Hello' &&
+          message === 'Hello' &&
           fault !== 'empty' &&
           !(
             resumed &&
@@ -1033,9 +1055,10 @@ rl.on('line', async (line) => {
               sessionUpdate: 'agent_message_chunk',
               content: {
                 type: 'text',
-                text: arg('--activity-log')
-                  ? 'OK'
-                  : `model=${currentModel} mode=${currentMode} pps=${hasProcessPerSession ? 1 : 0} sys=${session?.systemPrompt ?? ''} msg=${text}`,
+                text:
+                  recoveryLog || arg('--activity-log')
+                    ? 'OK'
+                    : `model=${currentModel} mode=${currentMode} pps=${hasProcessPerSession ? 1 : 0} sys=${session?.systemPrompt ?? ''} msg=${text}`,
               },
             },
           },

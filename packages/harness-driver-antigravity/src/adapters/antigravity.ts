@@ -65,10 +65,8 @@ export class AntigravityDriver extends AcpSessionDriver {
     return error instanceof AcpRpcError && isStaleModelError(error.message, requested);
   }
 
-  async prepareRun(nativeId: string): Promise<void> {
-    // Reject before dispatch so a retired worker never leaves the outcome unknown.
-    if (!this.sessions.has(nativeId))
-      throw new Error('Native session not bound. Resume the Antigravity session before retrying.');
+  prepareRun(nativeId: string): Promise<void> {
+    return this.prepareModelRecovery(nativeId);
   }
 
   protected override mapFailureReason(error: unknown): RunFailureReason {

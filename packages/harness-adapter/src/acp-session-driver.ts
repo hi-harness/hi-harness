@@ -658,7 +658,7 @@ export interface AcpManagedSession {
   activePermission?: Snapshot['permission'];
   activeSystemPrompt: string;
   pendingSystemPrompt?: string;
-  quarantined?: boolean;
+  quarantined?: 'model' | 'cancelled' | 'timeout';
   allowedKinds: Set<'command' | 'file-change' | 'tool'>;
   run?: {
     id: string;
@@ -1415,6 +1415,14 @@ export abstract class AcpSessionDriver implements DriverPort {
     }
   }
 
+  protected async prepareModelRecovery(nativeId: string): Promise<void> {
+    const session = this.sessions.get(nativeId);
+    if (!session) throw new Error('Native session not bound');
+    // The prior run is finished. Resume its configuration, never its prompt.
+    if (session.quarantined === 'model' && !session.run)
+      await this.replaceWorker(nativeId, session, undefined);
+  }
+
   // Only a previously bound worker can be stale. open() never recurses on selection failure.
   private async replaceWorker(
     nativeId: string,
@@ -1424,7 +1432,7 @@ export abstract class AcpSessionDriver implements DriverPort {
   ): Promise<AcpManagedSession> {
     if (this.sessions.get(nativeId) !== previous)
       throw new Error('ACP session changed during recovery');
-    previous.quarantined = true;
+    previous.quarantined = 'model';
     delete previous.client.onPromptResult;
     delete previous.client.onNotification;
     delete previous.client.onServerRequest;
@@ -1440,7 +1448,6 @@ export abstract class AcpSessionDriver implements DriverPort {
         throw new Error('ACP session changed during recovery');
       return next;
     } catch (error) {
-      if (this.sessions.get(nativeId) === previous) this.sessions.delete(nativeId);
       await previous.client.stop().catch(() => {});
       throw error;
     }
@@ -1568,7 +1575,7 @@ export abstract class AcpSessionDriver implements DriverPort {
         clearTimeout(idleTimer);
         if (!run.finished && (run.cancelled || run.approvals.size === 0)) {
           idleTimer = setTimeout(() => {
-            session.quarantined = true;
+            session.quarantined = 'timeout';
             void session.client.stop('runtime_timeout').catch(() => {});
           }, idleTimeoutMs);
         }
@@ -1589,7 +1596,7 @@ export abstract class AcpSessionDriver implements DriverPort {
         // preventing late ACP notifications from leaking into a subsequent turn on this session.
         cancelTimer = setTimeout(() => {
           if (run.finished) return;
-          session.quarantined = true;
+          session.quarantined = 'cancelled';
           void session.client.stop('runtime_timeout').catch(() => {});
         }, cancelTimeoutMs);
         session.client.notify('session/cancel', { sessionId: nativeId });
@@ -1773,7 +1780,7 @@ export abstract class AcpSessionDriver implements DriverPort {
         (inputBlocks?.some((block) => block.type === 'image') &&
           !session.capabilities?.promptCapabilities?.image)
       ) {
-        session.quarantined = true;
+        session.quarantined = 'cancelled';
         throw new Error(message);
       }
       attach();
@@ -1862,7 +1869,7 @@ export abstract class AcpSessionDriver implements DriverPort {
 
         if (candidate?.failure?.error instanceof AcpTransportError) throw candidate.failure.error;
         if (startupFailed && !run.cancelled) {
-          session.quarantined = true;
+          session.quarantined = 'model';
           startupText = false;
           if (diagnostic.matches(held)) text = held = '';
           if (!replaySafe || candidate || run.steering || run.pendingSteer)
@@ -1987,7 +1994,8 @@ export abstract class AcpSessionDriver implements DriverPort {
       session.bridge?.deactivate();
       delete session.run;
       if (session.quarantined) {
-        if (this.sessions.get(nativeId) === session) this.sessions.delete(nativeId);
+        if (session.quarantined !== 'model' && this.sessions.get(nativeId) === session)
+          this.sessions.delete(nativeId);
         await session.bridge?.close().catch(() => {});
         await session.client.stop().catch(() => {});
       }

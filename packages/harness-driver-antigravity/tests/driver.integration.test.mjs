@@ -1251,13 +1251,11 @@ for (const fault of [
       assert.match((await harness.run(session.id, 'Next')).text, /model=gemini-4-neon-high/);
     } else assert.deepEqual(attempts.at(-1), attempts[0]);
     if (fault === 'persistent') {
-      await assert.rejects(harness.run(session.id, 'Next'), /resume/i);
+      const next = await harness.run(session.id, 'Next');
+      assert.equal(next.status, 'completed');
+      assert.match(next.text, /model=claude-opus-5-5-high/);
       assert.ok(!harness.getSession(session.id).outcomeUnknown);
-      const resumed = await harness.resumeSession(session, {
-        model: { id: 'claude-opus-5-5-high' },
-        permission: 'auto',
-      });
-      assert.equal((await harness.run(resumed.id, 'Next')).status, 'completed');
+      assert.equal(prompts.read().length, 3);
     }
   });
 }
@@ -1395,7 +1393,8 @@ for (const [target, reported, config, expected] of [
     }
     if (expected === 'ok')
       assert.match((await harness.run(session.id, 'Next')).text, /model=next /);
-    if (expected === 'persistent') await assert.rejects(harness.run(session.id, 'Next'), /resume/i);
+    if (expected === 'persistent')
+      assert.equal((await harness.run(session.id, 'Next')).status, 'completed');
   });
 }
 
