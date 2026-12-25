@@ -1462,7 +1462,18 @@ export const zhCN = {
   'settings.harnessSettings.cliFailed': '登录未完成，请重试或在服务主机运行下方命令。',
   'settings.harnessSettings.cliCheck': '检查登录',
   'settings.harnessSettings.cliLogin': '登录 Antigravity',
-  'settings.harnessSettings.cliWaiting': '请在浏览器完成登录，随后将自动复检。',
+  'settings.harnessSettings.cliRefreshFailed':
+    '未能刷新 Antigravity 的认证设置，请检查服务主机上的缓存权限，再点击“检查登录”。',
+  'settings.harnessSettings.cliOpen': '打开浏览器登录',
+  'settings.harnessSettings.cliLink': '复制登录链接',
+  'settings.harnessSettings.cliPaste': '粘贴浏览器显示的授权码或回调页面完整链接',
+  'settings.harnessSettings.cliSubmit': '提交完成登录',
+  'settings.harnessSettings.cliCancel': '取消',
+  'settings.harnessSettings.cliVerifying': '正在验证登录…',
+  'settings.harnessSettings.cliInvalid': '请输入单行授权码或完整的 Antigravity 回调链接。',
+  'settings.harnessSettings.cliBusy': '已有登录操作正在进行，请稍后重试。',
+  'settings.harnessSettings.cliExpired': '登录已超时，请重新登录。',
+  'settings.harnessSettings.cliSteps': '请在 5 分钟内完成以下两步。请勿分享登录链接或授权码。',
   'settings.harnessSettings.cliHost': '在服务主机运行此命令登录，然后点击“检查登录”。',
   'settings.harnessSettings.cliCopy': '复制登录命令',
   'settings.harnessSettings.modelResponded': '模型已响应',
@@ -5647,8 +5658,21 @@ export const en = {
     'Sign-in did not finish. Retry or run the command below on the Runtime host.',
   'settings.harnessSettings.cliCheck': 'Check sign-in',
   'settings.harnessSettings.cliLogin': 'Sign in to Antigravity',
-  'settings.harnessSettings.cliWaiting':
-    'Finish signing in in your browser. Sign-in will be checked again automatically.',
+  'settings.harnessSettings.cliRefreshFailed':
+    'Could not refresh Antigravity credentials. Check cache permissions on the Runtime host, then select Check sign-in.',
+  'settings.harnessSettings.cliOpen': 'Open browser to sign in',
+  'settings.harnessSettings.cliLink': 'Copy sign-in link',
+  'settings.harnessSettings.cliPaste':
+    'Paste the authorization code or the full callback URL from your browser',
+  'settings.harnessSettings.cliSubmit': 'Submit to finish sign-in',
+  'settings.harnessSettings.cliCancel': 'Cancel',
+  'settings.harnessSettings.cliVerifying': 'Verifying sign-in…',
+  'settings.harnessSettings.cliInvalid':
+    'Enter a single code or the full Antigravity callback URL.',
+  'settings.harnessSettings.cliBusy': 'Another sign-in operation is in progress. Try again later.',
+  'settings.harnessSettings.cliExpired': 'Sign-in timed out. Start again.',
+  'settings.harnessSettings.cliSteps':
+    'Complete both steps within five minutes. Keep the link and code private.',
   'settings.harnessSettings.cliHost':
     'Run this command on the Runtime host, then click Check sign-in.',
   'settings.harnessSettings.cliCopy': 'Copy sign-in command',

@@ -2886,8 +2886,6 @@ async function startWithProvider(
         discover: (kind) => installs.discover(kind),
         localRuntime: localGatewayHost,
       });
-    const interactiveLogin =
-      localGatewayHost && !config.gateway.publicUrl && dependencies.desktopOwned === true;
     const googleSetup = (kind: 'antigravity' | 'gemini') =>
       installs &&
       createGeminiSetupManager({
@@ -2895,7 +2893,6 @@ async function startWithProvider(
         directory: config.storage.dataRoot,
         discover: (target) => installs.discover(target),
         localRuntime: localGatewayHost,
-        interactiveLogin,
         invalidate: async () => {
           await nativeRuntime?.runtimes.invalidateManagedCredentials(kind);
         },
@@ -3007,7 +3004,7 @@ async function startWithProvider(
             : keySetups[kind]!.status(kind, canManage),
         startConfigure: () => dshSetup!.startDshConfigure(true),
         cancelConfigure: () => dshSetup!.cancelDshConfigure(true),
-        antigravityLogin: (action) => keySetups.antigravity!.login.run(action),
+        antigravityLogin: (input, owner) => keySetups.antigravity!.login.run(input, owner),
         configureGemini: (input, kind) => keySetups[kind]!.configure(input, true),
       };
     const { sidechatTitleSettings, outputReviewModels } =

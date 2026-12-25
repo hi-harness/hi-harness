@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createAntigravityLogin, loginCommand } from '../dist/install/antigravity-login.js';
 
-async function fixture(t, responses, interactive = true) {
+async function fixture(t, responses, timeoutMs, onSignedIn = async () => {}) {
   const dir = await mkdtemp(join(tmpdir(), 'agy fixture-'));
   const file = join(dir, 'cli.cjs');
   await writeFile(
@@ -18,34 +18,72 @@ async function fixture(t, responses, interactive = true) {
     calls.push(process.argv.slice(2));
     fs.writeFileSync(log, JSON.stringify(calls));
     console.error(message);
+    if(process.argv[2]==='acp' && code===0){
+      let answer='';
+      process.stdin.setEncoding('utf8').on('data',s=>answer+=s).on('end',()=>{
+        fs.writeFileSync(log+'.answer',answer);
+        if(message.includes('hang'))setInterval(()=>{},1000);
+      });
+    }
     process.exitCode = code;
   `,
   );
   const manager = createAntigravityLogin(
     async () => ({ command: process.execPath, args: [file] }),
-    interactive,
+    onSignedIn,
+    timeoutMs,
   );
   t.after(async () => {
     await manager.dispose();
     await rm(dir, { recursive: true, force: true });
   });
-  return { run: manager.run, calls: async () => JSON.parse(await readFile(file + '.log', 'utf8')) };
+  return {
+    answer: () => readFile(file + '.log.answer', 'utf8'),
+    run: (action, flowId, answer, owner = 'a') =>
+      manager.run(flowId ? { action, flowId, answer } : { action }, owner),
+    calls: async () => JSON.parse(await readFile(file + '.log', 'utf8')),
+  };
 }
 
 const missing = [1, "Error: not signed in; run 'antigravity login' to sign in"];
 const ok = [0, 'sensitive account details'];
 const check = ['login', '--status'];
 
-test('login checks first, coalesces duplicate clicks and verifies the resulting credentials', async (t) => {
-  const { run, calls } = await fixture(t, [missing, ok, ok, ok]);
-  assert.deepEqual(await Promise.all([run('login'), run('login')]), [
-    { state: 'signedIn' },
-    { state: 'signedIn' },
-  ]);
-  assert.deepEqual(await calls(), [check, ['login'], check]);
-  assert.deepEqual(await run('login'), { state: 'signedIn' });
-  assert.deepEqual(await calls(), [check, ['login'], check, check]);
-});
+const link =
+  'https://accounts.google.com/o/oauth2/v2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=example';
+const callback = 'https://antigravity.google/oauth-callback?code=4%2Fmock';
+for (const value of ['4/mock', callback])
+  test(
+    'single submission and automatic status check for ' + (value === callback ? 'URL' : 'code'),
+    async (t) => {
+      const { run, calls, answer } = await fixture(t, [missing, [0, link], ok, ok]);
+      const start = run('start');
+      assert.equal((await run('start')).phase, 'busy');
+      const waiting = await start;
+      assert.deepEqual(waiting, { phase: 'waiting', flowId: waiting.flowId, url: link });
+      const id = waiting.flowId;
+      for (const action of ['status', 'cancel', 'complete'])
+        assert.equal((await run(action, id, value, 'other')).phase, 'failed');
+      for (const bad of [
+        'x y',
+        'x\ny',
+        'x\r',
+        'x\0',
+        'https://bad.invalid/?code=x',
+        callback + '&code=x',
+        callback.replace('4%2Fmock', ''),
+        'a'.repeat(16385),
+      ])
+        assert.equal((await run('complete', id, bad)).phase, 'invalid');
+      const done = run('complete', id, value);
+      assert.equal((await run('status', id)).phase, 'verifying');
+      assert.equal((await run('complete', id, value)).phase, 'failed');
+      assert.deepEqual(await done, { phase: 'signedIn' });
+      assert.equal(await answer(), value + '\n');
+      assert.deepEqual(await run('start'), { phase: 'signedIn' });
+      assert.deepEqual(await calls(), [check, ['acp', '--login'], check, check]);
+    },
+  );
 
 test('status distinguishes explicit authentication failures from transport and unknown errors', async (t) => {
   const { run } = await fixture(t, [
@@ -66,61 +104,183 @@ test('status distinguishes explicit authentication failures from transport and u
     'unverified',
     'signedIn',
   ])
-    assert.deepEqual(await run('check'), { state });
+    assert.deepEqual(await run('check'), { phase: state });
 });
 
-test('failed launch and uncertain recheck never imply success', async (t) => {
+test('rejects untrusted links and malformed callback fields', async () => {
+  const { agyLoginLink } = await import('../../../packages/contracts/dist/index.js');
+  for (const bad of [
+    link.replace('accounts', 'fake'),
+    link.replace('accounts', 'user@accounts'),
+    link + '#x',
+    link + '&state=y',
+    link.replace('example', '%00'),
+    link.replace('v2', 'v1'),
+    link.replace('antigravity', 'bad'),
+    link.replace('code', 'token'),
+    link.replace('example', 'a'.repeat(513)),
+  ])
+    assert.equal(agyLoginLink(bad), null);
+  assert.equal(agyLoginLink(link.replace('v2/', '')), link.replace('v2/', ''));
+});
+test('duplicate links, early exits and uncertain rechecks', async (t) => {
   const { run } = await fixture(t, [
     missing,
-    [1, 'no browser'],
+    [0, link + '\n' + link + '2'],
     missing,
-    ok,
-    [1, 'connection reset'],
+    [1, 'private error'],
+    missing,
+    [0, link],
+    [1, 'TLS failure'],
   ]);
-  assert.deepEqual(await run('login'), { state: 'failed' });
-  assert.deepEqual(await run('login'), { state: 'unverified' });
+  const first = await run('start');
+  assert.equal((await run('complete', first.flowId, 'mock')).phase, 'failed');
+  assert.equal((await run('start')).phase, 'failed');
+  const next = await run('start');
+  assert.equal((await run('complete', next.flowId, 'mock')).phase, 'unverified');
 });
-
-test('remote host offers a quoted command and permits only status checks', async (t) => {
-  const { run, calls } = await fixture(t, [missing], false);
-  assert.deepEqual(await run('login'), { state: 'manual' });
-  assert.deepEqual(await run('check'), { state: 'required' });
-  assert.deepEqual(await calls(), [check]);
+test('expiry releases host and cancel interrupts verification', async (t) => {
+  const { run } = await fixture(t, [missing, [0, link], missing, [0, 'hang\n' + link]], 1200);
+  const first = await run('start');
+  await new Promise((resolve) => setTimeout(resolve, 1300));
+  assert.equal((await run('status', first.flowId)).phase, 'expired');
+  const next = await run('start');
+  const done = run('complete', next.flowId, 'mock');
+  assert.equal((await run('cancel', next.flowId)).phase, 'cancelled');
+  assert.equal((await done).phase, 'cancelled');
   assert.equal(
     loginCommand({ command: 'a b/agy', args: [] }),
     (process.platform === 'win32' ? '& ' : '') + "'a b/agy' acp --login",
   );
 });
-
-test('a login queued behind a check still starts once and other checks join it', async (t) => {
-  const { run, calls } = await fixture(t, [missing, missing, ok, ok]);
-  const results = await Promise.all([run('check'), run('login'), run('check'), run('login')]);
-  assert.deepEqual(
-    results.map((r) => r.state),
-    ['required', 'signedIn', 'signedIn', 'signedIn'],
+test('only a bounded regular Gemini override can be deleted', async (t) => {
+  const { clearStaleAntigravityKey: clear } = await import(
+    '../dist/install/antigravity-auth-state.js'
   );
-  assert.deepEqual(await calls(), [check, check, ['login'], check]);
+  const home = await mkdtemp(join(tmpdir(), 'agy-state-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dir = join(home, '.gemini', 'antigravity-cli', 'cache');
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, 'acp-auth-state.json');
+  const key = JSON.stringify({ methodId: 'gemini-api-key' });
+  for (const value of [
+    '{',
+    key + ' '.repeat(4096),
+    JSON.stringify({ methodId: 'agent-platform' }),
+  ]) {
+    await writeFile(file, value);
+    await clear(home);
+    assert.equal(await readFile(file, 'utf8'), value);
+  }
+  await writeFile(file, key);
+  await clear(home);
+  await assert.rejects(readFile(file), { code: 'ENOENT' });
+  if (process.platform !== 'win32') {
+    await writeFile(file + '.other', key);
+    await symlink(file + '.other', file);
+    await clear(home);
+    assert.equal(await readFile(file, 'utf8'), key);
+  }
 });
-
 test('proxy, rate limit and mixed diagnostics never start login', async (t) => {
   const { run, calls } = await fixture(t, [
     [1, '407 Proxy Authentication Required'],
     [1, '429 Too Many Requests'],
     [1, 'not signed in\nTLS handshake failed'],
   ]);
-  for (let i = 0; i < 3; i++) assert.deepEqual(await run('login'), { state: 'unverified' });
+  for (let i = 0; i < 3; i++) assert.deepEqual(await run('start'), { phase: 'unverified' });
   assert.deepEqual(await calls(), [check, check, check]);
 });
 
 test('closing while discovering the CLI prevents new work', async () => {
   let discoveries = 0;
-  const manager = createAntigravityLogin(async () => {
-    discoveries++;
-    return { command: process.execPath, args: ['-e', 'process.exit(0)', '--'] };
-  }, true);
-  const pending = manager.run('check');
+  const manager = createAntigravityLogin(
+    async () => {
+      discoveries++;
+      return { command: process.execPath, args: ['-e', 'process.exit(0)', '--'] };
+    },
+    async () => {},
+  );
+  const pending = manager.run({ action: 'check' }, 'a');
   await manager.dispose();
-  assert.deepEqual(await pending, { state: 'unverified' });
-  assert.deepEqual(await manager.run('login'), { state: 'unverified' });
+  assert.deepEqual(await pending, { phase: 'unverified' });
+  assert.deepEqual(await manager.run({ action: 'start' }, 'a'), { phase: 'unverified' });
   assert.equal(discoveries, 1);
 });
+
+test('expiry and disposal interrupt stalled discovery', async () => {
+  const manager = createAntigravityLogin(
+    () => new Promise(() => {}),
+    async () => {},
+    25,
+  );
+  assert.equal((await manager.run({ action: 'start' }, 'owner')).phase, 'expired');
+  const pending = manager.run({ action: 'start' }, 'owner');
+  await manager.dispose();
+  assert.equal((await pending).phase, 'unverified');
+});
+test('manual sign-in reconciles and late cancellation cannot undo confirmed credentials', async (t) => {
+  let release, entered;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const committed = new Promise((resolve) => {
+    entered = resolve;
+  });
+  let count = 0;
+  const { run } = await fixture(t, [ok, missing, [0, link], ok], 5000, async () => {
+    if (++count === 2) {
+      entered();
+      await gate;
+    }
+  });
+  assert.equal((await run('check')).phase, 'signedIn');
+  assert.equal(count, 1);
+  const { flowId } = await run('start');
+  const done = run('complete', flowId, 'demo');
+  await committed;
+  const cancel = run('cancel', flowId);
+  release();
+  assert.equal((await done).phase, 'signedIn');
+  assert.equal((await cancel).phase, 'signedIn');
+});
+
+test(
+  'cancel closes inherited pipes and terminates an owned process group',
+  { skip: process.platform === 'win32', timeout: 10000 },
+  async (t) => {
+    const home = await mkdtemp(join(tmpdir(), 'agy-group-'));
+    const script = join(home, 'wrapper.cjs');
+    await writeFile(
+      script,
+      `
+ if(process.argv[2]==='login'){console.error('not signed in');process.exitCode=1}
+ else {
+ const worker=require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},20000)'],{stdio:'inherit'});
+ require('node:fs').writeFileSync(__filename+'.pid',String(worker.pid));
+ console.log('${link}');
+ }`,
+    );
+    const manager = createAntigravityLogin(
+      async () => ({ command: process.execPath, args: [script] }),
+      async () => {},
+    );
+    t.after(async () => {
+      await manager.dispose();
+      await rm(home, { recursive: true, force: true });
+    });
+    const { flowId } = await manager.run({ action: 'start' }, 'owner');
+    const pid = Number(await readFile(script + '.pid', 'utf8'));
+    assert.equal((await manager.run({ action: 'cancel', flowId }, 'owner')).phase, 'cancelled');
+    for (let i = 0; i < 100; i++) {
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        assert.equal(error.code, 'ESRCH');
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.fail('descendant still alive');
+  },
+);

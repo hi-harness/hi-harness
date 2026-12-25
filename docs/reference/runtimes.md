@@ -43,4 +43,9 @@ Saving, replacing, or clearing a key refreshes new connections for that CLI, inc
 
 **CLI available** means the Runtime can find the CLI. Select **Check sign-in** to run `agy login --status` on the Runtime host. If the check fails, check the network and CLI version and retry. A verified API key and a CLI sign-in are separate. Neither tests a model response.
 
-If the CLI reports missing or expired credentials, **Sign in to Antigravity** opens browser sign-in on a desktop-managed local Runtime and checks again when the command finishes. For a remote Runtime or if the browser cannot open, copy the displayed command, run it as the Runtime user on the service host, then select **Check sign-in** again.
+If credentials are missing or expired, select **Sign in to Antigravity** on either a local or remote Runtime. Finish within five minutes. Keep the link and code private.
+
+1. Select **Open browser to sign in** or **Copy sign-in link** to use a different browser profile.
+2. Paste the authorization code or full callback URL and select **Submit to finish sign-in**. The Runtime checks sign-in again automatically. **Cancel** stops the pending CLI process.
+
+Alternatively, run the displayed `agy acp --login` command as the Runtime user on the service host, then select **Check sign-in**. Clearing the saved key or completing Google sign-in removes a stale Gemini API key selection if no key remains configured.

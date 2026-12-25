@@ -1,6 +1,15 @@
 import { Button } from '@heroui/react/button';
-import { useRef, useState } from 'react';
-import type { AntigravityLoginResult, NativeCliSetupStatus } from '@hi-harness/contracts';
+import { Input } from '@heroui/react/input';
+import { useEffect, useRef, useState } from 'react';
+import {
+  agyLoginAnswer,
+  agyLoginLink,
+  type AntigravityLoginRequest as Request,
+  type AntigravityLoginResult as Result,
+  type NativeCliSetupStatus,
+} from '@hi-harness/contracts';
+import { desktopBridge, windowsHost } from '../../host/desktop-bridge.js';
+import { desktopIdentity } from '../../host/account-client.js';
 import { client } from '../../host/chat-client.js';
 import { t } from '../../i18n/locale.js';
 import { CliCode } from '../../ui/cli-code.js';
@@ -10,8 +19,15 @@ const messages = {
   required: 'settings.harnessSettings.cliRequired',
   unverified: 'settings.harnessSettings.cliRetry',
   failed: 'settings.harnessSettings.cliFailed',
-  manual: 'settings.harnessSettings.cliHost',
+  expired: 'settings.harnessSettings.cliExpired',
+  busy: 'settings.harnessSettings.cliBusy',
+  waiting: 'settings.harnessSettings.cliSteps',
+  verifying: 'settings.harnessSettings.cliVerifying',
+  invalid: 'settings.harnessSettings.cliInvalid',
+  cancelled: 'settings.harnessSettings.geminiLoginUnverified',
 } as const;
+const cancel = (flowId: string) =>
+  client.antigravityLogin({ action: 'cancel', flowId }).catch(() => undefined);
 
 export function AntigravityLogin({
   setup,
@@ -20,57 +36,115 @@ export function AntigravityLogin({
   setup: NativeCliSetupStatus;
   disabled: boolean;
 }) {
-  const [state, setState] = useState<AntigravityLoginResult['state']>();
-  const [busy, setBusy] = useState<'check' | 'login'>();
-  const pending = useRef(false);
+  const [result, setResult] = useState<Result>();
+  const [busy, setBusy] = useState<Request['action']>();
+  const [answer, setAnswer] = useState('');
+  const [invalid, setInvalid] = useState(false);
   const [copied, setCopied] = useState<boolean>();
+  const current = useRef<string | undefined>(undefined);
+  const sequence = useRef(0);
+  const waiting = result?.phase === 'waiting' ? result : undefined;
+  const canLogin = result && ['required', 'failed', 'expired', 'cancelled'].includes(result.phase);
   const command = setup.commandHint || 'agy acp --login';
-  const interactive = setup.localRuntime && setup.canLoginInteractively;
-  const canLogin = interactive && (state === 'required' || state === 'failed');
-  async function run(action: 'check' | 'login') {
-    if (pending.current || disabled || !setup.canManage) return;
-    pending.current = true;
-    setBusy(action);
+  useEffect(
+    () => () => {
+      sequence.current++;
+      if (current.current) void cancel(current.current);
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!waiting || busy) return;
+    let live = true;
+    let failures = 0;
+    async function poll(flowId: string) {
+      const next = await client
+        .antigravityLogin({ action: 'status', flowId })
+        .catch(() => undefined);
+      if (!live) return;
+      failures = next ? 0 : failures + 1;
+      if (failures >= 3 || (next && next.phase !== 'waiting' && next.phase !== 'verifying')) {
+        if (!next) void cancel(flowId);
+        current.current = undefined;
+        setAnswer('');
+        setResult(next ?? { phase: 'unverified' });
+        return;
+      }
+      timer = setTimeout(() => void poll(flowId), 5000);
+    }
+    let timer = setTimeout(() => void poll(waiting.flowId), 5000);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [waiting, busy]);
+  async function run(input: Request) {
+    if (!setup.canManage || (input.action !== 'cancel' && (disabled || busy))) return;
+    const id = ++sequence.current;
     setCopied(undefined);
+    setInvalid(false);
+    setBusy(input.action);
+    if (input.action === 'complete' || input.action === 'cancel') setAnswer('');
     try {
-      setState((await client.antigravityLogin(action)).state);
+      const next = await client.antigravityLogin(input);
+      if (id !== sequence.current) {
+        if (next.phase === 'waiting') void cancel(next.flowId);
+        return;
+      }
+      if (next.phase === 'invalid') {
+        setInvalid(true);
+        return;
+      }
+      if (next.phase === 'waiting' && agyLoginLink(next.url) !== next.url) {
+        void cancel(next.flowId);
+        setResult({ phase: 'failed' });
+        return;
+      }
+      current.current = next.phase === 'waiting' ? next.flowId : undefined;
+      setResult(next);
     } catch {
-      setState('unverified');
+      if (id === sequence.current) {
+        if (current.current) void cancel(current.current);
+        current.current = undefined;
+        setResult({ phase: 'unverified' });
+      }
     } finally {
-      pending.current = false;
-      setBusy(undefined);
+      if (id === sequence.current) setBusy(undefined);
     }
   }
-  async function copy() {
+  async function copy(value: string) {
     try {
-      await navigator.clipboard.writeText(command);
+      const bridge = desktopBridge();
+      if (bridge)
+        await bridge.postMessage({ method: 'copyText', text: value, identity: desktopIdentity() });
+      else await navigator.clipboard.writeText(value);
       setCopied(true);
     } catch {
       setCopied(false);
     }
   }
+  const label =
+    busy === 'complete'
+      ? 'settings.harnessSettings.cliVerifying'
+      : busy
+        ? 'settings.harnessSettings.loading'
+        : result
+          ? messages[result.phase]
+          : 'settings.harnessSettings.geminiLoginUnverified';
   return (
     <>
       <div className="cr-row">
         <p role="status" className="cr-copy">
-          {t(
-            busy === 'login'
-              ? 'settings.harnessSettings.cliWaiting'
-              : busy
-                ? 'settings.harnessSettings.loading'
-                : state
-                  ? messages[state]
-                  : 'settings.harnessSettings.geminiLoginUnverified',
-          )}
+          {t(label)}
         </p>
-        {setup.canManage && (
+        {setup.canManage && !waiting && (
           <>
             <Button
               size="sm"
               variant="secondary"
               type="button"
               isDisabled={disabled || !!busy}
-              onPress={() => void run('check')}
+              onPress={() => void run({ action: 'check' })}
             >
               {t('settings.harnessSettings.cliCheck')}
             </Button>
@@ -79,7 +153,7 @@ export function AntigravityLogin({
                 size="sm"
                 type="button"
                 isDisabled={disabled || !!busy}
-                onPress={() => void run('login')}
+                onPress={() => void run({ action: 'start' })}
               >
                 {t('settings.harnessSettings.cliLogin')}
               </Button>
@@ -87,24 +161,98 @@ export function AntigravityLogin({
           </>
         )}
       </div>
-      {!busy &&
-        (state === 'required' ||
-          state === 'failed' ||
-          state === 'manual' ||
-          (!interactive && state === undefined)) && (
-          <>
-            {state === 'required' && <p>{t('settings.harnessSettings.cliHost')}</p>}
-            <div className="cr-row">
-              <div className="cr-copy">
-                <CliCode>{command}</CliCode>
+      {waiting && setup.canManage && (
+        <>
+          {!busy && (
+            <>
+              <div className="cr-row">
+                1.
+                {/* Native hosts route user-activated, same-frame links to the system browser. */}
+                <a
+                  className="pill"
+                  href={waiting.url}
+                  target={desktopBridge() || windowsHost() ? '_self' : '_blank'}
+                  rel="noopener noreferrer"
+                >
+                  {t('settings.harnessSettings.cliOpen')}
+                </a>
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="secondary"
+                  onPress={() => void copy(waiting.url)}
+                >
+                  {t(
+                    copied ? 'desktop.referencePreview.copied' : 'settings.harnessSettings.cliLink',
+                  )}
+                </Button>
               </div>
-              <Button size="sm" variant="secondary" type="button" onPress={() => void copy()}>
-                {t(copied ? 'desktop.referencePreview.copied' : 'settings.harnessSettings.cliCopy')}
+              <p>2. {t('settings.harnessSettings.cliPaste')}</p>
+              <Input
+                aria-label={t('settings.harnessSettings.cliPaste')}
+                variant="secondary"
+                fullWidth
+                type="password"
+                autoComplete="off"
+                value={answer}
+                onPaste={(e) => {
+                  if (!agyLoginAnswer(e.clipboardData.getData('text'))) {
+                    e.preventDefault();
+                    setAnswer('');
+                    setInvalid(true);
+                  }
+                }}
+                onChange={(e) => {
+                  setAnswer(e.target.value);
+                  setInvalid(false);
+                }}
+              />
+              {invalid && <p role="alert">{t('settings.harnessSettings.cliInvalid')}</p>}
+            </>
+          )}
+          <div className="cr-row">
+            {!busy && (
+              <Button
+                size="sm"
+                type="button"
+                isDisabled={disabled || !answer}
+                onPress={() => {
+                  if (!agyLoginAnswer(answer)) setInvalid(true);
+                  else void run({ action: 'complete', flowId: waiting.flowId, answer });
+                }}
+              >
+                {t('settings.harnessSettings.cliSubmit')}
               </Button>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              type="button"
+              isDisabled={busy === 'cancel'}
+              onPress={() => void run({ action: 'cancel', flowId: waiting.flowId })}
+            >
+              {t('settings.harnessSettings.cliCancel')}
+            </Button>
+          </div>
+        </>
+      )}
+      {!busy && canLogin && (
+        <>
+          <p>{t('settings.harnessSettings.cliHost')}</p>
+          <div className="cr-row">
+            <div className="cr-copy">
+              <CliCode>{command}</CliCode>
             </div>
-            {copied === false && <p role="alert">{t('desktop.decisionRequest.copyFailed')}</p>}
-          </>
-        )}
+            <Button size="sm" variant="secondary" type="button" onPress={() => void copy(command)}>
+              {t(copied ? 'desktop.referencePreview.copied' : 'settings.harnessSettings.cliCopy')}
+            </Button>
+          </div>
+        </>
+      )}
+      {result?.phase === 'signedIn' && result.refreshFailed && (
+        <p role="alert">{t('settings.harnessSettings.cliRefreshFailed')}</p>
+      )}
+      {copied === false && <p role="alert">{t('desktop.decisionRequest.copyFailed')}</p>}
     </>
   );
 }

@@ -87,11 +87,13 @@ export function GeminiSetupCard({
       } else {
         setApiKey('');
         setRevealed(false);
-        setNotice(
-          action === 'clear'
-            ? 'settings.harnessSettings.geminiKeyCleared'
-            : 'settings.harnessSettings.geminiConfigureSuccess',
-        );
+        if (result.refreshFailed) setError('settings.harnessSettings.cliRefreshFailed');
+        else
+          setNotice(
+            action === 'clear'
+              ? 'settings.harnessSettings.geminiKeyCleared'
+              : 'settings.harnessSettings.geminiConfigureSuccess',
+          );
         onRefreshed();
       }
     } catch {
@@ -148,13 +150,7 @@ export function GeminiSetupCard({
           </div>
           {agy && setup.installed && !loadFailed && (
             <AntigravityLogin
-              key={JSON.stringify([
-                setup.host,
-                setup.user,
-                setup.commandHint,
-                setup.localRuntime,
-                setup.canLoginInteractively,
-              ])}
+              key={JSON.stringify([setup.host, setup.user, setup.commandHint, setup.localRuntime])}
               setup={setup}
               disabled={disabled || busy !== null}
             />

@@ -573,11 +573,11 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       request<import('@hi-harness/contracts').NativeCliSetupStatus>(
         '/v1/harness-installations/' + kind + '/setup',
       ),
-    antigravityLogin: (cliAction: 'check' | 'login') =>
+    antigravityLogin: (input: import('@hi-harness/contracts').AntigravityLoginRequest) =>
       request<import('@hi-harness/contracts').AntigravityLoginResult>(
         '/v1/harness-installations/antigravity/configure',
         'POST',
-        { cliAction },
+        input,
       ),
     configureGemini: (
       input: { apiKey?: string; clear?: boolean },

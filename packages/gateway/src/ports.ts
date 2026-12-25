@@ -78,7 +78,8 @@ export interface GatewayServices {
     startConfigure?(kind: 'dsh'): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
     cancelConfigure?(kind: 'dsh'): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
     antigravityLogin?(
-      action: 'check' | 'login',
+      input: import('@hi-harness/contracts').AntigravityLoginRequest,
+      owner: string,
     ): Promise<import('@hi-harness/contracts').AntigravityLoginResult>;
     configureGemini?(
       input: {

@@ -120,7 +120,6 @@ export interface RuntimeServiceDependencies {
     | import('@hi-harness/storage').StandaloneStorageHandle;
   localBrowser?: { id: string; toolName: string; open: LocalBrowserContribution['open'] };
   bundledResources?: string;
-  desktopOwned?: boolean;
   harnessInstallations?: ReturnType<
     typeof import('./install/harness-tools.js').createHarnessInstallations
   >;

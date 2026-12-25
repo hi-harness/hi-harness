@@ -2,6 +2,11 @@ import { client } from '../src/renderer/host/chat-client.js';
 
 const kind = 'antigravity';
 let chat;
+const url =
+  'https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=fixture';
+let cancelled = false;
+let finish;
+
 export function configureAntigravity(screen) {
   if (screen === 'runtime') {
     let saved = false;
@@ -12,7 +17,6 @@ export function configureAntigravity(screen) {
       installed: true,
       localRuntime: !remote,
       commandHint: remote ? 'remote-agy acp --login' : 'agy acp --login',
-      canLoginInteractively: true,
       canManage: true,
       savedCredentialUnreadable: unreadable,
       providerConfigured: saved,
@@ -29,9 +33,24 @@ export function configureAntigravity(screen) {
       return status();
     };
     let checks = 0;
-    client.antigravityLogin = async (action) => ({
-      state: action === 'login' ? 'signedIn' : checks++ ? 'required' : 'unverified',
-    });
+    client.antigravityLogin = async ({ action, flowId, answer }) => {
+      if (action === 'check') return { phase: checks++ ? 'required' : 'unverified' };
+      if (action === 'start' || action === 'status')
+        return { phase: 'waiting', flowId: 'fixture', url };
+      if (flowId !== 'fixture') throw Error('Missing flow');
+      if (action === 'cancel') {
+        cancelled = true;
+        return { phase: 'cancelled' };
+      }
+      if (
+        action !== 'complete' ||
+        answer !== (remote ? 'https://antigravity.google/oauth-callback?code=mock' : '4/mock')
+      )
+        throw Error('Unexpected submission');
+      return new Promise((resolve) => {
+        finish = () => resolve({ phase: 'signedIn' });
+      });
+    };
     client.configureGemini = async (input, id) => {
       if (id !== kind) throw Error('Wrong credential target');
       if (unreadable && !input.clear) throw Error('Expected an explicit reset');
@@ -106,7 +125,46 @@ export async function verifyAntigravity(screen, waitFor, changeLanguage) {
     (await auth('检查登录')).click();
     await waitFor(() => text().includes('CLI 未登录或凭据已过期'));
     await changeLanguage('en');
-    (await auth('Sign in to Antigravity')).click();
+    let copied, opened;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (value) => {
+          copied = value;
+        },
+      },
+    });
+    document.addEventListener('click', (event) => {
+      const anchor = event.target.closest('.runtime-inspector a');
+      if (anchor?.href === url) {
+        event.preventDefault();
+        opened = anchor.href;
+      }
+    });
+    const signIn = async (zh) => {
+      copied = opened = finish = undefined;
+      (await auth(zh ? '登录 Antigravity' : 'Sign in to Antigravity')).click();
+      (
+        await button('.runtime-inspector a', zh ? '打开浏览器登录' : 'Open browser to sign in')
+      ).click();
+      (await auth(zh ? '复制登录链接' : 'Copy sign-in link')).click();
+      await waitFor(() => opened === url && copied === url);
+      const input = await waitFor(() =>
+        document.querySelector('.runtime-inspector input[autocomplete="off"]'),
+      );
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(
+        input,
+        zh ? 'https://antigravity.google/oauth-callback?code=mock' : '4/mock',
+      );
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      (await auth(zh ? '提交完成登录' : 'Submit to finish sign-in')).click();
+      await waitFor(
+        () => finish && inspector().includes(zh ? '正在验证登录' : 'Verifying sign-in'),
+      );
+      finish();
+      await waitFor(() => inspector().includes(zh ? 'CLI 已登录' : 'CLI signed in'));
+    };
+    await signIn(false);
     await waitFor(
       () => text().includes('CLI signed in') && text().includes('Model response not tested'),
     );
@@ -140,25 +198,20 @@ export async function verifyAntigravity(screen, waitFor, changeLanguage) {
     await waitFor(
       () => text().includes('已清除已保存的 Gemini API Key') && !text().includes('test••••cret'),
     );
-    await waitFor(() => inspector().includes('remote-agy acp --login'));
+
     (await auth('检查登录')).click();
     await waitFor(() => inspector().includes('请检查网络'));
     if (/登录 Antigravity|agy acp --login|复制登录命令/.test(inspector()))
       throw Error('Remote network failure prompted login');
     (await auth('检查登录')).click();
     await waitFor(() => inspector().includes('CLI 未登录或凭据已过期'));
-    if (inspector().includes('登录 Antigravity')) throw Error('Remote login enabled');
-    let copied;
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: {
-        writeText: async (value) => {
-          copied = value;
-        },
-      },
-    });
     (await auth('复制登录命令')).click();
     await waitFor(() => copied === 'remote-agy acp --login');
+    (await auth('登录 Antigravity')).click();
+    await button('.runtime-inspector a', '打开浏览器登录');
+    (await auth('取消')).click();
+    await waitFor(() => cancelled && !inspector().includes('打开浏览器登录'));
+    await signIn(true);
     return;
   }
   const trigger = () => document.querySelector('.permission-trigger:not(:disabled)');
