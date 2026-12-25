@@ -1,0 +1,125 @@
+{
+  "schemaVersion": "1.0",
+  "dataset": "workplace-snr-v1",
+  "nestingVerified": {
+    "tier_30_subset_of_tier_200": true,
+    "tier_200_subset_of_tier_1000": true,
+    "tier_1000_seed": 20261225
+  },
+  "workplaceSnr5Repeats": {
+    "protocol": "fixed_full_stream_judge_5repeats",
+    "questions": 18,
+    "trials": 5,
+    "probesPerCell": 90,
+    "tiers": {
+      "tier_30": {
+        "hi_harness": {
+          "strictPassMeanPct": 85.56,
+          "strictPassStdPct": 4.97,
+          "rubricMeanPct": 94.72,
+          "rubricStdPct": 2.65
+        },
+        "linger": {
+          "strictPassMeanPct": 75.55,
+          "strictPassStdPct": 4.97,
+          "rubricMeanPct": 91.48,
+          "rubricStdPct": 2.38
+        },
+        "mem0": {
+          "strictPassMeanPct": 67.78,
+          "strictPassStdPct": 4.65,
+          "rubricMeanPct": 89.91,
+          "rubricStdPct": 1.0
+        }
+      },
+      "tier_200": {
+        "hi_harness": {
+          "strictPassMeanPct": 76.67,
+          "strictPassStdPct": 7.24,
+          "rubricMeanPct": 91.21,
+          "rubricStdPct": 1.73
+        },
+        "mem0": {
+          "strictPassMeanPct": 65.56,
+          "strictPassStdPct": 2.49,
+          "rubricMeanPct": 79.81,
+          "rubricStdPct": 0.62
+        },
+        "linger": {
+          "strictPassMeanPct": 51.11,
+          "strictPassStdPct": 4.65,
+          "rubricMeanPct": 91.02,
+          "rubricStdPct": 1.34
+        }
+      },
+      "tier_1000": {
+        "hi_harness": {
+          "strictPassMeanPct": 68.89,
+          "strictPassStdPct": 3.04,
+          "rubricMeanPct": 89.91,
+          "rubricStdPct": 1.55,
+          "activeMemories": 341,
+          "meanInjectedChars": 171,
+          "p50LatencyMs": 6687.6
+        },
+        "hi_harness_no_relevance_filter": {
+          "strictPassMeanPct": 68.89,
+          "strictPassStdPct": 4.97,
+          "rubricMeanPct": 90.09,
+          "rubricStdPct": 1.66,
+          "activeMemories": 341,
+          "meanInjectedChars": 817,
+          "p50LatencyMs": 55.6
+        },
+        "mem0": {
+          "strictPassMeanPct": 57.78,
+          "strictPassStdPct": 3.04,
+          "rubricMeanPct": 86.2,
+          "rubricStdPct": 0.76,
+          "activeMemories": 6233,
+          "meanInjectedChars": 629,
+          "p50LatencyMs": 178.5
+        },
+        "linger": {
+          "strictPassMeanPct": 27.78,
+          "strictPassStdPct": 3.93,
+          "rubricMeanPct": 75.55,
+          "rubricStdPct": 1.01,
+          "facts": 446,
+          "chunks": 1202
+        }
+      }
+    }
+  },
+  "longMemEvalS60": {
+    "grader": "gpt-4o-2024-08-06",
+    "questions": 60,
+    "caveats": [
+      "Same-set prompt/retrieval tuning was performed on this 60-question subset.",
+      "Abstention questions are oversampled (15% vs 6% in full LongMemEval-S).",
+      "Graph ON vs OFF variance difference at n=5 is not statistically significant (two-sided F-test p=0.1108)."
+    ],
+    "configurations": {
+      "full_context_reference": { "accuracyPct": 100.0, "meanInputTokens": 103875, "repeats": 1 },
+      "hi_harness_no_filter_graph_on": {
+        "accuracyMeanPct": 85.33,
+        "accuracyStdPct": 1.4,
+        "meanInputTokens": 3052,
+        "repeats": 5,
+        "perRunCorrect": [51, 51, 50, 52, 52]
+      },
+      "hi_harness_no_filter_graph_off": {
+        "accuracyMeanPct": 85.33,
+        "accuracyStdPct": 3.41,
+        "meanInputTokens": 3052,
+        "repeats": 5,
+        "perRunCorrect": [49, 52, 49, 53, 53]
+      },
+      "hi_harness_product_default": { "accuracyPct": 81.67, "meanInputTokens": 639, "repeats": 1 },
+      "mem0_top5": { "accuracyPct": 76.67, "repeats": 1 },
+      "mem0_top10": { "accuracyPct": 81.67, "repeats": 1 },
+      "bm25_baseline": { "accuracyPct": 58.33, "meanInputTokens": 2540, "repeats": 1 },
+      "no_memory_lower_bound": { "accuracyPct": 16.67, "meanInputTokens": 0, "repeats": 1 }
+    }
+  }
+}
