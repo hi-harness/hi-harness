@@ -1470,6 +1470,8 @@ export const zhCN = {
   'settings.harnessSettings.cliSubmit': '提交完成登录',
   'settings.harnessSettings.cliCancel': '取消',
   'settings.harnessSettings.cliVerifying': '正在验证登录…',
+  'settings.harnessSettings.cliStateMismatch':
+    '回调链接与本次登录不匹配。请粘贴从第 1 步打开的页面获取的完整回调链接。',
   'settings.harnessSettings.cliInvalid': '请输入单行授权码或完整的 Antigravity 回调链接。',
   'settings.harnessSettings.cliBusy': '已有登录操作正在进行，请稍后重试。',
   'settings.harnessSettings.cliExpired': '登录已超时，请重新登录。',
@@ -5667,6 +5669,8 @@ export const en = {
   'settings.harnessSettings.cliSubmit': 'Submit to finish sign-in',
   'settings.harnessSettings.cliCancel': 'Cancel',
   'settings.harnessSettings.cliVerifying': 'Verifying sign-in…',
+  'settings.harnessSettings.cliStateMismatch':
+    'This callback URL doesn’t match the current sign-in. Paste the full URL from the page you opened in step 1.',
   'settings.harnessSettings.cliInvalid':
     'Enter a single code or the full Antigravity callback URL.',
   'settings.harnessSettings.cliBusy': 'Another sign-in operation is in progress. Try again later.',

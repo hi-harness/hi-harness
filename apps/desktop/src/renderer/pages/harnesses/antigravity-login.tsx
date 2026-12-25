@@ -39,11 +39,20 @@ export function AntigravityLogin({
   const [result, setResult] = useState<Result>();
   const [busy, setBusy] = useState<Request['action']>();
   const [answer, setAnswer] = useState('');
-  const [invalid, setInvalid] = useState(false);
+  const [invalid, setInvalid] = useState<'format' | 'state'>();
   const [copied, setCopied] = useState<boolean>();
   const current = useRef<string | undefined>(undefined);
   const sequence = useRef(0);
   const waiting = result?.phase === 'waiting' ? result : undefined;
+  function validAnswer(value: string) {
+    if (!waiting) return false;
+    const parsed = agyLoginAnswer(value, new URL(waiting.url).searchParams.get('state'));
+    if ('reason' in parsed) {
+      setInvalid(parsed.reason);
+      return false;
+    }
+    return true;
+  }
   const canLogin = result && ['required', 'failed', 'expired', 'cancelled'].includes(result.phase);
   const command = setup.commandHint || 'agy acp --login';
   useEffect(
@@ -82,7 +91,7 @@ export function AntigravityLogin({
     if (!setup.canManage || (input.action !== 'cancel' && (disabled || busy))) return;
     const id = ++sequence.current;
     setCopied(undefined);
-    setInvalid(false);
+    setInvalid(undefined);
     setBusy(input.action);
     if (input.action === 'complete' || input.action === 'cancel') setAnswer('');
     try {
@@ -92,7 +101,7 @@ export function AntigravityLogin({
         return;
       }
       if (next.phase === 'invalid') {
-        setInvalid(true);
+        setInvalid(next.reason ?? 'format');
         return;
       }
       if (next.phase === 'waiting' && agyLoginLink(next.url) !== next.url) {
@@ -165,17 +174,19 @@ export function AntigravityLogin({
         <>
           {!busy && (
             <>
-              <div className="cr-row">
-                1.
-                {/* Native hosts route user-activated, same-frame links to the system browser. */}
-                <a
-                  className="pill"
-                  href={waiting.url}
-                  target={desktopBridge() || windowsHost() ? '_self' : '_blank'}
-                  rel="noopener noreferrer"
-                >
-                  {t('settings.harnessSettings.cliOpen')}
-                </a>
+              <div className="agy-login-step">
+                <span>
+                  1.
+                  {/* Native hosts route user-activated, same-frame links to the system browser. */}
+                  <a
+                    className="pill"
+                    href={waiting.url}
+                    target={desktopBridge() || windowsHost() ? '_self' : '_blank'}
+                    rel="noopener noreferrer"
+                  >
+                    {t('settings.harnessSettings.cliOpen')}
+                  </a>
+                </span>
                 <Button
                   size="sm"
                   type="button"
@@ -187,8 +198,9 @@ export function AntigravityLogin({
                   )}
                 </Button>
               </div>
-              <p>2. {t('settings.harnessSettings.cliPaste')}</p>
+              <p className="agy-login-paste">2. {t('settings.harnessSettings.cliPaste')}</p>
               <Input
+                aria-invalid={!!invalid}
                 aria-label={t('settings.harnessSettings.cliPaste')}
                 variant="secondary"
                 fullWidth
@@ -196,18 +208,25 @@ export function AntigravityLogin({
                 autoComplete="off"
                 value={answer}
                 onPaste={(e) => {
-                  if (!agyLoginAnswer(e.clipboardData.getData('text'))) {
+                  if (!validAnswer(e.clipboardData.getData('text'))) {
                     e.preventDefault();
                     setAnswer('');
-                    setInvalid(true);
                   }
                 }}
                 onChange={(e) => {
                   setAnswer(e.target.value);
-                  setInvalid(false);
+                  setInvalid(undefined);
                 }}
               />
-              {invalid && <p role="alert">{t('settings.harnessSettings.cliInvalid')}</p>}
+              {invalid && (
+                <p className="agy-login-error" role="alert">
+                  {t(
+                    invalid === 'state'
+                      ? 'settings.harnessSettings.cliStateMismatch'
+                      : 'settings.harnessSettings.cliInvalid',
+                  )}
+                </p>
+              )}
             </>
           )}
           <div className="cr-row">
@@ -217,8 +236,8 @@ export function AntigravityLogin({
                 type="button"
                 isDisabled={disabled || !answer}
                 onPress={() => {
-                  if (!agyLoginAnswer(answer)) setInvalid(true);
-                  else void run({ action: 'complete', flowId: waiting.flowId, answer });
+                  if (validAnswer(answer))
+                    void run({ action: 'complete', flowId: waiting.flowId, answer });
                 }}
               >
                 {t('settings.harnessSettings.cliSubmit')}

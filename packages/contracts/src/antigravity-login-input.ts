@@ -26,13 +26,20 @@ export function agyLoginLink(line: string): string | null {
     : null;
 }
 
-export function agyLoginAnswer(pasted: string): string | null {
-  if (pasted.length > 16384 || unsafe.test(pasted)) return null;
+export function agyLoginAnswer(
+  pasted: string,
+  expectedState: string | null,
+): { answer: string } | { reason: 'format' | 'state' } {
+  const invalid = { reason: 'format' } as const;
+  if (pasted.length > 16384 || unsafe.test(pasted)) return invalid;
   const answer = pasted.trim();
-  if (!answer || /\s/.test(answer)) return null;
+  if (!answer || /\s/.test(answer)) return invalid;
   if (!answer.startsWith(callback + '?'))
-    return /^[a-zA-Z0-9_./~+-]+$/.test(answer) && !answer.startsWith('//') ? answer : null;
-  if (/[\\#]/.test(answer)) return null;
-  const code = single(new URL(answer), 'code');
-  return code && !/\s/.test(code) && !unsafe.test(code) ? answer : null;
+    return /^[a-zA-Z0-9_./~+-]+$/.test(answer) && !answer.startsWith('//') ? { answer } : invalid;
+  if (/[\\#]/.test(answer)) return invalid;
+  const url = new URL(answer);
+  const code = single(url, 'code');
+  if (!code || /\s/.test(code) || unsafe.test(code)) return invalid;
+  if (!expectedState || single(url, 'state') !== expectedState) return { reason: 'state' };
+  return { answer };
 }

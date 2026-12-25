@@ -90,16 +90,9 @@ export type AntigravityLoginRequest =
 export type AntigravityLoginResult =
   | { phase: 'waiting'; flowId: string; url: string }
   | { phase: 'signedIn'; refreshFailed?: true }
+  | { phase: 'invalid'; reason?: 'format' | 'state' }
   | {
-      phase:
-        | 'required'
-        | 'unverified'
-        | 'failed'
-        | 'expired'
-        | 'cancelled'
-        | 'busy'
-        | 'verifying'
-        | 'invalid';
+      phase: 'required' | 'unverified' | 'failed' | 'expired' | 'cancelled' | 'busy' | 'verifying';
     };
 
 export interface NativeCliSetupStatus {

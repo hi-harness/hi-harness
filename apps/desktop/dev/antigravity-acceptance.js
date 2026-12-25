@@ -44,7 +44,8 @@ export function configureAntigravity(screen) {
       }
       if (
         action !== 'complete' ||
-        answer !== (remote ? 'https://antigravity.google/oauth-callback?code=mock' : '4/mock')
+        answer !==
+          (remote ? 'https://antigravity.google/oauth-callback?code=mock&state=fixture' : '4/mock')
       )
         throw Error('Unexpected submission');
       return new Promise((resolve) => {
@@ -152,9 +153,38 @@ export async function verifyAntigravity(screen, waitFor, changeLanguage) {
       const input = await waitFor(() =>
         document.querySelector('.runtime-inspector input[autocomplete="off"]'),
       );
+      for (const [value, message] of [
+        ['bad\ncode', zh ? '请输入单行' : 'Enter a single code'],
+        [
+          'https://antigravity.google/oauth-callback?code=mock&state=old',
+          zh ? '与本次登录不匹配' : 'doesn’t match the current sign-in',
+        ],
+      ]) {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', value);
+        const event = new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData,
+        });
+        if (input.dispatchEvent(event)) throw Error('Invalid paste accepted');
+        const alert = await waitFor(() =>
+          [...document.querySelectorAll('.runtime-inspector [role="alert"]')].find((el) =>
+            el.textContent.includes(message),
+          ),
+        );
+        if (
+          getComputedStyle(alert).color ===
+            getComputedStyle(document.querySelector('.agy-login-paste')).color ||
+          alert.getBoundingClientRect().top < input.getBoundingClientRect().bottom ||
+          alert.getBoundingClientRect().bottom >
+            alert.nextElementSibling.getBoundingClientRect().top
+        )
+          throw Error('Sign-in error is muted or overlaps the form');
+      }
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(
         input,
-        zh ? 'https://antigravity.google/oauth-callback?code=mock' : '4/mock',
+        zh ? 'https://antigravity.google/oauth-callback?code=mock&state=fixture' : '4/mock',
       );
       input.dispatchEvent(new Event('input', { bubbles: true }));
       (await auth(zh ? '提交完成登录' : 'Submit to finish sign-in')).click();

@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import assert from 'node:assert/strict';
 import { mkdir, symlink, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -51,7 +53,7 @@ const check = ['login', '--status'];
 
 const link =
   'https://accounts.google.com/o/oauth2/v2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=example';
-const callback = 'https://antigravity.google/oauth-callback?code=4%2Fmock';
+const callback = 'https://antigravity.google/oauth-callback?code=4%2Fmock&state=example';
 for (const value of ['4/mock', callback])
   test(
     'single submission and automatic status check for ' + (value === callback ? 'URL' : 'code'),
@@ -84,6 +86,31 @@ for (const value of ['4/mock', callback])
       assert.deepEqual(await calls(), [check, ['acp', '--login'], check, check]);
     },
   );
+
+test('a stale callback cannot consume the current sign-in', async (t) => {
+  const { run, answer, calls } = await fixture(t, [missing, [0, link], ok]);
+  const waiting = await run('start');
+  for (const state of [
+    '&state=B',
+    '',
+    '&state=',
+    '&state=example&state=B',
+    '&state=example&state=example',
+  ]) {
+    assert.deepEqual(
+      await run('complete', waiting.flowId, callback.replace('&state=example', state)),
+      {
+        phase: 'invalid',
+        reason: 'state',
+      },
+    );
+    assert.deepEqual(await run('status', waiting.flowId), waiting);
+    assert.deepEqual(await calls(), [check, ['acp', '--login']]);
+    await assert.rejects(answer(), { code: 'ENOENT' });
+  }
+  assert.deepEqual(await run('complete', waiting.flowId, callback), { phase: 'signedIn' });
+  assert.equal(await answer(), callback + '\n');
+});
 
 test('status distinguishes explicit authentication failures from transport and unknown errors', async (t) => {
   const { run } = await fixture(t, [
@@ -140,9 +167,10 @@ test('duplicate links, early exits and uncertain rechecks', async (t) => {
   assert.equal((await run('complete', next.flowId, 'mock')).phase, 'unverified');
 });
 test('expiry releases host and cancel interrupts verification', async (t) => {
-  const { run } = await fixture(t, [missing, [0, link], missing, [0, 'hang\n' + link]], 1200);
+  const timeout = process.platform === 'win32' ? 10000 : 1200;
+  const { run } = await fixture(t, [missing, [0, link], missing, [0, 'hang\n' + link]], timeout);
   const first = await run('start');
-  await new Promise((resolve) => setTimeout(resolve, 1300));
+  await new Promise((resolve) => setTimeout(resolve, timeout + 100));
   assert.equal((await run('status', first.flowId)).phase, 'expired');
   const next = await run('start');
   const done = run('complete', next.flowId, 'mock');
@@ -247,7 +275,7 @@ test('manual sign-in reconciles and late cancellation cannot undo confirmed cred
 
 test(
   'cancel closes inherited pipes and terminates an owned process group',
-  { skip: process.platform === 'win32', timeout: 10000 },
+  { timeout: 30000 },
   async (t) => {
     const home = await mkdtemp(join(tmpdir(), 'agy-group-'));
     const script = join(home, 'wrapper.cjs');
@@ -258,6 +286,7 @@ test(
  else {
  const worker=require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},20000)'],{stdio:'inherit'});
  require('node:fs').writeFileSync(__filename+'.pid',String(worker.pid));
+ worker.unref();
  console.log('${link}');
  }`,
     );
@@ -271,6 +300,8 @@ test(
     });
     const { flowId } = await manager.run({ action: 'start' }, 'owner');
     const pid = Number(await readFile(script + '.pid', 'utf8'));
+    // Allow the shim to exit, leaving an inherited pipe held only by its worker.
+    await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal((await manager.run({ action: 'cancel', flowId }, 'owner')).phase, 'cancelled');
     for (let i = 0; i < 100; i++) {
       try {
@@ -284,3 +315,96 @@ test(
     assert.fail('descendant still alive');
   },
 );
+
+test('Windows supervisor distinguishes an absent process from termination failure', async () => {
+  const { stopWindowsLogin } = await import('../dist/install/antigravity-windows.js');
+  const supervisor = {
+    exitCode: null,
+    signalCode: null,
+    kill() {
+      throw Object.assign(Error(), { code: this.code });
+    },
+  };
+  assert.equal(stopWindowsLogin({ ...supervisor, code: 'ESRCH' }), true);
+  assert.equal(stopWindowsLogin({ ...supervisor, code: 'EPERM' }), false);
+  assert.equal(stopWindowsLogin({ ...supervisor, exitCode: 0 }), true);
+  assert.equal(stopWindowsLogin({ ...supervisor, kill: () => false }), true);
+});
+
+for (const action of ['cancel', 'expire', 'dispose', 'denied']) {
+  test(
+    'Windows ' + action + ' terminates the job after shim exit and waits for worker pipes',
+    { timeout: 10000 },
+    async () => {
+      const killed = Promise.withResolvers();
+      let supervisor;
+      let shimExited = false;
+      let launches = 0;
+      const manager = createAntigravityLogin(
+        async () => ({ command: 'fixture', args: [] }),
+        async () => {},
+        action === 'expire' ? 500 : 5000,
+        (command, argv) => {
+          launches++;
+          const child = Object.assign(new EventEmitter(), {
+            exitCode: null,
+            signalCode: null,
+            stdin: new PassThrough(),
+            stdout: new PassThrough(),
+            stderr: new PassThrough(),
+            kill(signal) {
+              killed.resolve(signal);
+              if (action === 'denied') throw Object.assign(Error(), { code: 'EPERM' });
+              child.signalCode = signal;
+              child.emit('exit', null, signal);
+              return true;
+            },
+          });
+          queueMicrotask(() => {
+            if (argv[0] === 'login') {
+              child.stderr.write('not signed in');
+              child.emit('close', 1);
+            } else {
+              // The shim inside the job has exited; only the supervisor and
+              // a worker inheriting the pipes remain.
+              supervisor = child;
+              shimExited = true;
+              child.stdout.write(link + '\n');
+            }
+          });
+          return child;
+        },
+      );
+      const run = (action) => manager.run({ action }, 'owner');
+      const { flowId } = await run('start');
+      assert.equal(shimExited, true);
+      const done =
+        action === 'dispose'
+          ? manager.dispose()
+          : action === 'cancel' || action === 'denied'
+            ? manager.run({ action: 'cancel', flowId }, 'owner')
+            : undefined;
+      assert.equal(await killed.promise, 'SIGKILL');
+      assert.equal((await run('start')).phase, action === 'dispose' ? 'unverified' : 'busy');
+      assert.equal(launches, 2);
+      assert.equal(supervisor.stdin.writableEnded, true);
+      assert.equal(supervisor.stdout.destroyed, false);
+      if (action === 'denied') {
+        assert.equal((await done).phase, 'failed');
+        assert.equal((await run('start')).phase, 'busy');
+      }
+      supervisor.stdout.end();
+      supervisor.emit('close', null);
+      await new Promise((resolve) => setImmediate(resolve));
+      await done;
+      if (action !== 'dispose') {
+        assert.equal(
+          (await manager.run({ action: 'status', flowId }, 'owner')).phase,
+          action === 'cancel' ? 'cancelled' : action === 'denied' ? 'failed' : 'expired',
+        );
+        assert.equal((await run('check')).phase, 'required');
+      }
+      await manager.dispose();
+    },
+  );
+}
