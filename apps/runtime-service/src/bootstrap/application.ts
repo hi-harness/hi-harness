@@ -2593,8 +2593,13 @@ async function startWithProvider(
         const configuredSoul = await readLocalConfigText(agent.soulPath, { maxBytes: 65_536 });
         return configuredSoul ? { ...document, configuredSoul } : document;
       },
-      write: async (context, file, text, expectedText) =>
-        writeMemory(await agents.getDefinition(context), file, text, expectedText),
+      async write(context, file, text, expectedText) {
+        const agent = await agents.getDefinition(context);
+        const write = () => writeMemory(agent, file, text, expectedText);
+        if (file === 'user')
+          return (await memoryWikiService(context)).saveUserProfile(context, write);
+        await write();
+      },
     };
     const memoryWikiPort: GatewayMemoryWiki = {
       get: (context, id) => memoryWikiReader.get(context, id),

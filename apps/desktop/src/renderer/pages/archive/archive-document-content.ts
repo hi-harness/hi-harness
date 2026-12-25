@@ -1,3 +1,4 @@
+const languageLine = /^<!-- hh:communication-language --> [^\r\n]*(?:\r?\n|$)/gm;
 const managedBlock = /<!-- hh-memory:start -->[\s\S]*?<!-- hh-memory:end -->/;
 
 function removeProfileScaffold(text: string, template: string) {
@@ -18,23 +19,35 @@ function removeProfileScaffold(text: string, template: string) {
 }
 
 export function archiveDocumentContent(file: 'agent' | 'user', text: string, userTemplate: string) {
-  const managed = file === 'user' ? text.match(managedBlock)?.[0] : undefined;
-  const rawManual = managed ? text.replace(managed, '').trimEnd() : text;
-  const manual = file === 'user' ? removeProfileScaffold(rawManual, userTemplate) : rawManual;
-  const prose = manual.replace(/^\s*# [^\n]+(?:\n|$)/, '');
-  const preferences = managed
+  const language = file === 'user' ? text.match(languageLine) : undefined;
+  const profile = language ? text.replace(languageLine, '') : text;
+  const managed = file === 'user' ? managedBlock.exec(profile) : null;
+  const preferences = managed?.[0]
     ?.replace(/<!-- hh-memory:(?:start|end) -->/g, '')
-    .replace(/[ \t]*\[偏好 Wiki\]\(<[^>]*>\)/g, '')
+    .replace(/(?:[ \t]*\[偏好 Wiki\]\(<[^>\n]+>\)|（\[详情\]\(<[^>\n]+>\)）)$/gm, '')
     .trim();
-  const readable = [preferences, prose.trim()].filter(Boolean).join('\n\n');
-  const summary = readable
+  // Remove the seed before inserting the generated headings, so an empty
+  // template section never becomes the parent of a learned preference.
+  const manual =
+    file === 'user'
+      ? removeProfileScaffold(
+          managed ? profile.slice(0, managed.index).trimEnd() : profile,
+          userTemplate,
+        )
+      : profile;
+  const suffix = managed ? profile.slice(managed.index + managed[0].length).trimStart() : '';
+  const editable = managed ? [manual, preferences, suffix].filter(Boolean).join('\n\n') : manual;
+  const prose = manual.replace(/^\s*# [^\n]+(?:\n|$)/, '');
+  const summary = [preferences, prose.trim(), suffix]
+    .filter(Boolean)
+    .join('\n\n')
     .split('\n')
     .map((line) => line.trim())
     .find((line) => line && !/^#{1,6}\s/.test(line))
     ?.replace(/^(?:[-*+]|>)\s+/, '');
-  const preview =
-    file === 'user' && preferences
-      ? summary?.replace(/^\*\*(.+?)\*\*：/, '$1：').replace(/（\[详情\]\(<[^>]*>\)）$/, '')
-      : summary;
-  return { readable, summary: preview, manual, managed, preferences };
+  return {
+    editable,
+    maxLength: 8000 - (language?.[0]?.length ?? 0),
+    summary: preferences ? summary?.replace(/^\*\*(.+?)\*\*：/, '$1：') : summary,
+  };
 }

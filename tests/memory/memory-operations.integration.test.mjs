@@ -1,3 +1,4 @@
+import { writeMemory } from '../../packages/context/dist/index.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -1131,4 +1132,123 @@ test('verbose prior session context is bounded and never dilutes primary increme
     traces[0].preRecallIds.length >= 1,
     'primary recall hit must survive alongside noisy prior context',
   );
+});
+
+test('edited profile survives new global memories, reranking and Wiki removal', async (t) => {
+  let now = Date.parse(stamp);
+  t.mock.method(Date, 'now', () => now);
+  const { corroborate, root, user, list, reopen, svc } = await setup(t);
+  await corroborate('style', '默认用短句。', '我喜欢简短回复。', [{ global: true, title: '短句' }]);
+  const [old] = await list();
+  const edited = '# Notes\n\n- Custom style\n';
+  const wiki = join(root, 'wiki', old.memoryId.replaceAll(':', '-') + '.md');
+  const originalWiki = await readFile(wiki, 'utf8');
+  const base = await user();
+  await svc.saveUserProfile(ctx, () => writeMemory({ workspace: root }, 'user', edited, base));
+  assert.equal((await reopen().get(ctx, old.memoryId)).review.promoted, false);
+  assert.equal((await list())[0].review.promoted, false);
+  assert.deepEqual(await svc.profileEntries(ctx, await user()), []);
+  now += 12 * 3600_000;
+  await corroborate('color', '我偏好蓝色。', '颜色首选蓝色。', [{ global: true, title: '蓝色' }]);
+  const profile = await user();
+  assert.ok(profile.startsWith(edited));
+  assert.match(profile, /蓝色/);
+  assert.doesNotMatch(profile, /短句/);
+  assert.deepEqual(
+    (await reopen().profileEntries(ctx, profile)).map((e) => e.title),
+    ['蓝色'],
+  );
+  assert.equal((await svc.get(ctx, old.memoryId)).review.promoted, false);
+  assert.equal(await readFile(wiki, 'utf8'), originalWiki);
+  const results = await reopen().search(ctx, { text: '短句', limit: 10 });
+  assert.ok(results.items.some((item) => item.memoryId === old.memoryId));
+  await svc.remove(ctx, old.memoryId, old.revision);
+  now += 12 * 3600_000;
+  await reopen().flushProfileProjections(ctx);
+  assert.equal(await user(), profile);
+});
+
+for (const full of [false, true]) {
+  test(
+    'pending publication preserves a concurrent ' +
+      (full ? 'full-length' : 'short') +
+      ' draft and reconciles resident IDs',
+    async (t) => {
+      let now = Date.parse(stamp);
+      t.mock.method(Date, 'now', () => now);
+      const { corroborate, root, user, storage, reopen, list } = await setup(t);
+      await corroborate('old', '请使用短句。', '我喜欢简短回复。', [
+        { global: true, title: '短句' },
+      ]);
+      const before = await user();
+      const [old] = await list();
+      now += 12 * 3600_000;
+      await corroborate('new', '我喜欢蓝色。', '颜色首选蓝色。', [{ global: true, title: '蓝色' }]);
+      const after = await user();
+      // Restore the point between committing the new index and publishing the file.
+      const file = join(root, 'USER.md');
+      await writeFile(file, before);
+      await storage.transaction(ctx, async (tx) => {
+        const record = await tx.get('memory-state', 'current');
+        await tx.put('memory-state', {
+          id: 'current',
+          expectedRevision: record.revision,
+          value: {
+            ...record.value,
+            pending: { batchId: 'pending', file, before, after, previousIds: [old.memoryId] },
+          },
+        });
+      });
+      const edited = full ? 'x'.repeat(8000) : 'My own notes';
+      await writeMemory({ workspace: root }, 'user', edited, before);
+      await reopen().flushProfileProjections(ctx, false);
+      const result = await user();
+      if (full) assert.equal(result, edited);
+      else {
+        assert.ok(result.startsWith(edited));
+        assert.match(result, /蓝色/);
+        assert.doesNotMatch(result, /短句/);
+      }
+      const state = await storage.transaction(
+        ctx,
+        async (tx) => (await tx.get('memory-state', 'current')).value,
+      );
+      assert.equal(state.pending, undefined);
+      assert.equal(state.residentIds.length, full ? 0 : 1);
+      assert.deepEqual(state.customizedIds, [old.memoryId]);
+      await reopen().flushProfileProjections(ctx, false);
+      assert.equal(await user(), result);
+    },
+  );
+}
+
+test('editing a published but unacknowledged profile also detaches the newest entry', async (t) => {
+  const { corroborate, root, user, storage, reopen, list } = await setup(t);
+  const before = await user();
+  await corroborate('new', '我喜欢蓝色。', '颜色首选蓝色。', [{ global: true, title: '蓝色' }]);
+  const after = await user();
+  await storage.transaction(ctx, async (tx) => {
+    const record = await tx.get('memory-state', 'current');
+    await tx.put('memory-state', {
+      id: 'current',
+      expectedRevision: record.revision,
+      value: {
+        ...record.value,
+        pending: {
+          batchId: 'unacknowledged',
+          file: join(root, 'USER.md'),
+          before,
+          after,
+          previousIds: [],
+        },
+      },
+    });
+  });
+  await reopen().saveUserProfile(ctx, () =>
+    writeMemory({ workspace: root }, 'user', 'Only my notes', after),
+  );
+  await reopen().flushProfileProjections(ctx);
+  await reopen().flushProfileProjections(ctx);
+  assert.equal(await user(), 'Only my notes');
+  assert.equal((await list())[0].review.promoted, false);
 });
