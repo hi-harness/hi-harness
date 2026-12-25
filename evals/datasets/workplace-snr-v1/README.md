@@ -33,15 +33,16 @@ All three tiers share the exact same 18 evaluation questions (66 atomic rubric p
 
 ### 2. LongMemEval-S 60-Question Stratified Ablation (Official `gpt-4o-2024-08-06` Grader)
 
-| Configuration                                     |        Accuracy        | Mean Input Tokens | Repeats |
-| :------------------------------------------------ | :--------------------: | :---------------: | :-----: |
-| Full-Context Reference                            |     100.0% (60/60)     |      103,875      |    1    |
-| hi-harness (No Filter, Graph ON)                  | 85.3% ± 1.4% (51.2/60) |       3,052       |    5    |
-| hi-harness (No Filter, Graph OFF)                 | 85.3% ± 3.4% (51.2/60) |       3,052       |    5    |
-| hi-harness Product Default (Filter ON, Graph OFF) |     81.7% (49/60)      |        639        |    1    |
-| Mem0 (Top-5 / Top-10)                             |     76.7% / 81.7%      |         —         |    1    |
-| BM25 Keyword Baseline                             |     58.3% (35/60)      |       2,540       |    1    |
-| No-Memory Lower Bound                             |     16.7% (10/60)      |         0         |    1    |
+| Configuration                                                    |        Accuracy        | Mean Input Tokens | Mean Tool Calls | Repeats |
+| :--------------------------------------------------------------- | :--------------------: | :---------------: | :-------------: | :-----: |
+| Full-Context Reference                                           |     100.0% (60/60)     |      103,875      |      0.00       |    1    |
+| hi-harness: Memory + Graph (No Filter)                           | 85.3% ± 1.4% (51.2/60) |       3,052       |      0.83       |    5    |
+| hi-harness: Memory Generation + Hybrid (Graph OFF, No Filter)    | 85.3% ± 3.4% (51.2/60) |       3,052       |      0.80       |    5    |
+| hi-harness: Product Default (Filter ON, Graph OFF)               |     81.7% (49/60)      |        639        |      0.95       |    1    |
+| hi-harness: Calibrated Raw Hybrid Only (No Memory Gen, No Graph) | 80.3% ± 1.4% (48.2/60) |       3,015       |      2.23       |    5    |
+| Mem0 (Top-5 / Top-10)                                            |     76.7% / 81.7%      |         —         |        —        |    1    |
+| BM25 Keyword Baseline                                            |     58.3% (35/60)      |       2,540       |      0.00       |    1    |
+| No-Memory Lower Bound                                            |     16.7% (10/60)      |         0         |      0.00       |    1    |
 
 **Caveats**:
 

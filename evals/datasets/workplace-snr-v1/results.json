@@ -116,6 +116,14 @@
         "perRunCorrect": [49, 52, 49, 53, 53]
       },
       "hi_harness_product_default": { "accuracyPct": 81.67, "meanInputTokens": 639, "repeats": 1 },
+      "hi_harness_raw_hybrid_only": {
+        "accuracyMeanPct": 80.33,
+        "accuracyStdPct": 1.39,
+        "meanInputTokens": 3015,
+        "meanToolCalls": 2.23,
+        "repeats": 5,
+        "perRunCorrect": [48, 47, 48, 49, 49]
+      },
       "mem0_top5": { "accuracyPct": 76.67, "repeats": 1 },
       "mem0_top10": { "accuracyPct": 81.67, "repeats": 1 },
       "bm25_baseline": { "accuracyPct": 58.33, "meanInputTokens": 2540, "repeats": 1 },
