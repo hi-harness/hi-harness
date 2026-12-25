@@ -20,17 +20,14 @@ test('profile display keeps filled sections and prioritizes active preferences',
     '<!-- hh-memory:start -->\n- 先给结论 [偏好 Wiki](<wiki/preference.md>)\n<!-- hh-memory:end -->';
   const actual = archiveDocumentContent('user', profile + '\n' + managed + '\n', template);
   assert.equal(actual.summary, '先给结论');
-  assert.equal(actual.editable, '## 已发生的事实\n\n- 母语：中文\n\n- 先给结论');
+  assert.equal(actual.editable, profile.trimEnd() + '\n\n- 先给结论');
 });
 
 test('editing keeps custom headings, notes, and empty fields outside the seed', () => {
   const custom = '# 自定义画像\n\n> 这里是我自己的说明。\n\n- 母语：\n\n## 待补充';
   assert.equal(archiveDocumentContent('user', custom, template).editable, custom);
   const combined = template + '\n## 自定义分组\n\n- 待确认：';
-  assert.equal(
-    archiveDocumentContent('user', combined, template).editable,
-    '## 自定义分组\n\n- 待确认：',
-  );
+  assert.equal(archiveDocumentContent('user', combined, template).editable, combined);
 });
 
 test('the profile preview shows learned text without Markdown or wiki paths', () => {
@@ -62,4 +59,14 @@ test('an authored section after a generated block stays in order and the languag
   );
   assert.equal(profile.editable, '# Intro\n\n- First\n\n## Last\n\n- Second');
   assert.equal(profile.maxLength, 8000 - marker.length);
+});
+
+test('profile summaries prefer plain body text and fall back to a formatted heading', () => {
+  const heading = '# **我的** [笔记](notes.md)';
+  const summary = (text) => archiveDocumentContent('user', text, template).summary;
+  assert.equal(
+    summary(heading + '\n\n1. **图表**：*只在* `draw_it` 时画图。'),
+    '图表：只在 draw_it 时画图。',
+  );
+  assert.equal(summary(heading), '我的 笔记');
 });

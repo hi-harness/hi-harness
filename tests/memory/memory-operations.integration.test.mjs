@@ -1,4 +1,4 @@
-import { writeMemory } from '../../packages/context/dist/index.js';
+import { readMemory, writeMemory } from '../../packages/context/dist/index.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -1251,4 +1251,22 @@ test('editing a published but unacknowledged profile also detaches the newest en
   await reopen().flushProfileProjections(ctx);
   assert.equal(await user(), 'Only my notes');
   assert.equal((await list())[0].review.promoted, false);
+});
+
+test('manual profile headings and blank fields survive repeated editor saves', async (t) => {
+  const { archiveDocumentContent } = await import(
+    '../../apps/desktop/dist/renderer/pages/archive/archive-document-content.js'
+  );
+  const workspace = await mkdtemp(join(tmpdir(), 'hh-profile-'));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const agent = { workspace };
+  const template = (await readMemory(agent, 'user')).text;
+  const custom = '# Hi 眼中的你\n\n- 母语：\n\n**图表**：只在我要求时画图。\n';
+  await writeMemory(agent, 'user', custom, template);
+  for (const extra of ['补充', '！']) {
+    const { text } = await readMemory(agent, 'user');
+    const { editable } = archiveDocumentContent('user', text, template);
+    await writeMemory(agent, 'user', editable + extra, text);
+  }
+  assert.equal(await readFile(join(workspace, 'USER.md'), 'utf8'), custom + '补充！');
 });

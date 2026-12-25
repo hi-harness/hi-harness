@@ -1,5 +1,5 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Input } from '@heroui/react/input';
 import { TextArea } from '@heroui/react/textarea';
 import type { AgentView } from '@hi-harness/contracts';
@@ -338,7 +338,10 @@ function ArchiveDocument({
     };
   }, [file, refresh]);
 
-  const { summary } = archiveDocumentContent(file, doc?.text ?? '', userMemoryTemplate);
+  const { summary } = useMemo(
+    () => archiveDocumentContent(file, doc?.text ?? '', userMemoryTemplate),
+    [file, doc?.text],
+  );
   const status = t(
     unavailable
       ? 'settings.memory.unavailable'
@@ -397,7 +400,10 @@ function ArchiveDocumentEditor({
   onDocumentChange(doc: Awaited<ReturnType<typeof client.memory>>): void;
   onClose(): void;
 }) {
-  const { editable, maxLength } = archiveDocumentContent(file, doc.text, userMemoryTemplate);
+  const { editable, maxLength } = useMemo(
+    () => archiveDocumentContent(file, doc.text, userMemoryTemplate),
+    [file, doc.text],
+  );
   const [draft, setDraft] = useState<{
     text: string;
     base: string;
@@ -410,6 +416,11 @@ function ArchiveDocumentEditor({
   const [busy, setBusy] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const errorId = useId();
+
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) notice.current?.scrollIntoView({ block: 'nearest' });
+  }, [error]);
 
   const needsReload = error !== undefined && error !== 'settings.memory.saveFailed';
   const dirty = draft.text !== draft.original;
@@ -440,6 +451,7 @@ function ArchiveDocumentEditor({
   return (
     <SettingsFormDialog
       className="archive-editor-dialog"
+      description={file === 'user' ? t('desktop.chat.profileMemoryHint') : undefined}
       title={t('desktop.chat.editArchiveDocument', { title })}
       leadingAction={
         <button
@@ -505,14 +517,16 @@ function ArchiveDocumentEditor({
         </details>
       )}
       {error && (
-        <FeedbackToast tone="danger" id={errorId}>
-          {t(error)}
-        </FeedbackToast>
-      )}
-      {needsReload && (
-        <button type="button" className="pill" disabled={busy} onClick={reloadLatest}>
-          {t('settings.memory.reloadLatest')}
-        </button>
+        <div ref={notice} className="archive-save-error">
+          <p role="alert" id={errorId}>
+            {t(error)}
+          </p>
+          {needsReload && (
+            <button type="button" className="pill" disabled={busy} onClick={reloadLatest}>
+              {t('settings.memory.reloadLatest')}
+            </button>
+          )}
+        </div>
       )}
     </SettingsFormDialog>
   );
