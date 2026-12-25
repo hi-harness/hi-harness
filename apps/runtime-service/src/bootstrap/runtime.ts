@@ -127,7 +127,7 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
-        kind: z.literal('gemini'),
+        kind: z.enum(['gemini', 'workbuddy']),
         scope: scope.optional(),
         cwd: filePath,
         model: z.string().optional(),
@@ -246,6 +246,7 @@ export async function assembleRuntime(
     sharedProfiles?: boolean;
     harnessInstallations?: import('../api.js').RuntimeServiceDependencies['harnessInstallations'];
     geminiDataRoot?: string;
+    useHostCredentials?: (scope: RequestContext['scope']) => Promise<boolean>;
     backgroundSubagentRecovery?: boolean;
     shellEnvironment?: import('../api.js').RuntimeServiceDependencies['shellEnvironment'];
     localCodexTools?: import('../api.js').RuntimeServiceDependencies['localCodexTools'];
@@ -296,6 +297,7 @@ export async function assembleRuntime(
               kind === 'codex' ||
               kind === 'antigravity' ||
               kind === 'gemini' ||
+              kind === 'workbuddy' ||
               kind === 'claude-code' ||
               kind === 'dsh' ||
               kind === 'qwen-code',
@@ -335,6 +337,7 @@ export async function assembleRuntime(
       } else if (
         profile.kind === 'antigravity' ||
         profile.kind === 'gemini' ||
+        profile.kind === 'workbuddy' ||
         profile.kind === 'qwen-code'
       ) {
         profile.cwd = resolveConfigPath(profile.cwd, base);
@@ -397,6 +400,7 @@ export async function assembleRuntime(
         profile.kind === 'dsh' ||
         profile.kind === 'antigravity' ||
         profile.kind === 'gemini' ||
+        profile.kind === 'workbuddy' ||
         profile.kind === 'claude-code' ||
         profile.kind === 'qwen-code' ||
         profile.kind === 'opencode' ||
@@ -477,6 +481,7 @@ export async function assembleRuntime(
     else if (
       profile.kind === 'antigravity' ||
       profile.kind === 'gemini' ||
+      profile.kind === 'workbuddy' ||
       profile.kind === 'qwen-code'
     )
       profiles.push({
@@ -888,6 +893,7 @@ export async function assembleRuntime(
     ...(integration?.harnessInstallations
       ? { harnessInstallations: integration.harnessInstallations }
       : {}),
+    ...(integration?.useHostCredentials && { useHostCredentials: integration.useHostCredentials }),
     ...(integration?.geminiDataRoot ? { geminiDataRoot: integration.geminiDataRoot } : {}),
     bindRuntime: createHarnessRuntime,
     completeInference: runHarnessInference,
@@ -1166,6 +1172,7 @@ export async function assembleRuntime(
           profile?.driver.kind === 'pi' ||
           profile?.driver.kind === 'antigravity' ||
           profile?.driver.kind === 'gemini' ||
+          profile?.driver.kind === 'workbuddy' ||
           profile?.driver.kind === 'claude-code' ||
           profile?.driver.kind === 'dsh' ||
           profile?.driver.kind === 'qwen-code'

@@ -46,6 +46,7 @@ export interface RuntimeProfileConfiguration
     | (BuiltDriver<'pi'> & { historyDirectory?: string })
     | BuiltDriver<'antigravity'>
     | BuiltDriver<'gemini'>
+    | BuiltDriver<'workbuddy'>
     | BuiltDriver<'qwen-code'>
     | BuiltDriver<'claude-code'>
     | (BuiltDriver<'codex'> & {
@@ -57,6 +58,7 @@ export interface RuntimeProfileConfiguration
 export interface RuntimeHarnessOptions extends RuntimeHostOptions {
   harnessInstallations?: import('./api.js').RuntimeServiceDependencies['harnessInstallations'];
   geminiDataRoot?: string;
+  useHostCredentials?: (scope: RequestContext['scope']) => Promise<boolean>;
   profiles: readonly RuntimeProfileConfiguration[];
   shellEnvironment?: (context: RequestContext) => ShellEnvironment;
   completeInference(

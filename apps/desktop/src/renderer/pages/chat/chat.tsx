@@ -6,7 +6,7 @@ import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
 import { SpeechInput } from './speech-input.js';
 import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import type { MessageKey } from '../../i18n/locale-messages.js';
-import { failureMessages } from '../../i18n/runtime-failures.js';
+import { failureMessages, workBuddyFailures } from '../../i18n/runtime-failures.js';
 import {
   appendDraftText,
   applyPrefill,
@@ -3821,7 +3821,11 @@ export function ChatView({
               <strong>
                 {chat.failureReason
                   ? Object.hasOwn(failureMessages, chat.failureReason)
-                    ? t(failureMessages[chat.failureReason])
+                    ? t(
+                        (chat.kind === 'workbuddy'
+                          ? workBuddyFailures[chat.failureReason]
+                          : undefined) ?? failureMessages[chat.failureReason],
+                      )
                     : undefined
                   : chat.status === 'failed'
                     ? t('desktop.chat.runFailedHint')
@@ -4068,9 +4072,15 @@ export function ChatView({
                 <Icon name="plus" />
               </button>
               {chat &&
-                (['codex', 'pi', 'claude-code', 'antigravity', 'gemini', 'qwen-code'].includes(
-                  chat.kind,
-                ) ||
+                ([
+                  'codex',
+                  'pi',
+                  'claude-code',
+                  'antigravity',
+                  'gemini',
+                  'qwen-code',
+                  'workbuddy',
+                ].includes(chat.kind) ||
                   (chat.kind === 'opencode' && !!chat.permission)) && (
                   <PermissionMenu
                     label={t('desktop.chat.permission', {

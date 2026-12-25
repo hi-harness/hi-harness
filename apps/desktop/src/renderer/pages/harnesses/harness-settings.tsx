@@ -16,6 +16,7 @@ import {
 } from '../../host/desktop-bridge.js';
 import { CodexAccount } from './codex-account.js';
 import { OpenCodeLogin } from './opencode-login.js';
+import { WorkBuddySetup } from './workbuddy-setup.js';
 import { DshSetupCard } from './dsh-setup-card.js';
 import { GeminiSetupCard } from './gemini-setup-card.js';
 import { CliCode } from '../../ui/cli-code.js';
@@ -78,6 +79,7 @@ const descriptions = {
   antigravity: 'settings.harnessSettings.usesYourConfiguredAntigravity',
   gemini: 'settings.harnessSettings.usesYourConfiguredGemini',
   'qwen-code': 'settings.harnessSettings.usesYourConfiguredQwenCode',
+  workbuddy: 'settings.harnessSettings.workBuddyDescription',
 } as const;
 export type CodexCliStatus = {
   accountManageable?: boolean;
@@ -761,6 +763,7 @@ export function HarnessSettingsPanel({
         kind === 'antigravity' ||
         kind === 'claude-code' ||
         kind === 'gemini' ||
+        kind === 'workbuddy' ||
         kind === 'qwen-code'
           ? client.harnessInstallation(kind).catch(() => undefined)
           : undefined,
@@ -783,6 +786,7 @@ export function HarnessSettingsPanel({
         'success',
         (kind === 'opencode' && !connected) ||
           ((kind === 'dsh' ||
+            kind === 'workbuddy' ||
             kind === 'antigravity' ||
             kind === 'gemini' ||
             kind === 'qwen-code' ||
@@ -847,8 +851,9 @@ export function HarnessSettingsPanel({
           const isDsh = kind === 'dsh';
           const isPi = kind === 'pi';
           const isClaudeCode = kind === 'claude-code';
+          const isWorkBuddy = kind === 'workbuddy';
           const isQwenCode = kind === 'qwen-code';
-          const showCliStatus = isDsh || isClaudeCode || isQwenCode;
+          const showCliStatus = isDsh || isClaudeCode || isQwenCode || isWorkBuddy;
           if (
             showCliStatus &&
             result &&
@@ -1052,6 +1057,7 @@ export function HarnessSettingsPanel({
               return t('settings.harnessSettings.lookingForAvailableCliTools');
             if (installed === false) {
               if (activity?.state === 'error') return t(activity.message, { runtime });
+              if (isWorkBuddy && localHarnesses?.canManage) return t(descriptions.workbuddy);
               return t(
                 localHarnesses?.canManage
                   ? 'settings.harnessSettings.cliMissing'
@@ -1059,6 +1065,7 @@ export function HarnessSettingsPanel({
                 { runtime },
               );
             }
+            if (isWorkBuddy && installed) return t(descriptions.workbuddy);
             if (installed)
               return t(
                 configured.length
@@ -1566,6 +1573,7 @@ export function HarnessSettingsPanel({
                         !isPi &&
                         !isAntigravity &&
                         !isClaudeCode &&
+                        !isWorkBuddy &&
                         !activity &&
                         !progress &&
                         !incompatible &&
@@ -1619,6 +1627,21 @@ export function HarnessSettingsPanel({
                             }}
                           />
                         )}
+                      {isWorkBuddy &&
+                        localHarnesses?.canManage &&
+                        installed &&
+                        !job &&
+                        !progress && (
+                          <WorkBuddySetup
+                            ready={ready}
+                            disabled={reconnecting || switching || checking}
+                            onRefreshed={() => {
+                              void recheckCli('workbuddy');
+                              onModelsChanged();
+                              onProfilesChanged?.();
+                            }}
+                          />
+                        )}
                       {isDsh && (ready || localHarnesses?.[kind]) && !progress && (
                         <DshSetupCard
                           kind={kind}
@@ -1639,6 +1662,7 @@ export function HarnessSettingsPanel({
                         !isDsh &&
                         !isAntigravity &&
                         !isClaudeCode &&
+                        !isWorkBuddy &&
                         !ready &&
                         setupUnavailable && <p>{t('settings.harnessSettings.setupUnavailable')}</p>}
                       {local && localError && localHarnesses && (
