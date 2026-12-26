@@ -35,3 +35,22 @@ After connecting, ask your assistant to find the project chat, check the latest 
 Open **Tool permissions** in the Feishu connection details. Enable document search, message sending, mail reading and sync, or email sending separately. If prompted, authorize the same work account in Feishu. Mail requires an active Feishu mailbox. New arrivals appear in Events from the time you enable sync. Search by keyword for older mail.
 
 Specify the recipient and content when asking the assistant to send a message or email. If delivery is uncertain, check the conversation or Sent folder before trying again. Turning off a switch affects only the current assistant.
+
+## Connect an MCP Server
+
+In **Settings → Connections → Discover**, choose **MCP Server** and give the connection a name. Open the **MCP server** tab to configure it. To edit or reconnect later, select the named entry in **My connections**.
+
+1. Choose Streamable HTTP (with Legacy SSE fallback on HTTP 405), Legacy SSE or Stdio. For Stdio, specify a trusted executable on the Runtime host that speaks MCP over standard input and output.
+2. For HTTP, choose no authentication, a Bearer token, secret headers or OAuth 2.1 PKCE. Use the dedicated secret fields. A blank field keeps the saved value only for the same target and authentication settings. Changing them clears previous credentials on save.
+3. Use **Test connection** to preview tools and **Save & connect** to apply settings. For OAuth, save first and click **Connect** to authorize in the browser.
+4. Writes and tools with ambiguous intent are disabled by default. Tool names and annotations cannot guarantee read-only access. Use limited server permissions. If a write result is unknown, verify it in the source before trying again.
+
+## Connect Feishu Project
+
+Feishu Project (Meegle) uses a separate connection from Feishu chats and documents.
+
+1. Open **Feishu Project** in **Settings → Connections**. Configure a remote MCP URL or a local Stdio MCP server. Enter credentials, save and click **Connect**. For OAuth, complete browser authorization.
+2. Open **Watched spaces**. Add each project once. Enter a project key and optionally a comma-separated list of view IDs and work item types. **Only sync items assigned to me** requires a User Key. Supply an MQL query when required by the read tool.
+3. Enable sync, save the watch settings and run **Test connection**. It reads the configured spaces without publishing events or changing checkpoints. Without an enabled watch, it only checks connectivity and tool discovery.
+4. Each space starts with a quiet baseline. Changing its filters starts a new baseline. Later polls emit assignment, node, status, schedule and comment changes. If the query cannot apply a filter, return structured records or complete pagination, that space keeps its last checkpoint. Check the space diagnostics and select a compatible query tool.
+5. Webhooks and polling share a change ID when they include the same project key, work item ID and update timestamp. Without a shared version, cross-source deduplication cannot be guaranteed.
