@@ -122,6 +122,22 @@ A changed form advances the revision once. On HTTP 409, keep the draft and fetch
 
 The service delivers the changes as platform context to Main and the owning goal conversation with `wake: next`. Saving does not start a run. A successful response with a nonempty `notificationUnconfirmed` lists the destinations whose delivery is uncertain. Keep the saved revision and avoid resubmitting the edit.
 
+## Verify a memory against captured events
+
+For a routine question, stop when Memory answers it. To verify a generated memory, pass its evidence’s `eventRef` in `events_search` with `{"passages":{"query":"hold the transfer","refs":[{"eventId":"…","revision":"…"}]}}`. Use the exact values returned by Memory. Older evidence may have only an event ID. Read that event directly and treat the old quote as unverified.
+
+A remembered plan can predate a correction. `eventCoverage: "unknown"` means Memory cannot rule out a newer event. For change-sensitive questions, missing or conflicting evidence, search the relevant source or a bounded time range, even if Memory returned nothing. For example, use `{"source":{"connectionId":"work"},"from":"2026-12-01T00:00:00Z","passages":{"query":"payment on hold"}}`. This includes waiting events. Never combine source filters with exact references.
+
+For later changes, use one versioned reference from `memory_search_local` (`eventRefs` in a human chat or `evidence[].eventRef` in a Goal). Call `events_search` with `{"passages":{"query":"payment plan","since":{"eventId":"…","revision":"…"}}}`. Omit other filters. The service derives the account connection, app, conversation and inclusive start time from the original. Without a conversation it requires a matching work item ID. A stale or unavailable reference never starts a broader search. To explicitly filter by conversation, supply `source.conversationId` with `app` and `connectionId`. Pass numeric IDs as strings. For example, `"42"` matches both `42` and `"42"` while `"042"` identifies a different conversation.
+
+Each page prioritizes a relevant or recent body excerpt per later event with a matching item, reply or thread, then unverified leads and other ranked matches. Check `relation`, `senderId` when available, and the original before acting. A shared thread does not establish authority. A lead marked `unverified` may concern another task. Equal timestamps cannot establish order. Missing or delayed messages may fall outside the time window. Follow `nextCursor` even on an empty page. For `more_matches`, retry the same page with a higher limit.
+
+Repeated sentences share a quote at their last position. `starts` lists up to eight recent offsets. For `coverage.truncated`, reopen each event with the returned field, revision and offset. If local embedding times out, keyword matches and recent leads remain available.
+
+Each call looks at up to eight events. Follow `nextCursor` for another page. The default is three ranked passages. For `since`, the default can include up to eight distinct changes when the selected excerpts fit in 768 UTF-16 units. An explicit limit takes precedence. Ranking is skipped only when every message is short (at most 256 units) and all fit. When space is tight, prioritize the latest linked change and the most relevant unverified lead within their respective groups. When multiple events match the keywords, a semantic-only match can also get a slot. Check timestamps for chronology because relevance can affect order. Reopen the body for `excerpt_only`. Set `limit` up to eight. Search targets `body` by default. Set `passages.field` to `context` only for preceding background. To reopen a quote, pass its `eventId` and a `page` containing its `revision`, `field` and `offset` equal to `start`. Offsets are UTF-16 units in that field with an exclusive end. A changed revision invalidates the quote.
+
+`coverage.partial` flags more matches, more events, a budget limit, unavailable sources or degraded semantic search. Only a configured local embedding model adds semantic ranking. Keyword search and direct paging work without it. Ranking cannot prove absence. For exhaustive checks read the original pages through `next: null`. Collection coverage outside the host remains unknown.
+
 ## Know which record to read
 
 | Record   | Fields that identify it                                               | What a client can conclude                                                             |

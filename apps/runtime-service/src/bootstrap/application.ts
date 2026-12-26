@@ -1790,7 +1790,10 @@ async function startWithProvider(
         Boolean(dependencies.deferBackgroundStartup),
       );
     }
-    sourceTools = createSourceToolService(processing.events, ingestion?.channels);
+    let embedding: EmbeddingProvider | undefined;
+    sourceTools = createSourceToolService(processing.events, ingestion?.channels, () =>
+      embedding?.provider === 'local-onnx' ? embedding : undefined,
+    );
     const taskConfirmations = createTaskConfirmationService(storage, conversations, {
       async afterChange(context, taskId, goalId) {
         if (goalId) void goalWorkspace.refresh(context.scope, goalId);
@@ -2129,7 +2132,7 @@ async function startWithProvider(
     type GraphModelStatus = Pick<MemoryServiceStatus['graph'], 'modelSource' | 'model' | 'reason'>;
     let invalidateGraphModel: ((context: RequestContext) => void) | undefined;
     let graphModelStatus: ((context: RequestContext) => Promise<GraphModelStatus>) | undefined;
-    let embedding: EmbeddingProvider | undefined;
+
     if (config.memory?.enabled) {
       let embeddingUnavailableReason: string | undefined;
       if (config.memory.embedding) {

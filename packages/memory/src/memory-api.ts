@@ -1,3 +1,4 @@
+import type { RetrievalIndex } from '@hi-harness/retrieval';
 import type {
   DataScope,
   JsonValue,
@@ -146,7 +147,8 @@ export interface MemoryJobResult {
   }[];
   graph?: readonly StoredMemoryFact[];
 }
-export interface MemoryStore {
+export interface MemoryStore
+  extends RetrievalIndex<MemorySearchFilter, StoredMemoryHit, StoredMemoryVectorHit> {
   upsert(context: RequestContext, input: StoreMemoryInput): Promise<StoredMemoryReceipt>;
   remove(
     context: RequestContext,
@@ -173,20 +175,6 @@ export interface MemoryStore {
   ): Promise<readonly StoredMemoryFactHit[]>;
   get(scope: DataScope, memoryId: string): Promise<StoredMemoryDocument | null>;
   chunks(scope: DataScope, memoryId: string): Promise<readonly StoredMemoryChunk[]>;
-  keywordSearch(
-    scope: DataScope,
-    terms: readonly string[],
-    filter: MemorySearchFilter,
-    limit: number,
-  ): Promise<readonly StoredMemoryHit[]>;
-  /** Visit each segment or return an array. Reject overflow in either mode. */
-  vectorCandidates(
-    scope: DataScope,
-    profile: string,
-    filter: MemorySearchFilter,
-    limit: number,
-    visit?: (hit: StoredMemoryVectorHit) => void,
-  ): Promise<readonly StoredMemoryVectorHit[]>;
   /** Refuses over-capacity reads; recall walks the bounded fact set in memory. */
   graphCandidates(
     scope: DataScope,

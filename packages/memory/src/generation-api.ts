@@ -5,6 +5,7 @@ import { SourceConversationSchema } from '@hi-harness/contracts';
 const time = z.iso.datetime({ offset: true });
 export const sourceSchema = z.strictObject({
   sourceId: z.string().min(1),
+  eventRevision: z.string().optional(),
   sourceTime: time,
   receivedAt: time,
   timezone: z.string().min(1).nullable(),

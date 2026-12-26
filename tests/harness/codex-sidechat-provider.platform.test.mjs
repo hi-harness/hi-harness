@@ -5,11 +5,35 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createHarnessRuntime } from '@hi-harness/execution';
+import { withMemoryRead } from '../../apps/runtime-service/dist/bootstrap/memory/memory-read.js';
+import { createMemoryModifyTools } from '../../apps/runtime-service/dist/bootstrap/memory/memory-modify.js';
+import { createToolExtension } from '../../packages/runtime/dist/index.js';
+import {
+  artifactToolDefinition,
+  createConfigVariableTool,
+  runtimeEnvironmentToolDefinitions,
+} from '../../packages/tools/dist/index.js';
 import { createHarness } from '../../packages/harness-adapter/tests/driver-fixture.mjs';
 import { sendSyntheticResponse } from '../../packages/harness-adapter/tests/responses-fixture.mjs';
 
+// The native thread persists the exact pre-upgrade memory_search_local wording.
+const savedSearchDescription =
+  'Search the current user’s account-shared local memory library in a direct main chat, sidechat, or active Goal. Results include the exact memoryId, revision and readPath for memory_modify and memory_get (in an active Goal, pass recordId and recordRevision to memory_modify when present). Supply currentSource when the distribution requires source verification. Results are candidate excerpts, with source identifiers and exact offsets. Generated memories also list their original evidence: where to reopen a captured chat or event, and userText when the user said it to the PA directly. A candidate marked publishable: false changed after recall and is only a lead. Verify related source records before treating a candidate as a current fact or using it in an insight.';
+
+async function sidechatCatalog() {
+  const memory = withMemoryRead({ list: async () => [] }, () => undefined);
+  const modify = createMemoryModifyTools({ service: () => undefined });
+  return [
+    ...(await createConfigVariableTool({}).list()),
+    ...runtimeEnvironmentToolDefinitions,
+    artifactToolDefinition,
+    ...(await memory.list({}, 'native', 'registered')),
+    ...(await modify.list({}, 'native', 'registered')),
+  ];
+}
+
 test(
-  'native Codex resumes a bound sidechat on the selected provider while preserving its history',
+  'native Codex resumes and forks a pre-upgrade sidechat with the full built-in tool catalog',
   { skip: process.env.HH_NATIVE_CODEX !== '1', timeout: 90000 },
   async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'hh-sidechat-provider-'));
@@ -55,6 +79,33 @@ test(
         await rm(root, { recursive: true, force: true });
       }
     });
+    const tools = await sidechatCatalog();
+    assert.deepEqual(
+      tools.map((t) => t.name),
+      [
+        'manage_config_variable',
+        'runtime_environment_info',
+        'present_artifacts',
+        'memory_get',
+        'memory_search_local',
+        'memory_modify',
+      ],
+    );
+    const mount = (catalog) => {
+      const extension = createToolExtension(
+        { version: '1', systemPrompt: '', tools: catalog },
+        async () => assert.fail('unexpected tool call'),
+      );
+      harness.mount(extension);
+      return extension;
+    };
+    mount(
+      tools.map((tool) =>
+        tool.name === 'memory_search_local'
+          ? { ...tool, description: savedSearchDescription }
+          : tool,
+      ),
+    );
     const source = await harness.createConversation();
     const marker = 'synthetic original message';
     assert.equal((await harness.run(source.id, marker)).status, 'completed');
@@ -67,21 +118,38 @@ test(
         provider: 'first',
       });
     });
+    // A real schema mismatch must still block both operations.
+    const incompatible = mount(
+      tools.map((tool) =>
+        tool.name === 'memory_search_local'
+          ? {
+              ...tool,
+              inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+            }
+          : tool,
+      ),
+    );
+    const { actions } = await harness.describeActions({ nativeSessionId: source.nativeId });
+    assert.equal(actions.continueConversation.available, false);
+    assert.equal(actions.forkConversation.available, false);
+    harness.unmount(incompatible.id);
+    const extension = mount(tools);
     const scope = { tenantId: 'test', accountId: 'test', agentId: 'test' };
     const { adapter } = await createHarnessRuntime({
       harness,
       context: { scope },
       profile: { kind: 'codex' },
       nativeSession: true,
-      extension: { tools: [] },
+      extension,
       product: {},
-      activeToolNames: async () => [],
+      activeToolNames: async () => tools.map((tool) => tool.name),
       bindSession() {},
     });
     const resume = (nativeSessionId, providerId, nativeHistoryRootId) =>
       adapter.createSession({
         sessionBindingId: 'sidechat',
         purpose: 'sidechat',
+        sidechatOrigin: 'hh',
         context: {
           scope,
           owner: { kind: 'conversation', conversationId: 'sidechat' },
@@ -92,6 +160,9 @@ test(
         nativeSessionVersion: nativeSessionId,
         ...(nativeHistoryRootId ? { nativeHistoryRootId } : {}),
       });
+    const sameThread = await resume(source.nativeId, 'first');
+    assert.equal(sameThread.nativeSessionId, source.nativeId);
+    await adapter.closeSession(sameThread);
     for (const historyRoot of [undefined, source.nativeId]) {
       const fork = await resume(source.nativeId, 'second', historyRoot);
       assert.notEqual(fork.nativeSessionId, source.nativeId);

@@ -256,6 +256,8 @@ test('managed event and schedule Goal runs read bounded Hybrid candidates and ex
     'memory_search_local',
   ]);
   for (const kind of ['event', 'platform']) {
+    // Older records have an event ID but no revision to verify.
+    if (kind === 'platform') generatedRecord.sources[0].eventRevision = 'a'.repeat(64);
     const result = await tools.invoke(ctx, searchCall(kind));
     assert.deepEqual(result, {
       callId: 'search-call',
@@ -277,6 +279,10 @@ test('managed event and schedule Goal runs read bounded Hybrid candidates and ex
                 sourceTime: '2026-12-01T08:00:00Z',
                 quote: 'Cap at 2%',
                 eventId: 'old',
+                eventCoverage: 'unknown',
+                ...(kind === 'platform' && {
+                  eventRef: { eventId: 'old', revision: 'a'.repeat(64) },
+                }),
                 conversation: chat,
               },
               {

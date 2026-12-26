@@ -427,6 +427,15 @@ function querySearchEvents(
       params.push(value);
     }
   }
+  if (query.source?.conversationId) {
+    const detail = '$.received.event.client.detail';
+    // origin() exposes integer conversation IDs as strings. Compare as text
+    // so 42 matches "42" without treating the distinct ID "042" as a number.
+    clauses.push(
+      `CAST(coalesce(json_extract(value, '${detail}.source_conversation_id'),json_extract(value, '${detail}.source_conversation.id')) AS TEXT)=?`,
+    );
+    params.push(query.source.conversationId);
+  }
   if (query.from) {
     clauses.push(`${time}>=julianday(?)`);
     params.push(query.from);
