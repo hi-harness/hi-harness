@@ -36,6 +36,7 @@ export interface RuntimeStartupState {
   attemptId: string;
   startedAt: number;
   workerPid?: number;
+  busyDataRoot?: string;
   storageStartupOperationId?: string;
   recoveringStorageOperationId?: string;
   migration?: RuntimeStartupMigrationProgress;

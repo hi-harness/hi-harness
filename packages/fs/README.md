@@ -1,5 +1,7 @@
 # @hi-harness/fs
 
+当默认的目录级 SQLite 锁被其他进程占用时，`acquireStorageProcessLock` 抛出 `StorageRootBusyError`，其 `dataRoot` 是发生冲突的实际目录。对外错误码仍为 `storage_in_use`。文件级锁、同一进程重复申请和不安全的锁文件不提供该目录。
+
 `createPrivateDirectory(path, { exclusive: true })` 在已有的父目录中创建新目录。文件、目录或符号链接占用同名路径时创建失败。默认模式仍递归创建缺失的父目录。
 
 `resolveWorkspaceFile` 供桌面宿主定位已授权根目录内的普通文件。调用方负责按身份与会话选根；定位和有界读取共用对子路径、链接及文件类型的检查。

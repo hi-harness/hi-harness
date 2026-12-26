@@ -123,6 +123,8 @@ const sources = [
   'apps/desktop/native/DesktopSync.swift',
   'apps/desktop/native/DesktopLocation.swift',
   'apps/desktop/native/DesktopCommand.swift',
+  'apps/desktop/native/DesktopInstallGuide.swift',
+  'apps/desktop/native/RuntimeRecovery.swift',
   'apps/desktop/native/BundledRuntime.swift',
   'apps/desktop/native/RuntimeLog.swift',
   'apps/desktop/native/DesktopStorage.swift',
@@ -133,7 +135,12 @@ const sources = [
   .filter(
     (file) =>
       !standalone ||
-      !['BundledRuntime.swift', 'InstalledSetup.swift'].some((name) => file.endsWith('/' + name)),
+      ![
+        'BundledRuntime.swift',
+        'InstalledSetup.swift',
+        'DesktopInstallGuide.swift',
+        'RuntimeRecovery.swift',
+      ].some((name) => file.endsWith('/' + name)),
   )
   .map((file) => join(root, file));
 const nativeRegistry = join(

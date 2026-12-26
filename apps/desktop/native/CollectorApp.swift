@@ -215,6 +215,13 @@ struct Receipt: Decodable { let eventId: String; let status: String }
             Task { exit(await DesktopUpdateInstaller.finish(arguments: Array(CommandLine.arguments.dropFirst(2)))) }
             RunLoop.main.run(); return
         }
+        #if !HH_STANDALONE_CLIENT
+        if !CommandLine.arguments.contains("--check-for-updates"),
+           DesktopInstallGuide.requiresInstallation(Bundle.main.bundleURL) {
+            DesktopInstallGuide.present(for: Bundle.main.bundleURL)
+            return
+        }
+        #endif
         DesktopEdition.beforeLaunch()
         if CommandLine.arguments.contains("--check-for-updates"), let resources = Bundle.main.resourceURL {
             Task { exit(await DesktopUpdates.commandLine(resources: resources)) }

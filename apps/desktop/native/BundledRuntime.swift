@@ -32,6 +32,7 @@ struct RuntimeStartupMigrationProgress: Decodable, Equatable {
 private struct RuntimeStartupState: Decodable {
     let nonce: String
     let hostPid: Int32
+    let busyDataRoot: String?
     let attemptId: String
     let startedAt: Int64
     let workerPid: Int?
@@ -89,8 +90,19 @@ struct RuntimeCodexStatus: Decodable {
 }
 enum InstalledError: LocalizedError {
     case message(String, reason: StaticString? = nil)
-    var errorDescription: String? { if case .message(let text, _) = self { return text }; return nil }
-    var reason: StaticString? { if case .message(_, let reason) = self { return reason }; return nil }
+    case storageBusy(RuntimeRecovery?)
+    var errorDescription: String? {
+        switch self {
+        case .message(let text, _): return text
+        case .storageBusy: return DesktopLanguage.text("hi harness 数据仍被另一个运行中的实例占用，请先退出该实例再重试。账号和历史数据已保留。", "Another hi harness instance is using this data. Quit it and try again. Your accounts and history are still saved.")
+        }
+    }
+    var reason: StaticString? {
+        switch self {
+        case .message(_, let reason): return reason
+        case .storageBusy: return "runtime_storage_busy"
+        }
+    }
 }
 
 // This process owns only the Runtime it launched. Developer services are never reused or stopped.
@@ -513,7 +525,7 @@ enum InstalledError: LocalizedError {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         stopping = false
         ready = false
-        let nonce = UUID().uuidString
+        let nonce = "mac-\(getpid())-\(UUID().uuidString)"
         let process = Process(); process.executableURL = resources.appendingPathComponent("bin/node")
         process.arguments = [resources.appendingPathComponent("app/dist/desktop.js").path, setup ? "serve-setup" : "serve", directory.path, resources.path, nonce] + (port.map { [$0] } ?? [])
         process.currentDirectoryURL = directory
@@ -560,7 +572,11 @@ enum InstalledError: LocalizedError {
                 }
                 guard process.isRunning else {
                     if process.terminationStatus == 75 {
-                        throw InstalledError.message(DesktopLanguage.text("hi harness 数据仍被另一个运行中的实例占用，请先退出该实例再重试。账号和历史数据已保留。", "Another hi harness instance is using this data. Quit it and try again. Your accounts and history are still saved."), reason: "runtime_storage_busy")
+                        // Read after observing exit. A prior polling snapshot may
+                        // describe a different retry or omit the final conflict.
+                        let failure = startupState(host: process, nonce: nonce)
+                        throw InstalledError.storageBusy(RuntimeRecovery(
+                            directory: directory, resources: resources, busyDataRoot: failure?.busyDataRoot))
                     }
                     throw InstalledError.message(DesktopLanguage.text("Runtime Service 启动失败，请打开运行日志查看原因。", "The runtime service could not start. Open the runtime log for details."), reason: "runtime_startup_process_exited")
                 }

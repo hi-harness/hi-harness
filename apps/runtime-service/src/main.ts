@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { readLocalConfigText, writePrivateTextFile } from '@hi-harness/fs';
+import { readLocalConfigText, StorageRootBusyError, writePrivateTextFile } from '@hi-harness/fs';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { configureLogging, createLogger } from '@hi-harness/observability';
@@ -422,6 +422,13 @@ async function main(
         ?.startInitialDownload()
         .catch(() => log.warn('runtime.embedding_download_failed'));
   } catch (error) {
+    if (supervised && error instanceof StorageRootBusyError && process.connected) {
+      // Return the canonical directory from the failed lock acquisition only
+      // over the private host channel. Preserve exit 75 on IPC failure.
+      await sendHostMessage({ type: 'hh.storageBusy', dataRoot: error.dataRoot }).catch(() =>
+        log.warn('runtime.storage_busy_report_failed'),
+      );
+    }
     monitoring?.close();
     harnesses?.close();
     await embedding?.close();

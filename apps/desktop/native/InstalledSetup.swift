@@ -342,6 +342,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
     private var startupProgress: NSProgressIndicator?
     private var startupYieldedFocus = false
     private var storageStartupPanelShown = false
+    private var resolvingStartupFailure = false
     init(resources: URL, directory: URL) { runtime = BundledRuntime(resources: resources, directory: directory); updates = DesktopUpdates(resources: resources, directory: directory); super.init() }
     func launch() {
         NSApplication.shared.delegate = self
@@ -382,7 +383,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
                 }
                 updates.start()
             } catch {
-                if !quitting { startupFailed(error) }
+                if !quitting { await startupFailed(error) }
             }
         }
     }
@@ -603,35 +604,93 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             window.animator().alphaValue = 1
         }
     }
-    private func startupFailed(_ error: Error) {
+    private enum StartupAction {
+        case quit, retry, recover(RuntimeRecovery, RuntimeRecovery.Owner)
+    }
+    private func startupFailed(_ error: Error) async {
+        // The alert may be the last visible window. Keep the app alive across
+        // its dismissal until retry has installed a new startup panel.
+        resolvingStartupFailure = true
+        defer { resolvingStartupFailure = false }
         dismissStartupPanel()
+        switch startupAction(error) {
+        case .quit:
+            NSApp.terminate(nil)
+            return
+        case .recover(let recovery, let owner):
+            showStartupPanel()
+            updateStartupStatus(DesktopLanguage.text("正在恢复…", "Recovering…"), progress: .indeterminate)
+            await recovery.recover(owner)
+            dismissStartupPanel()
+        case .retry: break
+        }
+        guard !quitting else { return }
+        await desktop?.stopCollector()
+        do {
+            try await runtime.stop()
+            guard !quitting else { return }
+            config = nil
+            startWithLoading()
+            setup?.close(); setup = nil
+            desktop?.close(); desktop = nil
+        } catch { present(error) }
+    }
+    private func startupAction(_ error: Error) -> StartupAction {
         let alert = NSAlert()
         alert.messageText = DesktopLanguage.text("hi harness 启动失败", "hi harness could not start")
         alert.informativeText = installedRuntimeMessage(error)
+        let recovery: RuntimeRecovery?
+        if case InstalledError.storageBusy(let conflict) = error { recovery = conflict }
+        else { recovery = nil }
+        let owner = recovery?.owner()
+        let running = owner.flatMap { NSRunningApplication(processIdentifier: $0.parent) }
+        let canSwitch = owner?.orphaned == false && running?.bundleIdentifier != nil &&
+            running?.bundleIdentifier == Bundle.main.bundleIdentifier
         alert.addButton(withTitle: DesktopLanguage.text("重试", "Try again"))
         alert.addButton(withTitle: DesktopLanguage.text("退出", "Quit"))
         let logFile = runtime.directory.appendingPathComponent("runtime.log")
-        if FileManager.default.fileExists(atPath: logFile.path) {
-            alert.addButton(withTitle: DesktopLanguage.text("在 Finder 中显示运行日志", "Show runtime log in Finder"))
+        let logButton = FileManager.default.fileExists(atPath: logFile.path)
+            ? alert.addButton(withTitle: DesktopLanguage.text("在 Finder 中显示运行日志", "Show runtime log in Finder")) : nil
+        var action: NSButton?
+        if owner?.orphaned == true {
+            alert.informativeText = DesktopLanguage.text(
+                "上次退出后，后台服务仍在占用数据。恢复会停止这个残留服务，可能中断未完成的任务。账号和历史数据会保留。",
+                "A background service from a previous session still holds your data. Recovery stops that service and may interrupt unfinished tasks. Accounts and history are kept.")
+            action = alert.addButton(withTitle: DesktopLanguage.text("恢复并重试", "Recover and retry"))
+            action?.hasDestructiveAction = true
+        } else if canSwitch {
+            action = alert.addButton(withTitle: DesktopLanguage.text("切换到运行中的实例", "Switch to running app"))
         }
         NSApp.activate(ignoringOtherApps: true)
-        var response = alert.runModal()
-        while response == .alertThirdButtonReturn {
-            NSWorkspace.shared.selectFile(logFile.path, inFileViewerRootedAtPath: runtime.directory.path)
-            response = alert.runModal()
-        }
-        if response == .alertFirstButtonReturn {
-            Task {
-                await desktop?.stopCollector()
-                do {
-                    try await runtime.stop()
-                    config = nil
-                    startWithLoading()
-                    setup?.close(); setup = nil
-                    desktop?.close(); desktop = nil
-                } catch { present(error) }
+        while true {
+            let response = alert.runModal()
+            if response == .alertFirstButtonReturn { return .retry }
+            if response.rawValue == logButton?.tag {
+                NSWorkspace.shared.selectFile(logFile.path, inFileViewerRootedAtPath: runtime.directory.path)
+                continue
             }
-        } else { NSApp.terminate(nil) }
+            guard response.rawValue == action?.tag, let recovery, let owner else { return .quit }
+            if owner.orphaned { return .recover(recovery, owner) }
+            guard canSwitch, let running, recovery.owner() == owner, !running.isTerminated else { return .retry }
+            NSApp.yieldActivation(to: running)
+            if running.isHidden { running.unhide() }
+            if (running.isActive || running.activate(from: .current, options: [.activateAllWindows])),
+               requestReopen(running) { return .quit }
+            alert.informativeText = DesktopLanguage.text(
+                "macOS 未能切换窗口。请从程序坞打开正在运行的 hi harness。", "macOS could not switch windows. Open the running hi harness app from the Dock.")
+        }
+    }
+    // Activation alone leaves a closed window hidden. Send the standard Dock
+    // reopen event only to the revalidated owner, never launch a new copy.
+    private func requestReopen(_ running: NSRunningApplication) -> Bool {
+        let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass),
+            eventID: AEEventID(kAEReopenApplication),
+            targetDescriptor: NSAppleEventDescriptor(processIdentifier: running.processIdentifier),
+            returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        do {
+            let reply = try event.sendEvent(options: [.waitForReply, .neverInteract], timeout: 1)
+            return (reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? 0) == 0
+        } catch { return false }
     }
     private func showSetup(_ settings: InstalledSettings, settingsOnly: Bool = false) throws {
         setup?.close()
@@ -678,6 +737,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         catch {
             guard !quitting else { return }
             try await runtime.stop()
+            if case InstalledError.storageBusy = error { throw error }
             // A broken execution/model configuration must not lock users out of their account and history.
             // The failed owned service has already stopped; setup starts neither a model nor a task.
             config = try await runtime.start(setup: true)
@@ -776,7 +836,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         // 启动浮层失焦时会隐藏，主窗口或设置窗口仍在加载。
-        startupPanel == nil && desktop == nil
+        !resolvingStartupFailure && startupPanel == nil && desktop == nil
     }
     private func prepareToQuit() async throws {
         NSApp.hide(nil)

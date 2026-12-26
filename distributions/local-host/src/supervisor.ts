@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createLogger } from '@hi-harness/observability';
 import { prepareAgentWorkspace } from '@hi-harness/fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
@@ -39,6 +39,7 @@ export async function superviseRuntime(options: {
   directory: string;
   resources: string;
   setup: boolean;
+  macDesktopNonce?: string;
   storageStartupOperationId?: string | undefined;
   startedAt?: number | undefined;
   monitoringWorker?: DesktopMonitorWorker | undefined;
@@ -127,6 +128,13 @@ export async function superviseRuntime(options: {
       }
     }, effectiveShutdownMs);
   };
+  // An inherited writer can keep stdin open even after the owning app crashes.
+  // Only stop this supervisor's own worker, and only on reparenting to launchd.
+  const parentWatch = options.macDesktopNonce
+    ? setInterval(() => {
+        if (process.ppid === 1) stop();
+      }, 1_000).unref()
+    : undefined;
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
   process.stdin.once('end', stop);
@@ -266,6 +274,8 @@ export async function superviseRuntime(options: {
             : []),
           entry,
           '--supervised',
+          // Keep the launch identity on the worker if this supervisor dies first.
+          ...(options.macDesktopNonce ? ['--hh-desktop=' + options.macDesktopNonce] : []),
         ],
         {
           env: { ...env, HH_CONFIG: launch.input.env.HH_CONFIG },
@@ -310,6 +320,7 @@ export async function superviseRuntime(options: {
       const worker = child;
       workerPid = worker.pid;
       let readiness: Promise<void> | undefined;
+      let busyDataRoot: string | undefined;
       let migration: RuntimeStartupMigrationProgress | undefined;
       let migrationPhaseStartedAt: number | undefined;
       let lastProgress = 0;
@@ -372,6 +383,17 @@ export async function superviseRuntime(options: {
       };
       child.on('message', (value: unknown) => {
         if (!value || typeof value !== 'object' || !('type' in value)) return;
+        if (
+          options.macDesktopNonce &&
+          value.type === 'hh.storageBusy' &&
+          'dataRoot' in value &&
+          typeof value.dataRoot === 'string' &&
+          isAbsolute(value.dataRoot) &&
+          !value.dataRoot.includes('\0')
+        ) {
+          busyDataRoot = value.dataRoot;
+          return;
+        }
         if (
           !stopping &&
           !timedOut &&
@@ -566,6 +588,13 @@ export async function superviseRuntime(options: {
       }
       // This code is emitted only when acquiring SQLite ownership, before recovery/dispatch.
       if (code !== databaseBusyExitCode || Date.now() >= expires) {
+        // Earlier attempts may have used a different config. Only publish the
+        // final failed worker's conflict, after all its startup writes settle.
+        if (code === databaseBusyExitCode && busyDataRoot && workerPid) {
+          await options
+            .publishStartup?.({ ...baseStartupState, workerPid, busyDataRoot })
+            .catch(() => log.warn('desktop.storage_busy_publication_failed'));
+        }
         pendingStorageStartupOperationId = undefined;
         return signal ? 1 : (code ?? 1);
       }
@@ -584,6 +613,7 @@ export async function superviseRuntime(options: {
       await exited;
     }
     clearTimeout(deadline);
+    clearInterval(parentWatch);
     process.off('SIGTERM', stop);
     process.off('SIGINT', stop);
     process.stdin.off('end', stop);

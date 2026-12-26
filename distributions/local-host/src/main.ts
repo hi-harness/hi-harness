@@ -100,7 +100,13 @@ async function main(
     const startedAt = Number(process.env['HH_DESKTOP_START_STARTED_AT']);
     delete process.env['HH_STORAGE_STARTUP_OPERATION_ID'];
     delete process.env['HH_DESKTOP_START_STARTED_AT'];
+    // Only macOS app launches bind the supervisor lifetime to a native parent.
+    const desktopParent =
+      process.platform === 'darwin' ? /^mac-([1-9][0-9]*)-[a-fA-F0-9-]{36}$/.exec(nonce) : null;
     const exitCode = await superviseRuntime({
+      ...(desktopParent && (process.ppid === 1 || process.ppid === Number(desktopParent[1]))
+        ? { macDesktopNonce: nonce }
+        : {}),
       directory,
       resources,
       setup: command === 'serve-setup',
