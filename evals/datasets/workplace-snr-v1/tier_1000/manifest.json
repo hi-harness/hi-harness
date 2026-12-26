@@ -1,0 +1,11 @@
+{
+  "tier": "tier_1000_nested",
+  "total_turns": 1000,
+  "core_turns": 30,
+  "tier_200_work_distractors": 170,
+  "extra_low_snr_distractors": 800,
+  "strictly_nested_superset_of": ["tier_30", "tier_200"],
+  "signal_ratio": 0.03,
+  "seed": 20261225,
+  "probe_count": 18
+}
