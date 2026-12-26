@@ -200,6 +200,7 @@ export function createCodexMemoryModel(
                 ? { existing_memories: operationContext(request) }
                 : { existingContext: request.existingContext }),
               ...(request.globalMemories ? { global_memories: request.globalMemories } : {}),
+              ...(request.factUpdate ? { fact_update: request.factUpdate } : {}),
               events: request.events,
               ...(request.sessionContext?.length
                 ? { session_context: request.sessionContext }
