@@ -453,9 +453,19 @@ export function VoiceCallSettings() {
     setBusy(true);
     setFeedback(null);
     try {
-      await client.cancelVoiceCall(callId);
+      const updated = await client.cancelVoiceCall(callId);
+      setRecords((current) =>
+        current.map((item) => (item.callId === updated.callId ? updated : item)),
+      );
       await refreshRecords();
-      setFeedback({ tone: 'default', text: t('settings.voiceCall.callCancelled') });
+      if (updated.state === 'cancelled') {
+        setFeedback({ tone: 'default', text: t('settings.voiceCall.callCancelled') });
+      } else {
+        setFeedback({
+          tone: 'danger',
+          text: t('settings.voiceCall.callTooLateToCancel', { state: formatState(updated.state) }),
+        });
+      }
     } catch (error) {
       setFeedback({
         tone: 'danger',

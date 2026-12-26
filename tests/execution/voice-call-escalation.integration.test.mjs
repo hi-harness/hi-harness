@@ -143,6 +143,7 @@ async function createFixture(t, mockServer, options = {}) {
       mutedItems: [],
     },
     conditionVerdict: { pending: true },
+    isConditionStillPending: null,
     pendingApprovals: [],
     runMap: new Map([
       ['run-1', { conversationId: 'conv-main' }],
@@ -150,29 +151,66 @@ async function createFixture(t, mockServer, options = {}) {
     ]),
     scheduled: new Map(),
     outcomes: [],
+    errors: [],
+    failSecretDeletes: false,
+    // Called before each cleanup-queue operation ('get' | 'put' | 'delete'); throw to inject a fault.
+    onCleanupQueueOp: null,
+  };
+
+  const faultableStorage = {
+    transaction: (ctx, fn) =>
+      storage.transaction(ctx, (tx) =>
+        fn(
+          new Proxy(tx, {
+            get(target, property) {
+              const value = target[property];
+              if (typeof value !== 'function') return value;
+              return async (collection, ...args) => {
+                if (collection === 'voice-call-secret-cleanups') {
+                  harness.onCleanupQueueOp?.(property);
+                }
+                return value.call(target, collection, ...args);
+              };
+            },
+          }),
+        ),
+      ),
   };
 
   function makeService() {
     return createVoiceCallService({
-      storage,
+      storage: faultableStorage,
       secrets: {
         read: (ctx, key) =>
           createScopedSecretStore(rawSecrets, ctx, 'notifications', 'voice-call').read(key),
         write: (ctx, key, value) =>
           createScopedSecretStore(rawSecrets, ctx, 'notifications', 'voice-call').write(key, value),
-        delete: (ctx, key) =>
-          createScopedSecretStore(rawSecrets, ctx, 'notifications', 'voice-call').delete(key),
+        delete: async (ctx, key) => {
+          if (harness.failSecretDeletes) {
+            throw new Error(`simulated_secret_delete_failure:${key}`);
+          }
+          return createScopedSecretStore(rawSecrets, ctx, 'notifications', 'voice-call').delete(
+            key,
+          );
+        },
       },
       now: () => harness.now,
       verificationCooldownMs: options.verificationCooldownMs ?? 0,
       statusPollDelaysMs: [50],
+      secretCleanupRetryDelaysMs: options.secretCleanupRetryDelaysMs ?? [50, 150],
+      onError: (error) => {
+        harness.errors.push(error);
+      },
       getOutputSettings: async () => harness.outputQuiet,
       resolveRun: async (_ctx, runId) => harness.runMap.get(runId) ?? null,
       listPendingApprovalsForConversation: async (_ctx, _convId, runId) =>
         runId
           ? harness.pendingApprovals.filter((item) => item.runId === runId)
           : harness.pendingApprovals,
-      isConditionStillPending: async () => harness.conditionVerdict,
+      isConditionStillPending: async (ctx, record) =>
+        harness.isConditionStillPending
+          ? harness.isConditionStillPending(ctx, record)
+          : harness.conditionVerdict,
       onCallOutcome: (_ctx, record) => {
         harness.outcomes.push(record);
       },
@@ -1299,4 +1337,365 @@ test('P2: webhooks without status polling retire placed calls from active index 
     tx.get('voice-call-active-index', context.principalId),
   );
   assert.deepEqual(afterResumeIndex?.value.ids ?? [], []);
+});
+
+test('P1: provider credential cleanup failures stay isolated from pending call cancellation and retry to completion', async (t) => {
+  const mockServer = await startMockVoiceServer(t);
+  const fx = await createFixture(t, mockServer, { secretCleanupRetryDelaysMs: [50, 150] });
+  await fx.setupVerifiedWebhook(
+    '+14155550199',
+    '/voice-webhook-a',
+    `${mockServer.baseUrl}/voice-status-a/{providerCallId}`,
+  );
+
+  // Create both an active pollable placed call and a pending scheduled call on provider A.
+  mockServer.state.webhookStatusByPrefix = { '/voice-status-a/': 'placed' };
+  const placedOnA = await fx.service.scheduleCall(context, {
+    category: 'urgent_alert',
+    delayMinutes: 0,
+    dedupeKey: 'alert:placed-before-cleanup-failure',
+  });
+  assert.equal(placedOnA.state, 'placed');
+
+  const pendingOnA = await fx.service.scheduleCall(context, {
+    category: 'urgent_alert',
+    delayMinutes: 15,
+    dedupeKey: 'alert:scheduled-before-cleanup-failure',
+  });
+  assert.equal(pendingOnA.state, 'scheduled');
+
+  // Simulate credential delete failures while switching from provider A to provider B.
+  fx.harness.failSecretDeletes = true;
+  const switchedToB = await fx.service.settings(context, {
+    provider: {
+      id: 'webhook',
+      config: { endpointUrl: `${mockServer.baseUrl}/voice-webhook-b` },
+      secrets: { authToken: 'token-b-value' },
+    },
+  });
+
+  // Persisted settings and reported result must agree.
+  const persistedB = await fx.service.settings(context);
+  assert.deepEqual(switchedToB, persistedB);
+  assert.equal(switchedToB.enabled, false);
+  assert.equal(switchedToB.phoneNumberVerified, false);
+  assert.equal(switchedToB.provider.config.endpointUrl, `${mockServer.baseUrl}/voice-webhook-b`);
+  assert.equal(switchedToB.provider.configuredSecrets.authToken, true);
+  assert.ok(fx.harness.errors.length >= 1);
+
+  // Pending call cancellation and stale status-poll retirement must NOT have been interrupted.
+  const cancelledPending = await fx.service.getCall(context, pendingOnA.callId);
+  assert.equal(cancelledPending.state, 'cancelled');
+  assert.equal(cancelledPending.reason, 'settings_disabled');
+  assert.equal((await fx.service.listCalls(context, { state: 'active' })).items.length, 0);
+
+  // Old provider A secrets are still on disk awaiting retry, and tombstoned keys cannot resurface if switched back without new secrets.
+  assert.ok((await readFile(fx.secretFile, 'utf8')).includes('secret-webhook-token'));
+  const switchedBackNoSecrets = await fx.service.settings(context, {
+    provider: {
+      id: 'webhook',
+      config: {
+        endpointUrl: `${mockServer.baseUrl}/voice-webhook-a`,
+        statusUrl: `${mockServer.baseUrl}/voice-status-a/{providerCallId}`,
+      },
+    },
+  });
+  assert.equal(switchedBackNoSecrets.provider.configuredSecrets.authToken, false);
+  assert.equal(switchedBackNoSecrets.provider.configuredSecrets.signingSecret, false);
+
+  // Once credential storage recovers, the scheduled retry purges both A's and B's orphaned secrets.
+  fx.harness.failSecretDeletes = false;
+  fx.harness.now = new Date(+fx.harness.now + 100);
+  await fx.fireDueTimers();
+  const rawAfterRetry = await readFile(fx.secretFile, 'utf8');
+  assert.ok(!rawAfterRetry.includes('secret-webhook-token'));
+  assert.ok(!rawAfterRetry.includes('secret-hmac-key'));
+  assert.ok(!rawAfterRetry.includes('token-b-value'));
+
+  // Also verify restart recovery drains persisted cleanup entries when all in-process retries failed.
+  await fx.service.settings(context, {
+    provider: {
+      id: 'webhook',
+      config: { endpointUrl: `${mockServer.baseUrl}/voice-webhook-c` },
+      secrets: { authToken: 'token-c-value' },
+    },
+  });
+  fx.harness.failSecretDeletes = true;
+  await fx.service.settings(context, {
+    provider: {
+      id: 'webhook',
+      config: { endpointUrl: `${mockServer.baseUrl}/voice-webhook-d` },
+    },
+  });
+  assert.ok((await readFile(fx.secretFile, 'utf8')).includes('token-c-value'));
+
+  // Exhaust scheduled retries while deletes are still failing.
+  fx.harness.now = new Date(+fx.harness.now + 60);
+  await fx.fireDueTimers();
+  fx.harness.now = new Date(+fx.harness.now + 200);
+  await fx.fireDueTimers();
+  assert.ok((await readFile(fx.secretFile, 'utf8')).includes('token-c-value'));
+
+  // On restart after storage recovers, resume() drains the persisted cleanup queue.
+  fx.harness.failSecretDeletes = false;
+  await fx.restart();
+  assert.ok(!(await readFile(fx.secretFile, 'utf8')).includes('token-c-value'));
+});
+
+const cleanupTimerKeys = (fx) =>
+  [...fx.harness.scheduled.keys()].filter((key) => key.includes(':voice-call-secret-cleanup:'));
+
+const readCleanupQueue = (fx) =>
+  fx.storage.transaction(context, (tx) =>
+    tx.get('voice-call-secret-cleanups', context.principalId),
+  );
+
+test('P1: a failed cleanup-queue read during resume is retried without interrupting call recovery', async (t) => {
+  const mockServer = await startMockVoiceServer(t);
+  const fx = await createFixture(t, mockServer);
+  await fx.setupVerifiedWebhook();
+  const pending = await fx.service.scheduleCall(context, {
+    category: 'urgent_alert',
+    delayMinutes: 15,
+    dedupeKey: 'alert:resume-with-queue-read-failure',
+  });
+  await fx.storage.transaction(context, (tx) =>
+    tx.put('voice-call-secret-cleanups', {
+      id: context.principalId,
+      expectedRevision: null,
+      value: { keys: ['webhook:retired-target:authToken'] },
+    }),
+  );
+
+  let failReads = 1;
+  fx.harness.onCleanupQueueOp = (op) => {
+    if (op === 'get' && failReads-- > 0) throw new Error('simulated_queue_read_failure');
+  };
+  await fx.restart();
+
+  assert.ok(fx.harness.errors.some((error) => error.message === 'simulated_queue_read_failure'));
+  assert.ok([...fx.harness.scheduled.keys()].some((key) => key.endsWith(pending.callId)));
+  assert.equal(cleanupTimerKeys(fx).length, 1);
+
+  fx.harness.now = new Date(+fx.harness.now + 60);
+  await fx.fireDueTimers();
+  assert.equal(await readCleanupQueue(fx), null);
+  assert.equal(cleanupTimerKeys(fx).length, 0);
+  assert.equal((await fx.service.getCall(context, pending.callId)).state, 'scheduled');
+});
+
+test('P1: cleanup-queue read failures after commit do not fail the settings change, while dialing stays fail-closed', async (t) => {
+  const mockServer = await startMockVoiceServer(t);
+  const fx = await createFixture(t, mockServer);
+  await fx.setupVerifiedWebhook();
+
+  // Every queue read after the one inside the settings transaction fails.
+  let committed = false;
+  fx.harness.onCleanupQueueOp = (op) => {
+    if (op === 'get' && committed) throw new Error('simulated_queue_read_failure');
+    if (op === 'put') committed = true;
+  };
+  const saved = await fx.service.settings(context, {
+    provider: {
+      id: 'webhook',
+      config: { endpointUrl: `${mockServer.baseUrl}/voice-webhook-b` },
+      secrets: { authToken: 'token-b-value' },
+    },
+  });
+  assert.equal(saved.provider.config.endpointUrl, `${mockServer.baseUrl}/voice-webhook-b`);
+  assert.equal(saved.provider.configuredSecrets.authToken, true);
+  assert.equal(cleanupTimerKeys(fx).length, 1);
+
+  // Credentials must not be used while the cleanup queue cannot be checked.
+  const callsBefore = mockServer.state.calls.length;
+  await assert.rejects(fx.service.startVerification(context), /simulated_queue_read_failure/);
+  assert.equal(mockServer.state.calls.length, callsBefore);
+
+  fx.harness.onCleanupQueueOp = null;
+  assert.deepEqual(await fx.service.settings(context), saved);
+  fx.harness.now = new Date(+fx.harness.now + 60);
+  await fx.fireDueTimers();
+  assert.equal(await readCleanupQueue(fx), null);
+  const rawSecrets = await readFile(fx.secretFile, 'utf8');
+  assert.ok(!rawSecrets.includes('secret-webhook-token'));
+  assert.ok(rawSecrets.includes('token-b-value'));
+});
+
+test('P1: cleanup stays scheduled when secrets are deleted but the queue update fails', async (t) => {
+  const mockServer = await startMockVoiceServer(t);
+  const fx = await createFixture(t, mockServer);
+  await fx.setupVerifiedWebhook();
+
+  fx.harness.onCleanupQueueOp = (op) => {
+    if (op === 'delete') throw new Error('simulated_queue_delete_failure');
+  };
+  await fx.service.settings(context, { provider: null });
+  assert.ok(!(await readFile(fx.secretFile, 'utf8')).includes('secret-webhook-token'));
+  assert.ok((await readCleanupQueue(fx)).value.keys.length > 0);
+  assert.equal(cleanupTimerKeys(fx).length, 1);
+
+  // Retries stay bounded: the [50, 150] backoff runs out while the failure persists.
+  fx.harness.now = new Date(+fx.harness.now + 60);
+  await fx.fireDueTimers();
+  assert.equal(cleanupTimerKeys(fx).length, 1);
+  fx.harness.now = new Date(+fx.harness.now + 200);
+  await fx.fireDueTimers();
+  assert.equal(cleanupTimerKeys(fx).length, 0);
+
+  fx.harness.onCleanupQueueOp = null;
+  await fx.restart();
+  assert.equal(await readCleanupQueue(fx), null);
+  assert.equal(cleanupTimerKeys(fx).length, 0);
+});
+
+test('P2: extending a call deadline while executeCall is running final checks prevents dialing at the old deadline', async (t) => {
+  const mockServer = await startMockVoiceServer(t);
+  const fx = await createFixture(t, mockServer);
+  await fx.setupVerifiedWebhook();
+  const startMs = +fx.harness.now;
+
+  await fx.service.setWatch(context, {
+    conversationId: 'conv-main',
+    scope: 'run',
+    runId: 'run-1',
+    category: 'approval_pending',
+    delayMinutes: 5,
+  });
+  await fx.service.onRunEvent(context, 'run-1', {
+    type: 'approval_required',
+    approvalRef: 'ref-deadline-race',
+    request: { id: 'apr-deadline-race', title: 'Approve deadline race' },
+  });
+  fx.harness.pendingApprovals = [
+    { runId: 'run-1', approvalRef: 'ref-deadline-race', approvalId: 'apr-deadline-race' },
+  ];
+
+  const [scheduled] = (await fx.service.listCalls(context, { state: 'active' })).items;
+  assert.equal(Date.parse(scheduled.scheduledFor), startMs + 5 * 60_000);
+
+  let enteredCheck;
+  let releaseCheck;
+  const checkEntered = new Promise((resolve) => {
+    enteredCheck = resolve;
+  });
+  const checkGate = new Promise((resolve) => {
+    releaseCheck = resolve;
+  });
+  let interceptFirst = true;
+  fx.harness.isConditionStillPending = async () => {
+    if (interceptFirst) {
+      interceptFirst = false;
+      enteredCheck();
+      await checkGate;
+    }
+    return { pending: true };
+  };
+
+  // Trigger the timer at minute 5 and pause executeCall inside its final condition check.
+  const callsBefore = mockServer.state.calls.length;
+  fx.harness.now = new Date(startMs + 5 * 60_000);
+  const firstRun = fx.fireDueTimers();
+  await checkEntered;
+
+  // Extend the watch to 15 minutes while executeCall is awaiting its pre-dial check.
+  await fx.service.setWatch(context, {
+    conversationId: 'conv-main',
+    scope: 'run',
+    runId: 'run-1',
+    category: 'approval_pending',
+    delayMinutes: 15,
+  });
+
+  // Let the original executeCall callback finish; it must abort without dialing.
+  releaseCheck();
+  await firstRun;
+
+  assert.equal(mockServer.state.calls.length, callsBefore);
+  const afterRace = await fx.service.getCall(context, scheduled.callId);
+  assert.equal(afterRace.state, 'scheduled');
+  assert.equal(Date.parse(afterRace.scheduledFor), startMs + 15 * 60_000);
+
+  // At minute 15, the rescheduled timer fires and places the call once.
+  fx.harness.now = new Date(startMs + 15 * 60_000);
+  await fx.fireDueTimers();
+  assert.equal(mockServer.state.calls.length, callsBefore + 1);
+  assert.equal((await fx.service.getCall(context, scheduled.callId)).state, 'placed');
+});
+
+test('P2: creating a conversation watch after cancelling a run watch reopens the pending approval escalation', async (t) => {
+  const mockServer = await startMockVoiceServer(t);
+  const fx = await createFixture(t, mockServer);
+  await fx.setupVerifiedWebhook();
+
+  // Create a run-level watch for run-1 and trigger a pending approval.
+  await fx.service.setWatch(context, {
+    conversationId: 'conv-main',
+    scope: 'run',
+    runId: 'run-1',
+    category: 'approval_pending',
+    delayMinutes: 5,
+  });
+  await fx.service.onRunEvent(context, 'run-1', {
+    type: 'approval_required',
+    approvalRef: 'ref-scope-switch',
+    request: { id: 'apr-scope-switch', title: 'Approve scope switch' },
+  });
+  fx.harness.pendingApprovals = [
+    { runId: 'run-1', approvalRef: 'ref-scope-switch', approvalId: 'apr-scope-switch' },
+  ];
+
+  const [call] = (await fx.service.listCalls(context, { state: 'active' })).items;
+  assert.equal(call.state, 'scheduled');
+
+  // Cancel the run-level watch -> call becomes cancelled and run-level watch is removed.
+  await fx.service.cancelWatch(context, 'conv-main', { scope: 'run', runId: 'run-1' });
+  assert.equal((await fx.service.getCall(context, call.callId)).state, 'cancelled');
+
+  // Create a conversation-level watch -> must reopen the cancelled escalation now that no run watch is active.
+  const switchMs = +fx.harness.now;
+  await fx.service.setWatch(context, {
+    conversationId: 'conv-main',
+    scope: 'conversation',
+    category: 'approval_pending',
+    delayMinutes: 3,
+  });
+  const reopened = await fx.service.getCall(context, call.callId);
+  assert.equal(reopened.state, 'scheduled');
+  assert.equal(Date.parse(reopened.scheduledFor), switchMs + 3 * 60_000);
+
+  // Fire at the new conversation watch deadline -> dials once.
+  const callsBefore = mockServer.state.calls.length;
+  fx.harness.now = new Date(switchMs + 3 * 60_000);
+  await fx.fireDueTimers();
+  assert.equal(mockServer.state.calls.length, callsBefore + 1);
+  assert.equal((await fx.service.getCall(context, call.callId)).state, 'placed');
+
+  // Verify the negative invariant: if a run-level watch IS still active and only the call was cancelled,
+  // creating a conversation watch must NOT override the active run-level watch.
+  await fx.service.setWatch(context, {
+    conversationId: 'conv-main',
+    scope: 'run',
+    runId: 'run-2',
+    category: 'approval_pending',
+    delayMinutes: 5,
+  });
+  await fx.service.onRunEvent(context, 'run-2', {
+    type: 'approval_required',
+    approvalRef: 'ref-still-run-watched',
+    request: { id: 'apr-still-run-watched', title: 'Approve still watched' },
+  });
+  fx.harness.pendingApprovals = [
+    { runId: 'run-2', approvalRef: 'ref-still-run-watched', approvalId: 'apr-still-run-watched' },
+  ];
+  const [run2Call] = (await fx.service.listCalls(context, { state: 'active' })).items;
+  await fx.service.cancelCall(context, run2Call.callId);
+  assert.equal((await fx.service.getCall(context, run2Call.callId)).state, 'cancelled');
+
+  await fx.service.setWatch(context, {
+    conversationId: 'conv-main',
+    scope: 'conversation',
+    category: 'approval_pending',
+    delayMinutes: 2,
+  });
+  assert.equal((await fx.service.getCall(context, run2Call.callId)).state, 'cancelled');
 });
