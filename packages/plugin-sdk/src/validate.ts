@@ -149,7 +149,7 @@ export async function validatePluginFiles(
         throw new Error('Undeclared runtime dependency: ' + specifier);
     }
     if (filename !== entry) continue;
-    const value = staticManifest(program, key, kind);
+    const value = staticManifest(program, key, kind, deps);
     if (value === undefined) {
       warnings.add('Dynamic definition: verify the manifest and grants in a local trial.');
     } else {
