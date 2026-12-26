@@ -2,6 +2,7 @@ import { t } from '../../i18n/locale.js';
 import { attachmentSummary } from './attachments.js';
 import {
   useEffect,
+  useEffectEvent,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -20,7 +21,7 @@ import type { ChatNavigationTurn } from './chat-timeline.js';
 import './chat-messages.css';
 
 export interface ChatMessagesHandle {
-  focusMessage(id: string, behavior?: 'smooth' | 'instant'): boolean;
+  focusMessage(id: string, quote?: { id: string; onArrival: () => void }): boolean;
 }
 
 export function ChatMessages({
@@ -31,6 +32,7 @@ export function ChatMessages({
   panelOpen,
   turns,
   lastMessageText,
+  editingQuote,
   hasEarlier,
   petOverlapComposer,
   onReachTop,
@@ -43,6 +45,7 @@ export function ChatMessages({
   panelOpen: boolean;
   turns: ChatNavigationTurn[];
   lastMessageText: string | undefined;
+  editingQuote: boolean;
   /** 还有更早的消息未加载。 */
   hasEarlier: boolean;
   petOverlapComposer: RefObject<HTMLDivElement | null> | null;
@@ -123,9 +126,12 @@ export function ChatMessages({
       stopJump();
     };
   }, [conversationId]);
+  // Growing the composer must not scroll the active quote editor out of view.
+  const followLatest = useEffectEvent((element: HTMLElement) => {
+    if (followBottom.current && !editingQuote) element.scrollTop = element.scrollHeight;
+  });
   useLayoutEffect(() => {
-    const element = scroller.current;
-    if (element && followBottom.current) element.scrollTop = element.scrollHeight;
+    followLatest(scroller.current!);
   }, [conversationId, lastMessageText]);
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -141,11 +147,8 @@ export function ChatMessages({
       frame = 0;
       const viewport = element.clientHeight;
       const content = element.scrollHeight;
-      if (
-        followBottom.current &&
-        (viewport !== scrollSize.current.viewport || content !== scrollSize.current.content)
-      )
-        element.scrollTop = content;
+      if (viewport !== scrollSize.current.viewport || content !== scrollSize.current.content)
+        followLatest(element);
       scrollSize.current = { viewport, content };
       const railContainer = rail.current?.offsetParent;
       // Exclude the animated inset itself. Counting it can repeatedly move
@@ -277,6 +280,7 @@ export function ChatMessages({
     anchor?: HTMLElement,
     block: 'start' | 'center' = 'start',
     behavior: 'smooth' | 'instant' = 'smooth',
+    onArrival?: () => void,
   ) {
     const element = scroller.current!;
     stopJump();
@@ -304,6 +308,7 @@ export function ChatMessages({
         followBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
         setShowBottom(!followBottom.current);
         if (anchor) loadEarlierIfNeeded(element);
+        onArrival?.();
       }
     }
     if (
@@ -320,11 +325,27 @@ export function ChatMessages({
   }
 
   useImperativeHandle(ref, () => ({
-    focusMessage(id, behavior = 'instant') {
-      const anchor = findMessage(id);
+    focusMessage(id, quote) {
+      const message = findMessage(id);
+      const anchor = quote
+        ? message?.querySelector<HTMLElement>(`[data-draft-quote="${CSS.escape(quote.id)}"]`)
+        : message;
       if (!anchor) return false;
       anchor.focus({ preventScroll: true });
-      scrollToTarget(anchor, 'center', behavior);
+      if (quote && scroller.current) {
+        const list = scroller.current;
+        const bounds = list.getBoundingClientRect();
+        const style = getComputedStyle(list);
+        const rect = anchor.getBoundingClientRect();
+        if (
+          rect.top >= bounds.top + parseFloat(style.scrollPaddingTop) + 5 &&
+          rect.bottom + 40 <= bounds.bottom - parseFloat(style.scrollPaddingBottom)
+        ) {
+          quote.onArrival();
+          return true;
+        }
+      }
+      scrollToTarget(anchor, 'center', quote ? 'smooth' : 'instant', quote?.onArrival);
       return true;
     },
   }));

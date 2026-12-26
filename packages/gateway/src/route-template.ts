@@ -169,7 +169,11 @@ const routes: Record<string, readonly string[]> = {
   ],
 };
 
+export const chatMessagesV2Path = /^\/v1\/chat\/v2\/conversations\/[^/]+\/messages$/;
+
 export function featureRouteTemplate(method: string, pathname: string): string | undefined {
+  if (method === 'POST' && chatMessagesV2Path.test(pathname))
+    return '/v1/chat/v2/conversations/:conversationId/messages';
   const alias = pathname.startsWith('/v1/chat/');
   const parts = pathname
     .replace(/^\/v1\/chat\//, '/v1/')

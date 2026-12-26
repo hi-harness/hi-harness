@@ -1,4 +1,5 @@
 import { forkOnce, requireSidechatOwner, verifyForkHistory } from './sidechat-fork.js';
+import { renderMessageQuotes, resolveMessageQuotes } from './message-quotes.js';
 import { sidechatHandoff } from './sidechat-handoff.js';
 import { sidechatTitleGenerator } from './sidechat-title.js';
 import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
@@ -14,8 +15,8 @@ import {
   modelUsageSourceForTrigger,
   allowsFreshBackgroundTool,
   RuntimeRecoveringError,
-  canQuoteMessage,
   MessageQuoteInputSchema,
+  MessageQuotesInputSchema,
   dataScopeKey,
   runtimeSessionConfigurationKey,
   type ChatMessage,
@@ -34,6 +35,7 @@ import {
   type RuntimeApproval,
   type RuntimeSession,
   type RunTrigger,
+  type SendMessageInput,
   type SidechatSummary,
 } from '@hi-harness/contracts';
 import { conversationMessageKey, type StorageTransaction } from '@hi-harness/storage';
@@ -1826,10 +1828,17 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   async function snapshot(
     context: RequestContext,
     id: string,
-    messageWindow: number | { messageId: string } = 200,
+    window: number | { quoteSource: number | { messageId: string } } = 200,
     before?: { beforeSeq: number } | { beforeMessageId: string },
     nativePage?: { cursor?: string; limit?: number; localOnly?: boolean; nativeOnly?: boolean },
   ): Promise<ChatSnapshot | null> {
+    // A quote lookup needs the original body, even when it is empty.
+    const forDisplay = typeof window === 'number';
+    const messageWindow = forDisplay ? window : window.quoteSource;
+    function chatBody(text: string, { quote, quotes }: Pick<ChatMessage, 'quote' | 'quotes'>) {
+      if (!quotes?.length) return quote ? { text, quote } : { text };
+      return { text: forDisplay && !text.trim() ? '（无正文）' : text, quotes, quote: quotes[0]! };
+    }
     const limit = typeof messageWindow === 'number' ? messageWindow : Number.MAX_SAFE_INTEGER;
     const state = await conversations.snapshot(
       context,
@@ -1931,7 +1940,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         (m) =>
           m.conversationId === id &&
           !rejectedMessages.has(m.messageId) &&
-          (m.displayText !== '' || m.quote),
+          (m.displayText !== '' || m.quote || m.quotes?.length),
       )
       .map((m) => {
         const extension =
@@ -1977,9 +1986,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             }),
           ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}),
           role: m.role === 'user' ? 'user' : 'assistant',
-          text,
+          ...chatBody(text, m),
           ...(extractedAttachments.length ? { attachments: extractedAttachments } : {}),
-          ...(m.quote ? { quote: m.quote } : {}),
           ...(m.eventReference ? { eventReference: m.eventReference } : {}),
           ...((references) => (references ? { references } : {}))(messageReferenceMetadata(m)),
           createdAt: m.createdAt,
@@ -2244,6 +2252,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           .filter((m) => m.role === 'user' && m.displayText !== undefined)
           .map((m) => m.messageId),
       );
+      const nativeId = (id: string) => 'native:' + id;
       const native = remote.messages.flatMap((message, index): ChatSnapshot['messages'] => {
         const matched = localByNativeIndex.get(index);
         if (codexSidechat && message.createdAt && (!nativeTime || message.createdAt > nativeTime))
@@ -2266,11 +2275,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         }
         if (matched && (matched.quote || displayOverrides.has(matched.id)))
           return [{ ...matched, createdAt }];
+        const quotes = message.quotes?.map((q) => ({ ...q, messageId: nativeId(q.messageId) }));
         return [
           {
-            id: 'native:' + message.id,
+            id: nativeId(message.id),
             role: message.role,
-            text: message.text,
+            ...chatBody(message.text, quotes ? { quotes } : message),
             ...(matched?.runId ? { runId: matched.runId } : {}),
             createdAt,
           },
@@ -2801,42 +2811,36 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   async function quotedInput(
     context: RequestContext,
     input: import('./chat-api.js').AppendMessageInput,
-  ): Promise<import('@hi-harness/contracts').SendMessageInput> {
-    const { quote: requested, ...message } = input;
-    if (requested === undefined) return message;
-    const parsed = MessageQuoteInputSchema.safeParse(requested);
+  ): Promise<SendMessageInput & Pick<MessageView, 'quotes'>> {
+    const { quote: requested, quotes, ...message } = input;
+    if (requested === undefined && quotes === undefined) return message;
+    const parsed =
+      quotes === undefined
+        ? MessageQuoteInputSchema.safeParse(requested)
+        : MessageQuotesInputSchema.safeParse(quotes);
     if (
       !parsed.success ||
+      (requested !== undefined && quotes !== undefined) ||
       typeof input.text !== 'string' ||
-      !(input.displayText ?? input.text).trim() ||
+      (quotes === undefined && !(input.displayText ?? input.text).trim()) ||
       input.text.length > 32_000
     )
       throw new ApplicationError('invalid_request', 'Invalid message quote');
     const conversation = await conversations.get(context, input.conversationId);
-    const { messageId } = parsed.data;
-    // A native merge or a synthesized legacy final can supply a bubble without a stored message.
-    const view = await snapshot(
-      context,
-      input.conversationId,
-      conversation.purpose === 'history' || messageId.startsWith('assistant-')
-        ? Number.MAX_SAFE_INTEGER
-        : { messageId },
+    const snapshots = await resolveMessageQuotes(
+      Array.isArray(parsed.data) ? parsed.data : [parsed.data],
+      conversation.purpose,
+      (quoteSource) => snapshot(context, input.conversationId, { quoteSource }),
     );
-    if (!view) throw new ApplicationError('not_found', 'Conversation not found');
-    const source = view.messages.find((m) => m.id === messageId);
-    if (!source || !canQuoteMessage(source, view))
-      throw new ApplicationError('invalid_request', 'Message cannot be quoted');
-    const quote = {
-      mode: parsed.data.mode,
-      messageId: source.id,
-      role: source.role,
-      text:
-        parsed.data.mode === 'selection'
-          ? parsed.data.text
-          : source.text || source.quote?.text || '',
-      createdAt: source.createdAt,
-    };
-    if (!quote.text.trim()) throw new ApplicationError('invalid_request', 'Empty quote');
+    if (quotes !== undefined) {
+      return {
+        ...message,
+        text: await renderMessageQuotes(snapshots, input.text),
+        displayText: input.displayText ?? input.text,
+        quotes: snapshots,
+      };
+    }
+    const quote = snapshots[0]!;
     const rendered = await createPromptService().render({
       id: 'conversation.message-quote',
       version: '1.1.0',
@@ -3402,6 +3406,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       return (await snapshot(context, input.conversationId))!;
     },
     async steer(context, input) {
+      if (input.quotes !== undefined)
+        throw new ApplicationError('invalid_request', 'Ordered quotes require append');
       await conversations.steer(context, {
         ...(await quotedInput(context, input)),
         runId: input.runId,

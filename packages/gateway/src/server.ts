@@ -34,6 +34,7 @@ import {
 import { GATEWAY, type GatewayContext, type GatewayRequest } from './nest-context.js';
 import { createHostStorageHandler, hostStoragePath } from './host-storage.js';
 import { createSyncHandler } from './sync.js';
+import { chatMessagesV2Path } from './route-template.js';
 import { createApplicationHandler } from './routes.js';
 import type { GatewayServices } from './ports.js';
 
@@ -48,6 +49,7 @@ export function isDirectAccessRouteAllowed(method: string, pathname: string): bo
     );
   }
   if (method === 'POST') {
+    if (chatMessagesV2Path.test(pathname)) return true;
     return /^\/v1\/(?:devices\/(?:pair|login|push(?:\/(?:test|disable|resolve))?)|auth\/(?:logout|session\/reopen|profile)|me\/reply-style|agents(?:\/[^/]+\/name)?|notifications\/(?:(?:items\/)?read|voice-call\/(?:settings|verify\/(?:start|confirm)|test|records(?:\/[^/]+\/cancel)?|watches(?:\/[^/]+\/cancel)?))|conversations(?:\/[^/]+(?:\/(?:messages|artifacts|turns\/[^/]+\/(?:cancel|reconcile))))?|runs\/[^/]+\/cancel|outputs\/(?:settings|presence|[^/]+\/(?:claim|receipt))|goals(?:\/[^/]+\/(?:state|rules|tasks|attention|conversation))?|tasks(?:\/[^/]+\/(?:complete|confirm|state))?|chat\/(?:sidechats|history-sessions\/create|attachments|references\/(?:list|projects|prepare)|conversations(?:\/(?:main|[^/]+\/(?:messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input)))?))$/.test(
       pathname,
     );

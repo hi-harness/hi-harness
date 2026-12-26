@@ -24,6 +24,23 @@ v1.3.0 支持通过以下接口分别管理 Antigravity 和 Gemini CLI 的 Gemin
 
 旧版本可能在准备超时后结束轮次。这些失败消息会带有 `preparationTimedOut: true`，仍需执行时请手动重发。两种标记都不能作为交付结果不确定时重放请求的依据。
 
+## 发送消息引用
+
+`send` 的第六个参数接收有序数组。原来传单条引用的调用方改为传 `[quote]`。无引用的消息，以及有可见正文且无批注的单条引用，都使用 V1。
+
+```ts
+await chat.send(id, '比较一下', clientMessageId, undefined, undefined, [
+  { mode: 'message', messageId: firstId },
+  { mode: 'selection', messageId: secondId, text: '每天备份', comment: '改成每周可以吗？' },
+]);
+```
+
+多条引用、带非空批注的引用或没有可见正文的引用，都需要 Runtime 支持 `POST /v1/chat/v2/conversations/:id/messages`。V2 用非空数组 `quotes` 代替 `quote`，保留顺序和重复项，允许 `text: ''`。路由不存在时返回 HTTP 404 和 `not_found`，会话或附件等资源不存在时返回 HTTP 404 和 `resource_not_found`。仅 V2 返回 `not_found` 时，SDK 抛出 `Error('runtime_upgrade_required')`，原始错误保存在 `cause` 中。其他错误原样抛出，SDK 不会改用 V1 重发。
+
+重试时请沿用相同的 `clientMessageId` 和消息内容。Runtime 随消息保存有序的引用快照。使用同一 ID 更改引用顺序、选区或批注会返回 HTTP 409（`conflict`）。编辑后发送请使用新的 ID。
+
+展示聊天记录时优先使用 `quotes`，旧消息没有这个字段时再使用 `quote`。V2 也将首条引用放在 `quote` 中，供旧客户端展示。V2 消息没有正文时，聊天快照显示 `（无正文）`。再次引用整条消息时，有正文就只取正文，无正文则按顺序取出引文和批注。
+
 ## 发送聊天图片
 
 桌面端新建旁聊时，第一条消息可以只发图片。没有配文时，Runtime 用第一个附件的文件名作为标题。重试同一次发送时，沿用草稿和消息的 ID，并保留手动设置的标题。

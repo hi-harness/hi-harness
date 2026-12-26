@@ -1106,6 +1106,7 @@ async function startWithProvider(
                     input.trigger.role === 'user' &&
                     !input.trigger.origin &&
                     !input.trigger.quote &&
+                    !input.trigger.quotes?.length &&
                     !input.trigger.cardResponse &&
                     !input.trigger.userInputReply
                       ? scopedPreferenceRules?.(context, input.trigger.text)

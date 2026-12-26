@@ -18,6 +18,7 @@ import {
   ForkSidechatSchema,
   SidechatTitleSettingsSchema,
   MessageQuoteInputSchema,
+  MessageQuotesInputSchema,
   MessageEventReferenceSchema,
   type ChatSnapshot,
   type JsonValue,
@@ -117,7 +118,7 @@ export async function routeRuntime(
   request: GatewayRequest,
   response: ServerResponse,
   body: (r: IncomingMessage) => Promise<JsonValue>,
-  options?: { directAccess?: boolean },
+  options?: { directAccess?: boolean; v2Messages?: boolean },
 ): Promise<boolean> {
   const directAccess = options?.directAccess === true;
   const workspaceRoot =
@@ -1679,6 +1680,9 @@ export async function routeRuntime(
     const references = MessageReferencesSchema.optional().safeParse(v.references);
     if (!references.success) throw new ChannelError('invalid_input');
     const clientMessageId = text(v.clientMessageId);
+    const quotes = options?.v2Messages ? MessageQuotesInputSchema.safeParse(v.quotes) : undefined;
+    if (quotes && (!quotes.success || v.quote !== undefined))
+      throw new ChannelError('invalid_input');
     const quote = v.quote !== undefined ? MessageQuoteInputSchema.parse(v.quote) : undefined;
     const eventReference =
       v.eventReference !== undefined
@@ -1711,10 +1715,11 @@ export async function routeRuntime(
         : attachmentLines.length > 0 && v.text === undefined
           ? ''
           : text(v.text);
+    const messageText = (value: string) => (quotes ? value : text(value));
     const combinedText =
       attachmentLines.length > 0
         ? [rawText.trim(), ...attachmentLines].filter(Boolean).join('\n')
-        : text(rawText);
+        : messageText(rawText);
     const rawDisplayText =
       v.displayText === undefined
         ? undefined
@@ -1726,7 +1731,7 @@ export async function routeRuntime(
         ? undefined
         : attachmentLines.length > 0
           ? [rawDisplayText.trim(), ...attachmentLines].filter(Boolean).join('\n')
-          : text(rawDisplayText);
+          : messageText(rawDisplayText);
     const message = {
       conversationId: id,
       clientMessageId,
@@ -1735,6 +1740,7 @@ export async function routeRuntime(
       ...(combinedDisplayText === undefined ? {} : { displayText: combinedDisplayText }),
       ...(v.references === undefined ? {} : { references: references.data! }),
       ...(quote !== undefined ? { quote } : {}),
+      ...(quotes ? { quotes: quotes.data } : {}),
       ...(eventReference !== undefined ? { eventReference } : {}),
     };
     send(

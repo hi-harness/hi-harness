@@ -1,6 +1,7 @@
 import { useResultToast } from '../../../ui/result-toast.js';
 import { chatInlineImagePath, numberFootnoteIdentifiers } from '@hi-harness/client-sdk';
-import type { ChatMessage } from '@hi-harness/contracts';
+import { attachmentSummary } from '../attachments.js';
+import type { ChatMessage, MessageQuote } from '@hi-harness/contracts';
 import type { FileScope } from '../../../host/native-channels.js';
 import type { ImageSource } from '../../../host/chat-client.js';
 import { desktopBridge, installedWindows, windowsRequest } from '../../../host/desktop-bridge.js';
@@ -161,6 +162,20 @@ export const MessagePreview = memo(function MessagePreview({ text }: { text: str
       {text}
     </Markdown>
   );
+});
+
+// Selections already contain the text the user saw, including any literal Markdown syntax.
+export const QuoteExcerpt = memo(function QuoteExcerpt({
+  quote,
+  visibleText,
+}: {
+  quote: MessageQuote;
+  visibleText?: string | undefined;
+}) {
+  if (visibleText !== undefined) return visibleText;
+  if (quote.mode === 'selection') return quote.text;
+  const text = attachmentSummary(quote.text);
+  return quote.role === 'assistant' ? <MessagePreview text={text} /> : text;
 });
 
 export type MessageLink =

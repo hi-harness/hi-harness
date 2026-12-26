@@ -214,10 +214,8 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
           conversationId="sidechat"
           message={source}
           enabled
-          agentName="Assistant"
           onAddFile={add}
           onQuote={() => assert.fail()}
-          onJump={() => assert.fail()}
         >
           {source.role === 'user' ? (
             <UserMessage message={source} sources={[]} onPreview={() => assert.fail()} />

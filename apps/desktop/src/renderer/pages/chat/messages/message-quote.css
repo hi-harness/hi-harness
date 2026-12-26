@@ -48,9 +48,7 @@
   pointer-events: auto;
 }
 .message-actions .quote-icon-button,
-.message-quote .quote-icon-button,
-.quote-selection-action.quote-icon-button,
-.message-quote .message-quote-expand {
+.quote-selection-action.quote-icon-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -85,19 +83,14 @@
   height: 12px;
 }
 .message-actions .quote-icon-button:hover,
-.message-actions .quote-icon-button:focus-visible,
-.message-quote .quote-icon-button:hover,
-.message-quote .message-quote-expand:hover {
+.message-actions .quote-icon-button:focus-visible {
   background: var(--default-hover);
 }
-.quote-icon-button svg,
-.message-quote-expand svg {
+.quote-icon-button svg {
   width: 15px;
   height: 15px;
 }
-.message-quote-expand[aria-expanded='true'] svg {
-  transform: rotate(180deg);
-}
+
 .message-group:focus {
   outline: none;
 }
@@ -117,76 +110,291 @@
   background: var(--overlay);
   border-radius: 50%;
 }
-.message-quote {
-  position: relative;
-  padding: 3px 26px 3px 12px;
-  margin-bottom: 6px;
-  color: color-mix(in srgb, var(--ink) 30%, var(--muted));
-  text-align: left;
-  min-width: 0;
-}
-.message-quote::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 3px;
-  border-radius: 3px;
-  background: color-mix(in srgb, currentColor 32%, transparent);
-  pointer-events: none;
-}
-.message-quote:has(.message-quote-expand) {
-  cursor: var(--cursor-interactive);
-}
-.message-quote-actions {
-  position: absolute;
-  top: 3px;
-  right: 2px;
-  display: flex;
-  flex-direction: column;
-}
-.message-quote .message-quote-actions button {
-  width: 18px;
-  height: 18px;
-  padding: 2px;
-}
-.message-quote-text {
-  font-size: 12px;
+.message-group > .sent-quote {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(256px, 90%);
+  padding: 6px 11px 6px 9px;
+  border: var(--hh-overlay-border-width) solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  font-size: 13px;
   line-height: 18px;
+  font-weight: 500;
+  text-align: start;
+}
+.sent-quote:is(:hover, [aria-expanded='true']) {
+  background: var(--hover);
+}
+.sent-quote svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+}
+.sent-quote-text {
+  max-width: 192px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.bubble.user .message-quote,
-.bubble.user .message-quote-expand:is(:hover, :focus-visible) {
-  color: var(--user-foreground);
+.sent-quote-more {
+  flex: none;
+  margin-inline-start: 6px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
-.bubble.user .message-quote-expand:is(:hover, :focus-visible) {
-  background: color-mix(in srgb, currentColor 12%, transparent);
+.sent-quote + .bubble:not(.quote-only) {
+  margin-top: 9px;
 }
-.message-quote-text.expanded {
-  max-height: 260px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  overflow: auto;
-  text-overflow: clip;
-}
-.composer > .draft-message-quote {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  margin: 0 0 8px;
+.message-group > .bubble.quote-only {
   padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
 }
-.draft-message-quote::before {
-  inset: 5px auto 5px 3px;
-  width: 2px;
-  background: color-mix(in srgb, currentColor 45%, transparent);
+.composer .draft-quote-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  margin: 0 4px 9px;
+  padding: 5px 9px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink);
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  border: var(--hh-overlay-border-width) solid var(--line);
+  border-radius: 9px;
+}
+.draft-quote-count svg {
+  width: 15px;
+  height: 15px;
+}
+.draft-quote-count svg:last-child {
+  width: 12px;
+  transform: rotate(180deg);
+}
+.draft-quote-count[aria-expanded='true'] svg:last-child {
+  transform: none;
+}
+.composer .draft-quote-count[aria-expanded='true'] {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.draft-quote-list {
+  z-index: 110;
+  width: min(
+    320px,
+    var(--radix-popover-trigger-width),
+    var(--radix-popover-content-available-width)
+  );
+  max-height: min(240px, 45dvh, var(--radix-popover-content-available-height));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  background: var(--overlay);
+  color: var(--ink);
+  box-shadow: var(--hh-overlay-shadow);
+  border: var(--hh-overlay-border-width) solid var(--line);
+  border-radius: 14px;
+}
+.draft-quote-list.sent-quote-list {
+  width: min(320px, var(--radix-popover-content-available-width));
+}
+.draft-quote-entry {
+  position: relative;
+}
+.draft-quote-entry + .draft-quote-entry {
+  border-top: var(--hh-divider-width) solid var(--line);
+}
+.draft-quote-entry:hover {
+  background: var(--hover);
+}
+.composer .draft-quote-count:hover {
+  background: var(--default-hover);
 }
 .draft-quote-jump {
-  padding: 3px 8px 3px 13px;
-  border-radius: 4px;
+  --hh-hover-overlay: transparent;
+  display: block;
+  padding: 9px 16px 10px;
+  border-radius: 0;
+  cursor: var(--cursor-interactive);
+  user-select: text;
+  -webkit-user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  outline-offset: -3px;
+  width: 100%;
   text-align: start;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
 }
-.draft-quote-jump:hover {
-  background: transparent;
+.draft-quote-label {
+  display: block;
+  margin: 0 56px 1px 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+}
+.draft-quote-actions {
+  display: flex;
+  position: absolute;
+  top: 5px;
+  right: 10px;
+}
+.draft-quote-actions .icon-button {
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+}
+.draft-quote-actions .icon-button:last-child:hover {
+  color: var(--danger);
+}
+.draft-quote-jump .draft-quote-label:not(:first-child) {
+  margin-top: 6px;
+}
+::highlight(quote-selection) {
+  background: color-mix(in srgb, var(--desktop-preset-blue) 14%, transparent);
+  text-decoration: underline color-mix(in srgb, var(--desktop-preset-blue) 45%, transparent);
+}
+::highlight(quote-current) {
+  background: color-mix(in srgb, var(--desktop-preset-blue) 24%, transparent);
+  text-decoration: underline var(--desktop-preset-blue);
+}
+.message-group > .bubble:has(.quote-anchors) {
+  margin-bottom: var(--quote-overflow);
+}
+.quote-anchors {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.quote-origin {
+  position: absolute;
+  width: 1px;
+}
+.quote-marker {
+  --hh-hover-base: var(--desktop-preset-blue);
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  place-content: center;
+  width: var(--quote-marker-size);
+  height: var(--quote-marker-size);
+  padding: 0;
+  border-radius: 50% 50% 50% 4px;
+  background: var(--hh-hover-base);
+  border: 1px solid var(--app);
+  color: white;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+  cursor: var(--cursor-interactive);
+}
+.quote-marker[data-stacked] {
+  padding-right: 7px;
+}
+.quote-marker:is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: color-mix(in srgb, var(--desktop-preset-blue) 90%, black);
+}
+.quote-editor {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  width: min(296px, var(--radix-popover-content-available-width));
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+  padding: 7px 8px 7px 16px;
+  border-radius: 22px;
+  border: var(--hh-overlay-border-width) solid var(--line);
   color: var(--ink);
+  background: var(--overlay);
+  box-shadow: var(--hh-overlay-shadow);
+  z-index: 110;
+}
+.quote-editor[data-state='closed'] {
+  animation: none;
+  pointer-events: none;
+}
+.quote-editor textarea {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  padding: 4px 0;
+  resize: none;
+  field-sizing: content;
+  min-height: 28px;
+  max-height: 100px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+}
+.quote-editor.expanded {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 8px 12px 10px;
+  gap: 6px;
+}
+.quote-editor.expanded textarea {
+  flex: auto;
+  width: 100%;
+  padding-inline: 4px;
+}
+.quote-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.quote-editor-actions .icon-button {
+  width: 28px;
+  height: 28px;
+  margin-inline-end: auto;
+  margin-inline-start: -4px;
+  color: var(--ink);
+}
+.quote-editor-actions .icon-button:hover {
+  color: var(--danger);
+}
+.quote-editor-actions .pill {
+  min-width: 40px;
+  border-radius: 12px;
+  padding-inline: 7px;
+  height: 24px;
+  font-size: 12px;
+  background: transparent;
+  border: var(--hh-overlay-border-width) solid var(--line);
+  color: var(--ink);
+}
+.quote-editor-actions .pill.primary {
+  background: var(--ink);
+  color: var(--overlay);
+  border: 0;
+}
+.quote-editor > .icon-button {
+  --hh-hover-base: var(--ink);
+  --hh-hover-overlay: color-mix(in srgb, currentColor 8%, transparent);
+  --hh-pressed-overlay: color-mix(in srgb, currentColor 18%, transparent);
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--hh-hover-base);
+  color: var(--overlay);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .quote-editor > .icon-button {
+    transition: transform 120ms ease-out;
+  }
+  .quote-editor > .icon-button:active {
+    transform: scale(0.92);
+    transition-duration: 50ms;
+  }
 }

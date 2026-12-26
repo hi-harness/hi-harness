@@ -149,10 +149,19 @@ export function sidechatDisplayMessages(messages: readonly ChatMessage[]): ChatM
   return messages.flatMap((message) => {
     const text = stripSidechatSystemText(message.text);
     const quoteText = message.quote && stripSidechatSystemText(message.quote.text);
-    if (text === message.text && quoteText === message.quote?.text) return [message];
+    let cleaned: ChatMessage['quotes'];
+    message.quotes?.forEach((quote, index, all) => {
+      const visible = stripSidechatSystemText(quote.text);
+      if (visible === quote.text) return;
+      cleaned ??= all.slice();
+      cleaned[index] = { ...quote, text: visible };
+    });
+    if (text === message.text && quoteText === message.quote?.text && !cleaned) return [message];
+    const quotes = cleaned ?? message.quotes;
     if (
       !text &&
       !quoteText &&
+      !quotes?.some((q) => q.text || q.comment) &&
       !message.references?.length &&
       !message.card &&
       !message.cardResponse &&
@@ -165,6 +174,7 @@ export function sidechatDisplayMessages(messages: readonly ChatMessage[]): ChatM
       {
         ...message,
         text,
+        ...(quotes && { quotes }),
         ...(message.quote && quoteText !== undefined
           ? { quote: { ...message.quote, text: quoteText } }
           : {}),

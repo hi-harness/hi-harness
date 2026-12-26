@@ -24,6 +24,23 @@ When a sidechat times out preparing a user message before dispatch, the Runtime 
 
 Earlier versions could close a turn before dispatch. Only those failed inputs show `preparationTimedOut: true` on the message. They require manual resubmission if still needed. Neither flag authorizes replay when delivery is uncertain.
 
+## Send message quotes
+
+Pass an ordered array as the sixth argument to `send`. Wrap an existing single quote in `[quote]`. Messages without quotes and single quotes with visible text and no comment use V1.
+
+```ts
+await chat.send(id, 'Compare these', clientMessageId, undefined, undefined, [
+  { mode: 'message', messageId: firstId },
+  { mode: 'selection', messageId: secondId, text: 'Daily backups', comment: 'Weekly instead?' },
+]);
+```
+
+Multiple quotes, a nonblank comment, or a quote without visible text require a Runtime that supports `POST /v1/chat/v2/conversations/:id/messages`. V2 takes a nonempty `quotes` array in place of `quote`. It preserves order and repeated entries and allows `text: ''`. A missing route returns HTTP 404 with `not_found`. A missing resource such as a conversation or attachment returns HTTP 404 with `resource_not_found`. The SDK maps only V2 `not_found` to `Error('runtime_upgrade_required')`, preserving the original error in `cause`. It passes other errors through and never retries through V1.
+
+To retry a send, reuse the same `clientMessageId` and content. The Runtime saves the ordered quote snapshots with the message. Changing the order, selection or comment under the same ID returns HTTP 409 (`conflict`). Use a new ID for an edited message.
+
+In chat history, render `quotes` when present. Fall back to `quote` for older messages. V2 also exposes the first entry as `quote` so older clients can show it. For a V2 message with no body, the chat snapshot shows `（无正文）`. Quoting that whole message again uses the ordered excerpts and comments. If the message has a body, quoting it uses the body alone.
+
 ## Send images with a chat message
 
 The first message in a new desktop sidechat can contain just an image. With no caption, the Runtime uses the first attachment’s filename for the title. Retrying the same submission reuses both the draft and message IDs and preserves a title you set manually.

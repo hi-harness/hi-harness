@@ -183,7 +183,7 @@ conversation.main-rules@1.1.0 支持从已授权、已核实的用户历史原�
 
 conversation.main-rules@1.2.0 明确长任务关键成果的 speak 与创建前方案说明；具体优先级、提醒节奏和确认步骤仍按 hh-goal，不把后台整理频率等同用户提醒。
 
-conversation.message-quote@1.0.0 将单向消息引用作为 JSON 资料与本轮用户正文分开，明确历史引用不是本轮新增指令；变量仅替换一次。
+`conversation.message-quote@1.1.0` 继续供 V1 发送和 steer 使用，保留原有单引用格式。`conversation.message-quotes@2.0.0` 供 V2 发送使用，按顺序传入引用快照。每项的 text 是历史材料，comment 与本轮正文共同表达用户请求，正文可以为空。模板变量只替换一次。
 
 Decision 文本材料使用 decision.role@1.1.0 与 decision.main-event@1.1.0：字段路径定位带名称的文本分段，Main 的目标概况仅含身份/状态，目标详情从对应候选分段读取。相关性与 do/wait/record 定义保持不变。
 
