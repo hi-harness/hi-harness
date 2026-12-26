@@ -111,6 +111,44 @@ test('an edit made during target validation wins over the stale retarget', async
   assert.deepEqual(f.deliveries[0].target, plan.target);
 });
 
+test('a failed skip transaction cannot turn a missed occurrence into a delivery on restart', async (t) => {
+  const f = await fixture(t);
+  const plan = await f.scheduler.create(context, {
+    ...fields,
+    operationId: 'skip-on-restart',
+    missedFirePolicy: 'skip',
+  });
+  await f.scheduler.close();
+  f.advance(25_000);
+  const interrupted = f.make({
+    storage: {
+      transaction: (ctx, operation) =>
+        f.storage.transaction(ctx, async (tx) => {
+          const result = await operation(tx);
+          const row = await tx.get('schedules', plan.scheduleId);
+          if (row.value.nextFireAt !== plan.nextFireAt) throw Error('failed to commit skip');
+          return result;
+        }),
+    },
+  });
+  await assert.rejects(interrupted.processDue(context), /failed to commit skip/);
+  await interrupted.close();
+
+  const restarted = f.make();
+  f.advance(1000);
+  await restarted.processDue(context);
+  assert.deepEqual(f.deliveries, []);
+  const current = await restarted.get(context, plan.scheduleId);
+  assert.equal(current.lastFiredAt, null);
+  assert.equal(Date.parse(current.nextFireAt), f.now() + 4000);
+  f.advance(4000);
+  await restarted.processDue(context);
+  assert.deepEqual(
+    f.deliveries.map((delivery) => delivery.plannedAt),
+    [current.nextFireAt],
+  );
+});
+
 test('unknown delivery freezes target, policy, version and body across edit and restart', async (t) => {
   const attempts = [];
   const f = await fixture(t, {
