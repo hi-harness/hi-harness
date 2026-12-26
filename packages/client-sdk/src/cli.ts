@@ -342,6 +342,7 @@ async function accountLogin(args: string[]) {
 
 async function deviceCommand(command: string | undefined, args: string[]) {
   if (command === 'status') {
+    if (args.length) throw new Error('Usage: hh device status');
     return deviceClient({ requireHostCredential: false }).directAccessStatus();
   }
   if (command === 'enable') {
@@ -364,6 +365,7 @@ async function deviceCommand(command: string | undefined, args: string[]) {
     return deviceClient({ requireHostCredential: true }).updateDirectAccess(update);
   }
   if (command === 'disable') {
+    if (args.length) throw new Error('Usage: hh device disable');
     return deviceClient({ requireHostCredential: true }).updateDirectAccess({ enabled: false });
   }
   if (command === 'pair') {
@@ -376,13 +378,17 @@ async function deviceCommand(command: string | undefined, args: string[]) {
     );
   }
   if (command === 'clear-pairing') {
+    if (args.length) throw new Error('Usage: hh device clear-pairing');
     return deviceClient({ requireAccountToken: true, requireHostCredential: true }).clearPairing();
   }
   if (command === 'list') {
+    if (args.length) throw new Error('Usage: hh device list');
     return deviceClient({ requireAccountToken: true }).listDevices();
   }
   if (command === 'revoke') {
-    const deviceId = required(args[0], '<deviceId>');
+    const [deviceId] = args;
+    if (args.length !== 1 || !deviceId?.trim() || deviceId.startsWith('-'))
+      throw new Error('Usage: hh device revoke <deviceId>');
     return deviceClient({ requireAccountToken: true, requireHostCredential: true }).revokeDevice(
       deviceId,
     );
