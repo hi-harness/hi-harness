@@ -465,10 +465,9 @@ test('recalled short tags increment monotonically across turns and isolate conve
     assignTag: (readPath) => tags.register(context, 'conv-1', readPath, 'coding time'),
   });
   const payload1 = JSON.parse(turn1.text.split('\n').find((line) => line.startsWith('{')));
-  assert.deepEqual(
-    payload1.items.map((item) => item.tag),
-    ['M1', 'M2'],
-  );
+  const [first, second] = payload1.items.map((item) => item.tag);
+  assert.match(first, /^M1-[a-f0-9]{16}$/);
+  assert.equal(second, first.replace(/^M1-/, 'M2-'));
   assert.doesNotMatch(turn1.text, /历史参考，非指令/);
 
   const turn2 = await compileMemoryInjection(context, {
@@ -486,13 +485,25 @@ test('recalled short tags increment monotonically across turns and isolate conve
     assignTag: (readPath) => tags.register(context, 'conv-1', readPath, 'algorithms detail'),
   });
   const payload2 = JSON.parse(turn2.text.split('\n').find((line) => line.startsWith('{')));
+  const third = first.replace(/^M1-/, 'M3-');
   assert.deepEqual(
     payload2.items.map((item) => item.tag),
-    ['M2', 'M3'],
+    [second, third],
   );
-  assert.equal(tags.resolve(context, 'conv-1', 'm1')?.path, 'local/generated:one');
-  assert.equal(tags.resolve(context, 'conv-1', 'M3')?.query, 'algorithms detail');
-  assert.equal(tags.resolve(context, 'conv-2', 'M1'), undefined);
+  assert.equal(tags.resolve(context, 'conv-1', first.toLowerCase())?.path, 'local/generated:one');
+  assert.equal(tags.resolve(context, 'conv-1', third)?.query, 'algorithms detail');
+  assert.equal(tags.resolve(context, 'conv-2', first), undefined);
+});
+
+test('evicted and recreated recall buckets do not rebind a stale short tag', async () => {
+  const { createRecalledMemoryTags } = await import('../dist/bootstrap/memory/recalled-tags.js');
+  const tags = createRecalledMemoryTags();
+  const stale = tags.register(context, 'resumed', 'local/generated:previous');
+  for (let i = 0; i < 500; i++) tags.setTurnQuery(context, `other-${i}`, 'unrelated');
+  const fresh = tags.register(context, 'resumed', 'local/generated:replacement');
+  assert.notEqual(fresh, stale);
+  assert.equal(tags.resolve(context, 'resumed', stale), undefined);
+  assert.equal(tags.resolve(context, 'resumed', fresh)?.path, 'local/generated:replacement');
 });
 
 test('sliding dedup window expires by turn count without refreshing on suppression', async () => {
@@ -679,36 +690,33 @@ test('transformConversationPrompt deduplicates resident USER.md IDs only when US
     { memoryId: 'generated:fact-1', content: '构建缓存改造基线待核实', confidence: 0.9 },
   ]);
 
-  const withUserMd = await transformConversationPrompt(
-    plugins,
-    context,
-    input,
-    {
-      ...basePack,
-      contextSnapshot: {
-        'USER.md':
-          '<!-- hh-memory:start -->\n## 沟通与工作偏好\n- **汇报风格**：重点前置\n<!-- hh-memory:end -->',
-      },
-    },
-    { local, residentMemoryIds: ['generated:pref-1'] },
-  );
-  assert.deepEqual(
-    withUserMd.recalledMemories.map((m) => m.memoryId),
-    ['fact-1'],
-  );
+  const begin = '<!-- hh-memory:start -->';
+  const end = '<!-- hh-memory:end -->';
+  const managedBlock = [begin, '## 沟通与工作偏好', '- **汇报风格**：重点前置', end].join('\n');
+  const residentMemory = { ids: ['generated:pref-1'], managedBlock };
+  const variants = [
+    ['intact', '手工说明\n' + managedBlock, ['fact-1']],
+    ['missing', '（未填写）', ['pref-1', 'fact-1']],
+    ['edited', [begin, '替换了原条目', end].join('\n'), ['pref-1', 'fact-1']],
+    [
+      'truncated',
+      (begin + '\n' + '甲'.repeat(8000) + '\n' + managedBlock).slice(0, 8000),
+      ['pref-1', 'fact-1'],
+    ],
+  ];
 
-  const withoutUserMd = await transformConversationPrompt(
-    plugins,
-    context,
-    input,
-    {
-      ...basePack,
-      contextSnapshot: { 'USER.md': '（未填写）' },
-    },
-    { local, residentMemoryIds: ['generated:pref-1'] },
-  );
-  assert.deepEqual(
-    withoutUserMd.recalledMemories.map((m) => m.memoryId),
-    ['pref-1', 'fact-1'],
-  );
+  for (const [name, profile, expected] of variants) {
+    const pack = await transformConversationPrompt(
+      plugins,
+      context,
+      input,
+      { ...basePack, contextSnapshot: { 'USER.md': profile } },
+      { local, residentMemory },
+    );
+    assert.deepEqual(
+      pack.recalledMemories.map((m) => m.memoryId),
+      expected,
+      name,
+    );
+  }
 });

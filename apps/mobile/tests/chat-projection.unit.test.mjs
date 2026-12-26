@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createChatClient } from '@hi-harness/client-sdk';
 import assert from 'node:assert/strict';
 import { cacheImage, cachedImage } from '../dist/features/chat/image-preview-cache.js';
 import { safeExportFilename } from '../dist/features/artifacts/export-filename.js';
@@ -551,6 +552,56 @@ test('visibleChatMessages filters internal event/session triggers and mergeEarli
   assert.equal(steps.length, 3);
   assert.equal(steps[1].status, 'done');
   assert.equal(steps[1].output, 'ok');
+
+  // Historical runs are not in live snapshot.events; returning [] lets the UI offer retry.
+  assert.deepEqual(
+    deriveRunSteps(
+      {
+        runId: 'r1',
+        events: [
+          {
+            runId: 'r1',
+            event: {
+              nativeRunId: null,
+              sequence: 1,
+              type: 'tool_completed',
+              callId: 'c1',
+              name: 'read_file',
+              failed: false,
+            },
+          },
+        ],
+      },
+      null,
+      'r0',
+    ),
+    [],
+  );
+
+  // Active live fallback without output/result still renders the completed step cleanly.
+  const noOutputSteps = deriveRunSteps(
+    {
+      runId: 'r1',
+      events: [
+        {
+          runId: 'r1',
+          event: {
+            nativeRunId: null,
+            sequence: 1,
+            type: 'tool_completed',
+            callId: 'c1',
+            name: 'read_file',
+            failed: false,
+          },
+        },
+      ],
+    },
+    null,
+    'r1',
+  );
+  assert.equal(noOutputSteps.length, 1);
+  assert.equal(noOutputSteps[0].status, 'done');
+  assert.equal(noOutputSteps[0].output, undefined);
 });
 
 test('image previews stay within a per-transport budget and skip oversized images', () => {
@@ -578,4 +629,47 @@ test('sharing an SVG uses the image MIME type without duplicating the extension'
     safeExportFilename({ title: 'Photo' }, { ...svg, mimeType: 'image/jpeg' }),
     'Photo.jpg',
   );
+});
+
+test('the mobile client sends real history cursors and selection filters without URLSearchParams.size', async () => {
+  // Expo's URLSearchParams supports serialization but does not implement the size getter.
+  const paths = [];
+  const client = createChatClient({
+    request: async (path) => {
+      paths.push(path);
+      return {};
+    },
+  });
+  const Original = globalThis.URLSearchParams;
+  try {
+    globalThis.URLSearchParams = class extends Original {
+      get size() {
+        return undefined;
+      }
+    };
+    const cursor = selectHistoryPageCursor({
+      hasEarlier: true,
+      messageWindow: { firstSeq: 47, lastSeq: 86 },
+      messages: [],
+    });
+    await client.get('session', 40, cursor);
+    await client.profiles(undefined, 'selection');
+    await client.get('session');
+    await client.profiles();
+  } finally {
+    globalThis.URLSearchParams = Original;
+    client.close();
+  }
+  const page = new URL(paths[0], 'https://example.test');
+  assert.deepEqual(Object.fromEntries(page.searchParams), {
+    limit: '40',
+    paged: '1',
+    source: 'conversation',
+    beforeSeq: '47',
+  });
+  assert.deepEqual(paths.slice(1), [
+    '/v1/runtime-profiles?view=selection',
+    '/v1/chat/conversations/session',
+    '/v1/runtime-profiles',
+  ]);
 });

@@ -1,3 +1,5 @@
+import type { ChatFileSource } from '../../../host/native-channels.js';
+import { attachmentIdFromPath } from '@hi-harness/contracts/chat-attachment';
 import { SpeechOutput } from '../speech-output.js';
 import { FeedbackToast } from '../../../ui/result-toast.js';
 import { OverlayPresence } from '../../../ui/overlay-presence.js';
@@ -8,6 +10,8 @@ import type { ChatMessage, MessageQuote, MessageQuoteInput } from '@hi-harness/c
 import { Icon } from '../../../ui/components.js';
 import { desktopIdentity } from '../../../host/account-client.js';
 import { attachmentRequest, attachmentSummary } from '../attachments.js';
+import { imageActions } from '../chat-image.js';
+import { messageClipboardText } from './message-references.js';
 import { messageTime } from './message-time.js';
 import { EventReference } from '../event-reference.js';
 import { UiTooltip } from '../../../ui/ui-tooltip.js';
@@ -129,6 +133,7 @@ export function QuotableMessage({
   onJump,
   onAddFile,
   footer,
+  extraAction,
   children,
 }: {
   message: ChatMessage;
@@ -137,8 +142,9 @@ export function QuotableMessage({
   enabled: boolean;
   onQuote: (quote: MessageQuoteInput) => void;
   onJump: (messageId: string) => void;
-  onAddFile?: ((path: string) => void) | undefined;
+  onAddFile?: ((path: string, source: ChatFileSource) => void) | undefined;
   footer?: ReactNode;
+  extraAction?: ReactNode;
   children: ReactNode;
 }) {
   const body = useRef<HTMLDivElement>(null);
@@ -146,8 +152,9 @@ export function QuotableMessage({
     x: number;
     y: number;
     keyboard: boolean;
-    image?: { path: string; messageImage: boolean } | undefined;
+    image?: ReturnType<typeof imageActions>;
     file?: string | undefined;
+    source?: ChatFileSource | undefined;
   }>();
   const [fileError, setFileError] = useState('');
   const contextMenu = useRef<HTMLDivElement>(null);
@@ -211,13 +218,10 @@ export function QuotableMessage({
   async function copy() {
     try {
       const bridge = desktopBridge();
+      const text = messageClipboardText(message);
       if (bridge)
-        await bridge.postMessage({
-          method: 'copyText',
-          text: message.text || message.quote?.text || '',
-          identity: desktopIdentity(),
-        });
-      else await navigator.clipboard.writeText(message.text || message.quote?.text || '');
+        await bridge.postMessage({ method: 'copyText', text, identity: desktopIdentity() });
+      else await navigator.clipboard.writeText(text);
       setCopyState('copied');
     } catch {
       setCopyState('failed');
@@ -246,8 +250,13 @@ export function QuotableMessage({
     onQuote(input);
   }
   function openContextMenu(target: Element, x: number, y: number, keyboard: boolean) {
-    const image = target.closest<HTMLElement>('[data-image-path]');
-    const file = target.closest<HTMLElement>('[data-file-path]')?.dataset.filePath;
+    const image = imageActions(target);
+    const reference = target.closest<HTMLElement>('[data-file-path]')?.dataset;
+    const file = reference?.filePath;
+    const attachmentId =
+      message.role === 'user'
+        ? (reference?.attachmentId ?? (image?.path && attachmentIdFromPath(image.path)))
+        : undefined;
     menuOrigin.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setFileError('');
@@ -255,10 +264,13 @@ export function QuotableMessage({
       x: Math.min(x, window.innerWidth - 180),
       y: Math.max(8, Math.min(y, window.innerHeight - (file ? 240 : image ? 190 : 150))),
       keyboard,
-      image: image?.dataset.imagePath
-        ? { path: image.dataset.imagePath, messageImage: image.dataset.messageImage === 'true' }
-        : undefined,
+      image,
       file,
+      source: attachmentId
+        ? { attachmentId }
+        : conversationId && message.role === 'assistant'
+          ? { conversationId, messageId: message.id }
+          : undefined,
     });
   }
   return (
@@ -354,6 +366,7 @@ export function QuotableMessage({
               {copyLabel}
             </UiTooltip>
           </button>
+          {extraAction}
         </div>
       )}
       <OverlayPresence>
@@ -365,7 +378,7 @@ export function QuotableMessage({
             role="menu"
             style={{ left: menu.x, top: menu.y }}
           >
-            {menu.file && (desktopBridge() || installedWindows()) && (
+            {menu.file && menu.source && (desktopBridge() || installedWindows()) && (
               <>
                 {(
                   [
@@ -378,9 +391,10 @@ export function QuotableMessage({
                     type="button"
                     role="menuitem"
                     onClick={() => {
-                      void attachmentRequest(method, { path: menu.file, conversationId }).catch(
-                        () => setFileError(t('desktop.quotes.openFailed')),
-                      );
+                      void attachmentRequest(method, {
+                        path: menu.file,
+                        ...menu.source,
+                      }).catch(() => setFileError(t('desktop.quotes.openFailed')));
                       setMenu(undefined);
                     }}
                   >
@@ -390,19 +404,22 @@ export function QuotableMessage({
                 ))}
               </>
             )}
-            {(menu.file || menu.image) && onAddFile && (desktopBridge() || windowsHost()) && (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onAddFile((menu.file || menu.image?.path)!);
-                  setMenu(undefined);
-                }}
-              >
-                <Icon name="paperclip" />
-                {t('desktop.quotes.addToChat')}
-              </button>
-            )}
+            {(menu.file || menu.image?.path) &&
+              menu.source &&
+              onAddFile &&
+              (desktopBridge() || windowsHost()) && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onAddFile((menu.file || menu.image?.path)!, menu.source!);
+                    setMenu(undefined);
+                  }}
+                >
+                  <Icon name="paperclip" />
+                  {t('desktop.quotes.addToChat')}
+                </button>
+              )}
             <button
               type="button"
               role="menuitem"
@@ -416,13 +433,7 @@ export function QuotableMessage({
               role="menuitem"
               onClick={() => {
                 if (menu.image)
-                  void attachmentRequest(
-                    menu.image.messageImage ? 'copyMessageImage' : 'copyImage',
-                    {
-                      path: menu.image.path,
-                      conversationId,
-                    },
-                  ).then(
+                  void menu.image.copy().then(
                     () => setCopyState('copied'),
                     () => setCopyState('failed'),
                   );
@@ -438,19 +449,7 @@ export function QuotableMessage({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  const image = menu.image;
-                  if (!image) return;
-                  if (windowsHost())
-                    body.current
-                      ?.querySelector<HTMLButtonElement>(
-                        `button[data-image-path="${CSS.escape(image.path)}"]`,
-                      )
-                      ?.click();
-                  else
-                    void attachmentRequest(
-                      image.messageImage ? 'previewMessageImage' : 'previewImage',
-                      { path: image.path, conversationId },
-                    ).catch(() => setCopyState('failed'));
+                  menu.image?.preview();
                   setMenu(undefined);
                 }}
               >
