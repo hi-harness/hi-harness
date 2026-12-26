@@ -5,6 +5,7 @@ import { createServer, type Server } from 'node:http';
 import { isAbsolute } from 'node:path';
 import type {
   ApprovalDecision,
+  CapabilityContext,
   CapabilityDescriptor,
   ControlReceipt,
   DriverCapabilities,
@@ -1095,8 +1096,11 @@ export abstract class AcpSessionDriver implements DriverPort {
     };
   }
 
-  async describeCapabilities(): Promise<DriverCapabilities> {
+  async describeCapabilities(context: CapabilityContext = {}): Promise<DriverCapabilities> {
     const info = await this.describe();
+    const session = context.nativeSessionId
+      ? this.sessions.get(context.nativeSessionId)
+      : undefined;
     const ready: CapabilityDescriptor =
       info.availability === 'ready'
         ? { status: 'supported' }
@@ -1134,7 +1138,10 @@ export abstract class AcpSessionDriver implements DriverPort {
         'session.instructions': ready,
         'session.updateInstructions': ready,
         'session.updateModel': ready,
-        'turn.start': ready,
+        'turn.start':
+          session && !session.client.alive
+            ? { status: 'unavailable', reason: 'ACP session disconnected' }
+            : ready,
         'turn.reconcile': {
           status: 'unsupported',
           reason: `${this.label} ACP has no durable run reconciliation`,
@@ -1509,6 +1516,19 @@ export abstract class AcpSessionDriver implements DriverPort {
     else delete session.snapshot.model;
   }
 
+  private requireRunSession(nativeId: string) {
+    const session = this.sessions.get(nativeId);
+    if (!session) throw new Error('Native session not bound');
+    if (session.quarantined) throw new Error(`${this.label} session retired after cancellation`);
+    if (session.run) throw new Error(`${this.label} session busy`);
+    if (!session.client.alive) throw new AcpTransportError('runtime_connection_lost');
+    return session;
+  }
+
+  async prepareRun(nativeId: string): Promise<void> {
+    this.requireRunSession(nativeId);
+  }
+
   async run(
     nativeId: string,
     input: string,
@@ -1517,12 +1537,8 @@ export abstract class AcpSessionDriver implements DriverPort {
     execution?: DriverExecution,
     inputBlocks?: PromptInputBlocks,
   ): Promise<RunResult> {
-    const bound = this.sessions.get(nativeId);
-    if (!bound) throw new Error('Native session not bound');
+    const bound = this.requireRunSession(nativeId);
     let session = bound;
-    if (session.quarantined) throw new Error(`${this.label} session retired after cancellation`);
-    if (session.run) throw new Error(`${this.label} session busy`);
-    if (!session.client.alive) throw new AcpTransportError('runtime_connection_lost');
     signal?.throwIfAborted();
     if (
       inputBlocks?.some((block) => block.type === 'image') &&
