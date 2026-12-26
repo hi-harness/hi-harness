@@ -47,6 +47,17 @@ export function AntigravityLogin({
   const [copied, setCopied] = useState<boolean>();
   const current = useRef<string | undefined>(undefined);
   const sequence = useRef(0);
+  const loginButton = useRef<HTMLButtonElement>(null);
+  const loginLink = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (busy) return;
+    if (result?.phase === 'waiting') {
+      const link = loginLink.current;
+      link?.focus();
+      link?.closest('.remote-setup .cr-section')?.scrollIntoView({ block: 'nearest' });
+    }
+    if (result?.phase === 'cancelled') loginButton.current?.focus();
+  }, [result?.phase, busy]);
   const waiting = result?.phase === 'waiting' ? result : undefined;
   function validAnswer(value: string) {
     if (!waiting) return false;
@@ -167,6 +178,7 @@ export function AntigravityLogin({
             </Button>
             {canLogin && (
               <Button
+                ref={loginButton}
                 size="sm"
                 type="button"
                 isDisabled={disabled || !!busy}
@@ -188,6 +200,7 @@ export function AntigravityLogin({
                   {/* Native hosts route user-activated, same-frame links to the system browser. */}
                   <a
                     className="pill"
+                    ref={loginLink}
                     href={waiting.url}
                     target={desktopBridge() || windowsHost() ? '_self' : '_blank'}
                     rel="noopener noreferrer"

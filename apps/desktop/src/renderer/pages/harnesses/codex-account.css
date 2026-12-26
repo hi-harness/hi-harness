@@ -345,3 +345,32 @@ dialog.cr-model-dialog {
 .remote-setup [role='alert'] {
   color: var(--danger);
 }
+
+/* Keep setup inside the space between the floating header and composer. */
+.chat-messages-track:has(> .remote-setup) {
+  min-height: 0;
+  flex: 1;
+}
+.chat-messages-track > .remote-setup {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scroll-padding-block: 12px;
+}
+@media (max-height: 720px) {
+  .chat-view .messages:has(.remote-setup) {
+    padding-block: var(--chat-header-height, var(--chat-header-space))
+      var(--chat-footer-height, 0px);
+  }
+  .chat-messages-track > .remote-setup {
+    margin-block: 0;
+    padding-top: 6px;
+  }
+  .remote-setup .cr-section {
+    padding-block: 8px;
+    margin-top: 4px;
+  }
+  .remote-setup .cr-prompt {
+    margin-top: 4px;
+    padding-top: 0;
+  }
+}
