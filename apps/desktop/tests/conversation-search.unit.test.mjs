@@ -2,10 +2,13 @@ import {
   CHAT_ATTACHMENT_MAX_PER_MESSAGE,
   attachmentMarkdown,
 } from '@hi-harness/contracts/chat-attachment';
+import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { resolveEffectiveEffort } from '../dist/renderer/pages/models/model-catalog.js';
+import * as runtimeCatalogs from '../dist/renderer/pages/models/use-runtime-catalogs.js';
 
 function loadRendererModule(path, require) {
   const source = readFileSync(new URL('../src/renderer/' + path, import.meta.url), 'utf8');
@@ -193,6 +196,19 @@ async function checkOpeningRetry(mode, superseded = false) {
   const file = { kind: 'image', name: 'demo.png', path: '/demo/.hh-attachments/example/demo.png' };
   let selection = [file];
   const commands = [];
+  const selections = [];
+  const directory = runtimeCatalogs.createRuntimeCatalogs(
+    {
+      profiles: async () => [
+        { profileId: 'codex', kind: 'codex', hostId: '', availability: 'ready' },
+      ],
+      models: async () => [{ id: 'test-model', name: 'Test model', source: 'native' }],
+    },
+    'local',
+    true,
+  );
+  await directory.loadSelectableProfiles();
+  await directory.ensureCatalog('codex');
   const source = readFileSync(
     new URL('../src/renderer/pages/chat/new-sidechat-page.tsx', import.meta.url),
     'utf8',
@@ -224,6 +240,7 @@ async function checkOpeningRetry(mode, superseded = false) {
     },
     useMemo: (fn) => fn(),
     useEffect() {},
+    useLayoutEffect: (effect) => effect(),
   };
   const jsx = (type, props) => ({ type, props: props ?? {} });
   const exp = {};
@@ -239,14 +256,12 @@ async function checkOpeningRetry(mode, superseded = false) {
     if (id === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
     if (id.endsWith('locale.js')) return { t: (k) => k };
     if (id.endsWith('model-favorites.js')) return { useModelFavorites: () => ({}) };
+    if (id === '@hi-harness/contracts/model') return { selectRuntimeModel };
+    if (id.endsWith('model-catalog.js')) return { resolveEffectiveEffort };
     if (id.endsWith('use-runtime-catalogs.js'))
       return {
-        useRuntimeCatalogs: () => ({
-          profiles: [{ profileId: 'codex', kind: 'codex', hostId: '', availability: 'ready' }],
-          catalogs: new Map(),
-          loadSelectableProfiles() {},
-          ensureCatalog() {},
-        }),
+        ...runtimeCatalogs,
+        useRuntimeCatalogs: () => ({ ...directory, ...directory.getSnapshot() }),
       };
     return new Proxy({}, { get: (_t, k) => k });
   }, exp);
@@ -286,6 +301,9 @@ async function checkOpeningRetry(mode, superseded = false) {
                 ...(recovered ? { title: explicitTitle } : {}),
                 messages: recovered ? [{ ...sends[0], role: 'user', id: 'persisted' }] : [],
               };
+            },
+            async selectRuntime(conversationId, selection) {
+              selections.push({ conversationId, ...selection });
             },
             async manageSidechats(command) {
               commands.push(command.action);
@@ -347,6 +365,8 @@ async function checkOpeningRetry(mode, superseded = false) {
     }
     assert.equal(drafts.length, 2);
     assert.equal(sends.length, 2);
+    const target = { conversationId: 'conv-1', profileId: 'codex', model: { id: 'test-model' } };
+    assert.deepEqual(selections, [target, target]);
     const expected = [text, mode === 'text' ? '' : attachmentMarkdown(file)]
       .filter(Boolean)
       .join('\n\n');

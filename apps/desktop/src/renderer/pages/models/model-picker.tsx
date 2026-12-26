@@ -1,7 +1,11 @@
 import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import * as Popover from '@radix-ui/react-popover';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { type ChatProfile, type RuntimeModelSelection } from '@hi-harness/contracts';
+import {
+  type ChatProfile,
+  type RuntimeModel,
+  type RuntimeModelSelection,
+} from '@hi-harness/contracts';
 import { Icon } from '../../ui/components.js';
 import { LoadingSpinner } from '../../ui/loading.js';
 import { UiSearchField } from '../../ui/ui-search-field.js';
@@ -39,6 +43,7 @@ interface PickerProps {
   directoryLoading?: boolean | undefined;
   directoryError?: boolean | undefined;
   selected: RuntimeModelSelection | undefined;
+  selectedDisplay?: RuntimeModel | undefined;
   scope: 'goal' | 'history' | 'main';
   sidechatRuntimeIds?: readonly string[] | undefined;
   label: string;
@@ -49,6 +54,7 @@ interface PickerProps {
   loadProfiles(retry?: boolean): void;
   loadCatalog(profileId: string, retry?: boolean): void;
   onSelectExecution(patch: ExecutionSelectionPatch): void;
+  catalogNotice?(id: string, settings: () => void): React.ReactNode;
   onSettings(page: 'runtime' | 'models'): void;
 }
 
@@ -123,15 +129,18 @@ export function ModelPicker(props: PickerProps) {
   const history = scope === 'history';
   const activeModel = useMemo(
     () =>
+      props.selectedDisplay ??
       groupAntigravityModels(catalogs.get(profileId)?.items ?? [], kind).find(
         (m) => selected && modelBaseKey(m) === modelBaseKey(selected),
       ),
-    [catalogs, profileId, kind, selected],
+    [catalogs, profileId, kind, selected, props.selectedDisplay],
   );
   const name = activeModel?.groupLabel || activeModel?.name || selected?.id || props.placeholder;
-  const effort = activeModel
-    ? resolveEffectiveEffort(activeModel, selected)
-    : selected?.reasoningEffort;
+  const effort = props.selectedDisplay
+    ? selected?.reasoningEffort
+    : activeModel
+      ? resolveEffectiveEffort(activeModel, selected)
+      : selected?.reasoningEffort;
   const levelLabel = effort
     ? formatEffortLabel(effort)
     : (activeModel?.levelLabel ??
@@ -163,7 +172,7 @@ export function ModelPicker(props: PickerProps) {
   }, [open, loadProfiles]);
   useEffect(() => {
     if (open) for (const id of ids) loadCatalog(id);
-  }, [open, ids, loadCatalog]);
+  }, [open, ids, loadCatalog, availableProfiles]);
   function browse(id: string | null) {
     search.current?.focus();
     setTab(id);
@@ -291,6 +300,7 @@ export function ModelPicker(props: PickerProps) {
             (!p.desktopDefaultConnection || p.connectionFailure),
         )
       : undefined;
+  const notice = resolvedTab ? props.catalogNotice?.(resolvedTab, () => settings('runtime')) : null;
   const error = failed.length > 0 || props.directoryError || unavailable;
   const enabled = items.filter((row) => row.model.available !== false).slice(0, 9);
   function choose(row: (typeof items)[number], model?: RuntimeModelSelection) {
@@ -333,7 +343,7 @@ export function ModelPicker(props: PickerProps) {
             setSideOffset(
               button.getBoundingClientRect().top - composer.getBoundingClientRect().top + 14,
             );
-          browse(profileId);
+          browse(profileId || availableProfiles[0]?.profileId || null);
         } else preview.show();
         setOpen(next);
       }}
@@ -416,7 +426,8 @@ export function ModelPicker(props: PickerProps) {
                 }}
               />
               <div className="model-picker-list" key={resolvedTab} onPointerLeave={preview.cancel}>
-                {error && (
+                {notice}
+                {!notice && error && (
                   <UiEmptyState
                     size="sm"
                     title={
@@ -442,7 +453,7 @@ export function ModelPicker(props: PickerProps) {
                     </button>
                   </UiEmptyState>
                 )}
-                {loading && (
+                {!notice && loading && (
                   <div
                     className="model-picker-loading"
                     role="status"
@@ -453,7 +464,7 @@ export function ModelPicker(props: PickerProps) {
                     <i />
                   </div>
                 )}
-                {!loading && !error && !items.length && (
+                {!notice && !loading && !error && !items.length && (
                   <UiEmptyState
                     size="sm"
                     title={
@@ -471,7 +482,7 @@ export function ModelPicker(props: PickerProps) {
                     )}
                   </UiEmptyState>
                 )}
-                {canSwitchToPi && (
+                {!notice && canSwitchToPi && (
                   <button
                     type="button"
                     className="model-picker-more"

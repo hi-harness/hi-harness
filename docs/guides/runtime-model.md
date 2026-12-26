@@ -123,6 +123,8 @@ Model usage includes cache reads and writes in input tokens and reasoning in out
 
 ### Antigravity
 
+Installed Antigravity remains visible while its models are checked. A new side chat defaults to a runtime with an available model. If your chosen model becomes unavailable, your draft and selection stay in place. Check again after signing in or select another model to send.
+
 In **Settings → Runtime → Antigravity**, you can use the existing CLI sign-in or enter a Gemini API key and choose **Verify and save**. The Runtime checks access to the model catalog without sending a chat message. If verification fails, the previous key stays in use.
 
 If the Runtime cannot read a saved Antigravity or Gemini CLI key, it keeps the file and falls back to the CLI’s usual sign-in method. An administrator can choose **Reset saved key** in that CLI’s settings to remove the unreadable copy, then enter a new key.

@@ -95,6 +95,34 @@ test('identity and revisions reset directory and catalogs, ignoring a late respo
   assert.equal(store.catalogs.get('pi')?.items[0]?.id, 'new');
 });
 
+test('installed Antigravity without a visible profile only offers setup', async () => {
+  const probes: string[] = [];
+  const store = createRuntimeCatalogs(
+    {
+      profiles: async () => [],
+      harnessInstallations: async () => ({
+        antigravity: true,
+        canManage: false,
+        codex: false,
+        pi: false,
+        openclaw: false,
+        opencode: false,
+      }),
+      models: async (id: string) => {
+        probes.push(id);
+        return [];
+      },
+    },
+    'local',
+    true,
+  );
+  await store.loadSelectableProfiles();
+  const entry = store.getSnapshot().profiles?.find((p) => p.kind === 'antigravity');
+  assert.equal(entry?.availability, 'unavailable');
+  await store.ensureCatalog(entry!.profileId, true);
+  assert.deepEqual(probes, []);
+});
+
 test('filterInstalledProfiles and loadSelectableProfiles align with installed runtimes including connectable OpenCode', async () => {
   clearHarnessInstallationsCache();
   const all: ChatProfile[] = [
