@@ -1108,6 +1108,8 @@ export function ChatView({
   const draftKey = chat?.conversationId;
   const groupedQuotes = useMemo(() => quotesByMessage(quotes), [quotes]);
   const hasQuotes = quotes.length > 0;
+  const hasQuotesRef = useRef(hasQuotes);
+  hasQuotesRef.current = hasQuotes;
   const [composingText, setComposingText] = useState(false);
   const [localDrafts] = useState(() => new ConversationDrafts());
   const drafts = (draftKey && composerDrafts) || localDrafts;
@@ -2364,6 +2366,13 @@ export function ChatView({
     } catch (cause) {
       if (shownId || current()) {
         const code = cause instanceof Error ? cause.message : '';
+        // The missing V2 route rejected the request before delivery.
+        const restoreQuotes =
+          code === 'runtime_upgrade_required' &&
+          hasQuotes &&
+          current() &&
+          chatRef.current?.conversationId === key &&
+          !hasQuotesRef.current;
         const unsent =
           !dispatchStarted &&
           purpose === 'main' &&
@@ -2388,7 +2397,8 @@ export function ChatView({
           if (readDraft() !== composer) return;
           setError({ key: failure });
           subscription.current?.refresh();
-        } else if (unsent && drafts.restoreUnsent(key, composer)) {
+        } else if ((unsent || restoreQuotes) && drafts.restoreUnsent(key, composer)) {
+          if (restoreQuotes) setQuotes(submission.quotes);
           if (pendingInput.current === submission) pendingInput.current = undefined;
           submissions.finish(submission.conversationId, shownId, { confirmed: undefined });
           setError({ key: failure });

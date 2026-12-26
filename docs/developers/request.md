@@ -37,6 +37,8 @@ await chat.send(id, 'Compare these', clientMessageId, undefined, undefined, [
 
 Multiple quotes or a nonblank comment require a Runtime that supports `POST /v1/chat/v2/conversations/:id/messages`. V2 takes a nonempty `quotes` array in place of `quote`. It preserves order and repeated entries. Both versions require a nonblank body after attachments are included. If you supply `displayText`, it must also be nonblank after attachments are included. Comments and hidden context cannot replace the visible body. A missing route returns HTTP 404 with `not_found`. A missing resource such as a conversation or attachment returns HTTP 404 with `resource_not_found`. The SDK maps only V2 `not_found` to `Error('runtime_upgrade_required')`, preserving the original error in `cause`. It passes other errors through and never retries through V1.
 
+When the Runtime lacks the V2 route, Desktop prompts for an upgrade. If the same chat is still open and its composer has no text, attachments, session references or message quotes, Desktop restores the draft with its quotes and comments in order. It never resends automatically.
+
 To retry a send, reuse the same `clientMessageId` and content. The Runtime saves the ordered quote snapshots with the message. Changing the order, selection or comment under the same ID returns HTTP 409 (`conflict`). Use a new ID for an edited message.
 
 In chat history, render `quotes` when present. Fall back to `quote` for older messages. V2 also exposes the first entry as `quote` so older clients can show it. Quoting the whole message again uses its visible body without the earlier excerpts or comments.
