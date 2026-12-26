@@ -1075,6 +1075,18 @@ test('Gemini setup rejected API key preserves prior OAuth config and saved crede
   assert.ok(logLines.includes('AIza-valid-existing-9999|gemini-api-key'));
 });
 
+// Discovery also checks home-relative installs before the macOS login shell.
+function useDiscoveryHome(t, home) {
+  for (const name of ['HOME', 'USERPROFILE']) {
+    const previous = process.env[name];
+    process.env[name] = home;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+}
+
 test(
   'macOS login-shell PATH searches all directories for opencode before falling back to opencode2',
   { skip: process.platform !== 'darwin' },
@@ -1096,6 +1108,7 @@ test(
       await cliFixture("console.log(process.argv.includes('--version') ? '1.19.6' : 'serve')"),
       { mode: 0o700 },
     );
+    useDiscoveryHome(t, dir);
     usePath(t, empty);
     const manager = createHarnessInstallations(
       dir,
@@ -1126,13 +1139,14 @@ console.log(process.argv.includes('--version') ? '1.19.6' : 'serve');`,
     ),
     { mode: 0o700 },
   );
+  useDiscoveryHome(t, dir);
   usePath(t, bin);
   let currentTime = 1_000;
   const manager = createHarnessInstallations(
     dir,
     dir,
     {},
-    { now: () => currentTime, probeCacheTtlMs: 10_000 },
+    { now: () => currentTime, probeCacheTtlMs: 10_000, darwinLoginPathDirs: async () => [] },
   );
   const readCount = async () =>
     (await readFile(countFile, 'utf8')).trim().split('\n').filter(Boolean).length;
