@@ -227,14 +227,19 @@ function matchesConversationRowPredicate(
           return false;
         }
       }
-      if ((query.eventDecision || query.excludeTranscriptOnly) && obj['transcriptOnly'] === true)
+      if (
+        (query.eventDecision || query.outputReview || query.excludeTranscriptOnly) &&
+        obj['transcriptOnly'] === true
+      )
         return false;
-      if (query.eventDecision) {
+      if (query.eventDecision || query.outputReview) {
         const sourceRef = typeof obj['sourceRef'] === 'string' ? obj['sourceRef'] : '';
         const allowed =
           obj['role'] !== 'system' ||
           sourceRef.startsWith('goal:') ||
-          sourceRef.startsWith('speak:');
+          sourceRef.startsWith('speak:') ||
+          sourceRef.startsWith('task-created:') ||
+          (query.outputReview && sourceRef.startsWith('output-digest:'));
         if (!allowed) return false;
       }
       if (query.cardResponses) {
@@ -293,6 +298,12 @@ function matchesConversationRowPredicate(
       const state = view?.['state'];
       const isNonterminal = state !== 'succeeded' && state !== 'failed' && state !== 'cancelled';
       if (query.nonterminal && !isNonterminal) return false;
+      if (
+        query.unresolvedOutcome &&
+        state !== 'unknown_outcome' &&
+        !(obj['outcomeUnconfirmed'] === true && view?.['runId'])
+      )
+        return false;
       if (query.historyExceptionsAfter !== undefined) {
         const isExceptional =
           (obj['background'] !== null && obj['background'] !== undefined) ||
@@ -301,6 +312,20 @@ function matchesConversationRowPredicate(
         if (!isExceptional && !(state === 'cancelled' && extras.isAfterHistoryExceptionsId)) {
           return false;
         }
+      }
+      if (query.schedule) {
+        const key = obj['clientMessageId'];
+        const prefix = 'schedule:' + query.schedule.id + ':';
+        const trigger = asRecordObject(obj['trigger']);
+        if (
+          typeof key !== 'string' ||
+          !key.startsWith(prefix) ||
+          key >= prefix + (query.schedule.before ?? '~') ||
+          !obj['background'] ||
+          trigger?.['kind'] !== 'platform' ||
+          trigger['sourceId'] !== key
+        )
+          return false;
       }
       if (query.clientMessageId !== undefined && obj['clientMessageId'] !== query.clientMessageId) {
         return false;
@@ -1123,7 +1148,13 @@ export class TransactionRecorder implements StorageService {
           const needsFullWorkOrderOverlay =
             query.kind === 'work' &&
             relevantBuffered.length > 0 &&
-            (query.historyExceptionsAfter !== undefined || query.windowMessageIds !== undefined);
+            (query.historyExceptionsAfter !== undefined ||
+              query.windowMessageIds !== undefined ||
+              // An earlier turn can become unresolved without changing its insertion order.
+              (query.unresolvedOutcome &&
+                relevantBuffered.some(
+                  (entry) => entry.kind === 'put' && entry.initialBaselineRevision !== null,
+                )));
 
           if (needsFullWorkOrderOverlay) {
             const allPrimaryWork = await this.readGateway.reader.records.conversationRows<R>(
@@ -1341,6 +1372,11 @@ export class TransactionRecorder implements StorageService {
               const sa = Number(asRecordObject(a.value)?.['seq'] ?? 0);
               const sb = Number(asRecordObject(b.value)?.['seq'] ?? 0);
               return sa - sb;
+            });
+          } else if (query.kind === 'work' && query.schedule) {
+            merged.sort((a, b) => {
+              const key = (r: typeof a) => String(asRecordObject(r.value)?.['clientMessageId']);
+              return key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0;
             });
           } else if (query.kind === 'changes') {
             merged.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

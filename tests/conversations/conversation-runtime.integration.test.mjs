@@ -2,6 +2,7 @@ import { testDirectory } from '../support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
@@ -10,11 +11,28 @@ import {
   createRuntimeConversationService,
 } from '../../packages/conversations/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
-import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
+import { createApplicationHandler } from '../../packages/gateway/dist/routes.js';
+import {
+  chatInlineImagePath,
+  createChatClient,
+  createGatewayClient,
+} from '../../packages/client-sdk/dist/index.js';
 import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
+import { assembleRuntime } from '../../apps/runtime-service/dist/bootstrap/runtime.js';
+import { withGoalContext } from '../../apps/runtime-service/dist/bootstrap/goals/goal-context.js';
+import { withEventContext } from '../../apps/runtime-service/dist/bootstrap/events/event-routing.js';
+import { eventSearchTool } from '../../packages/tools/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
+import { createRuntimeHost } from '../../apps/runtime-service/dist/harnesses.js';
+import { createHarnessRuntime } from '../../packages/execution/dist/index.js';
+import { attachmentMarkdown } from '../../packages/contracts/dist/chat-attachment.js';
+import { createAttentionReader } from '../../packages/notifications/dist/index.js';
 import { acpReferences } from '../../packages/runtime/dist/index.js';
 import { createChatInlineImages } from '../../apps/runtime-service/dist/bootstrap/conversations/chat-inline-images.js';
+import {
+  createSidechatDispatchToolService,
+  createSidechatResultDelivery,
+} from '../../apps/runtime-service/dist/bootstrap/conversations/sidechat-dispatch-tools.js';
 import { runPluginCommandFromChat } from '../../apps/runtime-service/dist/plugins/install-command.js';
 
 const owner = {
@@ -39,7 +57,9 @@ async function eventually(check, timeoutMs = 5000) {
   throw new Error('integration condition timed out');
 }
 function fakeRuntimes({
+  answer = 'answer',
   approvals = false,
+  beforeSession,
   unknown = false,
   wakeFailure = false,
   shutdown,
@@ -60,6 +80,7 @@ function fakeRuntimes({
       enforcement: 'cooperative',
     }),
     async createSession(input) {
+      if (beforeSession) await beforeSession;
       sessions.push(input);
       return {
         runtimeSessionId: randomUUID(),
@@ -109,7 +130,7 @@ function fakeRuntimes({
       }
       yield event({ type: 'tool_completed', callId: 'tool', name: 'goals_list', failed: false });
       yield event({ type: 'text', text: 'checking', mode: 'replace', itemId: 'progress' });
-      yield event({ type: 'text', text: 'answer', mode: 'replace', itemId: 'answer' });
+      yield event({ type: 'text', text: answer, mode: 'replace', itemId: 'answer' });
       yield event({
         type: 'terminal',
         state:
@@ -152,6 +173,109 @@ function fakeRuntimes({
   return runtimes;
 }
 
+test('a buffered runtime stream yields to the event loop before draining', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const adapter = await runtimes.acquire();
+  const sequences = [];
+  const checkpoint = Promise.withResolvers();
+  adapter.observe = async function* ({ nativeRunId }) {
+    yield { nativeRunId, sequence: 1, type: 'started' };
+    setImmediate(() => checkpoint.resolve(sequences.length));
+    for (let sequence = 2; sequence <= 129; sequence++) {
+      yield { nativeRunId, sequence, type: 'text', itemId: 'reply', mode: 'append', text: 'x' };
+    }
+    yield { nativeRunId, sequence: 130, type: 'terminal', state: 'succeeded' };
+  };
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    onRunEvent: (_context, _runId, event) => sequences.push(event.sequence),
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.chat.createHistoryDraft(owner, 'codex', randomUUID());
+  await bundle.conversations.send(owner, {
+    conversationId,
+    text: 'stream',
+    clientMessageId: 'stream',
+  });
+  const processed = await checkpoint.promise;
+  await eventually(
+    async () => (await bundle.chat.get(owner, conversationId)).status === 'succeeded',
+  );
+  assert.deepEqual(
+    sequences,
+    Array.from({ length: 130 }, (_, i) => i + 1),
+  );
+  assert.ok(processed < 129, 'the entire text backlog ran before the event loop checkpoint');
+});
+
+test('live chat shows only the active run while stored tool traces remain complete', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const adapter = await runtimes.acquire();
+  const output = 'x'.repeat(16384);
+  const result = { rows: [output] };
+  const finish = Promise.withResolvers();
+  adapter.observe = async function* ({ nativeRunId }) {
+    yield { nativeRunId, sequence: 1, type: 'started' };
+    const tool = { nativeRunId, callId: 'list', name: 'goals_list' };
+    yield { ...tool, sequence: 2, type: 'tool_started' };
+    yield { ...tool, sequence: 3, type: 'tool_completed', failed: false, output, result };
+    if (runtimes.calls.length === 2) await finish.promise;
+    yield { nativeRunId, sequence: 4, type: 'terminal', state: 'succeeded' };
+  };
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+  });
+  t.after(async () => {
+    finish.resolve();
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.chat.main(owner, 'codex');
+  const send = (text) => bundle.chat.append(owner, { conversationId, text, clientMessageId: text });
+  await send('first');
+  const first = await eventually(async () => {
+    const chat = await bundle.chat.get(owner, conversationId);
+    return chat.status === 'succeeded' && chat;
+  });
+  await send('second');
+  const active = await eventually(async () => {
+    const chat = await bundle.chat.get(owner, conversationId);
+    return (
+      chat.status === 'running' &&
+      chat.events.some(
+        ({ runId, event }) => runId === chat.runId && event.type === 'tool_completed',
+      ) &&
+      chat
+    );
+  });
+  assert.notEqual(active.runId, first.runId);
+  assert.ok(active.events.every(({ runId }) => runId === active.runId));
+  const step = active.events.find(({ event }) => event.type === 'tool_completed').event;
+  assert.ok(!('result' in step));
+  assert.ok(step.output.length <= 512);
+  const stored = await bundle.conversations.snapshot(owner, conversationId);
+  assert.equal(stored.runtimeRuns.length, 2);
+  for (const detail of stored.runtimeRuns) {
+    const event = detail.events.find((e) => e.type === 'tool_completed');
+    assert.equal(event.output, output);
+    assert.deepEqual(event.result, result);
+    const trace = await bundle.chat.run(owner, conversationId, detail.run.runId);
+    const part = trace.messages.flatMap((m) => m.content).find((c) => c.type === 'tool_result');
+    assert.equal(part.content, output);
+    assert.deepEqual(part.result, result);
+  }
+});
+
 test('inline images are bound to the visible assistant message and its original run', async (t) => {
   const dataRoot = await directory(t);
   const workspace = join(dataRoot, 'workspace');
@@ -180,7 +304,7 @@ test('inline images are bound to the visible assistant message and its original 
     {
       conversationId,
       clientMessageId: 'test-images',
-      text: '![request](diagram.png)',
+      text: '![request](file:///workspace/diagram.png)',
     },
     'receipt',
   );
@@ -196,6 +320,9 @@ test('inline images are bound to the visible assistant message and its original 
   );
   await mkdir(workspace);
   await writeFile(join(workspace, 'diagram.png'), png);
+  const file = join(workspace, '图 A.png');
+  await writeFile(file, png);
+  const localURL = pathToFileURL(file).href;
   await writeFile(join(workspace, 'invalid.png'), 'invalid');
   await writeFile(join(dataRoot, 'outside.png'), png);
   await symlink(
@@ -207,15 +334,28 @@ test('inline images are bound to the visible assistant message and its original 
     await mkdir(join(file, '..'), { recursive: true });
     await writeFile(file, png);
   }
+  await writeFile(join(workspace, '周报 A.md'), '# Summary');
   const original = [
     '![diagram](diagram.png)',
-    '![generated](<' + generated + '>)',
-    '![other thread](<' + foreign + '>)',
+    '![generated](<' + generated.replaceAll('\\', '/') + '>)',
+    '![other thread](<' + foreign.replaceAll('\\', '/') + '>)',
     '![outside](../outside.png)',
     '![invalid](invalid.png)',
     '![link](linked/outside.png)',
     'diagram.png',
     '`![example](diagram.png)`',
+    '![File](' + localURL + ')',
+    '[Location](' + localURL + ')',
+    '[周报](周报%20A.md#summary)',
+    '[详情][report]',
+    '[report]: <周报 A.md>',
+    '[Outside](../outside.png)',
+    '[Symlink](linked/outside.png)',
+    '[Website](https://example.com/)',
+    '`[Example](diagram.png)`',
+    '![outside](' + pathToFileURL(join(dataRoot, 'outside.png')).href + ')',
+    '![network](file://other/share.png)',
+    '![invalid](file:///work/%xx.png)',
   ].join('\n\n');
   const { messageId } = await bundle.conversations.appendExternalMessage(owner, {
     conversationId,
@@ -236,7 +376,66 @@ test('inline images are bound to the visible assistant message and its original 
   const read = (index) => images.read(owner, conversationId, messageId, index);
   assert.deepEqual(await read(0), { mimeType: 'image/png', bytes: png });
   assert.deepEqual(await read(1), { mimeType: 'image/png', bytes: png });
-  for (const index of [2, 3, 4, 5, 6]) await assert.rejects(read(index), { code: 'not_found' });
+  for (const index of [2, 3, 4, 5, 7, 8, 9, 10])
+    await assert.rejects(read(index), { code: 'not_found' });
+  const gateway = await startGateway(
+    { host: '127.0.0.1', port: 0 },
+    {
+      conversations: bundle.chat,
+      chatInlineImages: images,
+      previewMessageFile: images.previewMessageFile,
+      authenticate: async () => owner,
+    },
+  );
+  t.after(() => gateway.close());
+  const get = (path) => fetch(gateway.url + path, { headers: { authorization: 'Bearer test' } });
+  const history = await get('/v1/chat/conversations/' + conversationId);
+  assert.equal(history.status, 200);
+  const { messages } = await history.json();
+  const reply = messages.find((message) => message.id === messageId);
+  assert.equal(reply.text, original);
+  assert.deepEqual(reply.inlineFileImages, [
+    { url: generated.replaceAll('\\', '/'), index: 1 },
+    { url: foreign.replaceAll('\\', '/'), index: 2 },
+    { url: localURL, index: 6 },
+    { url: pathToFileURL(join(dataRoot, 'outside.png')).href, index: 7 },
+  ]);
+  assert.equal(
+    messages.find((message) => message.id === user.messageId).inlineFileImages,
+    undefined,
+  );
+  const filePreview = (label, fields = {}) =>
+    fetch(gateway.url + '/v1/chat/conversations/' + conversationId + '/preview-file', {
+      method: 'POST',
+      headers: { authorization: 'Bearer test', 'content-type': 'application/json' },
+      body: JSON.stringify({ messageId, offset: original.indexOf('[' + label + ']'), ...fields }),
+    });
+  for (const label of ['周报', '详情']) {
+    const response = await filePreview(label);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await response.json(), { kind: 'markdown', content: '# Summary' });
+  }
+  assert.equal((await (await filePreview('Location')).json()).kind, 'image');
+  for (const label of ['diagram', 'Outside', 'Symlink', 'Website', 'Example']) {
+    assert.equal((await (await filePreview(label)).json()).kind, 'unavailable', label);
+  }
+  assert.equal(
+    (await (await filePreview('周报', { messageId: user.messageId })).json()).kind,
+    'unavailable',
+  );
+  assert.equal((await filePreview('周报', { path: 'diagram.png' })).status, 400);
+  assert.equal((await filePreview('周报', { offset: -1 })).status, 400);
+  const preview = await get(
+    chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[2].index),
+  );
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await preview.arrayBuffer()), png);
+  const outside = await get(
+    chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[3].index),
+  );
+  assert.equal(outside.status, 404);
   await assert.rejects(read(-1), { code: 'invalid_request' });
   await assert.rejects(images.read(owner, conversationId, user.messageId, 0), {
     code: 'not_found',
@@ -345,6 +544,135 @@ test('Codex selection without a default model returns the snapshot and does not 
   assert.equal((await bundle.conversations.main(owner)).runtimeProfileId, 'codex');
 });
 
+function dispatchTools(chat, conversations, beforeAppend) {
+  const delivery = createSidechatResultDelivery({ conversations: () => conversations });
+  return createSidechatDispatchToolService({
+    historySources: chat.historySources,
+    createDraft: chat.createHistoryDraft,
+    mainConversation: chat.mainConversation,
+    rename: (ctx, conversationId, name) =>
+      chat.manageSidechats(ctx, { action: 'rename', conversationId, name }),
+    append: async (ctx, input, permission) => {
+      await beforeAppend?.(input.conversationId);
+      return delivery.append(ctx, input, permission);
+    },
+    sidechats: chat.sidechats,
+  });
+}
+
+for (const [outcome, expected] of [
+  ['succeeded', 'review'],
+  ['failed', 'attention'],
+  ['cancelled', 'done'],
+]) {
+  test(`GET /v1/chat/sidechats tracks a dispatched worker through ${outcome}`, async (t) => {
+    const start = Promise.withResolvers();
+    const runtimes = fakeRuntimes({
+      beforeSession: start.promise,
+      ...(outcome === 'succeeded' ? { approvals: true } : { shutdown: outcome }),
+    });
+    const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+    const bundle = createRuntimeConversationService({
+      storage,
+      runtimes,
+      runtimeProfileId: 'codex',
+      pollIntervalMs: 10,
+    });
+    t.after(async () => {
+      start.resolve();
+      runtimes.approval.resolve();
+      await bundle.close();
+      await storage.close();
+    });
+    const { chat } = bundle;
+    const handle = createApplicationHandler(
+      { conversations: chat, authenticate: async () => owner },
+      () => 'http://localhost',
+    );
+    const tools = dispatchTools(chat, bundle.conversations);
+    const input = { harness: 'codex', title: 'Check release', prompt: 'Run the release checks' };
+    const main = await bundle.conversations.main(owner);
+    const cursor = await bundle.conversations.syncCursor(owner);
+    const { output } = await tools.invoke(owner, {
+      name: 'sidechat_dispatch',
+      callId: 'dispatch',
+      runId: 'main-run',
+      origin: { conversationId: main.conversationId, runId: 'main-run', permission: 'auto' },
+      input,
+    });
+    const { conversationId } = output;
+    const row = async (query = '') => {
+      let response;
+      await handle(
+        {
+          method: 'GET',
+          url: '/v1/chat/sidechats' + query,
+          headers: { host: 'localhost', authorization: 'Bearer test' },
+        },
+        {
+          writeHead: (status) => assert.equal(status, 200),
+          end: (body) => (response = JSON.parse(body)),
+        },
+      );
+      const session = response.sessions.find((item) => item.conversationId === conversationId);
+      assert.ok(session, 'The dispatched worker should be listed immediately');
+      return session;
+    };
+    const waitFor = (state) =>
+      eventually(async () =>
+        (await bundle.conversations.snapshot(owner, conversationId)).turns.some(
+          (turn) => turn.state === state,
+        ),
+      );
+    // The worker must appear before the harness even returns a native session.
+    const first = await row();
+    assert.equal(first.sidechatOrigin, 'hh');
+    assert.equal(first.handoff.status, 'pending');
+    assert.equal(first.title, input.title);
+    assert.equal(first.runtimeKind, input.harness);
+    assert.equal(first.sourceLabel, 'Codex');
+    assert.equal(first.status, 'running');
+    assert.equal(first.status, output.status);
+    // The socket watching Main Chat must receive the worker ID on the same change stream.
+    assert.notEqual(conversationId, main.conversationId);
+    const initial = await bundle.conversations.changes(owner, cursor);
+    assert.ok(
+      initial.changes.some(
+        (event) =>
+          event.type === 'conversation.created' &&
+          event.conversation.conversationId === conversationId,
+      ),
+    );
+    start.resolve();
+    if (outcome === 'succeeded') {
+      await waitFor('awaiting_approval');
+      assert.equal((await row()).status, 'attention');
+    } else {
+      await waitFor('running');
+      assert.equal((await row('?limit=50')).status, 'running');
+    }
+    runtimes.approval.resolve();
+    await waitFor(outcome);
+    const completed = await row();
+    assert.equal(completed.title, input.title);
+    assert.equal(completed.status, expected);
+    const updates = await bundle.conversations.changes(owner, initial.cursor);
+    assert.ok(
+      updates.changes.some(
+        (event) =>
+          event.type === 'turn.updated' &&
+          event.turn.conversationId === conversationId &&
+          event.turn.state === outcome,
+      ),
+    );
+    if (outcome === 'succeeded') {
+      const nextDay = Date.parse(completed.updatedAt) + 24 * 60 * 60_000;
+      t.mock.method(Date, 'now', () => nextDay);
+      assert.equal((await row()).status, 'done');
+    }
+  });
+}
+
 test('Nest HTTP and WS project one durable queue through Runtime tools, approval and two serial runs', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes({ approvals: true });
@@ -409,6 +737,8 @@ test('Nest HTTP and WS project one durable queue through Runtime tools, approval
   t.after(() => ws.close());
   ws.send(JSON.stringify({ type: 'auth', token: 'test' }));
   await eventually(() => messages.some((event) => event.type === 'snapshot'));
+  const readAttention = createAttentionReader(bundle.conversations, await directory(t));
+  await readAttention(owner);
   const path = '/v1/conversations/' + chat.conversationId;
   const first = await request(path + '/messages', 'POST', {
     clientMessageId: 'first',
@@ -460,6 +790,9 @@ test('Nest HTTP and WS project one durable queue through Runtime tools, approval
       .map((message) => message.text),
     ['answer', 'answer'],
   );
+  // Hidden finals must stay out of both incremental reads and full snapshots.
+  assert.deepEqual((await readAttention(owner)).items, []);
+  assert.deepEqual((await request('/v1/notifications')).items, []);
   const records = snapshot.runtimeRuns.map((detail) => detail.run);
   assert.ok(
     records.every((run) =>
@@ -531,6 +864,604 @@ test('a wake-interrupted user task continues automatically and delivers the fina
   assert.equal(snapshot.messages.filter((m) => m.role === 'user').length, 1);
 });
 
+for (const outcome of ['preparation rejection', 'lost acknowledgement', 'no native receipt']) {
+  test('first dispatch recovery after ' + outcome, async (t) => {
+    const workspace = await directory(t);
+    const storage = await openSqliteStorage({ dataRoot: workspace });
+    const runtimes = fakeRuntimes();
+    const prompts = [];
+    const reconciled = [];
+    const nativeId = randomUUID();
+    const lost = outcome !== 'preparation rejection';
+    const recoverable = outcome === 'lost acknowledgement';
+    let confirmed = false;
+    const { adapter } = await createHarnessRuntime({
+      context: owner,
+      profile,
+      extension: { tools: [] },
+      product: {},
+      activeToolNames: async () => [],
+      bindSession() {},
+      bindRun() {},
+      harness: {
+        describeCapabilities: async () => ({
+          configuration: [],
+          capabilities: {
+            'session.updateModel': { status: 'unsupported' },
+            'session.updateInstructions': { status: 'unsupported' },
+            'turn.reconcile': { status: 'supported' },
+          },
+        }),
+        describe: async () => ({ availability: 'ready', capabilities: { imageInput: true } }),
+        subscribeSubagents: () => () => {},
+        createConversation: async () => ({ id: randomUUID(), nativeId: randomUUID() }),
+        sessionVersion: () => undefined,
+        closeSession() {},
+        releaseRun() {},
+        startRun(sessionId, instruction, options) {
+          prompts.push({ sessionId, instruction, blocks: options.inputBlocks });
+          const uncertain = lost && prompts.length === 1;
+          const result = uncertain
+            ? { status: 'unknown', nativeId: recoverable ? nativeId : '', text: '' }
+            : { status: 'completed', nativeId: randomUUID(), text: 'ok' };
+          return {
+            id: randomUUID(),
+            sessionId,
+            accepted: Promise.resolve({
+              status: uncertain ? 'unknown' : 'accepted',
+              nativeRunId: result.nativeId || null,
+            }),
+            result: Promise.resolve(result),
+            async *events() {
+              yield { sequence: 1, type: uncertain ? 'run.unknown' : 'run.finished', result };
+            },
+          };
+        },
+        getSession: (id) => ({
+          id,
+          outcomeUnknown: true,
+          pendingRunId: recoverable ? nativeId : undefined,
+        }),
+        async reconcileRun(sessionId, runId) {
+          reconciled.push({ sessionId, runId });
+          return confirmed
+            ? { status: 'completed', nativeId: runId, text: 'original result' }
+            : { status: 'unknown', nativeId: runId, text: '' };
+        },
+      },
+    });
+    const create = () =>
+      createRuntimeConversationService({
+        storage,
+        runtimes,
+        runtimeProfileId: 'codex',
+        pollIntervalMs: 10,
+        context: {
+          supportsIncrementalHistory: true,
+          compile: (ctx, input) =>
+            compileConversationContext(ctx, {
+              ...input,
+              agentDefinition: { scope: ctx.scope, name: 'Assistant', workspace },
+            }),
+        },
+      });
+    let bundle = create();
+    t.after(async () => {
+      await bundle.close();
+      await storage.close();
+    });
+    const { conversationId } = await bundle.conversations.main(owner);
+    const send = (text, clientMessageId) =>
+      bundle.chat.append(owner, { conversationId, text, clientMessageId });
+    const wait = (status) =>
+      eventually(async () => (await bundle.chat.get(owner, conversationId)).status === status);
+    await send('Remember metric 7312', 'seed');
+    await wait('succeeded');
+    await bundle.close();
+    runtimes.acquire = async () => adapter;
+    bundle = create();
+    const path = join(workspace, '.hh-attachments', 'current', 'shot.png');
+    await mkdir(join(path, '..'), { recursive: true });
+    if (lost) await writeFile(path, 'pixels');
+    const question =
+      'Compare this chart\n' + attachmentMarkdown({ name: 'shot.png', path, kind: 'image' });
+    await send(question, 'first');
+    await wait('failed');
+    assert.equal(prompts.length, lost ? 1 : 0);
+    const failed = await bundle.chat.get(owner, conversationId);
+    if (!lost) {
+      assert.equal(failed.failureReason, 'image_input_unavailable');
+      await writeFile(path, 'pixels');
+      await send(question, 'retry');
+      await wait('succeeded');
+    } else {
+      assert.equal((await bundle.chat.reconcile(owner, conversationId)).status, 'failed');
+      const prior = reconciled.length;
+      confirmed = true;
+      const retried = await send(question, 'first');
+      if (recoverable) {
+        assert.equal(retried.status, 'succeeded');
+        assert.equal(reconciled.length, prior + 1);
+        assert.deepEqual(reconciled.at(-1), { sessionId: prompts[0].sessionId, runId: nativeId });
+        assert.equal(retried.messages.filter((m) => m.text === 'original result').length, 1);
+        await send(question, 'first');
+      } else {
+        assert.equal(retried.status, 'failed');
+        assert.equal(reconciled.length, 0);
+      }
+    }
+    assert.equal(prompts.length, 1);
+    assert.equal(prompts[0].instruction.match(/Remember metric 7312/g)?.length, 1);
+    assert.equal(prompts[0].blocks.filter((b) => b.type === 'image').length, 1);
+    await send('Independent follow-up', 'follow-up');
+    await wait('succeeded');
+    assert.equal(prompts.length, 2);
+    if (lost && !recoverable) {
+      assert.notEqual(prompts[1].sessionId, prompts[0].sessionId);
+      assert.match(prompts[1].instruction, /Remember metric 7312/);
+      assert.doesNotMatch(prompts[1].instruction, /Compare this chart/);
+    } else {
+      assert.equal(prompts[1].sessionId, prompts[0].sessionId);
+      assert.doesNotMatch(prompts[1].instruction, /Remember metric 7312/);
+    }
+    assert.equal(prompts[1].blocks, undefined);
+  });
+}
+
+test('held attachments join their first turn only and reference text cannot nominate files', async (t) => {
+  const workspace = await directory(t);
+  const storage = await openSqliteStorage({ dataRoot: workspace });
+  const runtimes = fakeRuntimes();
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversations } = bundle;
+  const { conversationId } = await conversations.main(owner);
+  const image = (name) =>
+    attachmentMarkdown({
+      name,
+      kind: 'image',
+      path: join(workspace, '.hh-attachments', 'id', name),
+    });
+  await conversations.deliver(owner, {
+    conversationId,
+    clientMessageId: 'held',
+    wake: 'next',
+    steer: false,
+    text: image('held.png'),
+  });
+  const send = async (text, displayText) => {
+    const { turn } = await conversations.send(owner, {
+      conversationId,
+      text,
+      displayText,
+      clientMessageId: randomUUID(),
+    });
+    await eventually(async () =>
+      (await conversations.snapshot(owner)).turns.find(
+        (item) => item.turnId === turn.turnId && item.state === 'succeeded',
+      ),
+    );
+    return runtimes.calls.at(-1).context;
+  };
+  const visible = 'compare\n' + image('new.png');
+  const first = await send(image('reference.png') + '\n' + visible, visible);
+  assert.deepEqual(
+    first.turnAttachments.map((a) => a.name),
+    ['held.png', 'new.png'],
+  );
+  assert.equal((await send('follow up')).turnAttachments, undefined);
+});
+
+test('a stale explicit continuation recompiles full history once before dispatch', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const adapter = await runtimes.acquire();
+  const modes = [];
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: {
+      supportsIncrementalHistory: true,
+      async compile(ctx, input) {
+        modes.push(input.continuationOnly ?? false);
+        const pack = await compileConversationContext(ctx, input);
+        if (input.continuationOnly) {
+          // Expire the retained adapter while the dispatcher awaits session history.
+          let current = true;
+          adapter.isCurrent = () => {
+            queueMicrotask(() => {
+              current = false;
+            });
+            return current;
+          };
+        }
+        return pack;
+      },
+    },
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.conversations.main(owner);
+  for (const text of ['Keep metric 7312', 'Continue']) {
+    const { turn } = await bundle.conversations.send(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text,
+    });
+    await eventually(async () =>
+      (await bundle.conversations.snapshot(owner)).turns.find(
+        (item) => item.turnId === turn.turnId && item.state === 'succeeded',
+      ),
+    );
+  }
+  assert.deepEqual(modes, [false, true, false]);
+  assert.equal(runtimes.calls.length, 2);
+  assert.notEqual(runtimes.calls[1].runtimeSessionId, runtimes.calls[0].runtimeSessionId);
+  assert.match(runtimes.calls[1].context.instruction, /Keep metric 7312/);
+});
+
+test('chat reconciles an earlier unconfirmed turn after an independent turn succeeds', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes({ unknown: true });
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.conversations.main(owner);
+  const send = async (text, state) => {
+    const { turn } = await bundle.conversations.send(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text,
+    });
+    return eventually(async () => {
+      const { turns } = await bundle.conversations.snapshot(owner, conversationId);
+      return turns.find((item) => item.turnId === turn.turnId && item.state === state);
+    });
+  };
+  const original = await send('Save the chart', 'failed');
+  const completed = await send('Independent follow-up', 'succeeded');
+  assert.equal((await bundle.conversations.getRun(owner, original.runId)).outcomeUnconfirmed, true);
+
+  const snapshot = await bundle.chat.reconcile(owner, conversationId);
+  assert.equal(snapshot.status, 'succeeded');
+  assert.equal(snapshot.runId, completed.runId);
+  const recovered = await bundle.conversations.getRun(owner, original.runId);
+  assert.equal(recovered.state, 'succeeded');
+  assert.equal(recovered.outcomeUnconfirmed, undefined);
+  assert.deepEqual(await bundle.conversations.getRun(owner, completed.runId), completed);
+  await assert.rejects(bundle.chat.reconcile(owner, conversationId), {
+    code: 'conflict',
+    message: 'No unknown execution',
+  });
+  assert.equal(runtimes.calls.length, 2);
+});
+
+test('retry after restart reconciles a settled unknown turn without creating a new session', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const create = (runtimes) =>
+    createRuntimeConversationService({
+      storage,
+      runtimes,
+      runtimeProfileId: 'codex',
+      pollIntervalMs: 10,
+    });
+  const before = fakeRuntimes({ unknown: true });
+  let bundle = create(before);
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.conversations.main(owner);
+  const input = { conversationId, clientMessageId: 'lost', text: 'Save the chart' };
+  const { turn } = await bundle.conversations.send(owner, input);
+  await eventually(
+    async () => (await bundle.conversations.snapshot(owner)).turns.at(-1)?.outcomeUnconfirmed,
+  );
+  await bundle.close();
+  const after = fakeRuntimes({ persisted: { state: 'succeeded', text: 'Saved once' } });
+  bundle = create(after);
+  const retried = await bundle.conversations.send(owner, input);
+  assert.equal(retried.turn.turnId, turn.turnId);
+  assert.equal(retried.turn.state, 'succeeded');
+  assert.equal(retried.turn.outcomeUnconfirmed, undefined);
+  assert.equal(before.calls.length, 1);
+  assert.equal(after.calls.length, 0);
+  assert.equal(after.sessions.length, 0);
+  const snapshot = await bundle.chat.get(owner, conversationId);
+  assert.equal(snapshot.messages.filter((m) => m.text === 'Saved once').length, 1);
+});
+
+test('idempotent duplicate retry keeps unconfirmed receipt when reconcile fails transiently or delegation changes', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const before = fakeRuntimes({ unknown: true });
+  let failReconcile = true;
+  const origAcquire = before.acquire;
+  before.acquire = async (...args) => {
+    const adapter = await origAcquire(...args);
+    const origReconcile = adapter.reconcile;
+    adapter.reconcile = async (...reconcileArgs) => {
+      if (failReconcile) throw new Error('provider temporarily unreachable');
+      return { state: 'succeeded', text: 'Recovered reply' };
+    };
+    void origReconcile;
+    return adapter;
+  };
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes: before,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.conversations.main(owner);
+  const input = { conversationId, clientMessageId: 'lost-retry', text: 'Save the chart' };
+  const { turn } = await bundle.conversations.send(owner, input);
+  await eventually(
+    async () => (await bundle.conversations.snapshot(owner)).turns.at(-1)?.outcomeUnconfirmed,
+  );
+
+  // Provider unreachable during duplicate retry: return the unconfirmed receipt instead of 500.
+  const transient = await bundle.conversations.send(owner, input);
+  assert.equal(transient.duplicate, true);
+  assert.equal(transient.turn.turnId, turn.turnId);
+  assert.equal(transient.turn.outcomeUnconfirmed, true);
+  assert.equal(before.calls.length, 1);
+
+  // Rotated delegationRef on human duplicate retry: return the unconfirmed receipt instead of 403.
+  failReconcile = false;
+  const rotated = await bundle.conversations.send({ ...owner, delegationRef: 'refreshed' }, input);
+  assert.equal(rotated.duplicate, true);
+  assert.equal(rotated.turn.turnId, turn.turnId);
+  assert.equal(rotated.turn.outcomeUnconfirmed, true);
+  assert.equal(before.calls.length, 1);
+
+  // Original authority succeeds once the provider is reachable again.
+  const recovered = await bundle.conversations.send(owner, input);
+  assert.equal(recovered.duplicate, true);
+  assert.equal(recovered.turn.state, 'succeeded');
+  assert.equal(recovered.turn.outcomeUnconfirmed, undefined);
+  assert.equal(before.calls.length, 1);
+});
+
+function largeEventBatch(target) {
+  const timestamp = new Date().toISOString();
+  return {
+    batch_id: 'test',
+    events: [
+      {
+        event: {
+          request_id: randomUUID(),
+          timestamp,
+          client: { app: 'mail', os: 'linux', detail: {} },
+          body: 'a'.repeat(30000) + 'HIDDEN' + 'b'.repeat(30000) + 'DEADLINE',
+        },
+        receive_timestamp: timestamp,
+        decision_result: { target, tag: 'do' },
+      },
+    ],
+  };
+}
+
+async function sendLargeEvent(queue, conversationId) {
+  const { turn } = await queue.enqueueBackground(owner, {
+    conversationId,
+    clientMessageId: randomUUID(),
+    text: 'summary',
+    trigger: { kind: 'event', sourceId: 'test', summary: 'summary' },
+    policy: { sessionPolicy: 'reuse' },
+  });
+  await eventually(async () =>
+    (await queue.snapshot(owner)).turns.some(
+      (item) => item.turnId === turn.turnId && item.state === 'succeeded',
+    ),
+  );
+}
+
+test('session tool policy keeps full events when the adapter cannot page', async (t) => {
+  const workspace = await directory(t);
+  const storage = await openSqliteStorage({ dataRoot: workspace });
+  const createGoal = (title) =>
+    storage.goals.create(owner.scope, {
+      ownerPrincipalId: owner.principalId,
+      homeConversationId: 'home',
+      title,
+      description: 'Read status updates',
+      kind: 'outcome',
+      rules: [],
+      doneWhen: ['Reviewed'],
+    });
+  const blocked = await createGoal('Restricted');
+  const allowed = await createGoal('Default');
+  const config = join(workspace, 'runtime.json');
+  await writeFile(
+    config,
+    JSON.stringify({
+      profiles: [{ profileId: 'codex', kind: 'codex', cwd: workspace }],
+      sessions: {
+        main: { toolNames: [] },
+        goal: { toolNames: ['events_search'] },
+        goals: { [blocked.goalId]: { toolNames: [] } },
+      },
+    }),
+  );
+  let batch;
+  let excluded = [];
+  const runtime = await assembleRuntime(storage, owner, config, {
+    storage,
+    createConversationIntegration: () => ({
+      snapshotData: async () => ({}),
+      excludedTools: () => excluded,
+      close: async () => {},
+    }),
+    context: withGoalContext(
+      storage,
+      withEventContext(() => ({ getDelivery: async () => ({ batch }) }), {
+        compile: (ctx, input) =>
+          compileConversationContext(ctx, {
+            ...input,
+            agentDefinition: { scope: ctx.scope, name: 'Assistant', workspace },
+          }),
+      }),
+    ),
+  });
+  t.after(async () => {
+    await runtime.close();
+    await storage.close();
+  });
+  const fake = fakeRuntimes();
+  Object.assign(runtime.runtimes, {
+    acquire: fake.acquire,
+    release: fake.release,
+    capabilities: fake.capabilities,
+    models: async () => [],
+    definition: async () => ({ systemPrompt: '', version: '3', tools: [eventSearchTool] }),
+  });
+  const queue = runtime.queue;
+  const main = await queue.main(owner);
+  for (const [goal, deny, canPage] of [
+    [undefined, false, false],
+    [blocked, false, false],
+    [allowed, false, true],
+    [allowed, true, false],
+  ]) {
+    excluded = deny ? ['events_search'] : [];
+    const { conversationId } = goal
+      ? await queue.goal(owner, { goalId: goal.goalId, title: goal.title })
+      : main;
+    const target = goal
+      ? { type: 'goal_session', id: goal.goalSessionId }
+      : { type: 'main_session', id: conversationId };
+    batch = largeEventBatch(target);
+    await sendLargeEvent(queue, conversationId);
+    const { instruction, runtime: settings } = fake.calls.at(-1).context;
+    assert.deepEqual(settings.toolNames, canPage ? ['events_search'] : []);
+    assert.equal(instruction.includes('HIDDEN'), !canPage, goal?.title ?? 'Main');
+    assert.equal(instruction.includes('"partial":true'), canPage);
+  }
+});
+
+test('event previews reach the adapter only with a page-capable host tool', async (t) => {
+  const workspace = await directory(t);
+  const storage = await openSqliteStorage({ dataRoot: workspace });
+  const runtimes = fakeRuntimes();
+  let tools = [];
+  runtimes.definition = async () => ({ systemPrompt: '', version: '3', tools });
+  let batch;
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: withEventContext(() => ({ getDelivery: async () => ({ batch }) }), {
+      compile: (ctx, input) =>
+        compileConversationContext(ctx, {
+          ...input,
+          agentDefinition: { scope: ctx.scope, name: 'Assistant', workspace },
+        }),
+    }),
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.conversations.main(owner);
+  batch = largeEventBatch({ type: 'main_session', id: conversationId });
+  for (const reader of [
+    eventSearchTool,
+    {
+      ...eventSearchTool,
+      inputSchema: { type: 'object', properties: { eventId: { type: 'string' } } },
+    },
+    undefined,
+  ]) {
+    tools = reader ? [reader] : [];
+    await sendLargeEvent(bundle.conversations, conversationId);
+    const sent = runtimes.calls.at(-1).context.instruction;
+    assert.match(sent, /DEADLINE/);
+    assert.equal(sent.includes('HIDDEN'), reader !== eventSearchTool);
+    assert.equal(sent.includes('"partial":true'), reader === eventSearchTool);
+  }
+});
+
+test('reuse background turns continue without re-injecting prompt and keep first human turn full', async (t) => {
+  const workspace = await directory(t);
+  const storage = await openSqliteStorage({ dataRoot: workspace });
+  const runtimes = fakeRuntimes();
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: {
+      supportsIncrementalHistory: true,
+      compile: (ctx, input) =>
+        compileConversationContext(ctx, {
+          ...input,
+          agentDefinition: { scope: ctx.scope, name: 'Assistant', workspace },
+        }),
+    },
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.conversations.main(owner);
+  const waitTurn = (turnId) =>
+    eventually(async () =>
+      (await bundle.conversations.snapshot(owner)).turns.find(
+        (item) => item.turnId === turnId && item.state === 'succeeded',
+      ),
+    );
+  const runBackground = async (text) => {
+    const { turn } = await bundle.conversations.enqueueBackground(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text,
+      trigger: { kind: 'event', sourceId: 'schedule', summary: text },
+      policy: { sessionPolicy: 'reuse' },
+    });
+    await waitTurn(turn.turnId);
+    return runtimes.calls.at(-1);
+  };
+  const firstBg = await runBackground('First background check');
+  const secondBg = await runBackground('Second background check');
+  assert.equal(secondBg.runtimeSessionId, firstBg.runtimeSessionId);
+  assert.match(firstBg.context.instruction, /You are Assistant, the user/);
+  assert.doesNotMatch(secondBg.context.instruction, /You are Assistant, the user/);
+
+  const { turn: humanTurn } = await bundle.conversations.send(owner, {
+    conversationId,
+    clientMessageId: randomUUID(),
+    text: 'First human message',
+  });
+  await waitTurn(humanTurn.turnId);
+  const humanCall = runtimes.calls.at(-1);
+  assert.equal(humanCall.runtimeSessionId, firstBg.runtimeSessionId);
+  assert.match(humanCall.context.instruction, /You are Assistant, the user/);
+});
+
 for (const [shutdown, persisted] of [
   ['unknown_outcome', { state: 'succeeded', text: 'original reply' }],
   ['unknown_outcome', { state: 'succeeded', text: '' }],
@@ -593,13 +1524,14 @@ for (const [shutdown, persisted] of [
 
 async function titleFixture(t, { runtimes = fakeRuntimes(), sessionModel, ...options }) {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
-  const bundle = createRuntimeConversationService({
+  const config = {
     storage,
     runtimes,
     runtimeProfileId: 'codex',
     pollIntervalMs: 15,
     ...options,
-  });
+  };
+  let bundle = createRuntimeConversationService(config);
   t.after(async () => {
     await bundle.close();
     await storage.close();
@@ -631,6 +1563,20 @@ async function titleFixture(t, { runtimes = fakeRuntimes(), sessionModel, ...opt
     );
   }
   return {
+    get chat() {
+      return bundle.chat;
+    },
+    get chatImageSource() {
+      return bundle.chatImageSource;
+    },
+    get conversations() {
+      return bundle.conversations;
+    },
+    async restart() {
+      await bundle.close();
+      bundle = createRuntimeConversationService(config);
+    },
+    conversationId: id,
     send,
     waitForTurn,
     async finishTurn(text) {
@@ -642,6 +1588,392 @@ async function titleFixture(t, { runtimes = fakeRuntimes(), sessionModel, ...opt
       (await bundle.chat.sidechats(owner)).sessions.find((s) => s.conversationId === id).title,
   };
 }
+
+test('a timed-out sidechat retries the same input before a queued follow-up and ignores late compilation', async (t) => {
+  const runtimes = fakeRuntimes();
+  const nativeIds = [];
+  const adapter = await runtimes.acquire();
+  const createSession = adapter.createSession;
+  adapter.createSession = async (input) => {
+    const session = await createSession(input);
+    nativeIds.push(session.nativeSessionId);
+    return session;
+  };
+  const slow = Promise.withResolvers();
+  const retry = Promise.withResolvers();
+  const attempts = [];
+  const side = await titleFixture(t, {
+    runtimes,
+    preparationTimeoutMs: 500,
+    context: {
+      async compile(context, input) {
+        if (input.trigger.text === 'Earlier topic')
+          return compileConversationContext(context, input);
+        attempts.push(input.trigger.messageId);
+        if (attempts.length === 1) await slow.promise;
+        if (attempts.length === 2) await retry.promise;
+        return compileConversationContext(context, input);
+      },
+    },
+  });
+  await side.waitForTurn(await side.send('Earlier topic'), 'succeeded');
+  const first = await side.send('Which files changed?');
+  await eventually(() => attempts.length === 1);
+  const second = await side.send('Continue');
+  await eventually(() => attempts.length === 2);
+  const pending = await side.chat.get(owner, side.conversationId);
+  assert.equal(pending.status, 'queued');
+  assert.equal(pending.retryingPreparationTurnId, first);
+  assert.equal(
+    pending.turnMessageId,
+    pending.messages.find((m) => m.text === 'Which files changed?')?.id,
+  );
+  assert.deepEqual(attempts, [pending.turnMessageId, pending.turnMessageId]);
+  assert.equal(runtimes.calls.length, 1);
+  slow.resolve();
+  retry.resolve();
+  await side.waitForTurn(first, 'succeeded');
+  await side.waitForTurn(second, 'succeeded');
+  const done = await side.chat.get(owner, side.conversationId);
+  assert.equal(done.retryingPreparationTurnId, undefined);
+  assert.equal(runtimes.sessions[1].nativeSessionId, nativeIds[0]);
+  assert.equal(runtimes.sessions[2].nativeSessionId, nativeIds[1]);
+  assert.deepEqual(
+    runtimes.calls.map((call) => call.context.instruction),
+    ['Earlier topic', 'Which files changed?', 'Continue'],
+  );
+  assert.deepEqual(
+    done.messages.filter((m) => m.role === 'user').map((m) => m.id),
+    pending.messages.filter((m) => m.role === 'user').map((m) => m.id),
+  );
+});
+
+test('a previously settled sidechat timeout stays visible without replay after restart', async (t) => {
+  const runtimes = fakeRuntimes();
+  const side = await titleFixture(t, {
+    runtimes,
+    context: {
+      compile(context, input) {
+        // Reproduce the stored failure reason without firing the queue's own deadline.
+        if (input.trigger.text === 'Old question')
+          throw new Error('Conversation preparation timed out');
+        return compileConversationContext(context, input);
+      },
+    },
+  });
+  await side.waitForTurn(await side.send('Old question'), 'failed');
+  await side.restart();
+  await side.finishTurn('Continue');
+  const reopened = await side.chat.get(owner, side.conversationId);
+  assert.deepEqual(
+    reopened.messages.filter((m) => m.preparationTimedOut).map((m) => m.text),
+    ['Old question'],
+  );
+  assert.deepEqual(
+    runtimes.calls.map((call) => call.context.instruction),
+    ['Continue'],
+  );
+});
+
+for (const action of ['cancel', 'restart', 'pause', 'aborted pause']) {
+  test(`a slow sidechat preparation retry respects ${action}`, async (t) => {
+    const runtimes = fakeRuntimes();
+    const blocked = Promise.withResolvers();
+    let attempts = 0;
+    const side = await titleFixture(t, {
+      runtimes,
+      preparationTimeoutMs: 250,
+      context: {
+        async compile(context, input) {
+          if (++attempts <= 2) await blocked.promise;
+          return compileConversationContext(context, input);
+        },
+      },
+    });
+    const turn = await side.send('Original question');
+    await eventually(() => attempts === 2);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    assert.equal(attempts, 2);
+    if (action === 'cancel') {
+      const next = await side.send('Next question');
+      const gateway = await startGateway(
+        { host: '127.0.0.1', port: 0 },
+        {
+          conversations: side.conversations,
+          services: { conversations: side.chat, runtimes },
+          authenticate: async () => owner,
+          status: { protocolVersion: 1, persistence: 'sqlite', execution: 'external' },
+        },
+      );
+      t.after(() => gateway.close());
+      const desktop = createChatClient({
+        async request(path, method, body) {
+          const response = await fetch(gateway.url + path, {
+            method,
+            headers: { authorization: 'Bearer test', 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          assert.ok(response.ok, path);
+          return response.json();
+        },
+      });
+      t.after(() => desktop.close());
+      const pending = await desktop.get(side.conversationId);
+      assert.equal(pending.retryingPreparationTurnId, turn);
+      await desktop.cancelTurn(side.conversationId, pending.retryingPreparationTurnId);
+      blocked.resolve();
+      await side.waitForTurn(next, 'succeeded');
+    } else {
+      if (action.includes('pause')) {
+        let checks = 0;
+        assert.equal(
+          await side.conversations.tryPauseDispatch(() => ++checks === 1 || action === 'pause'),
+          action === 'pause',
+        );
+      }
+      if (action !== 'aborted pause') {
+        await side.restart();
+        await side.conversations.resume(owner);
+      }
+      blocked.resolve();
+    }
+    await side.waitForTurn(turn, action === 'cancel' ? 'cancelled' : 'succeeded');
+    assert.deepEqual(
+      runtimes.calls.map((call) => call.context.instruction),
+      action === 'cancel' ? ['Next question'] : ['Original question'],
+    );
+  });
+}
+
+test('forking a finished reply skips later queued inputs and cannot cross account or chat boundaries', async (t) => {
+  const runtimes = fakeRuntimes({ approvals: true });
+  let forks = 0;
+  runtimes.sidechatForkCapabilities = () => ({ whole: false, throughTurn: true });
+  runtimes.forkSidechat = async (_context, session, nativeTurnId, beforeDispatch) => {
+    assert.equal(session.kind, 'codex');
+    assert.ok(nativeTurnId);
+    forks++;
+    if (forks === 1) throw new Error('connection failed');
+    await beforeDispatch();
+    return randomUUID();
+  };
+  const { chat, conversationId, send, waitForTurn } = await titleFixture(t, { runtimes });
+  const first = await send('first question');
+  let queued;
+  try {
+    await waitForTurn(first, 'awaiting_approval');
+    queued = await send('next question');
+    assert.ok((await chat.get(owner, conversationId)).messages.every((m) => !m.canFork));
+  } finally {
+    runtimes.approval.resolve();
+  }
+  await waitForTurn(first, 'succeeded');
+  await waitForTurn(queued, 'succeeded');
+  const source = await chat.get(owner, conversationId);
+  const boundary = source.messages.find((m) => m.canFork);
+  assert.ok(boundary);
+  assert.equal((await chat.sidechats(owner)).sessions[0].canCopy, undefined);
+  await assert.rejects(
+    chat.forkSidechat(owner, { action: 'fork', conversationId, requestId: randomUUID() }),
+  );
+  const input = {
+    action: 'fork',
+    conversationId,
+    messageId: boundary.id,
+    requestId: randomUUID(),
+    title: 'Branch',
+  };
+  const foreign = { ...owner, scope: { ...owner.scope, accountId: 'another' } };
+  await assert.rejects(chat.forkSidechat(foreign, input));
+  const other = await chat.createHistoryDraft(owner, 'codex', randomUUID());
+  await assert.rejects(
+    chat.forkSidechat(owner, { ...input, conversationId: other.conversationId }),
+  );
+  assert.equal(forks, 0);
+  await assert.rejects(chat.forkSidechat(owner, input), /connection failed/);
+  assert.equal((await chat.sidechats(owner)).sessions.length, 2);
+  const fork = await chat.forkSidechat(owner, input);
+  assert.deepEqual(
+    fork.messages.map((m) => m.text),
+    ['first question', boundary.text],
+  );
+  assert.equal(fork.runs.length, 0);
+  assert.equal(forks, 2);
+  assert.deepEqual((await chat.get(owner, conversationId)).messages, source.messages);
+});
+
+test('inherited inline images stay bound to the original reply across forks and restarts', async (t) => {
+  const image = '![chart](chart.png)';
+  const runtimes = fakeRuntimes({ answer: image });
+  runtimes.sidechatForkCapabilities = () => ({ whole: true, throughTurn: true });
+  runtimes.forkSidechat = async (_context, _session, _turn, beforeDispatch) => {
+    await beforeDispatch();
+    return randomUUID();
+  };
+  const workspace = await directory(t);
+  const side = await titleFixture(t, {
+    runtimes,
+    context: {
+      async compile(context, input) {
+        return { ...(await compileConversationContext(context, input)), artifactRoot: workspace };
+      },
+    },
+  });
+  await side.finishTurn('Show me a chart');
+  const source = await side.chat.get(owner, side.conversationId);
+  const original = await side.chatImageSource(
+    owner,
+    source.conversationId,
+    source.messages.at(-1).id,
+  );
+  assert.equal(original.text, image);
+  assert.equal(original.root, workspace);
+  const copy = await side.chat.forkSidechat(owner, {
+    action: 'fork',
+    conversationId: source.conversationId,
+    requestId: randomUUID(),
+  });
+  const nested = await side.chat.forkSidechat(owner, {
+    action: 'fork',
+    conversationId: copy.conversationId,
+    messageId: copy.messages.at(-1).id,
+    requestId: randomUUID(),
+  });
+  await side.restart();
+  const gateway = await startGateway(
+    { host: '127.0.0.1', port: 0 },
+    { conversations: side.chat, authenticate: async () => owner },
+  );
+  t.after(() => gateway.close());
+  const roots = (conversationId, query) =>
+    fetch(
+      gateway.url +
+        '/v1/chat/conversations/' +
+        conversationId +
+        '/file-roots?' +
+        new URLSearchParams(query),
+      {
+        headers: { authorization: 'Bearer test' },
+      },
+    );
+  const runId = source.messages.at(-1).runId;
+  assert.ok(runId);
+  assert.deepEqual(await (await roots(source.conversationId, { runId })).json(), {
+    roots: [workspace],
+  });
+  assert.deepEqual(await (await roots(copy.conversationId, { runId })).json(), { roots: [] });
+  assert.equal((await roots(source.conversationId, { runId, artifactId: 'other' })).status, 400);
+  for (const branch of [source, copy, nested]) {
+    const messageId = branch.messages.at(-1).id;
+    const response = await roots(branch.conversationId, { messageId });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { roots: [workspace] });
+    assert.deepEqual(
+      await (await roots(branch.conversationId, { messageId: branch.messages[0].id })).json(),
+      { roots: [] },
+    );
+  }
+  assert.equal(
+    (await roots(copy.conversationId, { messageId: copy.messages.at(-1).id, path: workspace }))
+      .status,
+    400,
+  );
+  assert.equal((await roots(copy.conversationId, { messageId: 'a', artifactId: 'b' })).status, 400);
+  const [artifact] = await side.conversations.presentArtifacts(
+    owner,
+    { artifacts: [{ type: 'doc', title: 'Report', path: join(workspace, 'report.md') }] },
+    {
+      callId: 'preview',
+      origin: { runId, conversationId: source.conversationId, artifactRoot: workspace },
+    },
+  );
+  assert.deepEqual(await (await roots(source.conversationId, { artifactId: artifact.id })).json(), {
+    roots: [workspace],
+  });
+  assert.deepEqual(await (await roots(copy.conversationId, { artifactId: artifact.id })).json(), {
+    roots: [],
+  });
+  for (const branch of [copy, nested]) {
+    const { conversationId, messages } = branch;
+    const replyId = messages.at(-1).id;
+    assert.notEqual(branch.nativeSessionId, original.session.nativeSessionId);
+    assert.deepEqual(await side.chatImageSource(owner, conversationId, replyId), original);
+    assert.equal(await side.chatImageSource(owner, conversationId, messages[0].id), null);
+    assert.equal(
+      await side.chatImageSource({ ...owner, principalId: 'bob' }, conversationId, replyId),
+      null,
+    );
+    await assert.rejects(
+      side.chatImageSource({ ...owner, delegationRef: 'other' }, conversationId, replyId),
+      { code: 'forbidden' },
+    );
+  }
+});
+
+test('a fork with an unknown native outcome is not dispatched again after restart', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.sidechatForkCapabilities = () => ({ whole: false, throughTurn: true });
+  let dispatches = 0;
+  runtimes.forkSidechat = async (_context, _session, _turn, beforeDispatch) => {
+    await beforeDispatch();
+    dispatches++;
+    throw new Error('native response lost');
+  };
+  const side = await titleFixture(t, { runtimes });
+  await side.finishTurn('first question');
+  const { conversationId, messages } = await side.chat.get(owner, side.conversationId);
+  const input = {
+    action: 'fork',
+    conversationId,
+    messageId: messages.at(-1).id,
+    requestId: randomUUID(),
+  };
+  await assert.rejects(side.chat.forkSidechat(owner, input), { code: 'unknown_outcome' });
+  await side.restart();
+  await assert.rejects(side.chat.forkSidechat(owner, input), { code: 'unknown_outcome' });
+  assert.equal(dispatches, 1);
+  assert.equal((await side.chat.sidechats(owner)).sessions.length, 1);
+});
+
+test('a whole-chat copy reuses the confirmed thread and transcript boundary after a failed save', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.sidechatForkCapabilities = () => ({ whole: true, throughTurn: false });
+  const nativeId = randomUUID();
+  let dispatches = 0;
+  runtimes.forkSidechat = async (_context, _session, turn, beforeDispatch) => {
+    assert.equal(turn, undefined);
+    await beforeDispatch();
+    dispatches++;
+    return nativeId;
+  };
+  const side = await titleFixture(t, { runtimes });
+  assert.equal((await side.chat.sidechats(owner)).sessions[0].canCopy, undefined);
+  await side.finishTurn('first question');
+  const { conversationId, messages } = await side.chat.get(owner, side.conversationId);
+  assert.equal((await side.chat.sidechats(owner)).sessions[0].canCopy, true);
+  assert.equal(messages.at(-1).canFork, undefined);
+  const input = { action: 'fork', conversationId, requestId: randomUUID() };
+  await assert.rejects(side.chat.forkSidechat(owner, { ...input, messageId: messages.at(-1).id }));
+  assert.equal(dispatches, 0);
+  t.mock.method(side.conversations, 'saveSidechatFork', async () => {
+    throw new Error('transcript copy failed');
+  });
+  await assert.rejects(side.chat.forkSidechat(owner, input), /transcript copy failed/);
+  assert.equal((await side.chat.sidechats(owner)).sessions.length, 1);
+  await side.finishTurn('original only');
+  await side.restart();
+  const copy = await side.chat.forkSidechat(owner, input);
+  assert.equal(copy.nativeSessionId, nativeId);
+  assert.deepEqual(
+    copy.messages.map((m) => m.text),
+    messages.map((m) => m.text),
+  );
+  // A lost response after the local commit must also return the same chat.
+  const retry = await side.chat.forkSidechat(owner, input);
+  assert.equal(retry.conversationId, copy.conversationId);
+  assert.equal((await side.chat.sidechats(owner)).sessions.length, 2);
+  assert.equal(dispatches, 1);
+});
 
 for (const [question, title] of [
   [
@@ -684,6 +2016,22 @@ for (const [question, title] of [
   );
 }
 
+test('side chat title suggestion excludes attachment paths from the opening message', async (t) => {
+  const runtimes = fakeRuntimes({});
+  const prompts = [];
+  runtimes.completeSidechatTitle = async (_ctx, _profile, request) => {
+    prompts.push(request.prompt);
+    return 'Chart review';
+  };
+  const side = await titleFixture(t, { runtimes });
+  await side.finishTurn(
+    'Describe this chart\n\n![demo.png](</demo/.hh-attachments/sample/demo.png>)',
+  );
+  await eventually(() => prompts.length === 1);
+  assert.match(prompts[0], /Describe this chart/);
+  assert.doesNotMatch(prompts[0], /\.hh-attachments/);
+});
+
 test('a late title cannot overwrite an explicit rename, even back to the fallback', async (t) => {
   const response = Promise.withResolvers();
   const requests = [];
@@ -719,6 +2067,70 @@ test('a failed opening turn can receive a title without an assistant reply', asy
   await side.waitForTurn(turnId, 'failed');
   response.resolve('Deployment failure');
   await eventually(async () => (await side.title()) === 'Deployment failure');
+});
+
+test('a new Codex side chat sends the next message after its first turn is rejected', async (t) => {
+  const root = await directory(t);
+  const script = join(root, 'codex.mjs');
+  // Like the Codex CLI, this server cannot read a thread before it accepts a turn.
+  await writeFile(
+    script,
+    `
+    import { randomUUID } from 'node:crypto';
+    import { createInterface } from 'node:readline';
+    const saved = new Set();
+    const send = (frame) => console.log(JSON.stringify(frame));
+    createInterface({ input: process.stdin }).on('line', (line) => {
+      const { id, method, params } = JSON.parse(line);
+      const reply = (result) => send({ id, result });
+      const reject = (message) => send({ id, error: { code: -32600, message } });
+      if (method === 'initialize') reply({ userAgent: 'codex/0.175.0' });
+      else if (method === 'config/read') reply({ config: {} });
+      else if (method === 'thread/start') reply({ thread: { id: randomUUID() } });
+      else if (method === 'thread/read' && !saved.has(params.threadId))
+        reject('thread not loaded: ' + params.threadId);
+      else if (method === 'turn/start') {
+        const { threadId } = params;
+        const text = JSON.stringify(params.input);
+        if (text.includes('Rejected message')) return reject('invalid thread id');
+        saved.add(threadId);
+        const turn = { id: randomUUID(), status: 'completed' };
+        reply({ turn });
+        send({ method: 'turn/started', params: { threadId, turn } });
+        const item = { id: 'answer', type: 'agentMessage', text };
+        send({ method: 'item/completed', params: { threadId, turnId: turn.id, item } });
+        send({ method: 'turn/completed', params: { threadId, turn } });
+      } else if (id !== undefined) reply({});
+    });
+    `,
+  );
+  const runtimes = createRuntimeHost({
+    bindRuntime: createHarnessRuntime,
+    completeInference: async () => assert.fail('unexpected inference'),
+    profiles: [
+      {
+        ...profile,
+        historySidechat: true,
+        driver: {
+          kind: 'codex',
+          historyHome: root,
+          options: { command: process.execPath, commandArgs: [script], cwd: root },
+        },
+      },
+    ],
+    tools: { list: async () => [], invoke: async () => assert.fail('unexpected tool') },
+    systemPrompt: '',
+  });
+  const side = await titleFixture(t, { runtimes });
+  t.after(() => runtimes.close());
+  await side.rename('Review A');
+  await side.waitForTurn(await side.send('Rejected message'), 'failed');
+  await side.finishTurn('Next message');
+  const { messages } = await side.chat.get(owner, side.conversationId);
+  const [rejected, next, answer] = messages.map(({ text }) => text);
+  assert.deepEqual([rejected, next], ['Rejected message', 'Next message']);
+  assert.match(answer, /Next message/);
+  assert.doesNotMatch(answer, /Rejected message/);
 });
 
 test('shutdown drains execution once while final conversation reads are still available', async (t) => {
@@ -1106,7 +2518,7 @@ test('the live session decides which target models can switch before saving the 
   ]);
 });
 
-async function transcriptFixture(t, runtimes, readReference) {
+async function transcriptFixture(t, runtimes, readReference, workspace) {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const profileId = 'opencode';
   runtimes.list = () => [
@@ -1127,13 +2539,133 @@ async function transcriptFixture(t, runtimes, readReference) {
       { readTranscript: (nativeId) => read(profileId, nativeId) },
     ),
   ];
-  const bundle = createRuntimeConversationService({ storage, runtimes, pollIntervalMs: 10 });
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    pollIntervalMs: 10,
+    ...(workspace && {
+      context: {
+        async compile(context, input) {
+          return { ...(await compileConversationContext(context, input)), artifactRoot: workspace };
+        },
+      },
+    }),
+  });
   t.after(async () => {
     await bundle.close();
     await storage.close();
   });
   return { bundle, profileId };
 }
+
+test('locally saved OpenCode sidechat files require the same delegation for message, artifact and run', async (t) => {
+  const workspace = await directory(t);
+  const runtimes = fakeRuntimes({ answer: '[Report](report.md)' });
+  const session = {
+    nativeSessionId: 'imported',
+    nativeSessionVersion: 'imported',
+    title: 'Imported',
+  };
+  runtimes.readHistorySession = async () => ({ session, messages: [] });
+  const { bundle, profileId } = await transcriptFixture(
+    t,
+    runtimes,
+    () => assert.fail(),
+    workspace,
+  );
+  const { conversationId } = await bundle.chat.resumeHistorySession(owner, profileId, session);
+  await bundle.chat.append(owner, { conversationId, clientMessageId: randomUUID(), text: 'ask' });
+  const snap = await eventually(async () => {
+    const view = await bundle.chat.get(owner, conversationId);
+    return view.status === 'succeeded' && view;
+  });
+  const { runId } = snap;
+  const messageId = snap.messages.at(-1).id;
+  assert.ok(!messageId.startsWith('native:'));
+  const [artifact] = await bundle.conversations.presentArtifacts(
+    owner,
+    { artifacts: [{ type: 'doc', title: 'Report', path: join(workspace, 'report.md') }] },
+    { callId: 'report', origin: { conversationId, runId, artifactRoot: workspace } },
+  );
+  const delegated = { ...owner, delegationRef: 'other' };
+  for (const source of [{ messageId }, { artifactId: artifact.id }, { runId }]) {
+    assert.equal(await bundle.chat.fileRoot(owner, conversationId, source), workspace);
+    await assert.rejects(bundle.chat.fileRoot(delegated, conversationId, source), {
+      code: 'forbidden',
+    });
+  }
+  await assert.rejects(
+    bundle.conversations.previewArtifact(delegated, conversationId, artifact.id),
+    { code: 'forbidden' },
+  );
+  const files = createChatInlineImages(bundle.chatImageSource, async () =>
+    assert.fail('File resolution must not start'),
+  );
+  await assert.rejects(files.previewMessageFile(delegated, conversationId, messageId, 0), {
+    code: 'forbidden',
+  });
+});
+
+test('OpenCode previews from Main re-read the saved transcript and original run', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.readHistorySession = async () =>
+    assert.fail('A local transcript cursor must stay local');
+  const { bundle, profileId } = await transcriptFixture(t, runtimes, () => assert.fail());
+  const main = await bundle.chat.main(owner, profileId);
+  await bundle.chat.append(owner, {
+    conversationId: main.conversationId,
+    clientMessageId: randomUUID(),
+    text: 'test',
+  });
+  const snap = await eventually(async () => {
+    const m = await bundle.chat.get(owner, main.conversationId);
+    return m.status === 'succeeded' && m;
+  });
+  const workspace = await directory(t);
+  const files = createChatInlineImages(bundle.chatImageSource, async () => ({ root: workspace }));
+  const prefix = '<system-reminder/>\n\n';
+  const ids = [];
+  for (const key of ['first', 'second']) {
+    await writeFile(join(workspace, key + '.md'), '# Verified');
+    const { messageId } = await bundle.conversations.appendExternalMessage(owner, {
+      conversationId: main.conversationId,
+      messageKey: key,
+      sourceRef: 'speak:' + main.conversationId + ':' + snap.runId,
+      text: prefix + '[Report](' + key + '.md)',
+    });
+    ids.push(messageId);
+  }
+  const side = await bundle.chat.resumeHistorySession(owner, profileId, {
+    nativeSessionId: snap.nativeSessionId,
+    title: 'Main',
+  });
+  const page = await bundle.chat.get(owner, side.conversationId, 1, {
+    paged: true,
+    source: 'native',
+  });
+  assert.ok(page.nativeWindow.next);
+  await bundle.chat.get(owner, side.conversationId, 1, {
+    paged: true,
+    source: 'native',
+    nativeCursor: page.nativeWindow.next,
+  });
+  for (const id of ids) {
+    const link = side.messages.find((m) => m.id === 'native:' + id);
+    assert.ok(link);
+    const source = await bundle.chatImageSource(owner, side.conversationId, link.id);
+    assert.deepEqual(source, await bundle.chatImageSource(owner, main.conversationId, id));
+    assert.equal(source.text, link.text);
+    const expected = { kind: 'markdown', content: '# Verified' };
+    assert.deepEqual(
+      await files.previewMessageFile(owner, side.conversationId, link.id, 0),
+      expected,
+    );
+    assert.deepEqual(
+      await files.previewMessageFile(owner, main.conversationId, id, prefix.length),
+      expected,
+    );
+  }
+});
 
 test('a reference interleaves Main and sidechat messages in the same native session', async (t) => {
   const runtimes = fakeRuntimes();
@@ -1244,6 +2776,14 @@ test('an imported session keeps its external history and pages through the saved
   );
   assert.ok(!expanded.hasEarlier);
 
+  messages[1].text = '[Report](report.md)';
+  const visible = await bundle.chat.get(owner, conversationId, 4);
+  assert.ok(visible.messages.some((m) => m.id === 'native:a'));
+  assert.equal(await bundle.chatImageSource(delegated, conversationId, 'native:a'), null);
+  messages[1].nativeRunId = nativeRunId;
+  assert.equal(await bundle.chatImageSource(owner, conversationId, 'native:a'), null);
+  delete messages[1].nativeRunId;
+  messages[1].text = 'Original reply';
   const texts = [];
   let window = { paged: true };
   for (let i = 0; ; i++) {
@@ -1317,7 +2857,7 @@ test('rejects a model switch on an OpenClaw side chat bound by its first turn', 
   );
 });
 
-test('picker probes only the target through the Gateway and gets HTTP 409 for a History switch', async (t) => {
+test('picker probes only the target through the Gateway and switches a managed draft in place', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes();
   const probes = [];
@@ -1389,9 +2929,575 @@ test('picker probes only the target through the Gateway and gets HTTP 409 for a 
   assert.equal(switched.permission, 'ask');
   assert.deepEqual(switched.model, { id: 'model' });
   const history = await bundle.chat.createHistoryDraft(owner, 'codex', randomUUID());
-  const conflict = await fetch(
-    gateway.url + '/v1/chat/conversations/' + history.conversationId + '/runtime',
-    { method: 'POST', headers, body: JSON.stringify({ profileId: 'pi' }) },
+  assert.deepEqual(history.sidechatRuntimeIds, ['codex', 'pi']);
+  const updated = await desktop.selectRuntime(history.conversationId, {
+    profileId: 'pi',
+    model: { id: 'model' },
+  });
+  assert.equal(updated.profileId, 'pi');
+  assert.equal(updated.conversationId, history.conversationId);
+  assert.equal(updated.nativeSessionId, '');
+});
+
+test('sidechat resumes only the latest profile and hands off once per switch across restarts', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.list = () => [profile, { ...profile, profileId: 'second', kind: 'pi' }];
+  const adapter = await runtimes.acquire();
+  runtimes.acquire = async (_context, target) => ({
+    ...adapter,
+    async createSession(input) {
+      const result = await adapter.createSession(input);
+      return {
+        ...result,
+        kind: target.kind,
+        nativeSessionId: input.nativeSessionId ?? result.nativeSessionId,
+      };
+    },
+  });
+  const side = await titleFixture(t, {
+    runtimes,
+    context: {
+      async compile(context, input) {
+        const pack = await compileConversationContext(context, input);
+        return {
+          ...pack,
+          nativeInstruction: 'memory\n\n' + input.trigger.text,
+          promptMemoryPrefix: { initial: 6, continuation: 6 },
+        };
+      },
+    },
+  });
+  const id = side.conversationId;
+  await side.finishTurn('first prompt');
+  for (const actor of [
+    { ...owner, delegationRef: 'other' },
+    { ...owner, principalId: 'other' },
+  ])
+    await assert.rejects(side.chat.selectRuntime(actor, id, { profileId: 'second' }), {
+      code: 'forbidden',
+    });
+  await assert.rejects(side.chat.selectRuntime(owner, id, { profileId: 'unknown' }), {
+    code: 'forbidden',
+  });
+  const next = await side.chat.selectRuntime(owner, id, { profileId: 'second' });
+  assert.equal(next.conversationId, id);
+  assert.equal(next.nativeSessionId, '');
+  await side.restart();
+  await side.finishTurn('second prompt');
+  const second = await side.chat.get(owner, id);
+  assert.equal(second.profileId, 'second');
+  assert.equal(runtimes.sessions[1].nativeSessionId, undefined);
+  assert.equal(runtimes.sessions[1].nativeHistoryRootId, undefined);
+  const instruction = runtimes.calls[1].context.instruction;
+  assert.match(
+    instruction,
+    /^memory\n\nThe saved chat history.*Original runtime: codex\/codex.*User: first prompt.*Assistant: answer.*second prompt$/s,
   );
-  assert.equal(conflict.status, 409);
+  assert.equal(instruction.split('second prompt').length, 2);
+  await side.finishTurn('third prompt');
+  assert.equal(runtimes.sessions[2].nativeSessionId, second.nativeSessionId);
+  assert.equal(runtimes.calls[2].context.instruction, 'memory\n\nthird prompt');
+  await side.chat.selectRuntime(owner, id, { profileId: 'codex' });
+  await side.finishTurn('last prompt');
+  assert.equal(runtimes.sessions[3].nativeSessionId, undefined);
+  assert.equal(runtimes.sessions[3].nativeHistoryRootId, undefined);
+  assert.match(
+    runtimes.calls[3].context.instruction,
+    /Original runtime: second\/pi.*User: third prompt.*last prompt$/s,
+  );
+  assert.deepEqual(
+    (await side.chat.get(owner, id)).messages.filter((m) => m.role === 'user').map((m) => m.text),
+    ['first prompt', 'second prompt', 'third prompt', 'last prompt'],
+  );
+});
+
+test('a running sidechat cannot change profiles', async (t) => {
+  const runtimes = fakeRuntimes({ approvals: true });
+  runtimes.list = () => [profile, { ...profile, profileId: 'second' }];
+  const side = await titleFixture(t, { runtimes });
+  await side.send('wait');
+  await eventually(() => runtimes.calls.length);
+  try {
+    await assert.rejects(
+      side.chat.selectRuntime(owner, side.conversationId, { profileId: 'second' }),
+      { code: 'conflict' },
+    );
+  } finally {
+    runtimes.approval.resolve();
+  }
+});
+
+test('forked sidechat verifies inherited ownership and never resumes a stale Codex root', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.list = () => [profile, { ...profile, profileId: 'other' }];
+  runtimes.sidechatForkCapabilities = () => ({ whole: true, throughTurn: true });
+  let duringFork;
+  runtimes.forkSidechat = async (_ctx, _session, _turn, reserve) => {
+    await reserve();
+    await duringFork?.();
+    return 'fork-root';
+  };
+  const side = await titleFixture(t, { runtimes });
+  await side.finishTurn('inherited');
+  const fork = () =>
+    side.chat.forkSidechat(owner, {
+      action: 'fork',
+      conversationId: side.conversationId,
+      requestId: randomUUID(),
+    });
+  const { conversationId } = await fork();
+  const select = (profileId) => side.chat.selectRuntime(owner, conversationId, { profileId });
+  await select('other');
+  const input = { conversationId, clientMessageId: randomUUID(), text: 'next' };
+  await assert.rejects(side.chat.append({ ...owner, principalId: 'other' }, input), {
+    code: 'forbidden',
+  });
+  await assert.rejects(side.conversations.send({ ...owner, delegationRef: 'other' }, input), {
+    code: 'forbidden',
+  });
+  for (const text of ['next', 'back', 'again']) {
+    if (text === 'back') await select('codex');
+    const { turn } = await side.conversations.send(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text,
+    });
+    await eventually(async () =>
+      (await side.conversations.snapshot(owner, conversationId)).turns.some(
+        (t) => t.turnId === turn.turnId && t.state === 'succeeded',
+      ),
+    );
+    assert.equal(runtimes.sessions.at(-1).nativeHistoryRootId, undefined);
+  }
+  assert.match(runtimes.calls[1].context.instruction, /User: inherited/);
+  assert.equal(runtimes.sessions[2].nativeSessionId, undefined);
+  assert.equal(runtimes.calls[3].context.instruction, 'again');
+  assert.ok((await side.chat.get(owner, conversationId)).messages.every((m) => !m.canFork));
+  assert.equal(
+    (await side.chat.sidechats(owner)).sessions.find((s) => s.conversationId === conversationId)
+      .canCopy,
+    undefined,
+  );
+  await assert.rejects(
+    side.chat.forkSidechat(owner, { action: 'fork', conversationId, requestId: randomUUID() }),
+    /Native fork unavailable/,
+  );
+  duringFork = () => side.chat.selectRuntime(owner, side.conversationId, { profileId: 'other' });
+  await assert.rejects(fork(), /Runtime changed during fork/);
+});
+
+test('replaying Pi draft creation preserves the profile chosen through the runtime route', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.list = () => [profile, { ...profile, kind: 'pi', profileId: 'pi' }];
+  const started = Promise.withResolvers();
+  const result = Promise.withResolvers();
+  const side = await titleFixture(t, {
+    runtimes,
+    defaultModel: async (_ctx, id) => {
+      if (id !== 'pi') return;
+      started.resolve();
+      return result.promise;
+    },
+  });
+  const key = randomUUID();
+  const create = () => side.chat.createHistoryDraft(owner, 'pi', key);
+  const { conversationId } = await side.conversations.create(owner, {
+    clientConversationId: key,
+    historyProfileId: 'pi',
+    title: '',
+  });
+  const delayed = create();
+  await started.promise;
+  const handle = createApplicationHandler(
+    { conversations: side.chat, authenticate: async () => owner },
+    () => 'http://localhost',
+  );
+  let updated;
+  await handle(
+    {
+      method: 'POST',
+      url: '/v1/chat/conversations/' + conversationId + '/runtime',
+      headers: {
+        host: 'localhost',
+        authorization: 'Bearer test',
+        'content-type': 'application/json',
+      },
+      async *iterator() {
+        yield Buffer.from(JSON.stringify({ profileId: 'codex' }));
+      },
+    },
+    {
+      writeHead: (code) => assert.equal(code, 200),
+      end: (body) => {
+        updated = JSON.parse(body);
+      },
+    },
+  );
+  assert.equal(updated.conversationId, conversationId);
+  assert.equal(updated.profileId, 'codex');
+  result.resolve({ id: 'pi-default' });
+  assert.equal((await delayed).profileId, 'codex');
+  assert.equal((await create()).profileId, 'codex');
+});
+
+test('a failed idle session close leaves the handoff available to the next turn', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.list = () => [
+    { ...profile, kind: 'opencode' },
+    { ...profile, profileId: 'second' },
+  ];
+  const adapter = await runtimes.acquire();
+  let attempts = 0;
+  runtimes.acquire = async (_ctx, target) => ({
+    ...adapter,
+    async createSession(input) {
+      return { ...(await adapter.createSession(input)), kind: target.kind };
+    },
+    async closeSession() {
+      if (++attempts === 1) throw new Error('close failed');
+    },
+  });
+  const side = await titleFixture(t, { runtimes });
+  await side.finishTurn('source prompt');
+  await side.chat.selectRuntime(owner, side.conversationId, { profileId: 'second' });
+  await side.waitForTurn(await side.send('failed attempt'), 'failed');
+  await side.finishTurn('retry');
+  assert.match(
+    runtimes.calls.at(-1).context.instruction,
+    /Original runtime: codex\/opencode.*User: source prompt.*retry$/s,
+  );
+  assert.equal(runtimes.sessions.at(-1).nativeSessionId, undefined);
+});
+
+// Bind the prepared Main request to a live host session with a controlled SDK.
+async function bindMainRun(runtimes) {
+  const result = Promise.withResolvers();
+  const host = await createHarnessRuntime({
+    context: owner,
+    profile: runtimes.list()[0],
+    extension: { tools: [] },
+    product: {},
+    activeToolNames: async () => [],
+    bindSession() {},
+    bindRun() {},
+    harness: {
+      describeCapabilities: async () => ({
+        configuration: [],
+        capabilities: {
+          'session.updateModel': { status: 'unsupported' },
+          'session.updateInstructions': { status: 'unsupported' },
+          'turn.reconcile': { status: 'unsupported' },
+        },
+      }),
+      describe: async () => ({ availability: 'ready', capabilities: { imageInput: true } }),
+      subscribeSubagents: () => () => {},
+      createConversation: async () => ({ id: randomUUID(), nativeId: randomUUID() }),
+      sessionVersion: () => undefined,
+      startRun: () => ({
+        accepted: Promise.resolve({ nativeRunId: randomUUID() }),
+        result: result.promise,
+      }),
+      getSession: () => ({}),
+      closeSession() {},
+      releaseRun() {},
+    },
+  });
+  const { runtimeSessionId } = await host.adapter.createSession(runtimes.sessions[0]);
+  await host.adapter.send({ ...runtimes.calls[0], runtimeSessionId });
+  return {
+    origin: () => host.resolveToolOrigin(runtimeSessionId),
+    async finish() {
+      result.resolve({ status: 'completed', text: 'done' });
+      await result.promise;
+      await host.close();
+    },
+  };
+}
+
+for (const [saved, defaultPermission, expected] of [
+  [undefined, 'auto', 'auto'],
+  ['ask', 'auto', 'ask'],
+  ['auto', 'ask', 'auto'],
+  ['full', 'auto', 'full'],
+  [undefined, undefined, undefined],
+]) {
+  test(`dispatch uses Main's first turn permission (saved ${saved}, default ${defaultPermission})`, async (t) => {
+    const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+    const runtimes = fakeRuntimes();
+    runtimes.list = () => [{ ...profile, defaultPermission }];
+    const { chat, conversations, close } = createRuntimeConversationService({
+      storage,
+      runtimes,
+      runtimeProfileId: 'codex',
+      pollIntervalMs: 10,
+    });
+    t.after(async () => {
+      await close();
+      await storage.close();
+    });
+    const { conversationId } = await conversations.main(owner);
+    if (saved)
+      await chat.selectRuntime(owner, conversationId, { profileId: 'codex', permission: saved });
+    await chat.append(owner, { conversationId, clientMessageId: 'main', text: 'start' });
+    await eventually(() => runtimes.calls.length);
+    const main = await bindMainRun(runtimes);
+    const tools = dispatchTools(chat, conversations);
+    const dispatch = () =>
+      tools.invoke(owner, {
+        name: 'sidechat_dispatch',
+        callId: 'dispatch',
+        runId: runtimes.calls[0].runId,
+        origin: main.origin(),
+        input: { title: 'Check', prompt: 'Run checks' },
+      });
+    assert.equal(main.origin().permission, expected ?? null);
+    const { output } = await dispatch().finally(main.finish);
+    await assert.rejects(dispatch(), /verified Main Chat run/);
+    await eventually(() => runtimes.calls.length === 2);
+    assert.equal(
+      runtimes.sessions.find((s) => s.purpose === 'sidechat').context.runtime?.permission,
+      expected,
+    );
+    assert.equal(runtimes.calls[1].context.runtime?.permission, expected);
+    assert.equal(output.permission, expected ?? null);
+    assert.equal((await conversations.main(owner)).runtimePermission, saved);
+  });
+}
+
+test('dispatch respects frozen ask and never falls back to a more permissive worker mode', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes({ wakeFailure: true });
+  let permissionModes = ['ask', 'full'];
+  runtimes.list = () => [{ ...profile, permissionModes, defaultPermission: 'full' }];
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { chat, conversations } = bundle;
+  const main = await conversations.main(owner);
+  await chat.selectRuntime(owner, main.conversationId, { profileId: 'codex', permission: 'full' });
+  let concurrentPermission = 'full';
+  const tools = dispatchTools(chat, conversations, (id) =>
+    chat.selectRuntime(owner, id, { profileId: 'codex', permission: concurrentPermission }),
+  );
+  const dispatch = (permission) =>
+    tools.invoke(owner, {
+      name: 'sidechat_dispatch',
+      callId: 'dispatch',
+      runId: 'main',
+      origin: { conversationId: main.conversationId, runId: 'main', permission },
+      input: { title: 'Check', prompt: 'Run checks' },
+    });
+  for (const permission of ['ask', 'auto']) {
+    const { output } = await dispatch(permission);
+    assert.equal(output.permission, 'ask');
+    // The first worker resumes automatically after an interrupted send.
+    if (permission === 'ask') await eventually(() => runtimes.calls.length === 2);
+    assert.equal(output.permissionFallback, permission === 'auto' ? 'ask' : undefined);
+  }
+  await eventually(() => runtimes.calls.length === 3);
+  assert.deepEqual(
+    runtimes.calls.map((call) => call.context.runtime.permission),
+    ['ask', 'ask', 'ask'],
+  );
+  assert.ok(runtimes.sessions.length >= 2);
+  for (const session of runtimes.sessions) assert.equal(session.context.runtime.permission, 'ask');
+  concurrentPermission = 'ask';
+  const { output } = await dispatch('full');
+  const failed = await eventually(async () =>
+    (await conversations.snapshot(owner, output.conversationId)).turns.find(
+      (turn) => turn.state === 'failed',
+    ),
+  );
+  assert.match(failed.reason, /permission changed/);
+  const count = async () => (await chat.sidechats(owner, { limit: 20 })).sessions.length;
+  const before = await count();
+  permissionModes = ['full'];
+  await assert.rejects(dispatch('ask'), /cannot enforce/);
+  permissionModes = [];
+  await assert.rejects(dispatch('auto'), /cannot enforce/);
+  runtimes.list = () => [{ ...profile, kind: 'claude-code', defaultPermission: 'full' }];
+  await assert.rejects(dispatch(null), /requires an explicit dispatch permission/);
+  assert.equal(await count(), before);
+  assert.equal((await conversations.main(owner)).runtimePermission, 'full');
+  assert.equal(runtimes.calls.length, 3);
+});
+
+test('digest review regression: live Main receives a digest once', async (t) => {
+  const runtimes = fakeRuntimes();
+  const packs = [];
+  const { conversations } = await titleFixture(t, {
+    runtimes,
+    context: {
+      supportsIncrementalHistory: true,
+      async compile(ctx, input) {
+        const pack = await compileConversationContext(ctx, input);
+        packs.push(pack);
+        return pack;
+      },
+    },
+  });
+  const { conversationId } = await conversations.main(owner);
+  async function ask(text) {
+    const { turn } = await conversations.send(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text,
+    });
+    await eventually(async () =>
+      (await conversations.snapshot(owner)).turns.some(
+        (x) => x.turnId === turn.turnId && x.state === 'succeeded',
+      ),
+    );
+  }
+  await ask('Hello');
+  await conversations.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'batch',
+    sourceRef: 'output-digest:batch',
+    text: '- orchard update',
+  });
+  await conversations.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'hidden',
+    sourceRef: 'private:hidden',
+    text: 'hidden receipt',
+  });
+  await ask('Tell me more about the first item');
+  const next = packs.at(-1).continuation;
+  assert.equal(next.split('orchard update').length, 2);
+  assert.doesNotMatch(next, /hidden receipt/);
+  await ask('Thanks');
+  assert.doesNotMatch(packs.at(-1).continuation, /orchard update/);
+});
+
+test('digest review regression: reviewer lists and expands only eligible digests', async (t) => {
+  const side = await titleFixture(t, {});
+  const { conversations } = side;
+  const { conversationId } = await conversations.main(owner);
+  assert.notEqual(conversationId, side.conversationId);
+  const append = (key, id = conversationId, source = 'output-digest:') =>
+    conversations.appendExternalMessage(owner, {
+      conversationId: id,
+      messageKey: key,
+      sourceRef: source + key,
+      text: '- ' + key,
+    });
+  const digest = await append('batch');
+  assert.equal(digest.role, 'system');
+  assert.equal(digest.origin, undefined);
+  const hidden = await append('hidden', conversationId, 'private:');
+  const other = await append('other', side.conversationId);
+  const list = async (refs) =>
+    (await conversations.outputMessages(owner, { conversationId, refs })).map((m) => m.messageId);
+  const refs = [digest.messageId, other.messageId];
+  assert.deepEqual(await list([]), [digest.messageId]);
+  assert.deepEqual(await list(refs), [digest.messageId]);
+  assert.deepEqual(await list([hidden.messageId]), [digest.messageId]);
+  for (let i = 0; i < 14; i++) await append('later' + i);
+  assert.ok(!(await list([])).includes(digest.messageId));
+  const expanded = await list(refs);
+  assert.equal(expanded.filter((id) => id === digest.messageId).length, 1);
+  assert.ok(!expanded.includes(other.messageId));
+});
+
+test('appendExternalMessageIf commits caller side effects atomically and skips or rolls back cleanly', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const conversations = createConversationService({
+    storage,
+    runtimeProfileId: 'test',
+    authorizeDispatch: async () => {},
+  });
+  t.after(async () => {
+    await conversations.close();
+    await storage.close();
+  });
+  const main = await conversations.main(owner);
+  const cursorBefore = await conversations.syncCursor(owner);
+
+  // 1. prepare returning null appends nothing and does not advance the conversation cursor.
+  const skipped = await conversations.appendExternalMessageIf(owner, {
+    async prepare() {
+      return null;
+    },
+  });
+  assert.equal(skipped, null);
+  assert.equal(await conversations.syncCursor(owner), cursorBefore);
+  assert.equal((await conversations.snapshot(owner)).messages.length, 0);
+
+  // 2. Seed a caller record; throwing inside onAppended rolls back BOTH the message and sidecar update.
+  await storage.transaction(owner, (tx) =>
+    tx.put('test-external-gates', {
+      id: 'gate-1',
+      expectedRevision: null,
+      value: { status: 'pending' },
+    }),
+  );
+  await assert.rejects(
+    conversations.appendExternalMessageIf(owner, {
+      async prepare(tx) {
+        const row = await tx.get('test-external-gates', 'gate-1');
+        if (!row) return null;
+        return {
+          conversationId: main.conversationId,
+          messageKey: 'cond-rollback-1',
+          sourceRef: 'test:rollback-1',
+          text: 'Must roll back',
+        };
+      },
+      async onAppended(tx, message) {
+        await tx.put('test-external-gates', {
+          id: 'gate-1',
+          expectedRevision: 1,
+          value: { status: 'done', messageId: message.messageId },
+        });
+        throw new Error('simulated_on_appended_failure');
+      },
+    }),
+    /simulated_on_appended_failure/,
+  );
+  assert.equal(
+    await conversations.findExternalMessage(owner, main.conversationId, 'cond-rollback-1'),
+    null,
+  );
+  assert.equal((await conversations.snapshot(owner)).messages.length, 0);
+  assert.equal(
+    (await storage.transaction(owner, (tx) => tx.get('test-external-gates', 'gate-1')))?.value
+      .status,
+    'pending',
+  );
+
+  // 3. Happy path commits external message and caller record update atomically in one transaction.
+  const appended = await conversations.appendExternalMessageIf(owner, {
+    async prepare(tx) {
+      const row = await tx.get('test-external-gates', 'gate-1');
+      if (!row || row.value.status !== 'pending') return null;
+      return {
+        conversationId: main.conversationId,
+        messageKey: 'cond-commit-1',
+        sourceRef: 'test:commit-1',
+        text: 'Committed atomically',
+      };
+    },
+    async onAppended(tx, message) {
+      await tx.put('test-external-gates', {
+        id: 'gate-1',
+        expectedRevision: 1,
+        value: { status: 'done', messageId: message.messageId },
+      });
+    },
+  });
+  assert.ok(appended);
+  assert.equal(appended.text, 'Committed atomically');
+  const gateAfter = await storage.transaction(owner, (tx) =>
+    tx.get('test-external-gates', 'gate-1'),
+  );
+  assert.deepEqual(gateAfter?.value, { status: 'done', messageId: appended.messageId });
+  assert.equal((await conversations.snapshot(owner)).messages.length, 1);
 });

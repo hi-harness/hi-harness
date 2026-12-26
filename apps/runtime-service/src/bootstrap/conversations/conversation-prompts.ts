@@ -46,6 +46,22 @@ function withCurrentTime(
 }
 
 /** Apply outer-conversation recall after event material has been resolved. */
+export interface ResidentMemorySnapshot {
+  ids: readonly string[];
+  managedBlock: string;
+  customizedIds: readonly string[];
+}
+
+function readManagedBlock(profile: string) {
+  const begin = '<!-- hh-memory:start -->';
+  const end = '<!-- hh-memory:end -->';
+  const start = profile.indexOf(begin);
+  if (start === -1) return undefined;
+  const finish = profile.indexOf(end, start + begin.length);
+  if (finish === -1) return undefined;
+  return profile.slice(start, finish + end.length);
+}
+
 export async function transformConversationPrompt(
   plugins: Pick<PluginHost, 'transformPrompt'>,
   context: RequestContext,
@@ -54,7 +70,10 @@ export async function transformConversationPrompt(
   memory: {
     followup?: { query: string; reminder: string } | undefined;
     local?: PromptMemoryRecall | Promise<PromptMemoryRecall | undefined> | undefined;
-    residentMemoryIds?: readonly string[] | Promise<readonly string[] | undefined> | undefined;
+    residentMemory?:
+      | ResidentMemorySnapshot
+      | Promise<ResidentMemorySnapshot | undefined>
+      | undefined;
     assessor?: MemoryContextAssessor | undefined;
     recalledTags?: RecalledMemoryTags | undefined;
   } = {},
@@ -74,16 +93,17 @@ export async function transformConversationPrompt(
         .join('\n\n')
     : input.trigger.text;
   const injectMemory = async (pluginRecalls: readonly PromptMemoryRecall[] = []) => {
-    const [local, residentIds] = await Promise.all([memory.local, memory.residentMemoryIds]);
+    const [local, resident] = await Promise.all([memory.local, memory.residentMemory]);
     const userProfile = pack.contextSnapshot?.['USER.md'] ?? '';
-    const excludeMemoryIds =
-      residentIds?.length && userProfile.includes('<!-- hh-memory:start -->')
-        ? new Set(residentIds)
-        : undefined;
+    // A profile edit retires the old guidance even after its managed block disappears.
+    const excludeMemoryIds = new Set(resident?.customizedIds);
+    if (resident?.ids.length && readManagedBlock(userProfile) === resident.managedBlock) {
+      for (const id of resident.ids) excludeMemoryIds.add(id);
+    }
     const dedupedLocal = local
       ? {
           ...local,
-          items: (excludeMemoryIds
+          items: (excludeMemoryIds.size
             ? local.items.filter((item) => !item.memoryId || !excludeMemoryIds.has(item.memoryId))
             : local.items
           ).slice(0, memoryInjectionTopK),
@@ -99,7 +119,7 @@ export async function transformConversationPrompt(
         query: effectiveQuery,
         now: input.trigger.createdAt,
         recalls: [...(dedupedLocal ? [dedupedLocal] : []), ...pluginRecalls],
-        ...(excludeMemoryIds ? { excludeMemoryIds } : {}),
+        excludeMemoryIds,
         ...(recent ? { context: recent } : {}),
         ...(previousMemory ? { previous: previousMemory } : {}),
         ...(memory.assessor ? { assessor: memory.assessor } : {}),
