@@ -235,3 +235,24 @@ dialog.cr-model-dialog {
 .cr-gemini-form .cr-actions {
   margin-top: 0;
 }
+
+.agy-login-step,
+.agy-login-step > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.agy-login-step {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.cr-groups .agy-login-paste {
+  margin-block: 10px 6px;
+}
+.cr-groups .agy-login-error {
+  color: var(--danger);
+  margin-block: 6px 8px;
+  overflow-wrap: anywhere;
+}

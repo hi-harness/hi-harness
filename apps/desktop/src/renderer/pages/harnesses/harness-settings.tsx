@@ -781,9 +781,9 @@ export function HarnessSettingsPanel({
       if ((result || activate) && !connected) throw new Error('harness_start_failed');
       report(
         'success',
-        (kind === 'opencode' && !connected) ||
+        kind === 'antigravity' ||
+          (kind === 'opencode' && !connected) ||
           ((kind === 'dsh' ||
-            kind === 'antigravity' ||
             kind === 'gemini' ||
             kind === 'qwen-code' ||
             kind === 'claude-code') &&
@@ -946,7 +946,11 @@ export function HarnessSettingsPanel({
             ) : checking ? (
               <LoadingLabel>{t('settings.harnessSettings.loading')}</LoadingLabel>
             ) : ready ? (
-              t('settings.harnessSettings.available')
+              t(
+                isAntigravity
+                  ? 'settings.harnessSettings.cliAvailable'
+                  : 'settings.harnessSettings.available',
+              )
             ) : recovering ? (
               t('settings.harnessSettings.preparing')
             ) : installed === false ? (
@@ -1136,7 +1140,7 @@ export function HarnessSettingsPanel({
                           <h2>{harnessLabels[kind]}</h2>
                           {!job && !progress && (
                             <span className={'settings-list-status' + (selectable ? ' ready' : '')}>
-                              {ready && (isGemini || isAntigravity)
+                              {ready && isGemini
                                 ? t('settings.harnessSettings.runtimeConnected')
                                 : statusText}
                               {openCodeVersion && ' · ' + openCodeVersion}

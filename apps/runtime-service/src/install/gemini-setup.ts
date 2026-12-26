@@ -10,6 +10,8 @@ import {
   withPrivateTempDirectory,
 } from '@hi-harness/fs';
 import { createHarness } from '@hi-harness/harness-adapter';
+import { clearStaleAntigravityKey } from './antigravity-auth-state.js';
+import { createAntigravityLogin, loginCommand } from './antigravity-login.js';
 import { localHarnessEnvironment } from '../launch/environment.js';
 
 type GeminiRuntime = 'gemini' | 'antigravity';
@@ -167,8 +169,29 @@ export function createGeminiSetupManager(options: {
   now?: () => number;
 }) {
   const target = options.kind ?? 'gemini';
+  const login = createAntigravityLogin(
+    () => options.discover('antigravity'),
+    async () => {
+      const refresh = () => refreshCredentials(true);
+      const result = writes.then(refresh, refresh);
+      writes = result;
+      await result;
+    },
+  );
   const failureProbeTtlMs = options.failureProbeTtlMs ?? DEFAULT_FAILURE_PROBE_TTL_MS;
   const now = options.now ?? Date.now;
+  async function refreshCredentials(reconcile: boolean) {
+    try {
+      if (reconcile) await clearOverride();
+    } finally {
+      await options.invalidate();
+    }
+  }
+  async function clearOverride() {
+    if (target !== 'antigravity' || process.env.GEMINI_API_KEY?.trim()) return;
+    const saved = await readGeminiCredential(options.directory, target);
+    if (!saved.key && !saved.unreadable) await clearStaleAntigravityKey(homedir());
+  }
   let generation = 0;
   let writes: Promise<unknown> = Promise.resolve();
   let cachedProbe: { signature: string; apiKeyVerified: boolean; expiresAt?: number } | undefined;
@@ -240,6 +263,10 @@ export function createGeminiSetupManager(options: {
       configHome: join((kind === 'gemini' && effectiveEnv.GEMINI_CLI_HOME) || homedir(), '.gemini'),
       ...(savedKey ? { maskedCredential: maskApiKey(savedKey) } : {}),
       ...(unreadable && { savedCredentialUnreadable: true }),
+      ...(kind === 'antigravity' &&
+        entry && {
+          commandHint: loginCommand(entry),
+        }),
       ...(kind === 'gemini' && { commandHint: 'export GEMINI_API_KEY="<your-api-key>"' }),
       canManage,
       localRuntime: options.localRuntime,
@@ -288,28 +315,33 @@ export function createGeminiSetupManager(options: {
 
     // Verification can run concurrently. Serialize only writes so clear never waits
     // for an older network request, even when a secret-store write is already in progress.
-    const commit = async (): Promise<NativeCliActionResult['status']> => {
-      if (key && request !== generation) return 'cancelled';
+    const commit = async (): Promise<Omit<NativeCliActionResult, 'setup'>> => {
+      if (key && request !== generation) return { status: 'cancelled' };
       try {
         await saveGeminiApiKey(options.directory, key, target);
       } catch (error) {
         // Verification can outlive a change to the credential file. Keep unreadable data intact.
-        if (key && isUnreadableCredentialError(error)) return 'failed';
+        if (key && isUnreadableCredentialError(error)) return { status: 'failed' };
         throw error;
       }
       inFlightProbe = undefined;
       cachedProbe = verified;
-      await options.invalidate();
+      try {
+        await refreshCredentials(!key);
+      } catch (error) {
+        if (target !== 'antigravity' || key) throw error;
+        return { status: 'completed', refreshFailed: true };
+      }
       // Later requests cannot cancel a write that has already reached disk.
-      return 'completed';
+      return { status: 'completed' };
     };
     const result = writes.then(commit, commit);
     writes = result;
     return {
-      status: await result,
+      ...(await result),
       setup: await status(target, canManage),
     };
   }
 
-  return { status, configure };
+  return { status, configure, login };
 }

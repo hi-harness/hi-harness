@@ -83,6 +83,18 @@ export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, b
   /** Only present when OpenCode was found but no CLI compatible with the local driver was found. */
   unsupportedOpenCode?: { version: string; managedVersion: string };
 };
+export type AntigravityLoginRequest =
+  | { action: 'check' | 'start' }
+  | { action: 'complete'; flowId: string; answer: string }
+  | { action: 'cancel' | 'status'; flowId: string };
+export type AntigravityLoginResult =
+  | { phase: 'waiting'; flowId: string; url: string }
+  | { phase: 'signedIn'; refreshFailed?: true }
+  | { phase: 'invalid'; reason?: 'format' | 'state' }
+  | {
+      phase: 'required' | 'unverified' | 'failed' | 'expired' | 'cancelled' | 'busy' | 'verifying';
+    };
+
 export interface NativeCliSetupStatus {
   kind: 'dsh' | 'gemini' | 'antigravity';
   installed: boolean;
@@ -107,6 +119,7 @@ export interface NativeCliSetupStatus {
   localRuntime: boolean;
 }
 export interface NativeCliActionResult {
+  refreshFailed?: true;
   status: 'completed' | 'cancelled' | 'started' | 'failed';
   setup: NativeCliSetupStatus;
 }

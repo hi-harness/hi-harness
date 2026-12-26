@@ -1455,6 +1455,30 @@ export const zhCN = {
   'settings.harnessSettings.geminiKeyVerified': '密钥已验证',
   'settings.harnessSettings.geminiKeyUnverified': '密钥未验证',
   'settings.harnessSettings.geminiLoginUnverified': 'CLI 登录状态未验证',
+  'settings.harnessSettings.cliAvailable': 'CLI 可用',
+  'settings.harnessSettings.cliSignedIn': 'CLI 已登录',
+  'settings.harnessSettings.cliRequired': 'CLI 未登录或凭据已过期',
+  'settings.harnessSettings.cliRetry': '无法验证 CLI 登录状态，请检查网络和 CLI 版本后重试。',
+  'settings.harnessSettings.cliFailed': '登录未完成，请重试或在服务主机运行下方命令。',
+  'settings.harnessSettings.cliCheck': '检查登录',
+  'settings.harnessSettings.cliLogin': '登录 Antigravity',
+  'settings.harnessSettings.cliRefreshFailed':
+    '未能刷新 Antigravity 的认证设置，请检查服务主机上的缓存权限，再点击“检查登录”。',
+  'settings.harnessSettings.cliOpen': '打开浏览器登录',
+  'settings.harnessSettings.cliLink': '复制登录链接',
+  'settings.harnessSettings.cliPaste': '粘贴浏览器显示的授权码或回调页面完整链接',
+  'settings.harnessSettings.cliSubmit': '提交完成登录',
+  'settings.harnessSettings.cliCancel': '取消',
+  'settings.harnessSettings.cliVerifying': '正在验证登录…',
+  'settings.harnessSettings.cliStateMismatch':
+    '回调链接与本次登录不匹配。请粘贴从第 1 步打开的页面获取的完整回调链接。',
+  'settings.harnessSettings.cliInvalid': '请输入单行授权码或完整的 Antigravity 回调链接。',
+  'settings.harnessSettings.cliBusy': '已有登录操作正在进行，请稍后重试。',
+  'settings.harnessSettings.cliExpired': '登录已超时，请重新登录。',
+  'settings.harnessSettings.cliSteps': '请在 5 分钟内完成以下两步。请勿分享登录链接或授权码。',
+  'settings.harnessSettings.cliHost': '在服务主机运行此命令登录，然后点击“检查登录”。',
+  'settings.harnessSettings.cliCopy': '复制登录命令',
+  'settings.harnessSettings.modelResponded': '模型已响应',
   'settings.harnessSettings.geminiInferenceUnverified': '尚未测试模型响应',
   'settings.harnessSettings.geminiKeyPreserved': '新密钥验证失败，已保留原密钥。',
   'settings.harnessSettings.geminiSavedKeyHint': '当前已保存密钥：{masked}',
@@ -5626,6 +5650,36 @@ export const en = {
   'settings.harnessSettings.geminiKeyVerified': 'API key verified',
   'settings.harnessSettings.geminiKeyUnverified': 'API key not verified',
   'settings.harnessSettings.geminiLoginUnverified': 'CLI sign-in not verified',
+  'settings.harnessSettings.cliAvailable': 'CLI available',
+  'settings.harnessSettings.cliSignedIn': 'CLI signed in',
+  'settings.harnessSettings.cliRequired': 'CLI signed out or credentials expired',
+  'settings.harnessSettings.cliRetry':
+    'Could not verify CLI sign-in. Check your network and CLI version, then retry.',
+  'settings.harnessSettings.cliFailed':
+    'Sign-in did not finish. Retry or run the command below on the Runtime host.',
+  'settings.harnessSettings.cliCheck': 'Check sign-in',
+  'settings.harnessSettings.cliLogin': 'Sign in to Antigravity',
+  'settings.harnessSettings.cliRefreshFailed':
+    'Could not refresh Antigravity credentials. Check cache permissions on the Runtime host, then select Check sign-in.',
+  'settings.harnessSettings.cliOpen': 'Open browser to sign in',
+  'settings.harnessSettings.cliLink': 'Copy sign-in link',
+  'settings.harnessSettings.cliPaste':
+    'Paste the authorization code or the full callback URL from your browser',
+  'settings.harnessSettings.cliSubmit': 'Submit to finish sign-in',
+  'settings.harnessSettings.cliCancel': 'Cancel',
+  'settings.harnessSettings.cliVerifying': 'Verifying sign-in…',
+  'settings.harnessSettings.cliStateMismatch':
+    'This callback URL doesn’t match the current sign-in. Paste the full URL from the page you opened in step 1.',
+  'settings.harnessSettings.cliInvalid':
+    'Enter a single code or the full Antigravity callback URL.',
+  'settings.harnessSettings.cliBusy': 'Another sign-in operation is in progress. Try again later.',
+  'settings.harnessSettings.cliExpired': 'Sign-in timed out. Start again.',
+  'settings.harnessSettings.cliSteps':
+    'Complete both steps within five minutes. Keep the link and code private.',
+  'settings.harnessSettings.cliHost':
+    'Run this command on the Runtime host, then click Check sign-in.',
+  'settings.harnessSettings.cliCopy': 'Copy sign-in command',
+  'settings.harnessSettings.modelResponded': 'Model responded',
   'settings.harnessSettings.geminiInferenceUnverified': 'Model response not tested',
   'settings.harnessSettings.geminiKeyPreserved':
     'Could not verify the new API key. Your saved key was kept.',
