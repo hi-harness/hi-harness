@@ -41,6 +41,7 @@ test('runtime delegation guidance reports only the current runtime and uses bene
     ['pi', 'Pi'],
     ['antigravity', 'Antigravity'],
     ['gemini', 'Gemini CLI'],
+    ['mimo', 'Xiaomi MiMo Code'],
     ['dsh', 'DeepSeek Harness'],
     ['custom-harness', 'custom-harness'],
     ['  custom-trimmed  ', 'custom-trimmed'],

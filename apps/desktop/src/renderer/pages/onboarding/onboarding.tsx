@@ -104,6 +104,7 @@ function needsProfileProbe(kind: RuntimeKind) {
     kind === 'dsh' ||
     kind === 'claude-code' ||
     kind === 'gemini' ||
+    kind === 'mimo' ||
     kind === 'antigravity' ||
     kind === 'qwen-code'
   );
@@ -463,12 +464,12 @@ function AgentSelection({
       }
     | undefined
   >(scan.current?.codexResult);
-  const [drawer, setDrawer] = useState<'codex' | 'claude-code'>();
+  const [drawer, setDrawer] = useState<'codex' | 'claude-code' | 'mimo'>();
   const [more, setMore] = useState(false);
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  const [recheckingClaude, setRecheckingClaude] = useState(false);
+  const [recheckingTerminalLogin, setRecheckingTerminalLogin] = useState(false);
   const [codexAction, setCodexAction] = useState<
     'install' | 'login' | 'choose' | 'local' | 'logout'
   >();
@@ -651,6 +652,7 @@ function AgentSelection({
             'opencode',
             'antigravity',
             'gemini',
+            'mimo',
             'claude-code',
             'dsh',
             'qwen-code',
@@ -720,8 +722,8 @@ function AgentSelection({
       if (desktopIdentity() !== identity) return;
       setMore(false);
       setQuery('');
-      if (kind === 'claude-code' && !wasInstalled) {
-        setDrawer('claude-code');
+      if ((kind === 'claude-code' || kind === 'mimo') && !wasInstalled) {
+        setDrawer(kind);
         setInstalled((current) => {
           if (current[kind] !== false) return current;
           const next = { ...current };
@@ -804,23 +806,23 @@ function AgentSelection({
       setCodexError(t('settings.onboarding.setupIsUnconfirmedCheckThe'));
     }
   }
-  async function recheckClaudeCode() {
+  async function recheckTerminalLogin() {
     if (
       reconnecting ||
       busy ||
       loading ||
-      recheckingClaude ||
+      recheckingTerminalLogin ||
       (!!codexAction && codexAction !== 'login')
     )
       return;
     const currentIdentity = desktopIdentity();
-    setRecheckingClaude(true);
+    setRecheckingTerminalLogin(true);
     try {
-      await client.harnessInstallation('claude-code');
+      await client.harnessInstallation(drawer === 'mimo' ? 'mimo' : 'claude-code');
     } catch {
       // Continue into the standard onboarding recheck so failures surface through the scan.
     } finally {
-      setRecheckingClaude(false);
+      setRecheckingTerminalLogin(false);
     }
     if (desktopIdentity() === currentIdentity) recheck();
   }
@@ -922,7 +924,9 @@ function AgentSelection({
         !missing &&
         !repair &&
         ((nativeCodex && !!codex && codex.state !== 'missing') ||
-          (kind === 'claude-code' && installed[kind] === true && !!installed.canManage));
+          ((kind === 'claude-code' || kind === 'mimo') &&
+            installed[kind] === true &&
+            !!installed.canManage));
       const expanded = configurable && drawer === kind && !checking && !pending;
       function statusText() {
         if (progress) return setupLabel(progress);
@@ -962,7 +966,10 @@ function AgentSelection({
           else void connect(kind);
         } else if (signIn && windowsCliLogin) {
           void configureCodex('login');
-        } else if (configurable && (kind === 'claude-code' || kind === 'codex')) {
+        } else if (
+          configurable &&
+          (kind === 'claude-code' || kind === 'mimo' || kind === 'codex')
+        ) {
           setDrawer(expanded ? undefined : kind);
         } else if (canConnect) void connect(kind);
       }
@@ -1051,16 +1058,26 @@ function AgentSelection({
                 </>
               ) : (
                 <>
-                  <p>{t('settings.harnessSettings.claudeCodeSignIn')}</p>
+                  <p>
+                    {t(
+                      kind === 'mimo'
+                        ? 'settings.harnessSettings.mimoSignIn'
+                        : 'settings.harnessSettings.claudeCodeSignIn',
+                    )}
+                  </p>
                   <div className="gd-cli">
-                    <CliCode>{installed.claudeCodeLoginCommand ?? 'claude auth login'}</CliCode>
+                    <CliCode>
+                      {kind === 'mimo'
+                        ? (installed.mimoLoginCommand ?? 'mimo auth login')
+                        : (installed.claudeCodeLoginCommand ?? 'claude auth login')}
+                    </CliCode>
                     <Button
                       size="sm"
                       variant="ghost"
-                      isDisabled={!canRescan || recheckingClaude}
-                      onPress={() => void recheckClaudeCode()}
+                      isDisabled={!canRescan || recheckingTerminalLogin}
+                      onPress={() => void recheckTerminalLogin()}
                     >
-                      {recheckingClaude ? (
+                      {recheckingTerminalLogin ? (
                         <LoadingLabel>{t('settings.onboarding.checking')}</LoadingLabel>
                       ) : (
                         t('settings.onboarding.checkAgain')

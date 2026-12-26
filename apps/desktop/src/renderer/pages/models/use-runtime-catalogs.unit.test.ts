@@ -317,9 +317,19 @@ test('catalogs render immediately from localStorage cache without loading spinne
     assert.equal(second.getSnapshot().catalogs.get('codex')?.loading, false);
     assert.equal(second.getSnapshot().catalogs.get('codex')?.items[0]?.id, 'cached-model');
 
+    const stale = finishRefresh;
+    second.invalidateCatalogs();
+    const fresh = second.ensureCatalog('codex');
     finishRefresh([{ id: 'fresh-model', name: 'Fresh Model', source: 'native' }]);
+    await fresh;
+    stale([{ id: 'obsolete', name: 'Obsolete', source: 'native' }]);
     await pending;
     assert.equal(second.getSnapshot().catalogs.get('codex')?.items[0]?.id, 'fresh-model');
+    second.invalidateCatalogs();
+    const reopened = second.ensureCatalog('codex');
+    assert.equal(second.getSnapshot().catalogs.get('codex')?.items[0]?.id, 'fresh-model');
+    finishRefresh([]);
+    await reopened;
   } finally {
     Object.defineProperty(globalThis, 'localStorage', {
       configurable: true,

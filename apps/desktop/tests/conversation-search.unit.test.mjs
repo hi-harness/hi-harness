@@ -229,6 +229,7 @@ async function checkOpeningRetry(mode, superseded = false) {
   const exp = {};
   new Function('require', 'exports', outputText)((id) => {
     if (id === '@hi-harness/contracts/chat-attachment') return { CHAT_ATTACHMENT_MAX_PER_MESSAGE };
+    if (id === './sidechat-create.js') return loadRendererModule('pages/chat/sidechat-create.ts');
     if (id.endsWith('attachment-drafts.js')) return { AttachmentDrafts: 'AttachmentDrafts' };
     if (id.endsWith('attachments.js'))
       return {

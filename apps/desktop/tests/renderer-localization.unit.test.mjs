@@ -20,6 +20,8 @@ const nonInterfaceText = new Map([
       '页面启动埋点上报失败',
     ]),
   ],
+  // This search keyword works regardless of the interface language.
+  ['runtime-labels.ts', new Set(['小米'])],
   ['onboarding.tsx', new Set(['我最近主要在忙： 接下来最重要的是： 希望 hi harness 帮我：'])],
   [
     'message-references.ts',

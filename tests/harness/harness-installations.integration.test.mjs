@@ -16,6 +16,7 @@ import {
   probeHarness,
   probeHarnessVersion,
 } from '../../apps/runtime-service/dist/install/harness-tools.js';
+import { mimoRelease } from '../../apps/runtime-service/dist/install/mimo.js';
 import { createDshSetupManager } from '../../apps/runtime-service/dist/install/dsh-setup.js';
 import {
   applyGeminiAuthEnvironment,
@@ -500,6 +501,127 @@ test('Antigravity discovery requires an ACP peer handshake', async (t) => {
     await probeHarness('antigravity', { command: process.execPath, args: [mockAcp, 'acp'] }),
     '1.5.27',
   );
+});
+
+test('MiMo discovery skips incompatible ACP peers before a compatible OpenCode handshake', async (t) => {
+  const root = await temporary(t);
+  const mock = new URL(
+    '../../packages/harness-driver-mimo/tests/fixtures/mock-acp.mjs',
+    import.meta.url,
+  );
+  const dirs = [];
+  for (const flag of ['--wrong-protocol', '--no-http', '--no-recovery', '--working']) {
+    const dir = join(root, flag);
+    dirs.push(dir);
+    await mkdir(dir);
+    const binary = join(dir, cliName('mimo'));
+    const cli = await cliFixture(
+      `process.argv.splice(-1, 0, '${flag}'); import(${JSON.stringify(mock.href)})`,
+    );
+    await writeFile(binary, cli, { mode: 0o700 });
+  }
+  usePath(t, ...dirs);
+  const manager = createHarnessInstallations(root, root);
+  assert.deepEqual(await manager.discover('mimo', true), {
+    command: join(dirs.at(-1), cliName('mimo')),
+    args: [],
+    version: '0.1.15',
+  });
+});
+
+test('MiMo installs and discovers the same CPU and libc variant', async () => {
+  for (const [platform, arch, avx2, musl, expected] of [
+    ['linux', 'x64', true, false, 'linux-x64'],
+    ['linux', 'x64', false, false, 'linux-x64-baseline'],
+    ['linux', 'x64', true, true, 'linux-x64-musl'],
+    ['linux', 'x64', false, true, 'linux-x64-baseline-musl'],
+    ['linux', 'arm64', false, false, 'linux-arm64'],
+    ['linux', 'arm64', false, true, 'linux-arm64-musl'],
+    ['win32', 'x64', true, false, 'windows-x64'],
+    ['win32', 'x64', false, false, 'windows-x64-baseline'],
+    ['win32', 'arm64', false, false, 'windows-arm64'],
+    ['darwin', 'x64', true, false, 'darwin-x64'],
+    ['darwin', 'x64', false, false, 'darwin-x64-baseline'],
+    ['darwin', 'arm64', false, false, 'darwin-arm64'],
+  ]) {
+    let cpuChecks = 0;
+    const release = await mimoRelease(platform, arch, {
+      systemRoot: 'Windows',
+      alpine: async () => false,
+      cpuInfo: async () => {
+        cpuChecks++;
+        return avx2 ? 'flags : sse avx2 bmi' : 'flags : avx avx512f';
+      },
+      command: async (file) => {
+        if (file.endsWith('ldd')) {
+          if (musl) throw Object.assign(new Error('ldd'), { stderr: 'musl libc' });
+          return 'ldd (GNU libc) 2.36';
+        }
+        cpuChecks++;
+        return platform === 'win32' ? (avx2 ? 'True' : 'False') : avx2 ? '1' : '0';
+      },
+    });
+    assert.equal(cpuChecks, arch === 'x64' ? 1 : 0);
+    const name = '@mimo-ai/mimocode-' + expected;
+    const bin = platform === 'win32' ? 'mimo.exe' : 'mimo';
+    const installed = [];
+    const command = await release.install('stage', async (node, root, packages) => {
+      installed.push({ node, root, packages });
+    });
+    assert.deepEqual(installed, [
+      { node: process.execPath, root: 'stage', packages: [name + '@0.1.15'] },
+    ]);
+    assert.equal(command, join('stage', 'node_modules', name, 'bin', bin));
+    const entries = [...release.entries('managed')];
+    assert.equal(entries[0], join('managed', 'node_modules', name, 'bin', bin));
+    assert.equal(entries.length, avx2 ? 2 : 1);
+    if (avx2)
+      assert.equal(
+        entries[1],
+        join('managed', 'node_modules', name.replace('x64', 'x64-baseline'), 'bin', bin),
+      );
+  }
+});
+
+test('MiMo avoids incompatible packages when host probes fail', async () => {
+  const failed = async () => {
+    throw new Error('probe unavailable');
+  };
+  const probe = { systemRoot: 'Windows', alpine: failed, cpuInfo: failed, command: failed };
+  assert.equal(await mimoRelease('linux', 'x64', probe), undefined);
+  assert.equal(await mimoRelease('linux', 'arm', probe), undefined);
+  assert.equal(await mimoRelease('freebsd', 'x64', probe), undefined);
+  for (const [platform, overrides, suffix] of [
+    ['linux', { alpine: async () => true }, 'linux-x64-baseline-musl'],
+    ['linux', { command: async () => 'ldd (Ubuntu GLIBC 2.35)' }, 'linux-x64-baseline'],
+    ['win32', {}, 'windows-x64-baseline'],
+    ['darwin', {}, 'darwin-x64-baseline'],
+  ]) {
+    const release = await mimoRelease(platform, 'x64', { ...probe, ...overrides });
+    const bin = platform === 'win32' ? 'mimo.exe' : 'mimo';
+    assert.deepEqual(
+      [...release.entries('root')],
+      [join('root', 'node_modules', '@mimo-ai/mimocode-' + suffix, 'bin', bin)],
+    );
+    await assert.rejects(release.install('stage', failed), /probe unavailable/);
+  }
+});
+
+test('MiMo entry checks find compatible managed binaries without launching them', async (t) => {
+  const dir = await temporary(t);
+  usePath(t, dir);
+  const manager = createHarnessInstallations(dir, dir);
+  const release = await mimoRelease(process.platform, process.arch);
+  assert.ok(release);
+  for (const version of ['0.1.15', '0.1.14']) {
+    const root = join(dir, 'harnesses', 'tools', 'mimo-' + version + '-managed');
+    // A baseline binary remains usable when moving to an AVX2-capable machine.
+    const command = [...release.entries(root)].at(-1);
+    await mkdir(dirname(command), { recursive: true });
+    await writeFile(command, 'fixture', { mode: 0o700 });
+    assert.equal(await manager.hasEntry('mimo'), true);
+    await rm(command);
+  }
 });
 
 test('Gemini discovery requires an ACP peer handshake', async (t) => {

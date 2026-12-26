@@ -5,7 +5,7 @@ import { isLocalExecutableFile } from '@hi-harness/fs';
 import { homedir } from 'node:os';
 import {
   acpEntryIdentity,
-  claudeCodeLoginCommand,
+  terminalLoginCommand,
   openCodeTransport,
   qwenCodeSignInCommand,
   harnessKinds,
@@ -678,6 +678,20 @@ async function startWithProvider(
   const privateGatewayLocal =
     !config.gateway.publicUrl &&
     ['localhost', '127.0.0.1', '::1'].includes(config.gateway.host ?? '127.0.0.1');
+  // Direct and Hub are separate listeners. Only a private, single-owner base Gateway
+  // can authorize use of the service host's files.
+  const hostOwner =
+    privateGatewayLocal &&
+    !dependencies.authenticate &&
+    config.accounts.length === 1 &&
+    config.accounts[0]?.manageHarnesses === true
+      ? config.accounts[0]
+      : undefined;
+  // Keep use of native CLI credentials restricted to the configured local identity.
+  async function canUseHostHistory(scope: DataScope) {
+    if (!hostOwner || hostOwner.tenantId !== scope.tenantId) return false;
+    return (await activeLocalAccount(hostOwner)).accountId === scope.accountId;
+  }
   const canManageHost = async (credential: string): Promise<boolean> => {
     if (dependencies.authenticate) return false;
     return config.accounts.some(
@@ -1321,6 +1335,10 @@ async function startWithProvider(
           voiceCallSecrets,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),
           sharedProfiles: true,
+          canUseHostCredentials: async (request) =>
+            request.principalId === request.scope.accountId &&
+            !request.delegationRef &&
+            canUseHostHistory(request.scope),
           ...(dependencies.harnessInstallations
             ? { harnessInstallations: dependencies.harnessInstallations }
             : {}),
@@ -2825,20 +2843,6 @@ async function startWithProvider(
       },
     });
     let stopping: Promise<void> | undefined;
-    // Direct and Hub are separate listeners. Only a private, single-owner base Gateway
-    // can authorize use of the service host's files.
-    const hostOwner =
-      privateGatewayLocal &&
-      !dependencies.authenticate &&
-      config.accounts.length === 1 &&
-      config.accounts[0]?.manageHarnesses === true
-        ? config.accounts[0]
-        : undefined;
-    // Keep use of OpenCode credentials restricted to the configured local identity.
-    async function canUseHostHistory(scope: DataScope) {
-      if (!hostOwner || hostOwner.tenantId !== scope.tenantId) return false;
-      return (await activeLocalAccount(hostOwner)).accountId === scope.accountId;
-    }
     async function canReferenceHostFiles(request: RequestContext) {
       const { scope, principalId } = request;
       if (!hostOwner || principalId !== scope.accountId || request.delegationRef) return false;
@@ -2938,6 +2942,7 @@ async function startWithProvider(
                 kind === 'dsh' ||
                 kind === 'claude-code' ||
                 kind === 'opencode' ||
+                kind === 'mimo' ||
                 kind === 'qwen-code'
               )
                 await nativeRuntime?.runtimes.invalidateManagedEntry(
@@ -2948,7 +2953,9 @@ async function startWithProvider(
                 await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
               status[kind] = Boolean(entry && !entry.unsupportedOpenCode);
               if (kind === 'claude-code' && entry && canManage)
-                status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
+                status.claudeCodeLoginCommand = terminalLoginCommand(entry);
+              if (kind === 'mimo' && entry && canManage)
+                status.mimoLoginCommand = terminalLoginCommand(entry);
               if (kind === 'qwen-code' && entry && canManage)
                 status.qwenCodeSignInCommand = qwenCodeSignInCommand(entry);
               if (kind === 'opencode' && entry?.version && !entry.unsupportedOpenCode) {
@@ -2965,7 +2972,7 @@ async function startWithProvider(
         async install(kind) {
           const before = kind === 'codex' ? await installs.discover(kind) : undefined;
           const entry = await installs.install(kind);
-          if (kind === 'claude-code')
+          if (kind === 'claude-code' || kind === 'mimo')
             await nativeRuntime?.runtimes.invalidateManagedEntry(
               kind,
               await acpEntryIdentity(entry),

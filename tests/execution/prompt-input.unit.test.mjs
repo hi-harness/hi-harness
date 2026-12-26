@@ -9,6 +9,17 @@ import {
 } from '../../packages/contracts/dist/chat-attachment.js';
 import { preparePromptInput } from '../../packages/execution/dist/prompt-input.js';
 
+test('Windows attachment paths round-trip through the chat wire format', () => {
+  const link = attachmentMarkdown({
+    path: 'D:\\agent\\.hh-attachments\\a1\\notes #1.md',
+    name: 'notes #1.md',
+    kind: 'file',
+  });
+  assert.deepEqual(extractAttachmentLinks(link).attachments, [
+    { kind: 'file', name: 'notes #1.md', path: 'D:/agent/.hh-attachments/a1/notes #1.md' },
+  ]);
+});
+
 test('preparePromptInput gates image resource links on imageResourceLinks capability', async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), 'hh-prompt-input-'));
   t.after(() => rm(workspace, { recursive: true, force: true }));

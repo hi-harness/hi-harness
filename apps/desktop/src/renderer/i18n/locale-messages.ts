@@ -3158,6 +3158,8 @@ export const zhCN = {
   'desktop.chat.directory': '目录',
   'desktop.chat.accessScope': '授权范围',
   'desktop.chat.requestApproval': '请求批准',
+  'desktop.chat.mimoAskHint':
+    'MiMo 原生策略可能直接允许联网（如 webfetch）。仅当 MiMo 请求审批时才会询问。hi harness 工具另行审批。',
   'desktop.chat.requestApprovalHint': '编辑外部文件和使用互联网时始终询问',
   'desktop.chat.antigravityAcceptEdits': '自动批准编辑',
   'desktop.chat.antigravityAcceptEditsHint': '自动允许工作区内的文件编辑，其他操作仍按原有规则审批',
@@ -3179,6 +3181,9 @@ export const zhCN = {
   'desktop.chat.imageInputUnsupported': '当前执行器不支持此图片输入。',
   'desktop.chat.historySummaryOnlyNotice': '正在续接原生会话；此前的历史聊天原文未导入。',
   'desktop.chat.quota': '模型额度已用完，请换一个可用模型',
+  'desktop.chat.noOutput': '模型未返回内容，也没有成功完成工具调用。',
+  'desktop.chat.mimoSignInHint':
+    '请检查 MiMo Code 的登录状态和模型服务商配置。如需登录，请在运行 Runtime 的电脑上执行 mimo auth login。',
   'desktop.chat.authorization': '模型授权失败，请检查模型凭据或访问权限',
   'desktop.chat.rateLimit': '模型请求受到限流，请稍后重试或换一个模型',
   'desktop.chat.contextLength': '会话内容超出模型容量，请缩短输入或换一个模型',
@@ -3587,6 +3592,9 @@ export const zhCN = {
   'settings.runtime.pi': '使用已配置的模型，也可以添加新模型。',
   'settings.runtime.openclaw': '安装后连接 OpenClaw 网关。',
   'settings.runtime.gemini': '使用 Google 账号登录，或配置 API Key。',
+  'settings.runtime.mimo': '沿用小米 MiMo Code 的服务商和模型设置。仅在可信目录中运行。',
+  'settings.harnessSettings.mimoSignIn':
+    '如需登录，请在运行 Runtime 的电脑上打开终端并执行以下命令。检测到 CLI 不代表登录成功。',
   'settings.runtime.qwen-code': '沿用 Qwen Code 的配置，并在终端完成登录或 /auth。',
   'settings.runtime.opencode': '连接服务主机上的 OpenCode，沿用已有凭据。',
   'settings.runtime.antigravity': '安装后使用 Google 账号登录。',
@@ -7493,6 +7501,8 @@ export const en = {
   'desktop.chat.directory': 'Directory',
   'desktop.chat.accessScope': 'Access scope',
   'desktop.chat.requestApproval': 'Request approval',
+  'desktop.chat.mimoAskHint':
+    'MiMo can allow network access (such as webfetch) without asking. You see a prompt only when MiMo requests approval. hi harness tools have separate approval rules.',
   'desktop.chat.requestApprovalHint':
     'Always ask before editing external files or using the internet',
   'desktop.chat.antigravityAcceptEdits': 'Accept edits',
@@ -7521,6 +7531,9 @@ export const en = {
   'desktop.chat.historySummaryOnlyNotice':
     'Continuing the native session. Earlier transcript messages are not imported.',
   'desktop.chat.quota': 'Model quota reached. Select another available model.',
+  'desktop.chat.noOutput': 'The model returned no reply and completed no tool calls.',
+  'desktop.chat.mimoSignInHint':
+    'Check your MiMo Code sign-in and model provider settings. To sign in, run mimo auth login on the Runtime host.',
   'desktop.chat.authorization':
     'Model authentication failed. Check the model credentials and access.',
   'desktop.chat.rateLimit':
@@ -7957,6 +7970,10 @@ export const en = {
   'settings.runtime.pi': 'Use an existing model or add a new one.',
   'settings.runtime.openclaw': 'Connect to the OpenClaw gateway after installation.',
   'settings.runtime.gemini': 'Sign in with Google or configure an API key.',
+  'settings.runtime.mimo':
+    'Use your Xiaomi MiMo Code provider and model settings. Run only in trusted directories.',
+  'settings.harnessSettings.mimoSignIn':
+    'If sign-in is required, run this command in a terminal on the Runtime host. CLI detection does not verify sign-in.',
   'settings.runtime.qwen-code':
     'Reuse Qwen Code configuration and complete sign-in or /auth in a terminal.',
   'settings.runtime.opencode':

@@ -224,6 +224,10 @@ const permissionLabels = {
     hint: 'desktop.chat.fullAccessHint',
   },
 } as const;
+const mimoPermissionLabels = {
+  ...permissionLabels,
+  ask: { ...permissionLabels.ask, hint: 'desktop.chat.mimoAskHint' },
+} as const;
 const antigravityPermissionLabels = {
   ask: { ...permissionLabels.ask, hint: 'desktop.chat.antigravityAskHint' },
   auto: {
@@ -1008,7 +1012,12 @@ export function ChatView({
     errorText(error) ||
     (showRuntimeErrorInChat && runtimeFailure !== missingAssistant ? runtimeError : '');
   const historyKind = chat?.purpose === 'history' ? chat.kind : undefined;
-  const permissions = chat?.kind === 'antigravity' ? antigravityPermissionLabels : permissionLabels;
+  const permissions =
+    chat?.kind === 'antigravity'
+      ? antigravityPermissionLabels
+      : chat?.kind === 'mimo'
+        ? mimoPermissionLabels
+        : permissionLabels;
   const runHistoryList = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setVisibleRunCount(30);
@@ -3839,6 +3848,11 @@ export function ChatView({
                     ? t('desktop.chat.runFailedHint')
                     : t('desktop.chat.incompleteOutcome')}
               </strong>
+              {chat.kind === 'mimo' &&
+                (chat.failureReason === 'model_no_output' ||
+                  chat.failureReason === 'model_authorization_failed') && (
+                  <span>{t('desktop.chat.mimoSignInHint')}</span>
+                )}
               {!hasCurrentFeed && toolNotice && <span>{toolNotice}</span>}
               {!hasCurrentFeed && chat.runId && (
                 <button className="pill" onClick={() => openRun(chat.runId!)}>
@@ -4080,9 +4094,15 @@ export function ChatView({
                 <Icon name="plus" />
               </button>
               {chat &&
-                (['codex', 'pi', 'claude-code', 'antigravity', 'gemini', 'qwen-code'].includes(
-                  chat.kind,
-                ) ||
+                ([
+                  'codex',
+                  'pi',
+                  'claude-code',
+                  'antigravity',
+                  'gemini',
+                  'mimo',
+                  'qwen-code',
+                ].includes(chat.kind) ||
                   (chat.kind === 'opencode' && !!chat.permission)) && (
                   <PermissionMenu
                     label={t('desktop.chat.permission', {
@@ -4101,7 +4121,7 @@ export function ChatView({
                     onOpen={() => setFullConfirm(false)}
                   >
                     {(close) =>
-                      (chat.kind === 'pi' || chat.kind === 'opencode'
+                      (chat.kind === 'pi' || chat.kind === 'opencode' || chat.kind === 'mimo'
                         ? (['ask', 'full'] as const)
                         : (['ask', 'auto', 'full'] as const)
                       ).map((level) => (

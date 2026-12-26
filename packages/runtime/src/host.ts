@@ -611,6 +611,7 @@ export function createRuntimeHost(
     },
   ) => {
     const profile = authorized(context, requested.profileId);
+    if (profile.authorizeAccess) await profile.authorizeAccess(context);
     if (requested.kind !== profile.kind || requested.hostId !== profile.hostId)
       throw new Error('runtime_profile_mismatch');
     const selected =
@@ -695,13 +696,62 @@ export function createRuntimeHost(
       });
       connections.set(key, connection);
     }
+    if (profile.authorizeAccess) {
+      const current = await connection;
+      await profile.authorizeAccess(context);
+      if (connections.get(key) !== connection || !current.isCurrent() || current.closing)
+        return connectionFor(context, requested, selection);
+    }
     return connection;
   };
+
+  // The binding belongs to a session, but access belongs to the current caller.
+  // Never cache an authorization decision (or the caller) on the shared facade.
+  function forCaller(context: RequestContext, id: string, adapter: RuntimeAdapter): RuntimeAdapter {
+    const check = profiles.get(id)?.authorizeAccess;
+    if (!check) return adapter;
+    const request = structuredClone(context);
+    const guarded = async <T>(action: () => T | Promise<T>) => {
+      await check(request);
+      return action();
+    };
+    return {
+      ...adapter,
+      capabilities: (handle) => guarded(() => adapter.capabilities(handle)),
+      createSession: (input) => guarded(() => adapter.createSession(input)),
+      ...(adapter.updateSessionModel && {
+        updateSessionModel: (session, pack) =>
+          guarded(() => adapter.updateSessionModel!(session, pack)),
+      }),
+      ...(adapter.updateSessionSystemPrompt && {
+        updateSessionSystemPrompt: (session, pack) =>
+          guarded(() => adapter.updateSessionSystemPrompt!(session, pack)),
+      }),
+      send: (input) => guarded(() => adapter.send(input)),
+      steer: (handle, text, options) => guarded(() => adapter.steer(handle, text, options)),
+      interrupt: (handle) => guarded(() => adapter.interrupt(handle)),
+      respondApproval: (handle, ref, decision) =>
+        guarded(() => adapter.respondApproval(handle, ref, decision)),
+      ...(adapter.respondUserInput && {
+        respondUserInput: (handle, ref, answers) =>
+          guarded(() => adapter.respondUserInput!(handle, ref, answers)),
+      }),
+      reconcile: (handle) => guarded(() => adapter.reconcile(handle)),
+      ...(adapter.reconcilePersisted && {
+        reconcilePersisted: (handle) => guarded(() => adapter.reconcilePersisted!(handle)),
+      }),
+      async *observe(handle, after) {
+        await check(request);
+        yield* adapter.observe(handle, after);
+      },
+      closeSession: (session) => guarded(() => adapter.closeSession(session)),
+    };
+  }
   const acquire: ConfiguredRuntimeHost['acquire'] = async (context, requested, selection) => {
     const connection = await connectionFor(context, requested, selection);
     const adapter = connection.adapter;
     const cached = facades.get(adapter);
-    if (cached) return cached;
+    if (cached) return forCaller(context, requested.profileId, cached);
     const prefix = connectionKey(context, requested.profileId) + '\n';
     async function releaseIdleConnection() {
       if (
@@ -783,7 +833,7 @@ export function createRuntimeHost(
       },
     };
     facades.set(adapter, facade);
-    return facade;
+    return forCaller(context, requested.profileId, facade);
   };
   async function closeCachedConnection(key: string, connection: RuntimeConnection) {
     const attempt = desktopDefaults.get(key);
@@ -1244,6 +1294,7 @@ export function createRuntimeHost(
       const key = readOptions.parentThreadId
         ? cachePrefix(context, profileId) + 'sidechat:' + readOptions.parentThreadId
         : undefined;
+      if (profile.authorizeAccess) await profile.authorizeAccess(context);
       const writer = key ? connections.get(key) : undefined;
       const prepared = await writer;
       if (prepared?.closing) await prepared.closing;
@@ -1278,6 +1329,8 @@ export function createRuntimeHost(
             // Only use a connection whose startup promise has already settled.
             const connection = await Promise.race([current, undefined]);
             if (!connection || connection.closing || !connection.isCurrent()) return unavailable;
+            const profile = authorized(context, profileId);
+            if (profile.authorizeAccess) await profile.authorizeAccess(context);
             const limits = await connection.harness.readRateLimits();
             if (connections.get(key) !== current || connection.closing || !connection.isCurrent())
               return unavailable;
@@ -1339,7 +1392,8 @@ export function createRuntimeHost(
     boundSessionAdapter(context, id, runtimeSessionId) {
       authorized(context, id);
       const owner = sessionAdapters.get(connectionKey(context, id) + '\n' + runtimeSessionId);
-      return owner && facades.get(owner);
+      const adapter = owner && facades.get(owner);
+      return adapter && forCaller(context, id, adapter);
     },
     desktopDefaultStatus(context, id) {
       const profile = authorized(context, id);
@@ -1368,6 +1422,10 @@ export function createRuntimeHost(
       const native = connection.harness.canListModels ? await connection.harness.listModels() : [];
       const nativeReady = performance.now();
       const registered = (await options.modelRegistry?.list(context, modelTarget(profile))) ?? [];
+      if (profile.authorizeAccess) {
+        await profile.authorizeAccess(context);
+        if (!connection.isCurrent()) throw unavailable();
+      }
       options.onModelDiscovery?.(id, {
         requestId: context.requestId,
         connectionMs: connected - start,

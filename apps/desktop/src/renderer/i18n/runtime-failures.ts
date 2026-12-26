@@ -4,6 +4,7 @@ import type { MessageKey } from './locale-messages.js';
 export const failureMessages: Record<RuntimeFailureReason, MessageKey> = {
   model_quota_exhausted: 'desktop.chat.quota',
   model_authorization_failed: 'desktop.chat.authorization',
+  model_no_output: 'desktop.chat.noOutput',
   model_rate_limited: 'desktop.chat.rateLimit',
   model_tools_require_responses: 'desktop.chat.modelToolsRequireResponses',
   model_tool_regex_unsupported: 'desktop.chat.modelToolRegexUnsupported',

@@ -6,6 +6,7 @@ const runtimeLabels: Readonly<Record<string, string>> = {
   pi: 'Pi',
   antigravity: 'Antigravity',
   gemini: 'Gemini CLI',
+  mimo: 'Xiaomi MiMo Code',
   dsh: 'DeepSeek Harness',
 };
 

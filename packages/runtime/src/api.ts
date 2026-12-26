@@ -48,6 +48,8 @@ export interface RuntimeHost {
 }
 
 export interface RuntimeProfileConfiguration extends RuntimeProfile {
+  /** Recheck host-owned resources whose authorization can change without a scope change. */
+  authorizeAccess?(context: RequestContext): Promise<void>;
   /** Set by the built-in desktop Codex assembly for its unqualified connection. */
   desktopDefaultConnection?: boolean;
   /** SDK tool calls on the built-in local connections carry their owning binding. */

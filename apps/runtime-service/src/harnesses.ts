@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { isHhHistory, isRuntimeKind, dataScopeKey } from '@hi-harness/contracts';
+import {
+  type RequestContext,
+  ApplicationError,
+  isHhHistory,
+  isRuntimeKind,
+  dataScopeKey,
+} from '@hi-harness/contracts';
 import {
   createHarness,
   harnessModelProtocols,
@@ -77,7 +83,7 @@ function configureRuntimeProfile(
     configured.kind === 'opencode' && configured.options.transport === 'acp'
       ? configured.options
       : undefined;
-  function piSessionDir(context: import('@hi-harness/contracts').RequestContext) {
+  function piSessionDir(context: RequestContext) {
     if (configured.kind !== 'pi' || !configured.historyDirectory)
       throw new Error('pi_history_directory_required');
     const key = JSON.stringify([
@@ -102,6 +108,7 @@ function configureRuntimeProfile(
       | 'claude-code'
       | 'opencode'
       | 'gemini'
+      | 'mimo'
       | 'qwen-code',
     native: { command?: string; commandArgs?: readonly string[]; env?: NodeJS.ProcessEnv },
     missingCliError = (): Error => new Error('harness_cli_missing'),
@@ -147,7 +154,11 @@ function configureRuntimeProfile(
       commandArgs.push('--no-daemon');
     return {
       ...launch,
-      ...(kind === 'dsh' || kind === 'claude-code' || kind === 'opencode' || kind === 'qwen-code'
+      ...(kind === 'dsh' ||
+      kind === 'claude-code' ||
+      kind === 'opencode' ||
+      kind === 'mimo' ||
+      kind === 'qwen-code'
         ? { entryIdentity: await acpEntryIdentity(selected, { kind, env: baseEnv }) }
         : {}),
       command: selected.command,
@@ -164,11 +175,18 @@ function configureRuntimeProfile(
       entry,
       installations: options.harnessInstallations,
     });
+  // MiMo reads the OS user's credentials. A guest claim can change ownership
+  // without changing the account ID used in the connection key.
+  async function authorizeAccess(context: RequestContext) {
+    if (!(await options.canUseHostCredentials?.(context)))
+      throw new ApplicationError('forbidden', 'runtime_profile_forbidden');
+  }
   const protocols = configured.kind === 'registered' ? [] : harnessModelProtocols(configured.kind);
   const sidechatForks =
     configured.kind === 'registered' ? registeredForks : harnessSidechatForks(configured.kind);
   return {
     ...base,
+    ...(configured.kind === 'mimo' && { authorizeAccess }),
     ...(sidechatForks && { sidechatForks }),
     managedCredentials:
       !!geminiRoot && (configured.kind === 'antigravity' || configured.kind === 'gemini'),
@@ -179,6 +197,7 @@ function configureRuntimeProfile(
         : (configured.kind === 'codex' ||
             configured.kind === 'antigravity' ||
             configured.kind === 'gemini' ||
+            configured.kind === 'mimo' ||
             configured.kind === 'qwen-code' ||
             configured.kind === 'claude-code' ||
             configured.kind === 'dsh') &&
@@ -189,10 +208,12 @@ function configureRuntimeProfile(
             (configured.kind === 'qwen-code' && configured.options.command === 'qwen'))),
     ...((configured.kind === 'dsh' ||
       configured.kind === 'gemini' ||
+      configured.kind === 'mimo' ||
       configured.kind === 'qwen-code' ||
       openCodeAcp) && {
       deferSessionCreation: true,
     }),
+    ...(configured.kind === 'mimo' && { permissionModes: ['ask', 'full'] as const }),
     ...(openCodeAcp && { permissionModes: ['ask', 'full'] as const, reportsChildSessions: true }),
     ...(openCodeAcp && nativeHistory && { useConversationTranscript: true }),
     modelProtocols: protocols,
@@ -202,6 +223,7 @@ function configureRuntimeProfile(
       configured.kind === 'pi' ||
       configured.kind === 'antigravity' ||
       configured.kind === 'gemini' ||
+      configured.kind === 'mimo' ||
       configured.kind === 'qwen-code' ||
       configured.kind === 'claude-code' ||
       configured.kind === 'dsh' ||
@@ -214,7 +236,9 @@ function configureRuntimeProfile(
     ...(source && { referenceSource: source }),
     ...(configured.kind === 'pi' || openCodeAcp ? { defaultPermission: 'ask' as const } : {}),
     ...(configured.kind === 'antigravity' ? { defaultPermission: 'ask' as const } : {}),
-    ...(configured.kind === 'gemini' || configured.kind === 'qwen-code'
+    ...(configured.kind === 'gemini' ||
+    configured.kind === 'mimo' ||
+    configured.kind === 'qwen-code'
       ? { defaultPermission: 'ask' as const }
       : {}),
     ...(configured.kind === 'codex' &&
@@ -314,6 +338,7 @@ function configureRuntimeProfile(
     ...(configured.kind === 'codex' ||
     configured.kind === 'dsh' ||
     configured.kind === 'claude-code' ||
+    configured.kind === 'mimo' ||
     configured.kind === 'qwen-code'
       ? { artifactRoot: configured.options.cwd }
       : configured.kind === 'opencode'
@@ -338,6 +363,7 @@ function configureRuntimeProfile(
           configured.kind === 'registered' ||
           configured.kind === 'antigravity' ||
           configured.kind === 'gemini' ||
+          configured.kind === 'mimo' ||
           configured.kind === 'qwen-code' ||
           configured.kind === 'claude-code' ||
           configured.kind === 'dsh'
@@ -516,14 +542,17 @@ function configureRuntimeProfile(
               ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
               : {}),
           });
-        } else if (config.kind === 'claude-code') {
-          const { entryIdentity: identity, ...resolved } = await entry(
-            'claude-code',
-            config.options,
-          );
+        } else if (config.kind === 'claude-code' || config.kind === 'mimo') {
+          // Direct factories (such as event dispatch) do not go through connectionFor.
+          if (config.kind === 'mimo') await authorizeAccess(trusted);
+          const managedWorkspace = options.isManagedWorkspace;
+          const { entryIdentity: identity, ...resolved } = await entry(config.kind, config.options);
           entryIdentity = identity;
-          harness = createHarness('claude-code', {
+          harness = createHarness(config.kind, {
             ...config.options,
+            ...(config.kind === 'mimo' && managedWorkspace
+              ? { isManagedWorkspace: (cwd: string) => managedWorkspace(trusted, cwd) }
+              : {}),
             ...resolved,
             ...(options.shellEnvironment
               ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }

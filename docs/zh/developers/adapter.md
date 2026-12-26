@@ -22,6 +22,31 @@ Codex 在续聊和创建分支时会继承原线程的工具声明。如果旧�
 
 直接在原旁聊中继续即可，无需改写历史。读取记忆时请使用本轮召回提供的标签或明确的记忆路径。已过期的标签仍然失效。
 
+## 通过 ACP 接入小米 MiMo Code
+
+在构建清单中选择 `mimo`。Runtime 在配置的可信目录或已授权的主聊、Goal 工作区中启动 `mimo acp`，通过标准输入输出通信。CLI 管理凭据。如需登录，在 Runtime 主机上执行 `mimo auth login`。下面的示例只读取原生模型目录，不发送提示词。
+
+```ts
+const harness = createHarness('mimo', { cwd: trustedWorkspace });
+try {
+  const models = await harness.listModels();
+  console.log(models.find((model) => model.isDefault)?.id);
+} finally {
+  await harness.dispose();
+}
+```
+
+保留包含服务商的完整模型 ID。会话未指定模型时沿用原生默认值，切换时通过 ACP 应用受支持的变更。恢复时传入保存的会话回执及匹配的选项。断线可能导致执行结果未知，不要自动重发这一轮。详见 [Runtime 设置](../reference/runtimes.md)。
+
+### 单独验证 MiMo
+
+1. 在临时工作区只启用 MiMo。新建旁聊，不选模型，发送一条带唯一标记的消息。再开一个旁聊，等目录加载后再发送。两次都应使用原生默认模型。另开旁聊，明确选择其他模型。终端切换服务商后，重新检查 Runtime 并打开模型列表，确认旧服务商的模型已消失。
+2. 记录首个旁聊的原生会话 ID 和消息数。本轮完成后退出桌面端并停止对应 Runtime。使用同一数据目录重启两者，打开原旁聊，发送不同的追问。确认 ACP 加载原 ID，保留模型选择，且只新增一次提示请求。返回其他 ID 时应拒绝恢复。
+3. 用模拟端在收到请求后、返回结果前断开连接。确认本轮结果未知，系统没有自动重放，立即重试也没有第二次发送。先核对原回执和工具操作产生的实际影响，再判断能否另发新请求。结果仍不确定时不要重复操作。
+4. 在询问模式下分别模拟原生允许、询问和拒绝，只有询问应产生审批请求。再单独测试 hi harness 计数工具，拒绝一次应保持零次执行，另发一次请求并批准后应只增加一次。
+
+`packages/harness-driver-mimo/tests/driver.integration.test.mjs` 和 `tests/harness/sidechat-runtimes.e2e.test.mjs` 用模拟端验证 ACP 和 Runtime 重启。真实服务商推理和桌面端完整重启需单独手验。
+
 ## OpenCode 2.x 和 DeepSeek Harness 的运行时指令
 
 这两个 ACP 驱动会将 `systemPrompt` 随原生用户消息发送。确认投递后，后续回合和 OpenCode 分支会沿用这份指令。检测到上下文压缩成功后，驱动会在下一轮请求中重新发送当前指令。

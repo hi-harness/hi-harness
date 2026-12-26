@@ -45,6 +45,7 @@ const labels: Record<string, string> = {
   antigravity: 'Antigravity',
   pi: 'Pi',
   gemini: 'Gemini CLI',
+  mimo: 'Xiaomi MiMo Code',
   'qwen-code': 'Qwen Code',
   dsh: 'DeepSeek Harness',
 };

@@ -20,10 +20,20 @@ import { attachmentMarkdown } from '../../packages/contracts/dist/chat-attachmen
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
 import { createChatClient } from '../../packages/client-sdk/dist/index.js';
 
+const mockMiMo = fileURLToPath(
+  new URL('../../packages/harness-driver-mimo/tests/fixtures/mock-acp.mjs', import.meta.url),
+);
 const peer = fileURLToPath(
   new URL('../../packages/harness-adapter/tests/fixtures/acp-agent.mjs', import.meta.url),
 );
-async function startClient(t, root, profiles, harnessInstallations, sessions) {
+async function startClient(
+  t,
+  root,
+  profiles,
+  harnessInstallations,
+  sessions,
+  manageHarnesses = !!harnessInstallations,
+) {
   const runtimeConfigPath = join(root, 'profiles.json');
   await writeFile(runtimeConfigPath, JSON.stringify({ profiles, sessions }));
   const token = 'acp-test-token-for-local-gateway';
@@ -36,9 +46,7 @@ async function startClient(t, root, profiles, harnessInstallations, sessions) {
       runtimeConfigPath,
       storage: { dataRoot: root },
       agent: { config: { workspaceRoot: join(root, 'agents') } },
-      accounts: [
-        { tenantId: 'test', accountId: 'owner', token, manageHarnesses: !!harnessInstallations },
-      ],
+      accounts: [{ tenantId: 'test', accountId: 'owner', token, manageHarnesses }],
     },
   );
   const start = () => startRuntimeService(config, { harnessInstallations });
@@ -69,6 +77,134 @@ async function startClient(t, root, profiles, harnessInstallations, sessions) {
     goalDirectory: (id) => join(service.storage.databasePath, '..', '..', 'goals', id),
   };
 }
+
+async function startMiMoMain(t) {
+  const root = await mkdtemp(join(tmpdir(), 'hh-mimo-main-'));
+  const client = await startClient(
+    t,
+    root,
+    [
+      {
+        kind: 'mimo',
+        profileId: 'mimo',
+        cwd: root,
+        command: process.execPath,
+        commandArgs: [mockMiMo],
+      },
+    ],
+    undefined,
+    { main: { toolNames: [] } },
+    true,
+  );
+  const { conversationId } = await client.main('mimo');
+  const dir = join(await client.workspace(), '.hh-attachments', 'notes');
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, 'notes.md');
+  await writeFile(path, 'Sample');
+  return { client, conversationId, path };
+}
+
+test('MiMo Main keeps the configured model for the attachment and switches for the follow-up', async (t) => {
+  const { client, conversationId, path } = await startMiMoMain(t);
+  const reply = async (text, key, n) => {
+    await client.send(conversationId, text, key);
+    return t.waitFor(
+      async () => {
+        const snap = await client.get(conversationId);
+        assert.equal(snap.status, 'succeeded', snap.failureReason);
+        const answers = snap.messages.filter((m) => m.role === 'assistant');
+        assert.equal(answers.length, n);
+        return JSON.parse(answers.at(-1).text);
+      },
+      { timeout: 12000, interval: 100 },
+    );
+  };
+  const first = await reply(
+    'Inspect\n\n' + attachmentMarkdown({ path, name: 'notes.md', kind: 'file' }),
+    'mimo-main-one',
+    1,
+  );
+  assert.ok(first.types.includes('resource_link'));
+  assert.equal(first.model, 'native/default');
+  await client.selectRuntime(conversationId, { profileId: 'mimo', model: { id: 'native/other' } });
+  const next = await reply('Follow up', 'mimo-main-two', 2);
+  assert.equal(next.sessionId, first.sessionId);
+  assert.equal(next.model, 'native/other');
+});
+
+test('MiMo Main reports silent and unauthorized turns and recovers on a new message', async (t) => {
+  const { client, conversationId, path } = await startMiMoMain(t);
+  for (const [key, text, reason] of [
+    [
+      'file',
+      'MIMO_EMPTY\n\n' + attachmentMarkdown({ path, name: 'notes.md', kind: 'file' }),
+      'model_no_output',
+    ],
+    ['text', 'MIMO_EMPTY', 'model_no_output'],
+    ['auth', 'MIMO_401', 'model_authorization_failed'],
+    ['next', 'MIMO_RECOVER', undefined],
+  ]) {
+    const previous = (await client.get(conversationId)).runId;
+    await client.send(conversationId, text, 'mimo-turn-' + key);
+    await t.waitFor(
+      async () => {
+        const snap = await client.get(conversationId);
+        assert.ok(snap.runId && snap.runId !== previous);
+        assert.equal(snap.kind, 'mimo');
+        assert.equal(snap.status, reason ? 'failed' : 'succeeded');
+        assert.equal(snap.failureReason, reason);
+        assert.equal(snap.messages.filter((m) => m.role === 'assistant').length, reason ? 0 : 1);
+        assert.doesNotMatch(JSON.stringify(snap), /private-provider-error/);
+      },
+      { timeout: 10000, interval: 100 },
+    );
+  }
+});
+
+test('MiMo as the only profile publishes Goal progress and completes the Goal through MCP', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-mimo-goal-'));
+  const client = await startClient(
+    t,
+    root,
+    [
+      {
+        kind: 'mimo',
+        profileId: 'mimo',
+        cwd: root,
+        command: process.execPath,
+        commandArgs: [mockMiMo],
+      },
+    ],
+    undefined,
+    { goal: { toolNames: ['goals_publish_progress', 'goals_edit', 'request_output'] } },
+    true,
+  );
+  const { goalId, revision } = await client.followGoal({
+    title: 'Review',
+    description: 'Complete the fixture review.',
+  });
+  const { conversationId } = await client.goalConversation(goalId, 'mimo');
+  await client.send(
+    conversationId,
+    'MIMO_GOAL ' + JSON.stringify({ goalId, revision }),
+    'mimo-progress',
+  );
+  await t.waitFor(
+    async () => {
+      const snap = await client.get(conversationId);
+      assert.equal(snap.status, 'succeeded', snap.failureReason);
+      assert.equal(
+        (await client.goal(goalId)).state,
+        'achieved',
+        JSON.stringify(snap.messages.map((m) => m.text)),
+      );
+      assert.ok(snap.messages.some((m) => m.role === 'assistant' && m.text === 'Review complete'));
+    },
+    { timeout: 12000, interval: 100 },
+  );
+  const { items } = await client.progress(goalId);
+  assert.ok(items.some((item) => item.summary === 'The fixture finished the review.'));
+});
 
 const antigravityMock = fileURLToPath(
   new URL('../../packages/harness-driver-antigravity/tests/fixtures/mock-acp.mjs', import.meta.url),

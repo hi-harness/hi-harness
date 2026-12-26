@@ -3,11 +3,25 @@ import test from 'node:test';
 import type { SidechatWorkspace } from '@hi-harness/contracts';
 import {
   createSidechatDraft,
+  firstSidechatModel,
   readySidechatSources,
   sidechatCreateSources,
   type DraftClient,
   type ReadinessClient,
 } from './sidechat-create.js';
+
+test('MiMo first send leaves the native default implicit before and after discovery', () => {
+  const models = [
+    { id: 'native/other', name: 'Other', source: 'native' },
+    { id: 'native/default', name: 'Default', source: 'native', isDefault: true },
+  ] as const;
+  const selected = { id: 'native/other' };
+  for (const catalog of [undefined, models]) {
+    assert.equal(firstSidechatModel('mimo', undefined, catalog), undefined);
+    assert.deepEqual(firstSidechatModel('mimo', selected, catalog), selected);
+  }
+  assert.deepEqual(firstSidechatModel('gemini', undefined, models), selected);
+});
 
 type Sources = SidechatWorkspace['sources'];
 const source = (profileId: string, kind: string) =>
