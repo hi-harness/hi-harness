@@ -12,6 +12,9 @@ import {
   type EgoLiteStatusCache,
 } from '../pages/harnesses/ego-lite-install.js';
 import { ComputerUseAccessPanel } from '../pages/settings/computer-use-access.js';
+import { GatewaySwitcher } from '../pages/settings/gateway-switcher.js';
+import { useGateway, remoteGateway } from '../host/gateway-state.js';
+import { GatewaySettingsPanel } from '../pages/settings/gateway-settings.js';
 import { AccountAvatar, accountDisplayName } from '../pages/accounts/account-avatar.js';
 import { OverlayPresence } from '../ui/overlay-presence.js';
 import { isModelUsagePage } from '../pages/models/model-usage-navigation.js';
@@ -195,7 +198,7 @@ function useInstalledStatus(runtimeOpen: boolean) {
   const [status, setStatus] = useState<InstalledDesktopStatus>();
   const bridge = desktopBridge();
   useEffect(() => {
-    if (!bridge) return;
+    if (!bridge || remoteGateway()) return;
     let active = true;
     let statusRequest = 0;
     let liveProgress: CodexCliProgress | null | undefined;
@@ -1388,6 +1391,8 @@ function PersonalAgentApp({
     agentId: agent.agentId,
   };
   const channelAuthorization = useChannelAuthorization();
+  const gateway = useGateway();
+  const [addingGateway, setAddingGateway] = useState(false);
   const connectionScope = JSON.stringify([
     account.tenantId,
     account.accountId,
@@ -1676,6 +1681,17 @@ function PersonalAgentApp({
     restoredDraft ? { text: restoredDraft } : undefined,
   );
   const [additions, setAdditions] = useState<{ goalId: string | null; text: string }[]>([]);
+  function hasUnsentDraft() {
+    // Embedded composers and chats without a conversation ID keep a view-local draft.
+    return (
+      composerDrafts.hasDraftOutside() ||
+      Boolean(
+        mainDraft?.text.trim() ||
+          additions.length ||
+          document.querySelector('form[data-unsent-draft]'),
+      )
+    );
+  }
   function consumeAddition(addition: { text: string }) {
     setAdditions((pending) => pending.filter((item) => item !== addition));
   }
@@ -1862,6 +1878,7 @@ function PersonalAgentApp({
     if (!chatsPinned && sessionDrawerRef.current?.contains(document.activeElement)) {
       sessionToggleRef.current?.focus();
     }
+    setAddingGateway(false);
     setSettingsPage(null);
     setPage(next);
     if (next === 'todo') setItemsOpened(true);
@@ -1911,6 +1928,7 @@ function PersonalAgentApp({
   }
   function closeSettings() {
     setOpenCodexRepair(false);
+    setAddingGateway(false);
     setSettingsPage(null);
     history.replaceState(null, '', '#' + page);
   }
@@ -2287,6 +2305,7 @@ function PersonalAgentApp({
             scope={scope}
             countSlot={runtimeCountSlot}
             isolation={
+              !gateway.remote &&
               !hasSetup(session.account.providerId) &&
               !workbenchEnabled &&
               (typeof installedStatus?.codexIsolation === 'boolean' ? (
@@ -2785,6 +2804,19 @@ function PersonalAgentApp({
         <ModelUsagePanel page={settingsPage} onNavigate={navigate} />
       )}
       {settingsPage === 'output-rules' && <OutputRulesSettings key={connectionScope} />}
+      {settingsPage === 'gateways' && (
+        <GatewaySettingsPanel
+          hasDraft={hasUnsentDraft}
+          key={connectionScope}
+          status={gateway.status}
+          onCodex={() => {
+            navigate('runtime');
+            setOpenCodexRepair(true);
+          }}
+          onModelsChanged={() => setModelSettingsRevision((v) => v + 1)}
+          focusAdd={addingGateway}
+        />
+      )}
       {settingsPage === 'devices' && (
         <MultiDeviceAccessSettings
           key={connectionScope}
@@ -2797,6 +2829,7 @@ function PersonalAgentApp({
       {settingsPage === 'activity' && (
         <IngestionPanel
           key={connectionScope}
+          remote={gateway.remote}
           goals={goals}
           onOpenMain={() => navigate('chat')}
           onOpenProgress={() => navigate('updates')}
@@ -3003,7 +3036,18 @@ function PersonalAgentApp({
           </aside>
         </div>
       </SessionColumn>
-      <main className="app-main">
+      <main
+        className="app-main"
+        data-gateway-row={page !== 'chat' || chatTarget.kind !== 'main' ? '' : undefined}
+      >
+        <GatewaySwitcher
+          hasDraft={hasUnsentDraft}
+          gateway={gateway}
+          manage={(add) => {
+            setAddingGateway(add);
+            navigate('gateways');
+          }}
+        />
         <InstalledStatus
           warnings={installedStatus?.settingsAvailable ? installedStatus.warnings : []}
           codexWarning={installedStatus?.codexWarning}

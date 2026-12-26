@@ -126,7 +126,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         request.setValue(selected.agentId, forHTTPHeaderField: "X-Agent-Id")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 30
-        let (data, response) = try await transport.session.data(for: request)
+        let (data, response) = try await transport.session(for: request.url).data(for: request)
         guard expectedIdentity == identity.revision else { throw BridgeError(code: "identity_changed") }
         guard let response = response as? HTTPURLResponse, response.statusCode == 200,
               data.count <= maxBytes, let mime = response.value(forHTTPHeaderField: "Content-Type") else { throw BridgeError(code: "plugin_asset_unavailable") }
@@ -140,6 +140,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
 
     func requestData(_ path: String, post: Bool, body: Any? = nil, archive: Data? = nil, expectedDigest: String? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false, timeout: TimeInterval? = nil) async throws -> (Data, HTTPURLResponse) {
         let version = identity.revision
+        let startupRead = !post && (path == "/v1/status" || path == "/v1/auth/providers" || path.hasPrefix("/v1/auth/session"))
         var request = CollectorApp.request(config, path)
         let pluginPackageRequest = post && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")
         let deviceManagementRequest =
@@ -166,9 +167,9 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
             let canAuthorizeHost: Bool
             #if HH_DESKTOP_DEV
             let host = URL(string: config.url)?.host
-            canAuthorizeHost = ownsManagementTarget(config) || host == "127.0.0.1" || host == "::1" || host == "localhost"
+            canAuthorizeHost = ownsManagementTarget(config) || active.local || host == "127.0.0.1" || host == "::1" || host == "localhost"
             #else
-            canAuthorizeHost = ownsManagementTarget(config)
+            canAuthorizeHost = ownsManagementTarget(config) || active.local
             #endif
             if canAuthorizeHost {
                 if !active.local {
@@ -183,6 +184,10 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         let dshInstall = post && path == "/v1/harness-installations/dsh/install"
         if let timeout = timeout ?? progressTimeout {
             request.timeoutInterval = timeout
+        } else if startupRead {
+            request.timeoutInterval = 8
+        } else if !post && !pluginPackageRequest {
+            request.timeoutInterval = 30
         } else if pluginPackageRequest {
             request.timeoutInterval = 1900
         } else if dshInstall {
@@ -197,7 +202,9 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
             request.setValue("application/zip", forHTTPHeaderField: "Content-Type")
             request.setValue(expectedDigest, forHTTPHeaderField: path.hasPrefix("/v1/themes/") ? "X-HH-Asset-Expected-Digest" : "X-HH-Pet-Expected-Digest")
         }
-        let (data, response) = try await transport.session.data(for: request)
+        let (data, response) = try await (startupRead
+            ? transport.boundedData(request, limit: 1_048_576, includeErrorBody: true)
+            : transport.session(for: request.url).data(for: request))
         guard version == identity.revision else { throw BridgeError(code: "identity_changed") }
         guard let response = response as? HTTPURLResponse else { throw BridgeError(code: "service_unavailable") }
         guard (200..<300).contains(response.statusCode) else {

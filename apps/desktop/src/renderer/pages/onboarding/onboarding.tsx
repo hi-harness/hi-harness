@@ -1,4 +1,6 @@
 import { WorkBuddySetup } from '../harnesses/workbuddy-setup.js';
+import { CodexRemoteAccount } from '../harnesses/codex-remote-account.js';
+import { remoteGateway } from '../../host/gateway-state.js';
 import { warnOnboardingStyle } from '../settings/assistant-style.js';
 import { Button } from '@heroui/react/button';
 import { FeedbackToast } from '../../ui/result-toast.js';
@@ -70,6 +72,7 @@ async function onboardingCodexStatus() {
   const status = await client.codexInstallation(true);
   const signedIn = !['unknown', 'signedOut'].includes(status.loginStatus);
   return {
+    remoteStatus: status,
     state: !status.currentVersion
       ? ('missing' as const)
       : signedIn || !status.requiresLocalLogin
@@ -442,7 +445,7 @@ function AgentSelection({
 }) {
   const bridge = useRef(desktopCodexBridge()).current;
   const list = useSetupScrollFade();
-  const { reconnecting } = useSyncExternalStore(
+  const { reconnecting, terminal } = useSyncExternalStore(
     runtimeConnection.subscribe,
     runtimeConnection.getSnapshot,
   );
@@ -456,6 +459,7 @@ function AgentSelection({
   >(scan.current?.installed ?? {});
   const [codex, setCodex] = useState<
     | {
+        remoteStatus?: Awaited<ReturnType<typeof client.codexInstallation>>;
         state: 'ready' | 'missing' | 'failed' | 'login';
         detail: string;
         canInstall: boolean;
@@ -1061,7 +1065,22 @@ function AgentSelection({
                       <CliCode inline>{codex.version}</CliCode>
                     </div>
                   )}
-                  {codexAction === 'login' ? (
+                  {remoteGateway() ? (
+                    !installed.canManage ? (
+                      <p>
+                        {t(loading ? 'settings.gateways.loading' : 'settings.gateways.restricted')}
+                      </p>
+                    ) : codex.remoteStatus?.deviceAuthSupported ? (
+                      <CodexRemoteAccount
+                        status={codex.remoteStatus}
+                        busy={blocked}
+                        checking={loading}
+                        refresh={() => void refreshCodex().catch(() => {})}
+                      />
+                    ) : (
+                      <p>{t('settings.gateways.networkHint')}</p>
+                    )
+                  ) : codexAction === 'login' ? (
                     <div role="status" className="gd-wait">
                       <LoadingSpinner />
                       {t('settings.codexAccount.waitBrowser')}
@@ -1146,15 +1165,17 @@ function AgentSelection({
             size="sm"
             variant="ghost"
             className="gd-rescan"
-            isDisabled={!canRescan}
-            onPress={() => void checkAgain()}
+            isDisabled={!terminal && !canRescan}
+            onPress={() => (terminal ? runtimeConnection.reconnect() : void checkAgain())}
           >
-            {loading || reconnecting ? <LoadingSpinner /> : <Icon name="refresh" />}
-            {reconnecting
-              ? t('desktop.chat.reconnecting')
-              : loading
-                ? t('settings.onboarding.checking')
-                : t('settings.onboarding.checkAgain')}
+            {!terminal && (loading || reconnecting) ? <LoadingSpinner /> : <Icon name="refresh" />}
+            {terminal
+              ? t('desktop.chat.reconnect')
+              : reconnecting
+                ? t('desktop.chat.reconnecting')
+                : loading
+                  ? t('settings.onboarding.checking')
+                  : t('settings.onboarding.checkAgain')}
           </Button>
         </div>
         <div className="gd-find">
