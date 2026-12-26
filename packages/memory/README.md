@@ -126,3 +126,5 @@ Wiki 按已提交的 SQLite 记录版本发布。增删改和整理在事务中�
 ## 召回实验
 
 [LoCoMo amb120 会话加权消融](evals/amb120-session-weight/README.zh-CN.md)记录了粗排 Top50、端到端 Pass@1 和逐题变化，附可离线核对的数据与命令。该实验不改变 Runtime 默认配置。
+
+[跨会话个性化回放](evals/personalization-timeline/README.md)用合成消息验证长期偏好、职责、归属、更正与遗忘，并记录生成、召回、上下文、工具读取及回复的证据。
