@@ -11,6 +11,7 @@ import type {
   ComputerUseAppGrant,
   AgentView,
   ChatSendReceipt,
+  MessageQuoteInput,
   ChatSnapshot,
   ConversationRun,
   ConversationView,
@@ -75,6 +76,7 @@ export interface ChatTransport {
   ): Promise<unknown>;
   connect?(options: SyncOptions): SyncConnection;
 }
+export type ChatQuoteInput = MessageQuoteInput & { comment?: string };
 export interface ChatSendReceiptOptions {
   response: 'receipt';
   displayText?: string;
@@ -195,6 +197,14 @@ export function chatAttachmentContentPath(attachmentId: string): string {
   return '/v1/chat/attachments/' + encodeURIComponent(attachmentId) + '/content';
 }
 
+function messageQuoteFields(quotes: readonly ChatQuoteInput[], visibleText: string) {
+  if (!quotes.length) return {};
+  // V1 validates quote keys strictly, even when the comment is blank.
+  const { comment, ...quote } = quotes[0]!;
+  if (quotes.length === 1 && !comment?.trim() && visibleText.trim()) return { quote };
+  return { quotes };
+}
+
 export function createChatClient(transport: ChatTransport, options?: { includeEvents?: boolean }) {
   const subscriptions = new Set<ChatSubscription>();
   let closed = false;
@@ -234,7 +244,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     clientMessageId: string,
     options: ChatSendReceiptOptions,
     references?: import('@hi-harness/contracts').MessageReference[],
-    quote?: import('@hi-harness/contracts').MessageQuoteInput,
+    quotes?: readonly ChatQuoteInput[],
     eventReference?: import('@hi-harness/contracts').MessageEventReference,
     attachmentIds?: string[],
   ): Promise<ChatSendReceipt>;
@@ -244,35 +254,46 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     clientMessageId: string,
     displayText?: string,
     references?: import('@hi-harness/contracts').MessageReference[],
-    quote?: import('@hi-harness/contracts').MessageQuoteInput,
+    quotes?: readonly ChatQuoteInput[],
     eventReference?: import('@hi-harness/contracts').MessageEventReference,
     attachmentIds?: string[],
   ): Promise<ChatSnapshot>;
-  function send(
+  async function send(
     id: string,
     text: string,
     clientMessageId: string,
     display?: string | ChatSendReceiptOptions,
     references?: import('@hi-harness/contracts').MessageReference[],
-    quote?: import('@hi-harness/contracts').MessageQuoteInput,
+    quotes: readonly ChatQuoteInput[] = [],
     eventReference?: import('@hi-harness/contracts').MessageEventReference,
     attachmentIds?: string[],
   ) {
     const receipt = display !== null && typeof display === 'object';
     const displayText = receipt ? display.displayText : display;
-    return request<ChatSnapshot | ChatSendReceipt>(
-      path(id) + '/messages' + (receipt ? '?response=receipt' : ''),
-      'POST',
-      {
+    if (!Array.isArray(quotes)) throw new TypeError('Expected an array of message quotes');
+    const fields = messageQuoteFields(quotes, displayText ?? text);
+    const useV2 = 'quotes' in fields;
+    const base = useV2 ? '/v1/chat/v2/conversations/' + encodeURIComponent(id) : path(id);
+    const route = base + '/messages' + (receipt ? '?response=receipt' : '');
+    try {
+      return await request<ChatSnapshot | ChatSendReceipt>(route, 'POST', {
         text,
         clientMessageId,
         ...(displayText == null ? {} : { displayText }),
         ...(eventReference === undefined ? {} : { eventReference }),
         ...(references === undefined ? {} : { references }),
-        ...(quote ? { quote } : {}),
+        ...fields,
         ...(attachmentIds?.length ? { attachmentIds } : {}),
-      },
-    );
+      });
+    } catch (error) {
+      // Desktop bridges can surface the gateway code as the error message.
+      let code = error instanceof Error ? error.message : error;
+      if (typeof error === 'object' && error !== null && 'code' in error) code = error.code;
+      if (useV2 && code === 'not_found') {
+        throw new Error('runtime_upgrade_required', { cause: error });
+      }
+      throw error;
+    }
   }
   return {
     goalDraft: (id: string) => request<{ text: string }>(goalPath(id) + '/edit-draft'),

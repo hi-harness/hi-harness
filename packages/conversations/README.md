@@ -150,6 +150,8 @@ followupDraftIds 与可压缩的动态上下文基线分离：候选草稿随 Ru
 
 chat.append / steer 接收当前会话的可选 quote，整条引用从授权后的历史读取，选区使用显式选中文字。服务端与桌面端共用消息引用资格判断，尚未完成的当前轮回复不可引用，已有 Codex 历史回复无需绑定 hi harness Run 即可引用。引用冻结后经版本化 Prompt 与新正文进入既有交付链，quote / displayText 沿消息账本保存，旁聊合并原生历史时也沿用已保存的正文与引用。幂等身份包含引用，旧键换引用拒绝；未知结果不重发。
 
+`chat.append` 的 V1 和 V2 引用消息都需要非空白的可见正文。批注不能代替正文。V2 请求将有序引用快照保存在 `MessageView.quotes`，将编译后的 Prompt 保存在 `text`，将可见正文保存在 `displayText`。引用、批注和顺序参与原有 `deliver` 幂等校验。写入消息时将首条快照同时保存在 `quote`，供旧 Runtime 读取和复制旁聊。这个兼容字段不参与 V2 请求指纹计算。V1 继续使用 `quote`，旧记录无需迁移。
+
 内部回执可用空 displayText 隐去 ChatSnapshot 中的气泡；完整正文仍留在会话账本与模型输入，不影响唤醒、来源和去重。非空 displayText 仍提供展示文案。
 
 目标页面变更提醒由发送方显式设置 displayText=""，与其它内部回执共用隐藏约定；system/platform 仅表示消息来源，空闲暂存或活动 Run 的 steer 均不自动决定可见性。聊天投影不按来源标识或 system-reminder 正文过滤。旧记录未设置空 displayText 时仍按原展示规则读取，不批量重写历史。

@@ -791,7 +791,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
           clientMessageId,
           undefined,
           references?.length ? references : undefined,
-          quote,
+          quote ? [quote] : undefined,
           undefined,
           attachmentIds?.length ? attachmentIds : undefined,
         );

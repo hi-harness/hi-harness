@@ -195,6 +195,8 @@ export interface RuntimeHistoryPage {
     id: string;
     role: 'user' | 'assistant';
     text: string;
+    /** Ordered quotes on a locally saved transcript resumed in a sidechat. */
+    quotes?: import('./message-quote.js').MessageQuote[];
     createdAt?: string;
     nativeRunId?: string;
   }[];

@@ -16,7 +16,7 @@ import { routeRuntime } from './runtime-routes.js';
 import { routeMemoryStore } from './memory-routes.js';
 import type { GatewayServices } from './ports.js';
 import { requestContext, type GatewayRequest } from './nest-context.js';
-import { featureRouteTemplate } from './route-template.js';
+import { chatMessagesV2Path, featureRouteTemplate } from './route-template.js';
 
 const digest = (value: string) => createHash('sha256').update(value).digest();
 export function createApplicationHandler(
@@ -41,10 +41,9 @@ export function createApplicationHandler(
       }
       return;
     }
-    const template = featureRouteTemplate(
-      request.method ?? '',
-      new URL(request.url ?? '/', 'http://localhost').pathname,
-    );
+    const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
+    const v2Messages = request.method === 'POST' && chatMessagesV2Path.test(pathname);
+    const template = featureRouteTemplate(request.method ?? '', pathname);
     if (template) request.routeTemplate = template;
     const send = (status: number, value: unknown) => {
       if (
@@ -321,7 +320,10 @@ export function createApplicationHandler(
         else send(202, services.diagnostics.startUpload(context, await body(request)));
         return;
       }
-      url.pathname = url.pathname.replace(/^\/v1\/chat\//, '/v1/');
+      url.pathname = url.pathname.replace(
+        v2Messages ? /^\/v1\/chat\/v2\// : /^\/v1\/chat\//,
+        '/v1/',
+      );
       const parts = url.pathname.split('/').filter(Boolean);
       if (
         await withModelUsageSource(context, 'user', () =>
@@ -331,6 +333,7 @@ export function createApplicationHandler(
         return;
       if (
         await routeRuntime(services, context, url, request, response, body, {
+          v2Messages,
           directAccess: Boolean(options?.directAccess || request.deviceSession),
         })
       )
@@ -579,6 +582,7 @@ export function createApplicationHandler(
           : isPrivateTempDirectoryError(error)
             ? error.code
             : 'unavailable';
+      if (v2Messages && code === 'not_found') return send(404, { error: 'resource_not_found' });
       send(
         code === 'invalid_input' || code === 'invalid_request'
           ? 400

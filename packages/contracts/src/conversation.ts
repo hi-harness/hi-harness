@@ -48,6 +48,7 @@ export interface MessageView {
   transcriptOnly?: true;
   references?: import('./session-reference.js').MessageReference[];
   quote?: import('./message-quote.js').MessageQuote;
+  quotes?: import('./message-quote.js').MessageQuote[];
   eventReference?: import('./event.js').MessageEventReference;
   createdAt: string;
   originRunId?: string;

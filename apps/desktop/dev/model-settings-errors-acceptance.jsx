@@ -245,6 +245,46 @@ async function verifyChatFeedback(language) {
     await act(async () => input.dispatchEvent(enter));
     if (sent.length !== 2 || sent[0] !== 'One more thing' || sent[1] !== 'Follow up with Enter')
       throw Error('Click and Enter should each send one follow-up to the running chat');
+
+    const quote = (index) =>
+      act(async () => {
+        const label = t('desktop.quotes.quoteMessage');
+        document.querySelectorAll(`.message-actions [aria-label="${label}"]`)[index].click();
+      });
+    await setDraft('Compare both');
+    await quote(1);
+    await quote(0);
+    const attempts = [];
+    let reply = Promise.withResolvers();
+    client.send = (_chat, _text, _id, _display, _references, quotes) => {
+      attempts.push(quotes.map((q) => q.messageId));
+      return reply.promise;
+    };
+    await act(async () => expectAction('arrow').click());
+    await setDraft('Temporary edit');
+    await setDraft('');
+    await act(async () => reply.reject(Error('runtime_upgrade_required')));
+    if (
+      drafts.get(chat.conversationId).text !== 'Compare both' ||
+      !document.querySelector('.draft-quote-count') ||
+      document.querySelector('.sent-quote') ||
+      !document.body.textContent.includes(t('desktop.chat.runtimeUpgradeRequired'))
+    )
+      throw Error(
+        'An unsupported Runtime should restore the quoted draft and show the upgrade prompt',
+      );
+
+    reply = Promise.withResolvers();
+    await act(async () => expectAction('arrow').click());
+    await quote(2);
+    await act(async () => reply.reject(Error('runtime_upgrade_required')));
+    if (
+      attempts.length !== 2 ||
+      attempts.some((ids) => ids.join(',') !== '1,0') ||
+      drafts.get(chat.conversationId).text ||
+      document.querySelector('.draft-quote-count')?.textContent !== t('desktop.quotes.one')
+    )
+      throw Error('A manual retry should keep quote order and leave newer quotes alone');
   } finally {
     await act(async () => root.unmount());
   }

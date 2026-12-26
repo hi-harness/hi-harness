@@ -1561,6 +1561,7 @@ private final class DesktopTitlebarDragView: NSView {
             guard DesktopLocation.allowsHarnessInstallRoute(verb: verb, path: path) ||
                   DesktopLocation.allowsSkillRoute(verb: verb, path: path) ||
                   DesktopLocation.allowsPagedChat(verb: verb, path: path) ||
+                  DesktopLocation.allowsChatMessagesV2(verb: verb, path: path) ||
                   DesktopLocation.allowsGoalUpdatesV2Route(verb: verb, path: path) ||
                   (path.count < 600 && (
                       (verb == "POST" && path.range(of: #"\A/v1/conversations/[a-zA-Z0-9_-]+/turns/[a-f0-9-]{36}/cancel\z"#, options: .regularExpression) != nil) ||

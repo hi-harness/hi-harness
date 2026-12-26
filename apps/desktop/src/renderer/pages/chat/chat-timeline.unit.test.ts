@@ -157,6 +157,22 @@ test('sidechats hide native Codex and Archive context while preserving visible m
     sidechatDisplayMessages([codex, archive, markup]).map(({ text }) => text),
     ['帮我检查代码', '总结这份文档', markup.text],
   );
+  const quotes = [codex, archive].map(({ id, text, role, createdAt }) => ({
+    mode: 'message' as const,
+    messageId: id,
+    role,
+    createdAt,
+    text,
+    comment: 'Review ' + id,
+  }));
+  const [reply] = sidechatDisplayMessages([message('reply', { role: 'user', text: '', quotes })]);
+  assert.deepEqual(
+    reply?.quotes?.map((q) => [q.text, q.comment]),
+    [
+      ['帮我检查代码', 'Review codex'],
+      ['总结这份文档', 'Review archive'],
+    ],
+  );
 });
 
 test('an event marker cannot hide tool failures when no summary renders', () => {

@@ -1008,6 +1008,106 @@ for (const outcome of ['preparation rejection', 'lost acknowledgement', 'no nati
   });
 }
 
+test('ordered quotes survive restart and the same message ID cannot change their content', async (t) => {
+  const dataRoot = await directory(t);
+  const runtimes = fakeRuntimes();
+  const open = async () => {
+    const storage = await openSqliteStorage({ dataRoot });
+    const bundle = createRuntimeConversationService({
+      storage,
+      runtimes,
+      runtimeProfileId: 'codex',
+    });
+    return { ...bundle, storage };
+  };
+  let app = await open();
+  const close = async () => {
+    await app.close();
+    await app.storage.close();
+  };
+  t.after(close);
+  const { conversationId } = await app.chat.main(owner, 'codex');
+  const send = (input) => app.chat.append(owner, { conversationId, ...input }, 'receipt');
+  const done = (count) =>
+    eventually(
+      async () =>
+        runtimes.calls.length === count &&
+        (await app.chat.get(owner, conversationId)).status === 'succeeded',
+    );
+  const { messageId } = await send({ clientMessageId: 'source', text: 'Alpha and Beta' });
+  await done(1);
+  const a = { mode: 'message', messageId, comment: 'Explain both' };
+  const b = { mode: 'selection', messageId, text: 'Beta', comment: 'Compare' };
+  const input = { clientMessageId: 'ordered', text: 'Compare these', quotes: [b, a, b] };
+  for (const empty of ['', '   ']) {
+    await assert.rejects(send({ ...input, text: empty }), { code: 'invalid_request' });
+    await assert.rejects(send({ ...input, text: empty, displayText: 'Preview' }), {
+      code: 'invalid_request',
+    });
+    await assert.rejects(send({ ...input, displayText: empty }), { code: 'invalid_request' });
+  }
+  assert.equal(runtimes.calls.length, 1);
+  const [receipt, concurrent] = await Promise.all([send(input), send(input)]);
+  assert.deepEqual(concurrent, receipt);
+  await done(2);
+  await close();
+  app = await open();
+  assert.deepEqual(await send(input), receipt);
+  const { messages } = await app.conversations.snapshot(owner, conversationId);
+  const saved = messages.filter((m) => m.clientMessageId === input.clientMessageId);
+  assert.equal(saved.length, 1);
+  const [row] = saved;
+  assert.equal(row.messageId, receipt.messageId);
+  assert.equal(row.displayText, input.text);
+  assert.deepEqual(row.quote, row.quotes[0]);
+  assert.deepEqual(
+    row.quotes.map(({ text, comment }) => [text, comment]),
+    [
+      ['Beta', 'Compare'],
+      ['Alpha and Beta', 'Explain both'],
+      ['Beta', 'Compare'],
+    ],
+  );
+  assert.ok(row.text.includes(JSON.stringify(row.quotes)));
+  const visible = (await app.chat.get(owner, conversationId)).messages.find(
+    (m) => m.id === row.messageId,
+  );
+  assert.equal(visible?.text, input.text);
+  assert.deepEqual(visible.quotes, row.quotes);
+  assert.deepEqual(visible.quote, row.quotes[0]);
+  for (const quotes of [
+    [a, b, b],
+    [b, a],
+    [b, { ...a, comment: 'Changed' }, b],
+  ]) {
+    await assert.rejects(send({ ...input, quotes }), { code: 'conflict' });
+  }
+  // Keep the compiled text identical to isolate the snapshot check in deliver.
+  await assert.rejects(
+    app.conversations.deliver(owner, {
+      conversationId,
+      clientMessageId: input.clientMessageId,
+      wake: 'now',
+      text: row.text,
+      displayText: row.displayText,
+      quotes: row.quotes.slice(1),
+    }),
+    { code: 'conflict' },
+  );
+  assert.equal(runtimes.calls.length, 2);
+  const next = await send({
+    clientMessageId: 'again',
+    text: 'Explain',
+    quote: { mode: 'message', messageId: row.messageId },
+  });
+  await done(3);
+  const reply = (await app.chat.get(owner, conversationId)).messages.find(
+    (m) => m.id === next.messageId,
+  );
+  assert.equal(reply.quote.text, input.text);
+  assert.equal(reply.quotes, undefined);
+});
+
 test('held attachments join their first turn only and reference text cannot nominate files', async (t) => {
   const workspace = await directory(t);
   const storage = await openSqliteStorage({ dataRoot: workspace });
@@ -1744,6 +1844,52 @@ for (const action of ['cancel', 'restart', 'pause', 'aborted pause']) {
     );
   });
 }
+
+test('forking a sidechat with ordered quotes preserves each comment and remaps the source IDs', async (t) => {
+  const runtimes = fakeRuntimes();
+  runtimes.sidechatForkCapabilities = () => ({ whole: true, throughTurn: true });
+  runtimes.forkSidechat = async (_ctx, _session, _turn, reserve) => {
+    await reserve();
+    return randomUUID();
+  };
+  const { chat, conversationId, finishTurn, conversations } = await titleFixture(t, { runtimes });
+  await finishTurn('First question');
+  const [question, answer] = (await chat.get(owner, conversationId)).messages;
+  const quotes = [answer, question, answer].map((source, i) => ({
+    mode: 'message',
+    messageId: source.id,
+    comment: 'Comment ' + i,
+  }));
+  await chat.append(owner, { conversationId, clientMessageId: 'quoted', text: 'Compare', quotes });
+  const original = await eventually(async () => {
+    const view = await chat.get(owner, conversationId);
+    return runtimes.calls.length === 2 && view.status === 'succeeded' && view;
+  });
+  const fork = await chat.forkSidechat(owner, {
+    action: 'fork',
+    conversationId,
+    requestId: randomUUID(),
+  });
+  const [first, second, copy] = fork.messages;
+  assert.equal(fork.messages.length, 4);
+  assert.notEqual(first.id, question.id);
+  assert.notEqual(second.id, answer.id);
+  assert.equal(copy.text, 'Compare');
+  assert.deepEqual(
+    copy.quotes,
+    original.messages[2].quotes.map((quote, i) => ({
+      ...quote,
+      messageId: i === 1 ? first.id : second.id,
+    })),
+  );
+  assert.deepEqual(copy.quote, copy.quotes[0]);
+  const raw = (await conversations.snapshot(owner, fork.conversationId)).messages.find(
+    (m) => m.messageId === copy.id,
+  );
+  assert.equal(raw.text, 'Compare');
+  assert.deepEqual(raw.quotes, copy.quotes);
+  assert.deepEqual(raw.quote, raw.quotes[0]);
+});
 
 test('forking a finished reply skips later queued inputs and cannot cross account or chat boundaries', async (t) => {
   const runtimes = fakeRuntimes({ approvals: true });
@@ -2665,6 +2811,62 @@ test('OpenCode previews from Main re-read the saved transcript and original run'
       expected,
     );
   }
+});
+
+test('a historical quote-only turn keeps both questions in session references and resumed sidechats', async (t) => {
+  const runtimes = fakeRuntimes();
+  const { bundle, profileId } = await transcriptFixture(t, runtimes, () => assert.fail());
+  const { conversationId } = await bundle.chat.main(owner, profileId);
+  const completed = (count) =>
+    eventually(async () => {
+      const view = await bundle.chat.get(owner, conversationId);
+      return runtimes.calls.length === count && view.status === 'succeeded' && view;
+    });
+  await bundle.chat.append(owner, {
+    conversationId,
+    clientMessageId: randomUUID(),
+    text: 'Alpha and Beta',
+  });
+  const [first] = (await completed(1)).messages;
+  const messageId = first.id;
+  // Seed a historical record below the chat API, which now requires a visible body.
+  await bundle.conversations.deliver(owner, {
+    conversationId,
+    clientMessageId: randomUUID(),
+    wake: 'now',
+    text: 'Historical prompt',
+    displayText: '',
+    quotes: ['Beta', 'Alpha'].map((text) => ({
+      mode: 'selection',
+      messageId,
+      role: first.role,
+      createdAt: first.createdAt,
+      text,
+      comment: 'Why ' + text + '?',
+    })),
+  });
+  const main = await completed(2);
+  const id = main.nativeSessionId;
+  const reference = await bundle.referenceProviders(owner)[0].read({ id });
+  assert.ok(reference.content.includes('Beta\n\nWhy Beta?\n\nAlpha\n\nWhy Alpha?'));
+  assert.ok(!reference.content.includes('（无正文）'));
+  const side = await bundle.chat.resumeHistorySession(owner, profileId, { nativeSessionId: id });
+  const resumed = side.messages.find((m) => m.quotes);
+  assert.equal(resumed?.text, '');
+  const source = side.messages.find((m) => m.text === 'Alpha and Beta');
+  assert.equal(source.id, 'native:' + messageId);
+  assert.deepEqual(
+    resumed.quotes,
+    main.messages.find((m) => m.quotes).quotes.map((q) => ({ ...q, messageId: source.id })),
+  );
+  assert.deepEqual(resumed.quote, resumed.quotes[0]);
+  const next = await bundle.chat.append(owner, {
+    conversationId: side.conversationId,
+    clientMessageId: randomUUID(),
+    text: 'Explain both',
+    quote: { mode: 'message', messageId: resumed.quote.messageId },
+  });
+  assert.equal(next.messages.find((m) => m.text === 'Explain both').quote.text, source.text);
 });
 
 test('a reference interleaves Main and sidechat messages in the same native session', async (t) => {

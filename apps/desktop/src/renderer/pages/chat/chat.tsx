@@ -71,9 +71,16 @@ import { referenceDraftText } from './references/reference-draft.js';
 import { UserMessage } from './messages/message-reference-chips.js';
 import { UserMessageText } from './messages/user-message-text.js';
 import { useSessionReferences } from './references/session-references.js';
-import { QuoteBlock, QuotableMessage } from './messages/message-quote.js';
+import type { QuoteEditor } from './messages/quote-anchors.js';
+import { QuoteList } from './messages/quote-list.js';
+import {
+  createDraftQuote,
+  quoteInput,
+  quotesByMessage,
+  type DraftQuote,
+} from './messages/draft-quote.js';
+import { QuotableMessage } from './messages/message-quote.js';
 import { RecalledMemories } from './recalled-memories.js';
-import type { MessageQuoteInput, MessageQuote } from '@hi-harness/contracts';
 import { desktopIdentity } from '../../host/account-client.js';
 import {
   stripSidechatSystemText,
@@ -239,8 +246,10 @@ const deliveryErrors: Record<string, MessageKey> = {
   unauthenticated: 'desktop.chat.signInExpired',
   forbidden: 'desktop.chat.sendForbidden',
   not_found: 'desktop.chat.chatMissing',
+  resource_not_found: 'desktop.chat.sendResourceMissing',
   conflict: 'desktop.chat.sendConflict',
   rate_limited: 'desktop.chat.sendRateLimited',
+  runtime_upgrade_required: 'desktop.chat.runtimeUpgradeRequired',
 };
 const active = (
   chat?: ChatSnapshot,
@@ -965,7 +974,8 @@ export function ChatView({
     [profileId, setProfileId] = useState(initialChat?.profileId ?? ''),
     [catalogRevision, setCatalogRevision] = useState(0),
     [chat, setChat] = useState<ChatSnapshot | undefined>(initialChat),
-    [quote, setQuote] = useState<{ input: MessageQuoteInput; preview: MessageQuote }>(),
+    [quotes, setQuotes] = useState<DraftQuote[]>([]),
+    [editingQuote, setEditingQuote] = useState<QuoteEditor>(),
     [error, setError] = useState<ChatError>(''),
     [runtimeFailure, setRuntimeError] = useState<ChatError | typeof missingAssistant>(''),
     [showRuntimeErrorInChat, setShowRuntimeErrorInChat] = useState(true),
@@ -1096,6 +1106,10 @@ export function ChatView({
   } | null>(null);
   const mounted = useRef(false);
   const draftKey = chat?.conversationId;
+  const groupedQuotes = useMemo(() => quotesByMessage(quotes), [quotes]);
+  const hasQuotes = quotes.length > 0;
+  const hasQuotesRef = useRef(hasQuotes);
+  hasQuotesRef.current = hasQuotes;
   const [composingText, setComposingText] = useState(false);
   const [localDrafts] = useState(() => new ConversationDrafts());
   const drafts = (draftKey && composerDrafts) || localDrafts;
@@ -1191,13 +1205,14 @@ export function ChatView({
         conversationId: string;
         text: string;
         clientMessageId: string;
-        quote?: MessageQuoteInput;
+        quotes: DraftQuote[];
         displayText?: string;
         references?: import('@hi-harness/contracts').MessageReference[];
       }
     | undefined
   >(undefined);
   const persona = useRef<HTMLButtonElement>(null);
+  const composerForm = useRef<HTMLFormElement>(null);
   const composerInput = useRef<ReferenceComposerHandle>(null);
   const sessionRefs = useSessionReferences(
     draftKey,
@@ -1545,10 +1560,11 @@ export function ChatView({
     const request = requestRef.current;
     if (!request || request.conversationId) return;
     const current = readDraft();
-    const auto = !hasVisibleDraft(current) && !quote && !attachmentBusy && !sessionRefs.preparing;
+    const auto =
+      !hasVisibleDraft(current) && !hasQuotes && !attachmentBusy && !sessionRefs.preparing;
     if (request.replace) {
       sessionRefs.clear();
-      setQuote(undefined);
+      clearQuotes();
     }
     const applied = applyPrefill(current, request);
     drafts.set(key, applied);
@@ -2033,11 +2049,15 @@ export function ChatView({
         : '';
     return title + t('desktop.chat.viewTraceSuffix');
   };
+  function extendHistory(conversationId: string) {
+    const loaded = historyLimit.current;
+    const limit =
+      (loaded.conversationId === conversationId ? loaded.limit : historyPage) + historyPage;
+    historyLimit.current = { conversationId, limit };
+    return limit;
+  }
   const quoteJumpVersion = useRef(0);
-  async function jumpToQuotedMessage(
-    messageId: string,
-    behavior: 'smooth' | 'instant' = 'instant',
-  ) {
+  async function jumpToQuotedMessage(messageId: string, draftId?: string) {
     if (!chat) return;
     const version = viewVersion.current;
     const jump = ++quoteJumpVersion.current;
@@ -2045,47 +2065,58 @@ export function ChatView({
       mounted.current && version === viewVersion.current && jump === quoteJumpVersion.current;
     let view = chat;
     try {
-      while (!view.messages.some((m) => m.id === messageId) && view.hasEarlier) {
-        const loaded = historyLimit.current;
-        const limit =
-          (loaded.conversationId === view.conversationId ? loaded.limit : historyPage) +
-          historyPage;
-        historyLimit.current = { conversationId: view.conversationId, limit };
-        view = await client.get(view.conversationId, limit);
+      while (!view.messages.some((m) => m.id === messageId)) {
+        if (!view.hasEarlier) {
+          setError(t('desktop.chat.originalMessageMissing'));
+          return;
+        }
+        view = await client.get(view.conversationId, extendHistory(view.conversationId));
         if (!current()) return;
       }
-      if (!view.messages.some((m) => m.id === messageId)) {
-        setError(t('desktop.chat.originalMessageMissing'));
-        return;
-      }
-      setChat(view);
+      if (view !== chat) setChat(view);
       requestAnimationFrame(() => {
         if (!current()) return;
-        messageList.current?.focusMessage(messageId, behavior);
+        const found = messageList.current?.focusMessage(
+          messageId,
+          draftId
+            ? {
+                id: draftId,
+                onArrival: () => {
+                  if (current()) setEditingQuote({ id: draftId });
+                },
+              }
+            : undefined,
+        );
+        if (!found) setError(t('desktop.chat.originalMessageUnavailable'));
       });
     } catch {
       if (current()) setError(t('desktop.chat.originalMessageUnavailable'));
     }
   }
-  function quoteMessage(input: MessageQuoteInput) {
-    const source = displayMessages.find((m) => m.id === input.messageId);
-    if (!source) return;
-    invalidatePendingSubmit();
-    setQuote({
-      input,
-      preview: {
-        mode: input.mode,
-        messageId: source.id,
-        role: source.role,
-        text: input.mode === 'selection' ? input.text : source.text || source.quote?.text || '',
-        createdAt: source.createdAt,
-      },
-    });
-    composerInput.current?.focus();
+  function clearQuotes() {
+    ++quoteJumpVersion.current;
+    setQuotes([]);
+    setEditingQuote(undefined);
   }
-  function removeQuote() {
+  function quoteMessage(item: DraftQuote) {
     invalidatePendingSubmit();
-    setQuote(undefined);
+    ++quoteJumpVersion.current;
+    setQuotes((current) => [...current, item]);
+    setEditingQuote({ id: item.localId, adding: true });
+  }
+  function removeQuote(item: DraftQuote) {
+    invalidatePendingSubmit();
+    ++quoteJumpVersion.current;
+    setEditingQuote(undefined);
+    setQuotes((current) => current.filter((q) => q.localId !== item.localId));
+  }
+  function commentQuote(item: DraftQuote, comment: string) {
+    invalidatePendingSubmit();
+    setQuotes((current) =>
+      current.map((q) =>
+        q.localId === item.localId ? { ...q, preview: { ...q.preview, comment } } : q,
+      ),
+    );
   }
   const [attachmentBusy, setAttachmentBusy] = useState(false);
   const attachmentConversation = useRef(chat?.conversationId);
@@ -2153,7 +2184,7 @@ export function ChatView({
     !!draft.trim() ||
     !!attachments.length ||
     !!sessionRefs.references.length ||
-    !!quote ||
+    hasQuotes ||
     sendPending ||
     cardInputLocked;
   // Only a direct main composer submission can ask the Runtime to install code.
@@ -2165,7 +2196,7 @@ export function ChatView({
     composer.shortcut?.text !== draft &&
     !attachments.length &&
     !sessionRefs.references.length &&
-    !quote &&
+    !hasQuotes &&
     Boolean(updateDraft || uninstallDraft || pluginInstallOptions(draft));
   function submitShortcut(text: string, guide: string) {
     if (actionDisabled) return;
@@ -2234,14 +2265,14 @@ export function ChatView({
       submission.text !== input ||
       submission.displayText !== displayText ||
       JSON.stringify(submission.references) !== JSON.stringify(references) ||
-      JSON.stringify(submission.quote) !== JSON.stringify(quote?.input)
+      submission.quotes !== quotes
     ) {
       submission = {
         conversationId: chat.conversationId,
         text: input,
         ...(displayText === undefined ? {} : { displayText }),
         ...(references ? { references } : {}),
-        ...(quote ? { quote: quote.input } : {}),
+        quotes,
         clientMessageId: clientMessageId ?? crypto.randomUUID(),
       };
       pendingInput.current = submission;
@@ -2276,7 +2307,7 @@ export function ChatView({
         clientMessageId: submittedId,
         role: 'user',
         text: visibleText,
-        ...(quote ? { quote: quote.preview } : {}),
+        ...(hasQuotes && { quote: quotes[0]!.preview, quotes: quotes.map((q) => q.preview) }),
         ...(references ? { references } : {}),
         createdAt: new Date().toISOString(),
       };
@@ -2307,7 +2338,7 @@ export function ChatView({
       drafts.set(key, emptyComposerDraft);
       if (requestRef.current?.expectedDraft === composer) changeRequest();
       sessionRefs.clear();
-      setQuote(undefined);
+      clearQuotes();
       pendingInput.current = undefined;
       // Prefilled requests with a submit ID are sent by an effect, without a composer action.
       if (!clientMessageId)
@@ -2326,7 +2357,7 @@ export function ChatView({
             submittedId,
             submission.displayText,
             submission.references,
-            submission.quote,
+            submission.quotes.map(quoteInput),
           );
       if (mounted.current && packageCommand) window.dispatchEvent(new Event('hh-plugins-changed'));
       if (mounted.current && historyKind) window.dispatchEvent(new Event('hh-sidechats-changed'));
@@ -2335,6 +2366,13 @@ export function ChatView({
     } catch (cause) {
       if (shownId || current()) {
         const code = cause instanceof Error ? cause.message : '';
+        // The missing V2 route rejected the request before delivery.
+        const restoreQuotes =
+          code === 'runtime_upgrade_required' &&
+          hasQuotes &&
+          current() &&
+          chatRef.current?.conversationId === key &&
+          !hasQuotesRef.current;
         const unsent =
           !dispatchStarted &&
           purpose === 'main' &&
@@ -2342,7 +2380,7 @@ export function ChatView({
           !clientMessageId &&
           !contextText &&
           !references &&
-          !quote &&
+          !hasQuotes &&
           !attachments.length;
         const failure = unsent
           ? 'desktop.chat.notSent'
@@ -2359,7 +2397,8 @@ export function ChatView({
           if (readDraft() !== composer) return;
           setError({ key: failure });
           subscription.current?.refresh();
-        } else if (unsent && drafts.restoreUnsent(key, composer)) {
+        } else if ((unsent || restoreQuotes) && drafts.restoreUnsent(key, composer)) {
+          if (restoreQuotes) setQuotes(submission.quotes);
           if (pendingInput.current === submission) pendingInput.current = undefined;
           submissions.finish(submission.conversationId, shownId, { confirmed: undefined });
           setError({ key: failure });
@@ -2412,7 +2451,7 @@ export function ChatView({
     hidden,
   ]);
   useEffect(() => {
-    setQuote(undefined);
+    clearQuotes();
     setDetail(undefined);
     setQueryTarget(undefined);
     setPanelOpen(false);
@@ -3300,7 +3339,7 @@ export function ChatView({
         composer.shortcut ||
         composingText ||
         attachments.length ||
-        quote ||
+        hasQuotes ||
         attachmentBusy ||
         switching ||
         profileSidebar ||
@@ -3510,19 +3549,14 @@ export function ChatView({
         initialUnreadId={initialUnreadId}
         turns={turns}
         lastMessageText={rows.at(-1)?.message.text}
+        editingQuote={!!editingQuote && !messagesHidden}
         ref={messageList}
         composerActions={composerActions}
         hasEarlier={!!chat?.hasEarlier}
         petOverlapComposer={desktopMain && !hidden && !attention ? chatFooter : null}
         onReachTop={() => {
           if (!chat) return;
-          const loaded = historyLimit.current;
-          historyLimit.current = {
-            conversationId: chat.conversationId,
-            limit:
-              (loaded.conversationId === chat.conversationId ? loaded.limit : historyPage) +
-              historyPage,
-          };
+          extendHistory(chat.conversationId);
           subscription.current?.refresh();
         }}
       >
@@ -3552,6 +3586,13 @@ export function ChatView({
             ) : isLocal && status ? (
               t(status)
             ) : undefined;
+          const entries = messagesHidden ? undefined : groupedQuotes.get(message.id);
+          const sentQuotes = message.quotes ?? (message.quote ? [message.quote] : undefined);
+          const quoteOnly =
+            sentQuotes?.length &&
+            !message.attachments?.length &&
+            !message.references?.length &&
+            !message.text.trim();
           const quoteEnabled =
             Boolean(chat && canQuoteMessage(message, chat)) &&
             !isLocal &&
@@ -3619,13 +3660,15 @@ export function ChatView({
                   </button>
                 )}
               {message.role === 'assistant' && feed}
+              {message.source?.kind !== 'goal' && sentQuotes && (
+                <QuoteList items={sentQuotes} onJump={jumpToQuotedMessage} />
+              )}
               {message.source?.kind !== 'goal' && (
-                <div className={'bubble ' + message.role}>
+                <div className={'bubble ' + message.role + (quoteOnly ? ' quote-only' : '')}>
                   {historyKind && message.role === 'assistant' && sidechatAvatar}
                   <QuotableMessage
                     conversationId={conversationId}
                     message={message}
-                    agentName={agentName}
                     enabled={quoteEnabled}
                     extraAction={
                       message.canFork &&
@@ -3672,8 +3715,16 @@ export function ChatView({
                       ) : undefined
                     }
                     onQuote={quoteMessage}
+                    quoteControls={
+                      entries && {
+                        entries,
+                        editing: editingQuote,
+                        edit: setEditingQuote,
+                        change: commentQuote,
+                        remove: removeQuote,
+                      }
+                    }
                     onAddFile={chat?.canSend && !attachmentBusy ? addFileFromMessage : undefined}
-                    onJump={(id) => void jumpToQuotedMessage(id)}
                   >
                     {message.role === 'assistant' ? (
                       <MessageMarkdown
@@ -3701,7 +3752,7 @@ export function ChatView({
                             : 'desktop.chat.cardSubmitted',
                         )}
                       />
-                    ) : (
+                    ) : quoteOnly ? null : (
                       <UserMessage
                         message={message}
                         sources={sessionRefs.sources}
@@ -3764,11 +3815,7 @@ export function ChatView({
                   conversationId={conversationId}
                   artifacts={artifactRows.get(message.id)!}
                   onOpen={openArtifact}
-                  onQuote={
-                    quoteEnabled
-                      ? () => quoteMessage({ mode: 'message', messageId: message.id })
-                      : undefined
-                  }
+                  onQuote={quoteEnabled ? () => quoteMessage(createDraftQuote(message)) : undefined}
                   onAddFile={chat?.canSend && !attachmentBusy ? addFileFromMessage : undefined}
                 />
               )}
@@ -3958,6 +4005,7 @@ export function ChatView({
         <div className="composer-row">
           {sessionRefs.panel}
           <form
+            ref={composerForm}
             className="composer"
             onMouseDown={(event) => {
               if (
@@ -4001,12 +4049,15 @@ export function ChatView({
                 setAttachments((items) => items.filter((item) => item.path !== path))
               }
             />
-            {quote && (
-              <QuoteBlock
-                quote={quote.preview}
-                onJump={(id) => void jumpToQuotedMessage(id, 'smooth')}
-                agentName={agentName}
-                onRemove={removeQuote}
+            {hasQuotes && !messagesHidden && (
+              <QuoteList
+                composer={composerForm}
+                items={quotes}
+                onEdit={(item) => void jumpToQuotedMessage(item.preview.messageId, item.localId)}
+                onRemove={(item) => {
+                  removeQuote(item);
+                  if (quotes.length === 1) composerInput.current?.focus();
+                }}
               />
             )}
             <div className="composer-input-row">
@@ -4052,9 +4103,9 @@ export function ChatView({
                 }}
                 onKeyDown={(e) => {
                   if (sessionRefs.keyDown(e)) return;
-                  if (quote && draft === '' && (e.key === 'Backspace' || e.key === 'Delete')) {
+                  if (hasQuotes && draft === '' && (e.key === 'Backspace' || e.key === 'Delete')) {
                     e.preventDefault();
-                    removeQuote();
+                    removeQuote(quotes.at(-1)!);
                     return;
                   }
                   if (e.key === 'Enter' && !e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey) {
@@ -4183,7 +4234,7 @@ export function ChatView({
                       attachmentBusy ||
                       (!draft.trim() &&
                         !attachments.length &&
-                        (Boolean(quote) || !sessionRefs.references.length))
+                        (hasQuotes || !sessionRefs.references.length))
                     }
                   >
                     <Icon name="arrow" />

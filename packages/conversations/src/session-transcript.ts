@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { quoteHistoryText } from './message-quotes.js';
 import {
   ApplicationError,
   type ConversationSession,
@@ -86,7 +87,7 @@ export async function bindTranscript(
 
 function visible(message: MessageView) {
   const text = message.displayText ?? message.text;
-  if (!text.trim() || message.transcriptOnly) return;
+  if ((!text.trim() && !message.quotes?.length) || message.transcriptOnly) return;
   if (message.role === 'user' && !message.origin) return { role: 'user' as const, text };
   if (
     message.role === 'assistant' ||
@@ -102,7 +103,7 @@ export async function indexTranscriptMessage(
   options?: { binding?: TranscriptBinding; remove?: boolean },
 ) {
   let binding = options?.binding;
-  if (message.displayText === '' || message.transcriptOnly) return;
+  if ((message.displayText === '' && !message.quotes?.length) || message.transcriptOnly) return;
   if (!binding) {
     const prefix = 'speak:' + message.conversationId + ':';
     const runId = message.sourceRef?.startsWith(prefix)
@@ -182,7 +183,13 @@ export function readTranscript(
         rows.reverse().flatMap(({ value }) => {
           if (page?.include && !page.include(value)) return [];
           const item = visible(value);
-          return item ? [{ ...item, id: value.messageId, createdAt: value.createdAt }] : [];
+          if (!item) return [];
+          const message = { ...item, id: value.messageId, createdAt: value.createdAt };
+          if (!value.quotes?.length) return [message];
+          // Paged chat history preserves structure. Session references consume plain text.
+          return page
+            ? [{ ...message, quotes: value.quotes }]
+            : [{ ...message, text: item.text || quoteHistoryText(value.quotes) }];
         }),
       );
       if (entries.length <= limit) break;

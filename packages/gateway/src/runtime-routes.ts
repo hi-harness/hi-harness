@@ -18,6 +18,7 @@ import {
   ForkSidechatSchema,
   SidechatTitleSettingsSchema,
   MessageQuoteInputSchema,
+  MessageQuotesInputSchema,
   MessageEventReferenceSchema,
   type ChatSnapshot,
   type JsonValue,
@@ -117,7 +118,7 @@ export async function routeRuntime(
   request: GatewayRequest,
   response: ServerResponse,
   body: (r: IncomingMessage) => Promise<JsonValue>,
-  options?: { directAccess?: boolean },
+  options?: { directAccess?: boolean; v2Messages?: boolean },
 ): Promise<boolean> {
   const directAccess = options?.directAccess === true;
   const workspaceRoot =
@@ -1679,6 +1680,9 @@ export async function routeRuntime(
     const references = MessageReferencesSchema.optional().safeParse(v.references);
     if (!references.success) throw new ChannelError('invalid_input');
     const clientMessageId = text(v.clientMessageId);
+    const quotes = options?.v2Messages ? MessageQuotesInputSchema.safeParse(v.quotes) : undefined;
+    if (quotes && (!quotes.success || v.quote !== undefined))
+      throw new ChannelError('invalid_input');
     const quote = v.quote !== undefined ? MessageQuoteInputSchema.parse(v.quote) : undefined;
     const eventReference =
       v.eventReference !== undefined
@@ -1735,6 +1739,7 @@ export async function routeRuntime(
       ...(combinedDisplayText === undefined ? {} : { displayText: combinedDisplayText }),
       ...(v.references === undefined ? {} : { references: references.data! }),
       ...(quote !== undefined ? { quote } : {}),
+      ...(quotes ? { quotes: quotes.data } : {}),
       ...(eventReference !== undefined ? { eventReference } : {}),
     };
     send(

@@ -9,6 +9,7 @@ import { writeReadOnlySnapshot } from '@hi-harness/fs';
 import { createPromptService } from '@hi-harness/prompts';
 import type { StorageService } from '@hi-harness/storage';
 import { readTranscript } from './session-transcript.js';
+import { quoteHistoryText } from './message-quotes.js';
 import { requireSidechatOwner } from './sidechat-fork.js';
 
 const MAX_HANDOFF_INLINE_CHARS = 36_000;
@@ -102,7 +103,7 @@ export async function sidechatHandoff(
       if (!rows.length) break;
       throughSeq = rows[0]!.value.seq - 1;
       for (const { value: m } of rows.reverse()) {
-        if (include(m)) add(m.role, m.displayText ?? m.text);
+        if (include(m)) add(m.role, (m.displayText ?? m.text) || quoteHistoryText(m.quotes));
         if (omitted) return;
       }
     }
@@ -124,7 +125,7 @@ export async function sidechatHandoff(
         break;
       }
       for (const m of page.messages.reverse()) {
-        add(m.role, m.text);
+        add(m.role, m.text || quoteHistoryText(m.quotes));
         if (omitted) break;
       }
       cursor = page.nextCursor;

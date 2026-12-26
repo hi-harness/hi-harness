@@ -5,6 +5,7 @@ export type { GatewayClient, GatewayClientOptions, SyncOptions, SyncConnection }
 export { createIngestionClient } from './ingestion.js';
 export {
   createChatClient,
+  type ChatQuoteInput,
   isChatMediaPath,
   chatAttachmentUploadPath,
   chatAttachmentContentPath,

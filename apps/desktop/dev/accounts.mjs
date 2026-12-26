@@ -740,6 +740,11 @@ export function desktopAccounts(
             /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/approvals\?runId=[a-zA-Z0-9_-]+$/.test(
               target,
             );
+          const chatMessagesV2Route =
+            request.method === 'POST' &&
+            /^\/v1\/chat\/v2\/conversations\/[a-zA-Z0-9_-]{1,200}\/messages(?:\?response=receipt)?$/.test(
+              target,
+            );
           const receiptRoute =
             (request.method === 'POST' &&
               (target === '/v1/notifications/read' || target === '/v1/notifications/items/read')) ||
@@ -832,6 +837,7 @@ export function desktopAccounts(
               request.method === 'POST' &&
               /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/preview-file$/.test(target)
             ) &&
+            !chatMessagesV2Route &&
             !receiptRoute &&
             !approvalLookup &&
             !isPagedChatRoute(request.method, target) &&

@@ -138,6 +138,13 @@ struct DesktopLocation {
         return validCursor(fields[1], prefix: "beforeMessageId=", limit: 1024)
     }
 
+    static func allowsChatMessagesV2(verb: String, path: String) -> Bool {
+        verb == "POST" && path.range(
+            of: #"\A/v1/chat/v2/conversations/[A-Za-z0-9_-]{1,200}/messages(?:\?response=receipt)?\z"#,
+            options: .regularExpression
+        ) != nil
+    }
+
     static func allowsChatImage(verb: String, path: String) -> Bool {
         guard verb == "GET", path.utf8.count <= 4096 else { return false }
         if path.hasPrefix("/v1/chat/attachments/") {

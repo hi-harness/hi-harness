@@ -92,6 +92,8 @@ GET /v1/chat/references/:referenceId 返回当前主体作用域内的引用快�
 
 POST /v1/chat/conversations/:id/messages 和 steer 支持可选 quote；入口校验整条／选区结构，实际消息归属与资格由会话层检查。正文必须非空，即使携带引用也不例外，未知交付仍按原幂等语义核对。
 
+`POST /v1/chat/v2/conversations/:id/messages` 接受非空 `quotes` 数组，每项可带 `comment`，保留顺序和重复项。不能同时传入 `quote`。与 V1 一样，合并附件后的正文和显式传入的 `displayText` 都不能仅为空白。沿用原有会话引用与 `?response=receipt` 处理。仅该接口将业务层的 `not_found` 转成 `resource_not_found`，HTTP 状态仍为 404。
+
 POST /v1/goals/:goalId/rules 接受 number（从 1 开始）、text 和 expectedRevision，通过 goals_edit 替换单条规则；删除时以 remove: true 代替 text，二者不可同时提供；沿用主体归属、参数及版本校验，冲突返回 409，不创建模型执行。
 
 `GET /v1/tasks` 按当前作用域分页读取 Task，支持可选 worker 与五种 state 筛选，包含目标内和会话内的事项。`POST /v1/tasks/:taskId/complete` 仅完成会话内 human Task，服务端从 Task 记录解析归属并校验 expectedRevision。

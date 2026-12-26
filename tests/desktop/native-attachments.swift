@@ -18,6 +18,15 @@ struct BridgeError: Error { let code: String }
                       "&beforeMessageId=&paged=1", "&paged=1&nativeCursor=%ZZ", "&paged=1&nativeCursor=a#b", "&paged=1&nativeCursor=" + String(repeating: "a", count: 4097)] {
             precondition(!DesktopLocation.allowsPagedChat(verb: "GET", path: page + query))
         }
+        let messages = "/v1/chat/v2/conversations/c-1/messages"
+        for path in [messages, messages + "?response=receipt"] {
+            precondition(DesktopLocation.allowsChatMessagesV2(verb: "POST", path: path))
+            precondition(!DesktopLocation.allowsChatMessagesV2(verb: "GET", path: path))
+        }
+        for path in [messages + "?response=other", messages + "?response=receipt&extra=1",
+                     "/v1/chat/v2/conversations/c-1/steer", "/v1/chat/v2/conversations//messages"] {
+            precondition(!DesktopLocation.allowsChatMessagesV2(verb: "POST", path: path))
+        }
         let resource = "/v1/chat/conversations/c-1/messages/native%3A1%2Fabc%20%28%E5%9B%BE%29/inline-images/0"
         precondition(DesktopLocation.allowsChatImage(verb: "GET", path: resource))
         precondition(!DesktopLocation.allowsChatImage(verb: "POST", path: resource))
