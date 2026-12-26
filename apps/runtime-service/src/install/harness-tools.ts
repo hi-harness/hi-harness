@@ -355,7 +355,7 @@ const curlDownload = [
 async function downloadArchive(progress: InstallProgress, url: string, archive: string) {
   progress.phase('downloading', 'package');
   const child = spawn(
-    systemTool('curl'),
+    await systemTool('curl'),
     [...curlDownload, '--max-time', '600', '--output', archive, '--dump-header', '-', url],
     {
       env: installEnvironment(dirname(archive)),
@@ -393,7 +393,7 @@ const bootstrapNpm = createNpmBootstrap(
   'BBZoU926FCypj4b7V7ElinxsWcy4Kss88UG3ejFYmKyq7Uc5XnT34Me2nEhgCOaL5qY4HvGu5aI92C4OYd7NaA==',
   async (scratch, report) => {
     const task = exec(
-      systemTool('curl'),
+      await systemTool('curl'),
       [...curlDownload, '--max-time', '60', 'https://registry.npmjs.org/npm/-/npm-11.9.0.tgz'],
       {
         encoding: 'buffer',
@@ -603,7 +603,7 @@ async function installPackage(
     await fetchArchive(progress, release.url, payload, release.sha512, 'sha512', 'hex');
     if (!windows) {
       progress.phase('installing', 'extracting');
-      await exec(systemTool('tar'), ['-xf', payload, '-C', stage, 'antigravity'], {
+      await exec(await systemTool('tar'), ['-xf', payload, '-C', stage, 'antigravity'], {
         env: installEnvironment(scratch),
       });
     }
@@ -629,7 +629,7 @@ async function installPackage(
     if (windows) await prepareFilePath(executable);
     const destination = windows ? dirname(executable) : stage;
     progress.phase('installing', 'extracting');
-    await exec(systemTool('tar'), ['-xf', archive, '-C', destination], {
+    await exec(await systemTool('tar'), ['-xf', archive, '-C', destination], {
       env: installEnvironment(scratch),
       windowsHide: true,
     });
@@ -1614,6 +1614,11 @@ export function createHarnessInstallations(
       return entries;
     },
     discover,
+    codexHome() {
+      return login.isolatedCodexHome
+        ? join(directory, 'codex-home')
+        : process.env.CODEX_HOME?.trim() || undefined;
+    },
     // Source pickers only need a candidate. Probing a CLI stays on the execution path.
     async hasEntry(kind: InstallKind) {
       for await (const _ of installedEntries(kind)) return true;
