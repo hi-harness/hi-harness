@@ -33,6 +33,7 @@ const routes: Record<string, readonly string[]> = {
     '/v1/decision-settings',
     '/v1/decision-settings/providers',
     '/v1/harness-installations/progress',
+    '/v1/harness-installations/codex/device-auth',
     '/v1/runtime-profiles',
     '/v1/runtime-profiles/quotas',
     '/v1/model-configurations',
@@ -77,6 +78,9 @@ const routes: Record<string, readonly string[]> = {
   ],
   POST: [
     '/v1/harness-installations/:kind/install/cancel',
+    '/v1/harness-installations/codex/device-auth',
+    '/v1/harness-installations/codex/device-auth/cancel',
+    '/v1/harness-installations/codex/logout',
     '/v1/runtime-profiles/codex/default-connection',
     '/v1/browser/pairing',
     '/v1/browser/revoke',
