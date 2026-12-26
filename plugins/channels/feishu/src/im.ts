@@ -241,35 +241,78 @@ export async function collectIm(
   const batch = await openImBatches(owner, identity.openId, input.connectedAt, run);
   const { checkpoint, seen, read } = batch;
   const { chats: cursors, connectedAt } = checkpoint;
-  const until = Math.floor(Date.now() / 1000) * 1000;
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const groups = new Map<string, () => Promise<boolean>>();
   async function collectChat(room: z.infer<typeof chat>) {
-    const recorded = (seen[room.chat_id] ??= {});
-    if (room.chat_mode === 'group') checkpoint.groups[room.chat_id] = room.name || room.chat_id;
-    const since = Math.max(connectedAt, (cursors[room.chat_id] ?? connectedAt) - 1000);
-    const threads = new Set<string>();
-    async function scan(kind: 'chat' | 'thread', container: string) {
-      let token: string | undefined;
-      do {
-        // A reply can turn an old ordinary message into a thread after connection.
-        // The chat history API orders roots by creation, not by last reply.
-        const discoverRoots = kind === 'chat' && room.chat_mode !== 'p2p';
+    const id = room.chat_id;
+    const recorded = (seen[id] ??= {});
+    const through = cursors[id] ?? connectedAt;
+    const history = (checkpoint.history[id] ??= { repliesThrough: through });
+    const liveSince = Math.max(connectedAt, through - 1000);
+    history.live ??= { until: now, threads: [] };
+    if (room.chat_mode !== 'p2p') {
+      checkpoint.groups[id] = room.name || id;
+      // A reply can turn an old ordinary message into a thread. Freeze both
+      // bounds so later live polls cannot move an unfinished scan forward.
+      history.discovery ??= { before: liveSince, until: history.live.until, threads: [] };
+    }
+
+    async function scanPages(mode: 'live' | 'discovery') {
+      const scan = history[mode]!;
+      const { until } = scan;
+      const before = mode === 'discovery' ? history.discovery!.before : undefined;
+      const since =
+        mode === 'live' ? liveSince : Math.max(connectedAt, history.repliesThrough - 1000);
+      // Bound CLI history calls, including pages of replies to a single root.
+      for (let remaining = 4; remaining > 0; remaining--) {
+        const thread = scan.threads[0];
+        const kind = thread ? 'thread' : 'chat';
+        const token = thread ? scan.replyCursor : (scan.rootCursor ?? undefined);
         const params = {
           container_id_type: kind,
-          container_id: container,
+          container_id: thread ?? id,
           with_sender_name: true,
-          ...(kind === 'chat' && !discoverRoots
+          ...(!thread && before === undefined
             ? { start_time: String(Math.max(0, Math.floor(since / 1000) - 1)) }
             : {}),
-          ...(kind === 'chat' ? { end_time: String(until / 1000 + 1) } : {}),
-          sort_type: kind === 'thread' ? 'ByCreateTimeDesc' : 'ByCreateTimeAsc',
+          ...(!thread ? { end_time: String(Math.floor((before ?? until) / 1000) + 1) } : {}),
+          sort_type: thread ? 'ByCreateTimeDesc' : 'ByCreateTimeAsc',
           page_size: 50,
           ...(token ? { page_token: token } : {}),
         };
-        const response = await read(historyArgs(params), true);
+        let response;
+        try {
+          response = await read(historyArgs(params), kind);
+        } catch (error) {
+          // The CLI reports invalid page tokens and transient failures alike.
+          // Retry once, then restart just this container at the same bounds.
+          if (
+            token &&
+            error instanceof ChannelError &&
+            error.code === 'unavailable' &&
+            !run.signal.aborted
+          ) {
+            if (scan.retryCursor) {
+              delete scan[thread ? 'replyCursor' : 'rootCursor'];
+              delete scan.retryCursor;
+            } else scan.retryCursor = true;
+            await batch.save();
+          }
+          throw error;
+        }
         if (response === inaccessibleResource) return false;
+        delete scan.retryCursor;
         const { data } = historyPage.parse(response);
+        const threads = new Set<string>();
         for (const m of data.items) {
-          if (m.thread_id && kind === 'chat') threads.add(m.thread_id);
+          // Live reads cover new roots and their replies. Discovery only needs
+          // threads on earlier roots, including those predating connection.
+          if (
+            m.thread_id &&
+            !thread &&
+            (before === undefined ? Number(m.create_time) >= since : Number(m.create_time) < before)
+          )
+            threads.add(m.thread_id);
           const person = m.sender;
           if (
             person?.id?.startsWith('ou_') &&
@@ -290,7 +333,11 @@ export async function collectIm(
           .filter((m) => {
             const when = Number(m.create_time);
             return (
-              !m.deleted && when >= since && when <= until && !Object.hasOwn(recorded, m.message_id)
+              (thread || before === undefined) &&
+              !m.deleted &&
+              when >= since &&
+              when <= until &&
+              !Object.hasOwn(recorded, m.message_id)
             );
           })
           .sort(
@@ -332,7 +379,7 @@ export async function collectIm(
                 '--params',
                 JSON.stringify({ with_sender_name: true }),
               ],
-              true,
+              'message',
             );
             if (response === inaccessibleResource) continue;
             for (const parent of detailPage.parse(response).data.items)
@@ -343,17 +390,40 @@ export async function collectIm(
           );
           await batch.accept(room.chat_id, events, pageIds, collectedAt);
         }
-        // Thread lists don't accept time bounds. Descending pages have no new replies past this point.
-        if (kind === 'thread' && data.items.some((m) => Number(m.create_time) < since)) break;
-        token = next(data, token);
-      } while (token);
+        if (thread) {
+          // Threads are newest first and do not accept time bounds.
+          const cursor = data.items.some((m) => Number(m.create_time) < since)
+            ? undefined
+            : next(data, token);
+          if (cursor) scan.replyCursor = cursor;
+          else {
+            delete scan.replyCursor;
+            scan.threads.shift();
+          }
+        } else {
+          scan.threads = [...threads];
+          scan.rootCursor = next(data, token) ?? null;
+        }
+        if (scan.rootCursor === null && !scan.threads.length) {
+          if (mode === 'live') cursors[id] = until;
+          else history.repliesThrough = until;
+          delete history[mode];
+          // A resumed thread page can also contain its root. Keep ids until
+          // both scans have advanced past the overlap window.
+          const floor =
+            room.chat_mode === 'p2p'
+              ? until
+              : Math.min(cursors[id] ?? connectedAt, history.repliesThrough);
+          for (const [key, at] of Object.entries(recorded))
+            if (at < floor - 1000) delete recorded[key];
+        }
+        await batch.save();
+        if (!history[mode]) break;
+      }
       return true;
     }
-    if (!(await scan('chat', room.chat_id))) return false;
-    for (const thread of threads) if (!(await scan('thread', thread))) return false;
-    cursors[room.chat_id] = until;
-    for (const [id, at] of Object.entries(recorded)) if (at < until - 1000) delete recorded[id];
-    await batch.save();
+    if (!(await scanPages('live'))) return false;
+    if (history.discovery) groups.set(id, () => scanPages('discovery'));
     return true;
   }
   let token: string | undefined;
@@ -366,5 +436,9 @@ export async function collectIm(
     }
     token = next(data, token);
   } while (token);
+  // Give every chat its live pass before spending any reads on old roots.
+  for (const discover of groups.values()) {
+    if (!(await discover())) run.progress('im.chat_restricted', { restricted: ++restricted });
+  }
   await batch.finish();
 }
