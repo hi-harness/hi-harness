@@ -183,15 +183,20 @@ async function send(args: string[]) {
 
   const deadline = Date.now() + waitSeconds * 1000;
   let snapshot = accepted;
-  const run = await poll(deadline, async () => {
+  const resolvedRun = () => {
     const active = snapshot.runs
       ?.filter(({ trigger }) => trigger.kind === 'human' && trigger.messageId === message.id)
       .at(-1);
     if (active && active.status !== 'starting' && active.status !== 'running') return active;
     if (active && snapshot.userInputRequests?.some(({ runId }) => runId === active.runId))
       return { ...active, status: 'awaiting_input' as const };
-    snapshot = await chat.get(conversationId);
-  });
+  };
+  const run =
+    resolvedRun() ??
+    (await poll(deadline, async () => {
+      snapshot = await chat.get(conversationId);
+      if (Date.now() < deadline) return resolvedRun();
+    }));
   if (!run) return { status: 'timed_out', ...receipt };
   const runReceipt = { ...receipt, runId: run.runId };
   if (run.status === 'awaiting_input') return { status: run.status, ...runReceipt };
