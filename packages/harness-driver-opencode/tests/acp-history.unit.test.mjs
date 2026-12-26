@@ -204,7 +204,6 @@ test('ACP delivers only owned child events, records turn usage and honors ask an
     outputTokens: 4,
     totalTokens: 12,
   });
-  stop();
   const write = h.startRun(parent.id, 'cache-write');
   const written = await Array.fromAsync(write.events());
   assert.equal((await write.result).status, 'completed');
@@ -227,6 +226,12 @@ test('ACP delivers only owned child events, records turn usage and honors ask an
     reasoningOutputTokens: 6,
     totalTokens: 19,
   });
+  assert.equal((await h.run(parent.id, 'child-session')).status, 'completed');
+  stop();
+  const terminal = children.filter((child) => child.kind === 'completed');
+  assert.equal(terminal.length, 2);
+  assert.equal(terminal[0].childThreadId, terminal[1].childThreadId);
+  assert.notEqual(terminal[0].activityId, terminal[1].activityId);
   const full = h.startRun(parent.id, 'read');
   const fullEvents = await Array.fromAsync(full.events());
   assert.ok(!fullEvents.some((e) => e.type === 'approval.requested'));
@@ -530,4 +535,71 @@ test('ACP refuses a fork when the parent starts a prompt during setup', async (t
     controller.abort();
     assert.equal((await busy).status, 'cancelled');
   }
+});
+
+test('child recovery keeps complete idle-delimited replies across pages and refuses unverified suffixes', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'hh-child-'));
+  const id = 'ses_history';
+  const driver = createDriver({
+    transport: 'acp',
+    directory,
+    command: process.execPath,
+    commandArgs: [fileURLToPath(new URL('./fixtures/history-api.mjs', import.meta.url))],
+  });
+  t.after(async () => {
+    await driver.dispose();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const messages = [];
+  const add = (type, fields) =>
+    messages.push({ id: randomUUID(), time: { created: 1, completed: 2 }, type, ...fields });
+  const save = (trailingEmptyPage = false) =>
+    writeFile(
+      join(directory, 'session.json'),
+      JSON.stringify({ info: { id, time: { updated: 1 } }, messages, trailingEmptyPage }),
+    );
+  add('idle', { id: 'anchor', outcome: 'succeeded' });
+  for (const turn of ['first', 'second']) {
+    add('user', { text: 'input' });
+    for (let i = 0; i < 18; i++)
+      add('assistant', {
+        content: [
+          { type: 'reasoning', text: 'hidden' },
+          { type: 'text', text: turn + i },
+        ],
+      });
+    add('idle', { id: turn, outcome: 'succeeded' });
+  }
+  await save();
+  assert.deepEqual(
+    await driver.readSubagentResultsSince(id, 'anchor'),
+    ['first', 'second'].map((turn) => ({
+      nativeId: turn,
+      status: 'completed',
+      text: Array.from({ length: 18 }, (_, i) => turn + i).join('\n'),
+    })),
+  );
+  assert.deepEqual(await driver.readSubagentResultsSince(id, 'second'), []);
+  assert.deepEqual(await driver.readSubagentResultsSince(id, 'missing'), {
+    status: 'gap',
+    latestNativeId: 'second',
+  });
+  // OpenCode 2.5 may return a cursor on its last nonempty page.
+  await save(true);
+  assert.deepEqual(await driver.readSubagentResultsSince(id, 'missing'), {
+    status: 'gap',
+    latestNativeId: 'second',
+  });
+  for (let i = 0; i < 256; i++) {
+    add('user', { text: 'input' });
+    add('idle', { outcome: 'succeeded', id: 'extra-' + i });
+  }
+  await save();
+  assert.deepEqual(await driver.readSubagentResultsSince(id, 'second'), {
+    status: 'gap',
+    latestNativeId: 'extra-255',
+  });
+  add('user', { text: 'running' });
+  await save();
+  assert.equal(await driver.readSubagentResultsSince(id, 'first'), null);
 });

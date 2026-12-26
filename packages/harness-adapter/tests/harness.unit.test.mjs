@@ -52,6 +52,15 @@ const extension = (execute = async (input) => input) => ({
   ],
 });
 
+test('a latest-only driver is distinct from an unconfirmed child history', async (t) => {
+  const { h } = setup();
+  const changing = setup({ readSubagentResultsSince: async () => null });
+  t.after(() => Promise.all([h.dispose(), changing.h.dispose()]));
+  assert.equal(await h.readSubagentResultsSince('child', 'turn'), undefined);
+  assert.equal(await changing.h.readSubagentResultsSince('child', 'turn'), null);
+  assert.equal(await h.readSubagentResultsSince('child', ''), null);
+});
+
 test('a guarded fork waits for preparation and durable intent before dispatch', async (t) => {
   const events = [];
   const { h, driver } = setup({

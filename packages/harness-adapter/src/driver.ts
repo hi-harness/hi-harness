@@ -30,6 +30,7 @@ export type {
   HarnessInfo,
   DriverExecution,
   RunResult,
+  SubagentResultRange,
   RunFailureReason,
   TokenUsage,
   ControlReceipt,

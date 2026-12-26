@@ -83,6 +83,14 @@ Claude Code can exit before the adapter reads its final reply. A complete result
 
 A lost connection can leave the caller uncertain whether a tool produced a side effect. Preserve the session and run identity. Use the driver’s reconciliation capability if available. Repeating an instruction that may already have succeeded could perform it twice.
 
+## Recover child results
+
+After recording a child result, keep its native ID with that child thread. Call `await harness.readSubagentResultsSince(childThreadId, lastResult.nativeId)` to read later terminal turns, oldest first. This read does not resume the child or send a prompt. Codex uses turn IDs and OpenCode 2 uses idle record IDs.
+
+An empty array confirms the anchor is current. `undefined` means the driver lacks range reads. Use `readSubagentResult` for the latest result. For `null`, keep the checkpoint and retry later because the history is active or unverified.
+
+If the search ends without the anchor (up to 16 Codex pages or 512 OpenCode records), a verified terminal tip yields `{ status: 'gap', latestNativeId }`. Record the gap. Only accept the latest result if an independent read confirms the same native ID. Earlier missing turns cannot be inferred. Check ownership and persist results before advancing the checkpoint.
+
 ## Read subscription limits
 
 Call `await harness.readRateLimits()` on a connected harness. Each window includes `remainingPercent` and may provide a model or limit name, `windowMinutes`, and `resetsAt` in Unix seconds. Codex reads the current account's limits from its app server. Drivers without a quota source return an empty list. Display missing data as unavailable and keep the provider's limits separate from local token accounting.

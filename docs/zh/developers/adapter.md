@@ -83,6 +83,14 @@ Claude Code 进程退出后，适配器仍可能读到最后一条回复。读�
 
 连接中断时，工具可能已经产生外部效果。保留会话和执行标识；如果驱动支持状态核对，先查询结果。重复发送已经成功的指令可能导致操作执行两次。
 
+## 补读子任务结果
+
+保存子任务结果时，将结果的原生 ID 与对应子线程一起记录。调用 `await harness.readSubagentResultsSince(childThreadId, lastResult.nativeId)`，按时间从早到晚读取该位置之后的终态结果。读取不会恢复子任务或发起推理。Codex 使用轮次 ID，OpenCode 2 使用 idle 记录 ID。
+
+空数组表示该位置已是最新。返回 `undefined` 表示驱动不支持范围读取，可调用 `readSubagentResult` 获取最新一条结果。返回 `null` 表示历史仍在变化或无法核实，应保留原位置，稍后重试。
+
+搜索结束时若未找到原位置（Codex 最多 16 页，OpenCode 最多 512 条记录），且已确认最新一轮结束，会返回 `{ status: 'gap', latestNativeId }`。记录缺口，单独读取最新结果，只有原生 ID 一致时才能接收这一条。不能据此推断缺失的中间轮次。调用方负责核实归属，先持久化结果，再更新位置。
+
 ## 读取订阅剩余额度
 
 在已连接的实例上调用 `await harness.readRateLimits()`。每个额度窗口包含剩余百分比 `remainingPercent`，还可能包含模型或额度名称、窗口分钟数 `windowMinutes` 和以 Unix 秒表示的重置时间 `resetsAt`。Codex 从应用服务器读取当前账号的限制。未提供额度查询的驱动返回空列表。缺失的余额应显示为暂不可用，订阅额度和本地 token 用量应分开显示。
