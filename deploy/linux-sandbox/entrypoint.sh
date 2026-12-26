@@ -35,4 +35,26 @@ if [ "${HH_API_TOKEN+x}" != x ]; then
 fi
 : "${HH_API_TOKEN:?Empty token}"
 export HH_CREDENTIAL_KEY_FILE="$root/keys/master"
+# Keep Runtime fetch and native clients on the same route.
+case "${HH_OUTBOUND_PROXY:-}" in
+  none|off)
+    unset HTTP_PROXY http_proxy HTTPS_PROXY https_proxy ALL_PROXY all_proxy
+    ;;
+  *)
+    http=${HTTP_PROXY:-${http_proxy:-}}
+    https=${HTTPS_PROXY:-${https_proxy:-}}
+    proxy=${HH_OUTBOUND_PROXY:-}
+    if [ -n "$http$https$proxy" ]; then
+      export HTTP_PROXY="${http:-${https:-$proxy}}" HTTPS_PROXY="${https:-${http:-$proxy}}"
+      export http_proxy="$HTTP_PROXY" https_proxy="$HTTPS_PROXY" NODE_USE_ENV_PROXY=1
+    fi
+    ;;
+esac
+NO_PROXY=$(printf '%s\n' '127.0.0.1,localhost,::1,[::1]' "${NO_PROXY:-}" "${no_proxy:-}" |
+  awk -F, '{for (i=1; i<=NF; i++) {
+    gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i)
+    if (length($i) && !seen[tolower($i)]++) {printf "%s%s", sep, $i; sep=","}
+  }}')
+export NO_PROXY no_proxy="$NO_PROXY"
+
 exec hh-runtime
