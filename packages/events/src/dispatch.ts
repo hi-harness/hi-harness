@@ -3,7 +3,11 @@ import { randomUUID } from 'node:crypto';
 import {
   ApplicationError,
   backgroundPauseFor,
+  eventBodyText,
   EventDispatchSchema,
+  type EventDispatch,
+  type EventPassage,
+  type ResolvedDispatch,
   type DecidedEventsBatch,
   type DecisionEvaluation,
   type DecisionInput,
@@ -22,6 +26,20 @@ import { lastAdvancement, listRecords, targetKey, type IngressEntry } from './re
 
 const leaseMs = 10 * 60_000;
 const invalid = (message: string) => new ApplicationError('invalid_request', message);
+
+// Resolve against the persisted body, never the escaped line in the temporary file.
+// An ambiguous or inaccurate quote must not prevent delivery of an otherwise valid route.
+function resolvePassage(
+  quote: NonNullable<EventDispatch['routes'][number]['quote']>,
+  record: EventRecord,
+): EventPassage | undefined {
+  const body = eventBodyText(record.received.event.body);
+  const start = body.indexOf(quote.text);
+  if (start < 0 || body.indexOf(quote.text, start + 1) !== -1) return;
+  const end = start + quote.text.length;
+  if (body.codePointAt(start - 1)! > 0xffff || body.codePointAt(end - 1)! > 0xffff) return;
+  return { eventId: record.eventId, field: 'body', start, end };
+}
 
 export async function processDispatch(
   deps: EventDependencies,
@@ -114,7 +132,7 @@ export async function processDispatch(
       .map(({ record }) => record.received);
     const snapshot = await deps.snapshot(context, claimed[0]!.record.received, eligibleMainEvents);
     const materials = [];
-    const candidates = new Map<string, EventTarget[]>();
+    const candidates = new Map<string, { record: EventRecord; targets: EventTarget[] }>();
     const rules = new Map<string, DecisionInput['routing_rules'][number]>();
 
     for (const { record, outstanding, last } of claimed) {
@@ -126,10 +144,7 @@ export async function processDispatch(
 
       for (const rule of available) rules.set(targetKey(rule.target), rule);
       if (available.length)
-        candidates.set(
-          record.eventId,
-          available.map((rule) => rule.target),
-        );
+        candidates.set(record.eventId, { record, targets: available.map((rule) => rule.target) });
       materials.push({
         eventId: record.eventId,
         ...record.received,
@@ -147,8 +162,18 @@ export async function processDispatch(
         .map(({ record }) => record.received),
       routing_rules: [...rules.values()],
     };
-    const submit = async (value: import('@hi-harness/contracts').EventDispatch) => {
-      const dispatch = EventDispatchSchema.parse(value);
+    const submit = async (value: EventDispatch) => {
+      const { routes, noAction } = EventDispatchSchema.parse(value);
+      const dispatch: ResolvedDispatch = {
+        noAction,
+        routes: routes.map(({ quote, ...route }) => {
+          if (!quote) return route;
+          if (!route.eventIds.includes(quote.eventId)) throw invalid('Quote outside route');
+          const source = candidates.get(quote.eventId);
+          const passage = source && resolvePassage(quote, source.record);
+          return passage ? { ...route, passage } : route;
+        }),
+      };
       await deps.storage.transaction(context, async (tx) => {
         const previous = (await tx.get<EventBatch>('event_batches', attemptId))?.value.dispatch;
         if (previous) {
@@ -165,7 +190,7 @@ export async function processDispatch(
         const groups = new Map<string, Map<string, number>>();
         dispatch.routes.forEach((route, index) => {
           for (const id of route.eventIds) {
-            if (!candidates.get(id)?.some((t) => t.id === route.target) || none.has(id))
+            if (!candidates.get(id)?.targets.some((t) => t.id === route.target) || none.has(id))
               throw invalid('Invalid event or target');
             const map = groups.get(id) ?? new Map<string, number>();
             if (map.has(route.target)) throw invalid('Duplicate event for target');
@@ -175,7 +200,7 @@ export async function processDispatch(
         });
         const result: DecidedEventsBatch = { batch_id: attemptId, events: [] };
         for (const { record } of claimed) {
-          const targets = candidates.get(record.eventId);
+          const targets = candidates.get(record.eventId)?.targets;
           if (!targets) continue;
           const row = await tx.get<IngressEntry>('event_queue', record.eventId);
           if (row?.value.claim?.id !== attemptId || row.value.claim.expiresAt <= Date.now())

@@ -1,4 +1,4 @@
-import type { DecidedEventsBatch } from '@hi-harness/contracts';
+import { eventBodyText, type DecidedEventsBatch, type EventPassage } from '@hi-harness/contracts';
 import { eventIdFromRequestId } from '@hi-harness/contracts/event-id';
 
 type Batch = DecidedEventsBatch & { summary?: string };
@@ -9,6 +9,7 @@ const eventMaterialLimit = 24_576;
 const previewLimit = 2_048;
 // Protect brief messages before dividing space among previews. Count the JSON field too.
 const shortBodyLimit = 128;
+const minimumEdges = 22;
 
 export function goalEventMaterial(batch: Batch): string {
   const events = batch.events.map(({ event }) => ({
@@ -26,9 +27,44 @@ function edges(text: string, count: number) {
   return { head: text.slice(0, left), tail: text.slice(right) };
 }
 
+// A unique substring can invert an instruction ("pay" in "do not pay").
+// Keep nearby conditions on the same line. Offsets still identify the exact quote.
+function cite(text: string, { field, start, end }: EventPassage) {
+  if (
+    field !== 'body' ||
+    !Number.isInteger(start) ||
+    !Number.isInteger(end) ||
+    start < 0 ||
+    end <= start ||
+    end > text.length ||
+    text.codePointAt(start - 1)! > 0xffff ||
+    text.codePointAt(end - 1)! > 0xffff
+  )
+    return;
+  const margin = 64;
+  let left = Math.max(0, start - margin);
+  let right = Math.min(text.length, end + margin);
+  if (left && text.codePointAt(left - 1)! > 0xffff) left++;
+  if (text.codePointAt(right - 1)! > 0xffff) right--;
+  const before = text
+    .slice(left, start)
+    .split(/[\r\n]/)
+    .at(-1);
+  const after = text.slice(end, right).split(/[\r\n]/)[0];
+  const passage = {
+    field,
+    start,
+    end,
+    ...(before && { before }),
+    text: text.slice(start, end),
+    ...(after && { after }),
+  };
+  return { part: { passage }, size: JSON.stringify({ passage }).length - 1 };
+}
+
 // The extra JSON fields replace the two braces of a standalone object with a comma.
-function preview(text: string, allowance: number) {
-  if (allowance < 22) return { part: {}, size: 0 };
+function previewEdges(text: string, allowance: number) {
+  if (allowance < minimumEdges) return { part: {}, size: 0 };
   let count = Math.min(text.length, allowance, previewLimit);
   while (count > 0) {
     const part = edges(text, count);
@@ -39,7 +75,11 @@ function preview(text: string, allowance: number) {
   return { part: {}, size: 0 };
 }
 
-export function renderEventBatches(batches: readonly Batch[], goal: boolean) {
+export function renderEventBatches(
+  batches: readonly Batch[],
+  goal: boolean,
+  passages?: ReadonlyMap<string, EventPassage>,
+) {
   let remaining = eventMaterialLimit;
   const original: string[] = [];
   for (const batch of batches) {
@@ -81,27 +121,61 @@ export function renderEventBatches(batches: readonly Batch[], goal: boolean) {
   if (remaining <= 0) return render();
   const entries = batches.flatMap((batch, i) =>
     batch.events.map(({ event: { body } }, j) => {
-      const text = typeof body === 'string' ? body : JSON.stringify(body);
+      const text = eventBodyText(body);
       // Skip serializing strings that cannot possibly fit, even after redistribution.
       const fullSize =
         text.length > eventMaterialLimit
           ? Infinity
           : (typeof body === 'string' ? JSON.stringify(body).length : text.length) +
             ',"body":'.length;
-      return { row: index[i]!.events[j]!, body, text, fullSize };
+      return {
+        row: index[i]!.events[j]!,
+        body,
+        text,
+        fullSize,
+        passage: passages?.get(batch.batch_id),
+      };
     }),
   );
   // Allocate by serialized cost without changing delivery order.
   entries.sort((a, b) => a.fullSize - b.fullSize);
+  // Protect brief actions first. Reserve a citation before spending the budget
+  // on log edges, without taking the last usable preview from another event.
+  let firstLong = 0;
+  for (const { fullSize } of entries) {
+    if (fullSize > shortBodyLimit || fullSize > remaining) break;
+    remaining -= fullSize;
+    firstLong++;
+  }
+  const citations = new Map<number, NonNullable<ReturnType<typeof cite>>>();
+  const edgeReserve = (entries.length - firstLong) * minimumEdges;
+  for (let i = firstLong; i < entries.length; i++) {
+    const { row, text, passage, fullSize } = entries[i]!;
+    if (!passage || passage.eventId !== row.eventId) continue;
+    const cited = cite(text, passage);
+    if (!cited) continue;
+    // The short original can cost less than the quote plus its metadata.
+    const cost = Math.min(fullSize, cited.size);
+    if (cost > remaining - edgeReserve) continue;
+    citations.set(i, { ...cited, size: cost });
+    remaining -= cost;
+  }
   const allocations = entries.map(({ body, text, fullSize }, i) => {
+    if (i < firstLong) return { fullSize, part: { body }, size: fullSize };
     const share = Math.floor(remaining / (entries.length - i));
-    const keepWhole = fullSize <= shortBodyLimit && fullSize <= remaining;
-    const reserved =
-      keepWhole || (fullSize <= share && text.length <= previewLimit)
-        ? { part: { body }, size: fullSize }
-        : preview(text, share);
-    remaining -= reserved.size;
-    return { fullSize, ...reserved };
+    const cited = citations.get(i);
+    const credit = cited?.size ?? 0;
+    if (fullSize === credit || (fullSize <= share + credit && text.length <= previewLimit)) {
+      remaining -= fullSize - credit;
+      return { fullSize, part: { body }, size: fullSize };
+    }
+    const edges = previewEdges(text, share);
+    remaining -= edges.size;
+    return {
+      fullSize,
+      part: cited ? { ...cited.part, ...edges.part } : edges.part,
+      size: credit + edges.size,
+    };
   });
   for (const [i, { row, body }] of entries.entries()) {
     const { fullSize, part, size } = allocations[i]!;
