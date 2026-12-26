@@ -60,6 +60,13 @@ export interface GatewayServices {
       selectedOnly?: boolean,
     ): Promise<import('@hi-harness/contracts').CodexInstallationStatus>;
     configureCodex(action: 'select' | 'update', value: string): Promise<void>;
+    codexDeviceAuthStatus?(): Promise<import('@hi-harness/contracts').CodexDeviceAuthState>;
+    startCodexDeviceAuth?(): Promise<import('@hi-harness/contracts').CodexDeviceAuthState>;
+    cancelCodexDeviceAuth?(): Promise<import('@hi-harness/contracts').CodexDeviceAuthState>;
+    logoutCodex?(): Promise<{
+      ok: true;
+      loginStatus: import('@hi-harness/contracts').CodexLoginStatus;
+    }>;
     status(
       kind?: import('@hi-harness/contracts').InstallableHarnessKind,
       canManage?: boolean,

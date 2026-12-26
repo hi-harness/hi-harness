@@ -1,0 +1,56 @@
+import Foundation
+
+struct BridgeError: Error { let code: String }
+struct CollectorConfig {
+    let url: String
+    let token: String
+    let agentId: String?
+    let queuePath: String
+}
+enum CollectorApp { static func validate(_ config: CollectorConfig) throws {} }
+enum DesktopLanguage { static func text(_ zh: String, _ en: String) -> String { en } }
+extension RuntimeConnection {
+    func configuration(in directory: URL) throws -> CollectorConfig {
+        CollectorConfig(url: url, token: token, agentId: agentId, queuePath: directories(in: directory).local.path)
+    }
+}
+
+@main struct GatewayRegistryCheck {
+    static func main() async throws {
+        let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        let transport = LocalTransport()
+        defer { transport.invalidateAndCancel() }
+        let result = try await DesktopGateways.test(input: [
+            "url": CommandLine.arguments[2], "token": UUID().uuidString
+        ], in: directory, transport: transport)
+        precondition(result["error"] as? String == "invalid_protocol")
+        let endpoint = "http://192.168.1.8:8080"
+        let first = try DesktopGateways.save(input: [
+            "url": endpoint, "token": UUID().uuidString, "agentId": "agent-a"
+        ], in: directory)
+        let second = try DesktopGateways.save(input: [
+            "url": endpoint, "token": UUID().uuidString, "agentId": "agent-b"
+        ], in: directory)
+        do {
+            _ = try DesktopGateways.save(input: ["id": first.id, "url": "https://other.example"], in: directory)
+            fatalError("A new destination requires its own credential")
+        } catch let error as BridgeError where error.code == "invalid_token" {}
+        _ = try DesktopGateways.save(input: ["id": first.id, "name": "Edited", "url": endpoint, "select": true], in: directory)
+        guard let a = DesktopGateways.activeRemoteConfig(in: directory) else { fatalError() }
+        precondition(a.config.agentId == "agent-a")
+        let undo = try DesktopGateways.rollback(in: directory)
+        try DesktopGateways.select(id: second.id, in: directory, hasLocalRuntime: true)
+        guard let b = DesktopGateways.activeRemoteConfig(in: directory) else { fatalError() }
+        precondition(a.config.queuePath != b.config.queuePath)
+        let list = try DesktopGateways.list(in: directory, currentConfig: a.config, hasLocalRuntime: true, connectionOverride: false)
+        precondition(list["activeId"] as? String != second.id)
+        try undo()
+        precondition(DesktopGateways.activeRemoteConfig(in: directory)?.profile.id == first.id)
+        try DesktopGateways.delete(id: second.id, in: directory)
+        try DesktopGateways.select(id: "local", in: directory, hasLocalRuntime: true)
+        precondition(DesktopGateways.activeRemoteConfig(in: directory) == nil)
+        for url in ["http://8.8.8.8", "http://0177.0.0.1", "https://host:0", "https://host:65536"] {
+            precondition((try? normalizeGatewayURL(url)) == nil)
+        }
+    }
+}

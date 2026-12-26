@@ -1,3 +1,4 @@
+import { credentialCipher } from './aes.js';
 import { isAbsolute } from 'node:path';
 import {
   isInvalidConfigContentError,
@@ -44,12 +45,11 @@ function decode(text: string | undefined, encrypted: boolean): Record<string, St
   return value as Record<string, Stored>;
 }
 
-/** Plaintext credentials in an application-owned private file; apply scoped stores as usual. */
+/** Credentials in an application-owned private file; apply scoped stores as usual. */
 export function createFileSecretStore(file: string): SecretStore {
   return openStore(file);
 }
 
-// 托管 Windows worker 由宿主提供 DPAPI 程序；其它服务保留原有存储格式。
 export function createRuntimeSecretStore(file: string): RuntimeSecretStore {
   const helper = process.platform === 'win32' ? process.env.HH_WINDOWS_SECRET_HELPER : undefined;
   if (helper && !isAbsolute(helper)) throw new Error('invalid_windows_credential_helper');
@@ -58,9 +58,16 @@ export function createRuntimeSecretStore(file: string): RuntimeSecretStore {
 
 function openStore(file: string, helper?: string): RuntimeSecretStore {
   if (!isAbsolute(file)) throw new Error('credential_file_absolute_path_required');
+  const cipher = helper ? undefined : credentialCipher(file);
+  const load = async (text: string | undefined) =>
+    decode(cipher ? await cipher.decrypt(text) : text, Boolean(helper));
+  const save = (values: Record<string, Stored>) => {
+    const text = JSON.stringify(values, null, 2) + '\n';
+    return cipher ? cipher.encrypt(text) : text;
+  };
   return {
     async read(key) {
-      const values = decode(await readLocalConfigText(file, { optional: true }), Boolean(helper));
+      const values = await load(await readLocalConfigText(file, { optional: true }));
       if (!Object.hasOwn(values, key)) return null;
       const stored = values[key]!;
       if (typeof stored === 'string') return stored;
@@ -76,26 +83,24 @@ function openStore(file: string, helper?: string): RuntimeSecretStore {
             ),
           }
         : value;
-      await updatePrivateTextFile(
-        file,
-        (current) =>
-          JSON.stringify({ ...decode(current, Boolean(helper)), [key]: stored }, null, 2) + '\n',
+      await updatePrivateTextFile(file, async (current) =>
+        save({ ...(await load(current)), [key]: stored }),
       );
     },
     async delete(key, options) {
       const reset = options?.resetInvalidFile === true;
       await updatePrivateTextFile(
         file,
-        (current) => {
+        async (current) => {
           let values: Record<string, Stored>;
           try {
-            values = decode(current, Boolean(helper));
+            values = await load(current);
           } catch (error) {
             if (!reset || !isUnreadableCredentialError(error)) throw error;
             values = {};
           }
           delete values[key];
-          return JSON.stringify(values, null, 2) + '\n';
+          return save(values);
         },
         { resetInvalidContent: reset },
       );

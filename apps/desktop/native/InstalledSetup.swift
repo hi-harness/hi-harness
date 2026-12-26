@@ -165,6 +165,34 @@ private struct InstalledSetupSave: Decodable {
             } catch { replyHandler(nil, "restart_failed") }
             return
         }
+        if !settingsOnly, let method = body["method"] as? String, DesktopGateways.methods.contains(method) {
+            Task {
+                let transport = LocalTransport()
+                defer { transport.invalidateAndCancel() }
+                do {
+                    guard !busy, let installed = CollectorApp.installed else { throw BridgeError(code: "conflict") }
+                    let result = try await DesktopGateways.perform(method, body, directory: runtime.directory,
+                        config: config, transport: transport, hasLocalRuntime: true, connectionOverride: false) { undo in
+                        do {
+                            guard try DesktopRelaunch.prepare(arguments: ["--data-directory", runtime.directory.path]) else {
+                                throw BridgeError(code: "conflict")
+                            }
+                        } catch { try undo(); throw error }
+                        busy = true
+                        Task {
+                            await installed.restartForLanguage()
+                            if !installed.quitting {
+                                do { try undo() } catch { NSLog("Gateway rollback failed") }
+                                busy = false
+                                web.reload()
+                            }
+                        }
+                    }
+                    replyHandler(result, nil)
+                } catch { replyHandler(nil, (error as? BridgeError)?.code ?? "unavailable") }
+            }
+            return
+        }
         guard body["method"] as? String == "installedSetup", let action = body["action"] as? String else {
             replyHandler(nil, "invalid_request")
             return
@@ -370,6 +398,29 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         Task { [weak self] in
             guard let self else { return }
             do {
+                if let remote = DesktopGateways.activeRemoteConfig(in: runtime.directory) {
+                    guard !quitting else { return }
+                    self.config = remote.config
+                    let window = DesktopWindow(
+                        config: remote.config,
+                        location: try DesktopLocation(arguments: []),
+                        initialPage: "chat",
+                        requiresLogin: false,
+                        collectNotifications: false,
+                        updates: updates
+                    )
+                    window.gatewayDirectory = runtime.directory
+                    window.hasLocalRuntime = true
+                    window.connectionOverride = false
+                    desktop = window
+                    updates.canNotify = { [weak window] in window?.isUpdateWindowActive == true }
+                    if startupPanel != nil {
+                        window.onLaunchContentReady = { [weak self] in self?.revealStartupWindow($0) }
+                    }
+                    window.show()
+                    updates.start()
+                    return
+                }
                 let settings = try runtime.launchSettings()
                 if settings == nil || settings?.firstRunSetupPending == true {
                     updateStartupStatus(DesktopLanguage.startupPreparingSetup, progress: .indeterminate)
@@ -695,6 +746,10 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         window.onDiagnosticSessionChanged = { [runtime] credential in runtime.updateDiagnosticSession(url: config.url, credential: credential) }
         window.onSettings = { [weak self] in Task { await self?.openSettings() } }
         window.storageDirectory = runtime.directory
+        window.gatewayDirectory = runtime.directory
+        window.hasLocalRuntime = true
+        window.usesBundledRuntime = true
+        window.connectionOverride = false
         window.onStorageInstances = { [runtime] command, current in
             try await runtime.storageInstances(command, stillCurrent: current)
         }

@@ -104,6 +104,11 @@ private final class DesktopTitlebarDragView: NSView {
     var ownsManagementTarget: ((CollectorConfig) -> Bool)?
     var onSettings: (() -> Void)?
     var storageDirectory: URL?
+    var gatewayDirectory: URL?
+    var hasLocalRuntime = false
+    var usesBundledRuntime = false
+    var localDevelopmentConnection = false
+    var connectionOverride = false
     var onStorageInstances: (([String: Any], @escaping () -> Bool) async throws -> [String: Any])?
     private let speechCapture = DesktopSpeechCapture()
     private lazy var deviceAccess = DesktopDeviceAccess { [weak self] in
@@ -190,7 +195,7 @@ private final class DesktopTitlebarDragView: NSView {
     private var breadcrumbIdentity: String?
     private let breadcrumbClock = ISO8601DateFormatter()
     private let transport = LocalTransport()
-    private lazy var sync = DesktopSync(session: transport.session)
+    private lazy var sync = DesktopSync(transport: transport)
     private lazy var accounts = DesktopAccounts(config: config, transport: transport, requiresLogin: requiresLogin, ownsManagementTarget: { [weak self] target in self?.ownsManagementTarget?(target) == true })
     private lazy var collector = DesktopCollector(config: config, accounts: accounts)
     private let collectNotifications: Bool
@@ -302,10 +307,41 @@ private final class DesktopTitlebarDragView: NSView {
         return true
     }
 
+    @objc private func gatewayWake() {
+        guard !switchingGateway else { return }
+        webView?.evaluateJavaScript("window.dispatchEvent(new Event('hh-wake'))")
+    }
+    private var switchingGateway = false
+    private func webConfiguration() -> WKWebViewConfiguration {
+        let settings = WKWebViewConfiguration()
+        // Keep existing local preferences. Remote services never share a cookie or storage partition.
+        if !usesBundledRuntime && !localDevelopmentConnection {
+            settings.userContentController.addUserScript(WKUserScript(
+                source: "window.__hhRemoteGateway = true;",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        if !usesBundledRuntime {
+            let key = identity.serviceId
+            let groups = [8, 4, 4, 4, 12]
+            var offset = 0
+            let identifier = groups.map { length -> String in
+                defer { offset += length }
+                return String(key.dropFirst(offset).prefix(length))
+            }.joined(separator: "-")
+            if let id = UUID(uuidString: identifier) {
+                settings.websiteDataStore = WKWebsiteDataStore(forIdentifier: id)
+            } else {
+                settings.websiteDataStore = .nonPersistent()
+            }
+        }
+        return settings
+    }
+
     func show(reusing original: NSWindow? = nil) {
         NSApplication.shared.setActivationPolicy(.regular)
         Self.installMenu(updates: updates, window: self)
-        let settings = WKWebViewConfiguration()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(gatewayWake), name: NSWorkspace.didWakeNotification, object: nil)
+        let settings = webConfiguration()
         settings.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
         DesktopLanguage.install(in: settings)
         if PetAppLinkSource.registeredScheme != nil {
@@ -526,7 +562,7 @@ private final class DesktopTitlebarDragView: NSView {
         }
         guard (try? identity.current()) != nil else { return }
 
-        let settings = WKWebViewConfiguration()
+        let settings = webConfiguration()
         settings.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
         DesktopLanguage.install(in: settings)
         settings.setURLSchemeHandler(self, forURLScheme: "hh")
@@ -1030,11 +1066,13 @@ private final class DesktopTitlebarDragView: NSView {
         })
     }
     private func attachmentRoot() async throws -> URL {
+        guard usesBundledRuntime || localDevelopmentConnection else { throw BridgeError(code: "remote_path_unavailable") }
         guard let me = try await request("/v1/me/workspace") as? [String: Any],
               let path = me["workspace"] as? String, path.hasPrefix("/") else { throw BridgeError(code: "unavailable") }
         return URL(fileURLWithPath: path, isDirectory: true)
     }
     private func authorizedFileRoots(_ input: [String: Any]) async throws -> [URL] {
+        guard usesBundledRuntime || localDevelopmentConnection else { throw BridgeError(code: "remote_path_unavailable") }
         let keys = ["messageId", "artifactId", "runId"].filter { input[$0] != nil }
         guard keys.count == 1, let key = keys.first, let source = input[key] as? String,
               !source.isEmpty, source.count <= 4096,
@@ -1075,6 +1113,7 @@ private final class DesktopTitlebarDragView: NSView {
         }
     }
     private func perform(_ method: String, _ input: [String: Any], exportWindow: NSWindow?) async throws -> Any {
+        guard !switchingGateway else { throw BridgeError(code: "identity_changed") }
         if method == "recordBreadcrumb" {
             guard try identity.current() != nil, input["identity"] as? String == identity.revision else { throw BridgeError(code: "identity_changed") }
             guard let page = input["page"] as? String, page.range(of: #"^[a-z][a-z0-9:-]{0,63}$"#, options: .regularExpression) != nil else { throw BridgeError(code: "invalid_request") }
@@ -1126,6 +1165,11 @@ private final class DesktopTitlebarDragView: NSView {
             updatePetButtonLabel()
             if let webView { DesktopLanguage.install(in: webView.configuration) }
             return NSNull()
+        }
+        if DesktopGateways.methods.contains(method) {
+            guard let dir = gatewayDirectory ?? storageDirectory else { throw BridgeError(code: "unavailable") }
+            return try await DesktopGateways.perform(method, input, directory: dir, config: config, transport: transport,
+                hasLocalRuntime: hasLocalRuntime, connectionOverride: connectionOverride, restart: prepareAndTriggerGatewaySwitch)
         }
         if method == "account" { return try await account(input) }
         if ["chatSyncClose", "chatSyncPing"].contains(method) == false {
@@ -1511,6 +1555,7 @@ private final class DesktopTitlebarDragView: NSView {
             }
             return NSNull()
         case "readWorkspaceImage", "downloadFile", "revealAuthorizedFile", "openLocalFile", "revealLocalFile":
+            guard usesBundledRuntime || localDevelopmentConnection else { throw BridgeError(code: "remote_path_unavailable") }
             guard let path = input["path"] as? String, path.count <= 8192,
                   path.hasPrefix("/"), !path.hasPrefix("//"),
                   !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
@@ -1570,7 +1615,8 @@ private final class DesktopTitlebarDragView: NSView {
                       ((verb == "GET" || verb == "POST") && path == "/v1/devices/push/settings") ||
                       (verb == "POST" && path == "/v1/devices/push/settings/test") ||
                       (verb == "POST" && (path == "/v1/notifications/read" || path == "/v1/notifications/items/read")) ||
-                      (verb == "GET" && (path == "/v1/direct-access/status" || path == "/v1/devices" || path == "/v1/harness-installations/progress")) ||
+                      (verb == "GET" && (path == "/v1/status" || path == "/v1/direct-access/status" || path == "/v1/devices" || path == "/v1/harness-installations/progress" || path == "/v1/harness-installations/codex/device-auth")) ||
+                      (verb == "POST" && (path == "/v1/harness-installations/codex/device-auth" || path == "/v1/harness-installations/codex/device-auth/cancel" || path == "/v1/harness-installations/codex/logout")) ||
                       (verb == "GET" && path.range(of: #"^/v1/channel-applications(?:\?logos=deferred(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,3}|/[a-z][a-z0-9-]{0,63}/logos/[a-f0-9]{64})$"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/(?:revoke|rename)$"#, options: .regularExpression) != nil)) ||
                       path == "/v1/sidechat-title/settings" || path == "/v1/browser/pairing" || (verb == "POST" && path == "/v1/browser/revoke") ||
@@ -1735,6 +1781,34 @@ private final class DesktopTitlebarDragView: NSView {
         }
         return result
     }
+    private func prepareAndTriggerGatewaySwitch(undo: @escaping () throws -> Void) throws {
+        let args = DesktopGateways.relaunchArgumentsForSwitch(Array(CommandLine.arguments.dropFirst()))
+        do {
+            guard try DesktopRelaunch.prepare(arguments: args) else { throw BridgeError(code: "conflict") }
+        } catch {
+            try undo()
+            throw error
+        }
+        switchingGateway = true
+        sync.close()
+        transport.invalidateAndCancel()
+        cancelAssets()
+        Task {
+            #if !HH_STANDALONE_CLIENT
+            if let installed = CollectorApp.installed {
+                await installed.restartForLanguage()
+                if !installed.quitting {
+                    do { try undo() } catch { NSLog("Gateway rollback failed") }
+                    switchingGateway = false
+                    webView?.reload()
+                }
+                return
+            }
+            #endif
+            await egoLite.waitForInstallation()
+            NSApp.terminate(nil)
+        }
+    }
     func request(_ path: String, post: Bool = false, body: Any? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> Any {
         try await accounts.request(path, post: post, body: body, credential: credential, anonymous: anonymous)
     }
@@ -1766,4 +1840,45 @@ struct BridgeError: Error { let code: String }
 
 @MainActor func notificationAccessStatusAsync() async -> String {
     await NotificationAccessStatusProbe.shared.check()
+}
+
+extension DesktopGateways {
+    static let methods: Set<String> = ["gatewayList", "gatewayTest", "gatewaySave", "gatewayDelete", "gatewaySelect"]
+
+    @MainActor static func perform(_ method: String, _ input: [String: Any], directory: URL,
+        config: CollectorConfig, transport: LocalTransport, hasLocalRuntime: Bool, connectionOverride: Bool,
+        restart: (@escaping () throws -> Void) throws -> Void) async throws -> Any {
+        func profiles() throws -> [String: Any] {
+            try list(in: directory, currentConfig: config, hasLocalRuntime: hasLocalRuntime, connectionOverride: connectionOverride)
+        }
+        guard !DesktopRelaunch.pending else { throw BridgeError(code: "conflict") }
+        #if !HH_STANDALONE_CLIENT
+        guard CollectorApp.installed?.quitting != true else { throw BridgeError(code: "conflict") }
+        #endif
+        switch method {
+        case "gatewayList": return try profiles()
+        case "gatewayTest": return try await test(input: input, in: directory, transport: transport)
+        case "gatewaySave":
+            let undo = try rollback(in: directory)
+            let saved = try save(input: input, in: directory)
+            if saved.selected {
+                try restart(undo)
+                return ["relaunching": true, "savedId": saved.id]
+            }
+            var payload = try profiles()
+            payload["savedId"] = saved.id
+            return payload
+        case "gatewayDelete", "gatewaySelect":
+            guard let id = input["id"] as? String, !id.isEmpty else { throw BridgeError(code: "invalid_request") }
+            if method == "gatewayDelete" {
+                try delete(id: id, in: directory)
+                return try profiles()
+            }
+            let undo = try rollback(in: directory)
+            try select(id: id, in: directory, hasLocalRuntime: hasLocalRuntime)
+            try restart(undo)
+            return ["relaunching": true]
+        default: throw BridgeError(code: "invalid_request")
+        }
+    }
 }

@@ -14,6 +14,7 @@ import {
 } from '../install/harness-tools.js';
 import { runPluginCommandFromChat } from '../plugins/install-command.js';
 import { createDshSetupManager } from '../install/dsh-setup.js';
+import { createCodexDeviceAuthManager } from '../install/codex-device-auth.js';
 import { createGeminiSetupManager } from '../install/gemini-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
@@ -327,6 +328,17 @@ export async function startRuntimeService(
   config: RuntimeServiceConfig,
   dependencies: RuntimeServiceDependencies = {},
 ): Promise<RuntimeServiceHandle> {
+  const exposed = config.gateway.exposure === 'lan' || config.gateway.exposure === 'trusted-proxy';
+  if (
+    exposed &&
+    (dependencies.authenticate ||
+      config.ingestionConfigPath ||
+      !config.accounts.length ||
+      config.accounts.some(({ token }) => !/^[-A-Za-z0-9._~+/=]{32,}$/.test(token)))
+  )
+    throw new Error(
+      'Exposed Gateway requires explicit account tokens of at least 32 characters and standalone mode',
+    );
   const installed = dependencies.installedPlugins ?? (await installedPlugins(config.pluginCatalog));
   if (!dependencies.installedPlugins) startupPhase(dependencies, 'plugin_catalog');
   dependencies = { ...dependencies, installedPlugins: installed };
@@ -2887,6 +2899,7 @@ async function startWithProvider(
       config.gateway.host === '127.0.0.1' ||
       config.gateway.host === 'localhost' ||
       config.gateway.host === '::1';
+    const localRuntimeMode = privateGatewayLocal;
     const dshSetup =
       installs &&
       createDshSetupManager({
@@ -2905,6 +2918,16 @@ async function startWithProvider(
         },
       });
     const keySetups = { gemini: googleSetup('gemini'), antigravity: googleSetup('antigravity') };
+    const codexDeviceAuth = localRuntimeMode
+      ? undefined
+      : installs &&
+        createCodexDeviceAuthManager({
+          discover: () => installs.discover('codex'),
+          codexHome: () => installs.codexHome(),
+          invalidate: async () => {
+            await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
+          },
+        });
     const harnessInstallations: import('@hi-harness/gateway').GatewayServices['harnessInstallations'] =
       installs && {
         canManage: canManageInstallations,
@@ -2913,10 +2936,23 @@ async function startWithProvider(
         async codexStatus(context, selectedOnly) {
           const status = await installs.codexStatus(selectedOnly);
           const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
-          return active && active !== status.runningPath
-            ? { ...status, pendingPath: status.runningPath, runningPath: active }
-            : status;
+          const resolved =
+            active && active !== status.runningPath
+              ? { ...status, pendingPath: status.runningPath, runningPath: active }
+              : status;
+          return {
+            ...resolved,
+            deviceAuthSupported: Boolean(codexDeviceAuth),
+          };
         },
+        ...(codexDeviceAuth
+          ? {
+              codexDeviceAuthStatus: () => codexDeviceAuth.status(),
+              startCodexDeviceAuth: () => codexDeviceAuth.start(),
+              cancelCodexDeviceAuth: () => codexDeviceAuth.cancel(),
+              logoutCodex: () => codexDeviceAuth.logout(),
+            }
+          : {}),
         async configureCodex(action, value) {
           const changed =
             action === 'select'
@@ -3026,6 +3062,12 @@ async function startWithProvider(
     const voiceCalls = nativeRuntime?.voiceCalls ?? standaloneVoiceCalls!;
     const scheduleService = processing?.scheduler;
     const baseGatewayDeps: import('@hi-harness/gateway').GatewayDependencies = {
+      ...(config.gateway.exposure === 'lan' || config.gateway.exposure === 'trusted-proxy'
+        ? {
+            acceptsAccountToken: (token: string) =>
+              config.accounts.some((a) => sameToken(token, a.token)),
+          }
+        : {}),
       ...(config.gateway.tls ? { iosPush } : {}),
       testDevicePush: iosPush.test,
       ...(dependencies.storageControlToken && storageController
@@ -3313,6 +3355,11 @@ async function startWithProvider(
           : execution && compiler
             ? 'external'
             : 'unconfigured',
+        runtimeMode: localRuntimeMode ? 'local' : 'remote',
+        capabilities: {
+          codexDeviceAuth: Boolean(codexDeviceAuth),
+          modelProviders: true,
+        },
       },
     };
     if (!dependencies.authenticate) {
@@ -3326,6 +3373,7 @@ async function startWithProvider(
           pets: _pets,
           plugins: _plugins,
           canManageInstallations: _canManageInstallations,
+          acceptsAccountToken: _acceptsAccountToken,
           canManageHost: _canManageHost,
           authorizePluginManagement: _authorizePluginManagement,
           localGuestForToken: _localGuestForToken,
@@ -3512,6 +3560,7 @@ async function startWithProvider(
             ['mobile_reminders', () => reminders.close()],
             ['external_login', () => externalLogin?.close()],
             ['dsh_setup', () => dshSetup?.dispose()],
+            ['codex_device_auth', () => codexDeviceAuth?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
             ['hub_access', () => remoteAccessManager?.close() ?? Promise.resolve()],
             ['direct_access', () => directAccessManager?.close() ?? Promise.resolve()],

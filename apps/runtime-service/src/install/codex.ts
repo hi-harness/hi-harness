@@ -36,8 +36,15 @@ const packageTarget =
       ? '-unknown-linux-musl'
       : '-apple-darwin');
 const artifact = 'codex-package-' + packageTarget + '.tar.gz';
-export const systemTool = (name: 'curl' | 'tar') =>
-  windows ? join(process.env.SystemRoot!, 'System32', name + '.exe') : '/usr/bin/' + name;
+export async function systemTool(name: 'curl' | 'tar') {
+  if (windows) return join(process.env.SystemRoot!, 'System32', name + '.exe');
+  for (const dir of (process.env.PATH ?? '').split(':')) {
+    if (!isAbsolute(dir)) continue;
+    const target = join(dir, name);
+    if (await isLocalExecutableFile(target)) return target;
+  }
+  return '/usr/bin/' + name;
+}
 const helpers = ['codex-code-mode-host'];
 export const supported =
   ['darwin', 'linux', 'win32'].includes(process.platform) &&
@@ -569,7 +576,7 @@ async function transferArchive(
   // The Runtime owns the archive writer. An orphaned curl cannot keep writing after it exits.
   try {
     const child = spawn(
-      systemTool('curl'),
+      await systemTool('curl'),
       [
         '--disable',
         '--fail',
@@ -645,7 +652,7 @@ async function installRelease(
         if ((await hashLocalFile(archive, 'sha256', 'hex')) !== release.sha256)
           throw new CodexReleaseInstallError('desktop_codex_update_integrity');
         onProgress?.({ phase: 'installing' });
-        await exec(systemTool('tar'), ['-xzf', archive, '-C', stage], {
+        await exec(await systemTool('tar'), ['-xzf', archive, '-C', stage], {
           env: installEnvironment(scratch),
           timeout: windows ? 120_000 : 30_000,
           windowsHide: true,
@@ -756,7 +763,7 @@ export async function distributionCodex(
           .parse(
             JSON.parse(
               (
-                await exec(systemTool('tar'), ['-xOf', archive, 'codex-package.json'], {
+                await exec(await systemTool('tar'), ['-xOf', archive, 'codex-package.json'], {
                   env: installEnvironment(scratch),
                   timeout: 30_000,
                   windowsHide: true,

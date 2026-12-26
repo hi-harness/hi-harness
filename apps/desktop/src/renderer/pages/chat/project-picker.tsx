@@ -1,3 +1,4 @@
+import { remoteGateway } from '../../host/gateway-state.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import type { SidechatCommand, SidechatFolder } from '@hi-harness/contracts';
@@ -175,13 +176,14 @@ export function ProjectSwitcherPopover({
     },
   ];
 
+  const availableSources = sources.filter((item) => item.kind !== 'local' || !remoteGateway());
   const filteredSources = needle
-    ? sources.filter(
+    ? availableSources.filter(
         (source) =>
           source.title.toLowerCase().includes(needle) ||
           source.description.toLowerCase().includes(needle),
       )
-    : sources;
+    : availableSources;
 
   function handleListKey(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing) return;

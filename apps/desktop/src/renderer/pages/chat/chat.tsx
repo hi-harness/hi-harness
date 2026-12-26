@@ -1,3 +1,4 @@
+import { remoteGateway } from '../../host/gateway-state.js';
 import { useVisibleReceipts } from '../../host/use-visible-receipts.js';
 import { useBackdropDismiss } from '../../ui/use-backdrop-dismiss.js';
 import { UiTooltip } from '../../ui/ui-tooltip.js';
@@ -1508,10 +1509,18 @@ export function ChatView({
       if (!mounted.current || version !== refreshVersion.current || view !== viewVersion.current)
         return;
       if (chatRef.current) {
-        setSyncError(t('desktop.chat.localServiceRetry'));
+        setSyncError(
+          t(remoteGateway() ? 'desktop.chat.reconnecting' : 'desktop.chat.localServiceRetry'),
+        );
       } else {
         setSyncState('disconnected');
-        setRuntimeError(t('desktop.chat.localServiceUnavailable'));
+        setRuntimeError(
+          t(
+            remoteGateway()
+              ? 'settings.gateways.readFailed'
+              : 'desktop.chat.localServiceUnavailable',
+          ),
+        );
       }
     } finally {
       if (mounted.current && version === refreshVersion.current) setRefreshing(false);
@@ -2095,6 +2104,7 @@ export function ChatView({
     setAttachments((previous) => [...previous, ...files]);
   }
   async function chooseFilesFromMention() {
+    if (remoteGateway()) return setError(t('settings.gateways.remoteFiles'));
     if (attachmentBusy || !chat?.canSend || cardInputLocked) return;
     const conversation = chat.conversationId;
     invalidatePendingSubmit();
@@ -2129,6 +2139,7 @@ export function ChatView({
   }
   async function pasteFiles(files: File[], clipboard = false) {
     if (!files.length) return;
+    if (remoteGateway()) return setError(t('settings.gateways.remoteFiles'));
     if (attachmentBusy || !chat?.canSend || cardInputLocked || sessionRefs.preparing) return;
     const conversation = chat?.conversationId;
     invalidatePendingSubmit();
@@ -3672,7 +3683,11 @@ export function ChatView({
                       ) : undefined
                     }
                     onQuote={quoteMessage}
-                    onAddFile={chat?.canSend && !attachmentBusy ? addFileFromMessage : undefined}
+                    onAddFile={
+                      chat?.canSend && !attachmentBusy && !remoteGateway()
+                        ? addFileFromMessage
+                        : undefined
+                    }
                     onJump={(id) => void jumpToQuotedMessage(id)}
                   >
                     {message.role === 'assistant' ? (
@@ -3769,7 +3784,11 @@ export function ChatView({
                       ? () => quoteMessage({ mode: 'message', messageId: message.id })
                       : undefined
                   }
-                  onAddFile={chat?.canSend && !attachmentBusy ? addFileFromMessage : undefined}
+                  onAddFile={
+                    chat?.canSend && !attachmentBusy && !remoteGateway()
+                      ? addFileFromMessage
+                      : undefined
+                  }
                 />
               )}
               {message.role === 'user' && feed}
@@ -3959,6 +3978,7 @@ export function ChatView({
           {sessionRefs.panel}
           <form
             className="composer"
+            data-unsent-draft={hasVisibleDraft(composer) ? '' : undefined}
             onMouseDown={(event) => {
               if (
                 !composerDisabled &&
