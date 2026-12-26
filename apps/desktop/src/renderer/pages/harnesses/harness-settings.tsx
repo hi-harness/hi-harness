@@ -1,3 +1,4 @@
+import { remoteGateway } from '../../host/gateway-state.js';
 import { Button } from '@heroui/react/button';
 import { Card } from '@heroui/react/card';
 import { Disclosure } from '@heroui/react/disclosure';
@@ -15,6 +16,7 @@ import {
   windowsCodexBridge,
 } from '../../host/desktop-bridge.js';
 import { CodexAccount } from './codex-account.js';
+import { CodexRemoteAccount } from './codex-remote-account.js';
 import { OpenCodeLogin } from './opencode-login.js';
 import { DshSetupCard } from './dsh-setup-card.js';
 import { GeminiSetupCard } from './gemini-setup-card.js';
@@ -81,6 +83,7 @@ const descriptions = {
 } as const;
 export type CodexCliStatus = {
   accountManageable?: boolean;
+  deviceAuthSupported?: boolean;
   preferLocalAccount?: boolean;
   localAccountKey?: string;
   accountChangePending?: boolean;
@@ -258,7 +261,7 @@ export function HarnessSettingsPanel({
   const bridge = useRef(desktopBridge()).current;
   const windows = Boolean(windowsHost());
   const hasWindowsCodex = windows && window.__hhWindowsCodex === true;
-  const codexBridge = useRef(desktopCodexBridge()).current;
+  const codexBridge = useRef(remoteGateway() ? undefined : desktopCodexBridge()).current;
   const platformName = windows
     ? 'Windows'
     : (
@@ -469,7 +472,7 @@ export function HarnessSettingsPanel({
   ]);
 
   useEffect(() => {
-    if (!bridge) return;
+    if (!bridge || remoteGateway()) return;
     let active = true;
     void refreshSettingsRead(cache.installed, () =>
       bridge.postMessage({ method: 'installedStatus', identity: desktopIdentity() }),
@@ -1263,6 +1266,20 @@ export function HarnessSettingsPanel({
                                   checking={readingCodex}
                                   refresh={recheckCodex}
                                   manualRestart={hasWindowsCodex && !codex.canApplyCodex}
+                                />
+                              )}
+                            {codex?.deviceAuthSupported &&
+                              codex.cliAvailability === 'available' &&
+                              !(
+                                codexBridge &&
+                                (hasWindowsCodex || settingsAvailable) &&
+                                codex.accountManageable
+                              ) && (
+                                <CodexRemoteAccount
+                                  status={codex}
+                                  busy={codexBusy || selectionLocked}
+                                  checking={readingCodex}
+                                  refresh={recheckCodex}
                                 />
                               )}
                             {catalog}
