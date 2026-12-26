@@ -1,5 +1,6 @@
 import type { Event, ReceivedEvent, RequestContext } from '@hi-harness/contracts';
 import type { ConversationContextPort } from '@hi-harness/conversations';
+import { matchesWikiCheckSubject } from '@hi-harness/storage';
 import { tokenizeMemoryText } from '@hi-harness/memory';
 import type { MemoryService } from '@hi-harness/memory/generation';
 import { createPromptService } from '@hi-harness/prompts';
@@ -48,6 +49,56 @@ function features(text: string) {
   };
 }
 
+// Only single-separator IDs use an exact compound index key. The tokenizer
+// returns whole chains such as "report:dx99-2:12", so also consider adjacent
+// parts without materializing every possible subchain.
+function addSubjectTerms(keys: Set<string>, normalized: string, terms: Set<string>) {
+  for (const term of terms) if (term.length <= 48 && /^[a-z0-9]+$/.test(term)) keys.add(term);
+  for (const match of normalized.matchAll(/(?<!\w)(?=(\w+[.:/-]\w+))/g)) {
+    const code = match[1]!;
+    if (code.length <= 48 && /[a-z]/.test(code) && /[0-9]/.test(code)) keys.add(code);
+  }
+}
+
+type FollowupEvent = {
+  event: Event;
+  terms: Set<string>;
+  normalized: string;
+  before: number;
+};
+type RankedInput = { score: number; input: RelatedInput };
+
+// Keep normalized text and token sets for one lookup only. Do not split
+// individual events or let a later group reset the batch-wide evidence budget.
+function* followupWindows(received: readonly ReceivedEvent[], conversationId: string) {
+  let group: FollowupEvent[] = [];
+  let size = 0;
+  for (const { event } of received) {
+    if (
+      event.client.app === 'hh.scheduler' ||
+      event.request_id.length > 160 ||
+      (event.target && (event.target.type !== 'main_session' || event.target.id !== conversationId))
+    )
+      continue;
+    const body = bodyText(event.decision_preview?.body ?? event.body);
+    const normalized = body.normalize('NFKC').toLowerCase();
+    if (group.length && (group.length >= 64 || size + normalized.length > 32768)) {
+      yield group;
+      group = [];
+      size = 0;
+    }
+    const terms = new Set(tokenizeMemoryText(body));
+    group.push({
+      event,
+      terms,
+      normalized,
+      before: Date.parse(event.timestamp),
+    });
+    size += normalized.length;
+  }
+  if (group.length) yield group;
+}
+
 /** A shortlist, never a decision to notify. One exact code, two words or three Han bigrams. */
 export async function relatedMainInputs(
   read: ReadFollowupSources,
@@ -55,16 +106,30 @@ export async function relatedMainInputs(
   conversationId: string,
   received: readonly ReceivedEvent[],
 ): Promise<RelatedInput[]> {
-  const events = received.filter(
-    ({ event }) =>
-      event.client.app !== 'hh.scheduler' &&
-      event.request_id.length <= 160 &&
-      (!event.target ||
-        (event.target.type === 'main_session' && event.target.id === conversationId)),
-  );
-  if (!events.length) return [];
   const since = Date.now() - horizon;
-  const inputs = (await read(context, conversationId))
+  const best = new Map<string, RankedInput>();
+  for (const material of followupWindows(received, conversationId)) {
+    const lookupTerms = new Set<string>();
+    for (const { normalized, terms } of material) addSubjectTerms(lookupTerms, normalized, terms);
+    const sources = await read(context, conversationId, {
+      terms: [...lookupTerms],
+      body: material.map(({ normalized }) => normalized).join('\0'),
+    });
+    rankFollowups(material, sources, since, best);
+  }
+  return [...best.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 2)
+    .map(({ input }) => input);
+}
+
+function rankFollowups(
+  material: readonly FollowupEvent[],
+  sources: Awaited<ReturnType<ReadFollowupSources>>,
+  since: number,
+  best: Map<string, RankedInput>,
+) {
+  const inputs = sources
     .filter(
       ({ createdAt, text }) => Date.parse(createdAt) >= since && Array.from(text).length <= 160,
     )
@@ -77,21 +142,15 @@ export async function relatedMainInputs(
       text,
       ...features(checkScope ? checkScope + ' ' + text : text),
     }));
-  if (!inputs.length) return [];
+  if (!inputs.length) return;
 
-  const best = new Map<string, { score: number; input: RelatedInput }>();
-  for (const { event } of events) {
-    const body = bodyText(event.decision_preview?.body ?? event.body);
-    const terms = new Set(tokenizeMemoryText(body));
-    const normalized = body.normalize('NFKC').toLowerCase();
-    const before = Date.parse(event.timestamp);
+  for (const { event, terms, before, normalized } of material) {
     const matches = [];
     const scopedTexts = new Set<string>();
     for (const input of inputs) {
       const { scope, identifiers, words, pairs } = input;
       if (Date.parse(input.createdAt) >= before) continue;
-      if (scope && (/^[a-z0-9]+$/.test(scope) ? !terms.has(scope) : !normalized.includes(scope)))
-        continue;
+      if (scope && !matchesWikiCheckSubject(scope, normalized, terms)) continue;
       const matchedCode = [...identifiers].some((id) => terms.has(id));
       if (!matchedCode && [...identifiers].some((id) => /\d/.test(id))) continue;
       const score =
@@ -123,10 +182,6 @@ export async function relatedMainInputs(
       });
     }
   }
-  return [...best.values()]
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 2)
-    .map(({ input }) => input);
 }
 
 /** Recheck the delivered originals and current evidence instead of persisting a second copy. */
