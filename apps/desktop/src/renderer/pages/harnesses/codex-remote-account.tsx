@@ -2,12 +2,20 @@ import { isCodexSignedIn } from './codex-status.js';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@heroui/react/button';
 import type { CodexDeviceAuthState } from '@hi-harness/contracts';
-import { gatewayRequest } from '../../host/chat-client.js';
+import { ModelForm } from '../models/model-settings.js';
+import { Input } from '@heroui/react/input';
+import {
+  codexAuthorization,
+  codexAuthorizationCode,
+  type CodexOAuthRequest,
+  type CodexOAuthResult,
+} from '@hi-harness/contracts';
+import { client, gatewayRequest } from '../../host/chat-client.js';
 import { desktopIdentity } from '../../host/account-client.js';
-import { desktopBridge } from '../../host/desktop-bridge.js';
+import { desktopBridge, windowsHost } from '../../host/desktop-bridge.js';
 import { t } from '../../i18n/locale.js';
 import { Icon } from '../../ui/components.js';
-import { FeedbackToast } from '../../ui/result-toast.js';
+
 import type { CodexCliStatus } from './harness-settings.js';
 import './codex-account.css';
 
@@ -16,6 +24,7 @@ function isSafeOpenAiVerificationUrl(raw: string | undefined): raw is string {
   try {
     const parsed = new URL(raw);
     return (
+      parsed.pathname === '/codex/device' &&
       parsed.protocol === 'https:' &&
       parsed.host === 'auth.openai.com' &&
       !parsed.username &&
@@ -35,13 +44,117 @@ export function CodexRemoteAccount({
   status: CodexCliStatus;
   busy: boolean;
   checking: boolean;
-  refresh(): void;
+  refresh(configurationId?: string): void;
 }) {
   const [authState, setAuthState] = useState<CodexDeviceAuthState | null>(null);
   const [working, setWorking] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
+  const [flow, setFlow] = useState<Extract<CodexOAuthResult, { phase: 'waiting' }>>();
+  const [answer, setAnswer] = useState('');
+  const live = useRef<string | undefined>(undefined);
+  const sequence = useRef(0);
+  const [retry, setRetry] = useState(false);
+  const browserButton = useRef<HTMLButtonElement>(null);
+  const browserLink = useRef<HTMLAnchorElement>(null);
+  const returnFocus = useRef(false);
+  useEffect(() => {
+    if (working) return;
+    if (flow) browserLink.current?.focus();
+    else if (returnFocus.current) {
+      returnFocus.current = false;
+      browserButton.current?.focus();
+    }
+  }, [flow, working, retry]);
+  useEffect(
+    () => () => {
+      sequence.current++;
+      if (live.current)
+        void client.codexOAuth({ action: 'cancel', flowId: live.current }).catch(() => {});
+    },
+    [],
+  );
+  async function authorize(input: CodexOAuthRequest) {
+    if (input.action === 'complete' && flow) {
+      const auth = codexAuthorization(flow.url);
+      if (!auth) return;
+      const check = codexAuthorizationCode(input.answer, auth.state);
+      if ('reason' in check) {
+        setError(t(`settings.oauth.${check.reason}`));
+        return;
+      }
+    }
+    const request = ++sequence.current;
+    setWorking(true);
+    setError(null);
+    setCopied(false);
+    try {
+      const next = await client.codexOAuth(input);
+      if (request !== sequence.current) {
+        if (next.phase === 'waiting')
+          void client.codexOAuth({ action: 'cancel', flowId: next.flowId }).catch(() => {});
+        return;
+      }
+      if (next.phase === 'waiting') {
+        if (!codexAuthorization(next.url)) {
+          void client.codexOAuth({ action: 'cancel', flowId: next.flowId }).catch(() => {});
+          setError(t('settings.oauth.start'));
+          return;
+        }
+        live.current = next.flowId;
+        setFlow(next);
+        setAnswer('');
+        setRetry(false);
+        return;
+      }
+      if (next.phase === 'invalid') {
+        setError(t(`settings.oauth.${next.reason}`));
+        return;
+      }
+      live.current = undefined;
+      returnFocus.current = next.phase === 'cancelled';
+      setFlow(undefined);
+      if (next.phase === 'failed') {
+        setRetry(input.action === 'complete' || retry);
+        setError(t(`settings.oauth.${next.error}`));
+        return;
+      }
+      setAnswer('');
+      setRetry(false);
+      if (next.phase === 'signedIn') refresh();
+    } catch {
+      if (request === sequence.current) setError(t('settings.oauth.network'));
+    } finally {
+      if (request === sequence.current) setWorking(false);
+    }
+  }
+  const [adding, setAdding] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const expires = Date.parse(authState?.expiresAt ?? '');
+  const seconds = Math.max(0, Math.ceil((expires - now) / 1000));
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useEffect(() => {
+    if (authState?.status !== 'pending') return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [authState?.status]);
+  const failed = (state: CodexDeviceAuthState) =>
+    t(
+      state.error === 'codex_oauth_busy'
+        ? 'settings.oauth.busy'
+        : state.error === 'codex_device_auth_unreachable'
+          ? 'settings.remote.unreachable'
+          : state.error === 'codex_device_auth_denied'
+            ? 'settings.remote.denied'
+            : state.error === 'codex_device_auth_rate_limited'
+              ? 'settings.remote.limited'
+              : state.error === 'codex_device_auth_unavailable'
+                ? 'settings.remote.noCode'
+                : 'settings.codexRemote.failed',
+    );
 
   useEffect(() => {
     mounted.current = true;
@@ -71,9 +184,9 @@ export function CodexRemoteAccount({
           const next = res as CodexDeviceAuthState;
           setAuthState(next);
           if (next.status === 'completed') {
-            refresh();
+            refreshRef.current();
           } else if (next.status === 'failed') {
-            setError(t('settings.codexRemote.failed'));
+            setError(failed(next));
           }
         })
         .catch(() => {
@@ -87,7 +200,7 @@ export function CodexRemoteAccount({
       active = false;
       window.clearInterval(timer);
     };
-  }, [authState?.status, refresh]);
+  }, [authState?.status]);
 
   const signedIn = isCodexSignedIn(status.loginStatus);
   const pending = authState?.status === 'pending';
@@ -105,7 +218,7 @@ export function CodexRemoteAccount({
       if (!mounted.current) return;
       setAuthState(next);
       if (next.status === 'completed') refresh();
-      else if (next.status === 'failed') setError(t('settings.codexRemote.failed'));
+      else if (next.status === 'failed') setError(failed(next));
     } catch {
       if (mounted.current) setError(t('settings.codexRemote.failed'));
     } finally {
@@ -163,7 +276,7 @@ export function CodexRemoteAccount({
         if (mounted.current) setCopied(false);
       }, 2000);
     } catch {
-      // Clipboard unavailable.
+      setError(t('desktop.decisionRequest.copyFailed'));
     }
   }
 
@@ -194,16 +307,100 @@ export function CodexRemoteAccount({
             aria-label={t('settings.codexAccount.recheck')}
             data-ui-tooltip={t('settings.codexAccount.recheck')}
             isDisabled={checking || busy || working}
-            onPress={refresh}
+            onPress={() => refresh()}
           >
             <Icon name="refresh" />
           </Button>
         </div>
       </div>
 
-      {pending ? (
+      {flow || retry ? (
         <div className="cr-prompt">
-          <strong role="status">{t('settings.codexRemote.waitingTitle')}</strong>
+          {flow && (
+            <>
+              <div className="agy-login-step">
+                <span>
+                  1.{' '}
+                  <a
+                    className="pill"
+                    ref={browserLink}
+                    href={flow.url}
+                    target={desktopBridge() || windowsHost() ? '_self' : '_blank'}
+                    rel="noopener noreferrer"
+                  >
+                    {t('settings.harnessSettings.cliOpen')}
+                  </a>
+                </span>
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="secondary"
+                  onPress={() => void copyCode(flow.url)}
+                >
+                  {t(copied ? 'settings.codexRemote.copied' : 'settings.harnessSettings.cliLink')}
+                </Button>
+              </div>
+              <p className="agy-login-paste">2. {t('settings.oauth.hint')}</p>
+            </>
+          )}
+          <Input
+            aria-label={t('settings.oauth.input')}
+            placeholder={t('settings.oauth.input')}
+            variant="secondary"
+            fullWidth
+            type="password"
+            autoComplete="off"
+            value={answer}
+            disabled={working || retry}
+            aria-invalid={!!error}
+            onChange={(e) => {
+              setAnswer(e.target.value);
+              setError(null);
+            }}
+          />
+          {error && (
+            <p role="alert" className="agy-login-error">
+              {error}
+            </p>
+          )}
+          <div className="cr-actions cr-login-actions">
+            <Button
+              size="sm"
+              type="button"
+              isDisabled={working}
+              onPress={() =>
+                void authorize(
+                  flow ? { action: 'complete', flowId: flow.flowId, answer } : { action: 'start' },
+                )
+              }
+            >
+              {t(flow ? 'settings.harnessSettings.cliSubmit' : 'settings.oauth.restart')}
+            </Button>
+            <Button
+              size="sm"
+              type="button"
+              variant="secondary"
+              onPress={() => {
+                if (flow) void authorize({ action: 'cancel', flowId: flow.flowId });
+                else {
+                  returnFocus.current = true;
+                  setRetry(false);
+                  setAnswer('');
+                  setError(null);
+                }
+              }}
+            >
+              {t('settings.harnessSettings.cliCancel')}
+            </Button>
+          </div>
+        </div>
+      ) : pending ? (
+        <div className="cr-prompt">
+          <strong role="status">
+            {t('settings.codexRemote.waitingTitle')}{' '}
+            {Number.isFinite(seconds) &&
+              Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')}
+          </strong>
           <p>{t('settings.codexRemote.waitingHint')}</p>
           {isSafeOpenAiVerificationUrl(authState?.verificationUrl) && (
             <p>
@@ -214,7 +411,14 @@ export function CodexRemoteAccount({
           )}
           {authState?.userCode && (
             <div className="cr-actions cr-login-actions">
-              <code style={{ fontSize: '15px', fontWeight: 700, letterSpacing: '0.08em' }}>
+              <code
+                style={{
+                  fontSize: '24px',
+                  fontFamily: 'monospace',
+                  fontWeight: 700,
+                  letterSpacing: '0.08em',
+                }}
+              >
                 {authState.userCode}
               </code>
               <Button
@@ -241,6 +445,17 @@ export function CodexRemoteAccount({
         </div>
       ) : (
         <div className="cr-actions cr-login-actions">
+          {status.browserAuthSupported && (
+            <Button
+              ref={browserButton}
+              size="sm"
+              type="button"
+              isDisabled={busy || working || status.cliAvailability !== 'available'}
+              onPress={() => void authorize({ action: 'start' })}
+            >
+              {t('settings.oauth.login')}
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -249,8 +464,22 @@ export function CodexRemoteAccount({
             onPress={() => void startDeviceAuth()}
           >
             {t(
-              signedIn ? 'settings.codexRemote.switchAction' : 'settings.codexRemote.signInAction',
+              signedIn && !status.browserAuthSupported
+                ? 'settings.codexRemote.switchAction'
+                : 'settings.codexRemote.signInAction',
             )}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            isDisabled={busy || working}
+            onPress={() => {
+              setError(null);
+              setAdding(true);
+            }}
+          >
+            {t('settings.remote.key')}
           </Button>
           {signedIn && (
             <Button
@@ -267,7 +496,23 @@ export function CodexRemoteAccount({
         </div>
       )}
 
-      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+      {error && !flow && !retry && (
+        <p className="agy-login-error" role="alert">
+          {error}
+        </p>
+      )}
+      {adding && (
+        <ModelForm
+          direct
+          value={null}
+          protocols={['responses']}
+          onCancel={() => setAdding(false)}
+          onSaved={async (id) => {
+            setAdding(false);
+            refresh(id);
+          }}
+        />
+      )}
     </section>
   );
 }

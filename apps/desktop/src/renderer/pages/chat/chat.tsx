@@ -1,3 +1,4 @@
+import { RemoteSetup } from '../harnesses/remote-setup.js';
 import { remoteGateway } from '../../host/gateway-state.js';
 import { useVisibleReceipts } from '../../host/use-visible-receipts.js';
 import { useBackdropDismiss } from '../../ui/use-backdrop-dismiss.js';
@@ -896,6 +897,8 @@ export function ChatView({
   runtimeSettingsContainer,
   renderRuntimeSettings,
   modelSettingsRevision,
+  remoteModel,
+  onRemoteModelHandled,
   attention,
   companionDeliveryId,
   readsPaused,
@@ -951,6 +954,8 @@ export function ChatView({
   runtimeSettingsContainer?: HTMLElement | null;
   renderRuntimeSettings?(selection: RuntimeSelection): ReactNode;
   modelSettingsRevision: number;
+  remoteModel?: { id: string } | undefined;
+  onRemoteModelHandled?(): void;
   attention?: AttentionNavigation | undefined;
   companionDeliveryId?: string | undefined;
   readsPaused?: boolean;
@@ -2520,7 +2525,83 @@ export function ChatView({
     ) + 1,
   );
   const modelsLoading = !!profileId && (!activeCatalog || activeCatalog.loading);
+  async function openConfiguredRuntime(kind: 'codex' | 'antigravity', configurationId?: string) {
+    const view = viewVersion.current;
+    try {
+      const entries = await client.profiles(kind, 'selection');
+      const target = entries.find((p) => p.profileId === kind) ?? entries[0];
+      if (!target) throw new Error('missing profile');
+      const catalog = await client.models(target.profileId);
+      const model = catalog.find(
+        (m) => m.available !== false && (!configurationId || m.configurationId === configurationId),
+      );
+      if (!model) throw new Error('model unavailable');
+      if (!mounted.current || view !== viewVersion.current) return;
+      const next = await open(target.profileId, setRuntimeError, selectRuntimeModel(model));
+      if (next) {
+        setProfiles((current) => [
+          ...current.filter((p) => p.profileId !== target.profileId),
+          { ...target, availability: 'ready' },
+        ]);
+        setCatalogRevision((n) => n + 1);
+      }
+    } catch {
+      if (mounted.current && view === viewVersion.current)
+        setError(t('desktop.chat.selectedAssistantUnavailable'));
+    }
+  }
   const modelsError = activeCatalog?.error;
+  const setupRemote =
+    desktopMain &&
+    remoteGateway() &&
+    !hidden &&
+    !goal &&
+    !historyKind &&
+    !refreshing &&
+    !chat?.model &&
+    !models.length &&
+    !modelsLoading &&
+    !syncError &&
+    Boolean(runtimeError || chat);
+  // A new remote may have selected the other, still signed-out profile on first open.
+  // Revisit it once after returning from Settings, without changing an existing model.
+  const checkedSetup = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (remoteModel && !hidden && !refreshing && !modelsLoading) {
+      checkedSetup.current = modelSettingsRevision;
+      onRemoteModelHandled?.();
+      if (remoteGateway() && chat?.status !== 'queued' && (!chat || !active(chat)))
+        void openConfiguredRuntime('codex', remoteModel.id);
+      return;
+    }
+    if (remoteModel || !setupRemote || checkedSetup.current === modelSettingsRevision) return;
+    checkedSetup.current = modelSettingsRevision;
+    const kind = selectedProfile?.kind === 'codex' ? 'antigravity' : 'codex';
+    let current = true;
+    void client
+      .profiles(kind, 'selection')
+      .then(async (entries) => {
+        const target = entries.find((p) => p.profileId === kind) ?? entries[0];
+        if (!target || !current || target.profileId === profileId) return;
+        const available = await client.models(target.profileId);
+        if (current && !chatRef.current?.model && available.some((m) => m.available !== false))
+          void openConfiguredRuntime(kind);
+      })
+      .catch(() => {
+        /* The setup card remains available for manual login. */
+      });
+    return () => {
+      current = false;
+    };
+  }, [
+    setupRemote,
+    modelSettingsRevision,
+    profileId,
+    remoteModel,
+    hidden,
+    refreshing,
+    modelsLoading,
+  ]);
   const modelPlaceholder = modelsLoading
     ? t('desktop.chat.loading')
     : modelsError || (models.length ? t('desktop.chat.chooseModel') : t('desktop.chat.noModels'));
@@ -3498,7 +3579,7 @@ export function ChatView({
               {goal.title}
             </p>
           ))}
-        {chatError && (
+        {chatError && (!setupRemote || !!error) && (
           <FeedbackToast
             {...(typeof error === 'object' && { event: error })}
             tone="danger"
@@ -3539,7 +3620,8 @@ export function ChatView({
         }}
       >
         {openingMessage}
-        {showWelcome && !runsOpen && (
+        {setupRemote && <RemoteSetup onReady={openConfiguredRuntime} />}
+        {showWelcome && !runsOpen && !setupRemote && (
           <div className="message-group assistant chat-greeting">
             <div className="bubble assistant">
               <p>{t('chat.greeting', { agent: agentName })}</p>

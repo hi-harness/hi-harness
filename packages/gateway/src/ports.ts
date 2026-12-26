@@ -60,6 +60,10 @@ export interface GatewayServices {
       selectedOnly?: boolean,
     ): Promise<import('@hi-harness/contracts').CodexInstallationStatus>;
     configureCodex(action: 'select' | 'update', value: string, pickerToken?: string): Promise<void>;
+    codexOAuth?(
+      input: import('@hi-harness/contracts').CodexOAuthRequest,
+      owner: string,
+    ): Promise<import('@hi-harness/contracts').CodexOAuthResult>;
     codexDeviceAuthStatus?(): Promise<import('@hi-harness/contracts').CodexDeviceAuthState>;
     startCodexDeviceAuth?(): Promise<import('@hi-harness/contracts').CodexDeviceAuthState>;
     cancelCodexDeviceAuth?(): Promise<import('@hi-harness/contracts').CodexDeviceAuthState>;
@@ -89,6 +93,10 @@ export interface GatewayServices {
     cancelConfigure?(
       kind: 'dsh' | 'workbuddy' | 'kimi',
     ): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
+    antigravityLogin?(
+      input: import('@hi-harness/contracts').AntigravityLoginRequest,
+      owner: string,
+    ): Promise<import('@hi-harness/contracts').AntigravityLoginResult>;
     configureGemini?(
       input: {
         apiKey?: string;

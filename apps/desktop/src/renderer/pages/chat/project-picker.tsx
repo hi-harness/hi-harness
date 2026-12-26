@@ -160,7 +160,7 @@ export function ProjectSwitcherPopover({
       kind: 'local',
       title: t('desktop.sidechats.projectSourceLocal'),
       description: t('desktop.sidechats.projectSourceLocalDesc'),
-      placeholder: '/Users/you/workspace/my-project',
+      placeholder: '/workspace/my-project',
     },
     {
       kind: 'git',

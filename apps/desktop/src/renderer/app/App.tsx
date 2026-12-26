@@ -1628,6 +1628,7 @@ function PersonalAgentApp({
   const fromItems = page === 'goals' && itemsOriginScope === dataScopeKey(scope);
   const goalUpdates = useGoalUpdates(scope, page === 'updates');
   const [modelSettingsContainer, setModelSettingsContainer] = useState<HTMLDivElement | null>(null);
+  const [remoteModel, setRemoteModel] = useState<{ scope: string; id: string }>();
   const [modelSettingsRevision, setModelSettingsRevision] = useState(0);
   useEffect(() => {
     const refresh = () => setModelSettingsRevision((value) => value + 1);
@@ -2337,6 +2338,8 @@ function PersonalAgentApp({
       onOpenSettings={navigate}
       harnessRevision={harnessRevision}
       modelSettingsRevision={modelSettingsRevision}
+      remoteModel={remoteModel?.scope === connectionScope ? remoteModel : undefined}
+      onRemoteModelHandled={() => setRemoteModel(undefined)}
       hidden={page !== 'chat' || chatTarget.kind !== 'main'}
       onLatestAssistantMessageChange={
         showChatSessions || settingsPage === 'appearance' ? setMainReplyPreview : undefined
@@ -2814,6 +2817,7 @@ function PersonalAgentApp({
             setOpenCodexRepair(true);
           }}
           onModelsChanged={() => setModelSettingsRevision((v) => v + 1)}
+          onRemoteModelSaved={(id) => setRemoteModel({ scope: connectionScope, id })}
           focusAdd={addingGateway}
         />
       )}

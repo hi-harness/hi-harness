@@ -1,11 +1,10 @@
-import { isCodexSignedIn } from '../harnesses/codex-status.js';
 import { useGatewayDraftGuard } from './gateway-switcher.js';
 import { createPortal } from 'react-dom';
 import { useEffect, useState, useRef } from 'react';
 import { Button } from '@heroui/react/button';
 import { Card } from '@heroui/react/card';
 import type { GatewayStatus } from '@hi-harness/contracts';
-import { client } from '../../host/chat-client.js';
+import { RemoteSetup } from '../harnesses/remote-setup.js';
 import { desktopBridge } from '../../host/desktop-bridge.js';
 import { t } from '../../i18n/locale.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
@@ -22,61 +21,6 @@ import {
 } from '../../host/gateway-state.js';
 import { GatewayTransition, errorLabel } from './gateway-switcher.js';
 
-function RemoteCodexEntry({ onOpen }: { onOpen: () => void }) {
-  const [access, setAccess] = useState<
-    'loading' | 'ready' | 'manage' | 'forbidden' | 'unavailable' | 'failed'
-  >('loading');
-  useEffect(() => {
-    if (access !== 'loading') return;
-    let current = true;
-    void client
-      .harnessInstallations()
-      .then(async (info) => {
-        if (!current) return;
-        if (!info.canManage) {
-          setAccess('forbidden');
-          return;
-        }
-        const status = await client.codexInstallation(true);
-        if (current)
-          setAccess(
-            status.deviceAuthSupported && status.cliAvailability === 'available'
-              ? isCodexSignedIn(status.loginStatus)
-                ? 'manage'
-                : 'ready'
-              : 'unavailable',
-          );
-      })
-      .catch(() => {
-        if (current) setAccess('failed');
-      });
-    return () => {
-      current = false;
-    };
-  }, [access]);
-  if (access === 'forbidden')
-    return <span className="gateway-item-url">{t('settings.gateways.restricted')}</span>;
-  if (access === 'failed')
-    return (
-      <Button variant="outline" size="sm" onPress={() => setAccess('loading')}>
-        Codex · {t('settings.gateways.retry')}
-      </Button>
-    );
-  return (
-    <Button size="sm" variant="outline" isDisabled={access === 'loading'} onPress={onOpen}>
-      {t(
-        access === 'loading'
-          ? 'settings.gateways.loading'
-          : access === 'manage'
-            ? 'settings.gateways.manageCodex'
-            : access === 'ready'
-              ? 'settings.gateways.signIn'
-              : 'settings.gateways.checkCodex',
-      )}
-    </Button>
-  );
-}
-
 function executorLabel(status: GatewayTestResult['status'], kind: 'codex' | 'antigravity') {
   const ready = status?.[kind === 'codex' ? 'codexReady' : 'antigravityReady'];
   if (ready) return t('settings.gateways.ready');
@@ -88,6 +32,7 @@ export function GatewaySettingsPanel({
   hasDraft,
   onCodex,
   onModelsChanged,
+  onRemoteModelSaved,
   focusAdd = false,
   status: liveStatus,
 }: {
@@ -95,6 +40,7 @@ export function GatewaySettingsPanel({
   status?: GatewayStatus | undefined;
   onCodex?: () => void;
   onModelsChanged?: () => void;
+  onRemoteModelSaved?: (id: string) => void;
   focusAdd?: boolean;
 }) {
   const guard = useGatewayDraftGuard(hasDraft);
@@ -324,7 +270,11 @@ export function GatewaySettingsPanel({
           <>
             <p className="gateway-item-url">{t('settings.gateways.remoteHint')}</p>
             <div className="gateway-form-actions">
-              {liveStatus?.capabilities?.codexDeviceAuth && <RemoteCodexEntry onOpen={onCodex} />}
+              {liveStatus?.capabilities?.codexDeviceAuth && (
+                <Button size="sm" variant="outline" onPress={onCodex}>
+                  {t('settings.gateways.checkCodex')}
+                </Button>
+              )}
               {liveStatus?.capabilities?.modelProviders && (
                 <Button size="sm" variant="outline" onPress={() => setModels(true)}>
                   {t('settings.nav.models')}
@@ -332,7 +282,12 @@ export function GatewaySettingsPanel({
               )}
             </div>
             {liveStatus?.capabilities?.codexDeviceAuth && (
-              <p className="gateway-item-url">{t('settings.gateways.networkHint')}</p>
+              <RemoteSetup
+                onReady={(_, id) => {
+                  if (id) onRemoteModelSaved?.(id);
+                  onModelsChanged?.();
+                }}
+              />
             )}
           </>
         )}

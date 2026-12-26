@@ -137,6 +137,8 @@ setInterval(() => {}, 1000);
         return { command, args: [], version: '0.180.0' };
       },
       codexHome: () => dir,
+      // Return the pending snapshot without waiting for a subprocess to print a code.
+      initialWaitMs: 0,
       authTtlMs: 500,
       checkLoginStatus: async () => 'signedOut',
     });
@@ -145,8 +147,12 @@ setInterval(() => {}, 1000);
       assert.equal(discoverCount, 1);
       assert.equal(a.status, 'pending');
       assert.equal(b.startedAt, a.startedAt);
-      await new Promise((r) => setTimeout(r, 700));
-      const expired = await manager.status();
+      let expired = await manager.status();
+      const deadline = Date.now() + 5000;
+      while (expired.status === 'pending' && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
+        expired = await manager.status();
+      }
       assert.equal(expired.status, 'failed');
       assert.equal(expired.error, 'codex_device_auth_expired');
     } finally {
@@ -169,3 +175,84 @@ test('logout never reports success while the CLI is still signed in', async (t) 
   t.after(() => manager.dispose());
   await assert.rejects(manager.logout(), /codex_logout_failed/);
 });
+
+test('device network failure reports a safe diagnostic and drops any transient code', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'device-net-'));
+  const command = await writeFakeCodex(
+    dir,
+    "console.error('error sending request for url (https://auth.openai.com/api/accounts/deviceauth/usercode)'); process.exitCode=1;",
+  );
+  const manager = createCodexDeviceAuthManager({
+    discover: async () => ({ command, args: [], version: '1' }),
+  });
+  t.after(async () => {
+    await manager.dispose();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const state = await manager.start();
+  assert.equal(state.status, 'failed');
+  assert.equal(state.error, 'codex_device_auth_unreachable');
+  assert.equal(state.userCode, undefined);
+});
+
+test('device auth distinguishes refused, rate-limited and missing device codes without echoing output', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'device-diagnostic-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const [output, reason] of [
+    ['403 Forbidden', 'denied'],
+    ['429 Too Many Requests', 'rate_limited'],
+    ['invalid response', 'unavailable'],
+  ]) {
+    const command = await writeFakeCodex(
+      dir,
+      `console.error(${JSON.stringify(output)}); process.exitCode=1;`,
+    );
+    const manager = createCodexDeviceAuthManager({
+      discover: async () => ({ command, args: [], version: '1' }),
+    });
+    try {
+      assert.equal((await manager.start()).error, 'codex_device_auth_' + reason);
+    } finally {
+      await manager.dispose();
+    }
+  }
+});
+
+test('device login requires verified status even after a successful process exit', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'device-verify-'));
+  const command = await writeFakeCodex(dir, 'process.exit(0)');
+  const manager = createCodexDeviceAuthManager({
+    discover: async () => ({ command, args: [], version: '1' }),
+    codexHome: () => dir,
+    checkLoginStatus: async () => 'signedOut',
+  });
+  t.after(async () => {
+    await manager.dispose();
+    await rm(dir, { recursive: true, force: true });
+  });
+  assert.equal((await manager.start()).status, 'failed');
+});
+
+test(
+  'device cancellation releases inherited pipes after the launcher exits',
+  { skip: process.platform === 'win32', timeout: 5000 },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'device-group-'));
+    const command = await writeFakeCodex(
+      dir,
+      `
+ require('node:child_process').spawn(process.execPath,['-e',"console.log('https://auth.openai.com/codex/device A1BC-2345'); setTimeout(()=>{},10000)"],{stdio:'inherit'}).unref()
+ `,
+    );
+    const manager = createCodexDeviceAuthManager({
+      discover: async () => ({ command, args: [], version: '1' }),
+      codexHome: () => dir,
+    });
+    t.after(async () => {
+      await manager.dispose();
+      await rm(dir, { recursive: true, force: true });
+    });
+    assert.equal((await manager.start()).userCode, 'A1BC-2345');
+    assert.equal((await manager.cancel()).status, 'cancelled');
+  },
+);

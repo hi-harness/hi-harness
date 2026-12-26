@@ -1,6 +1,12 @@
+import { createBrowserLogin, lockCodexLogin } from './codex-oauth-login.js';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { homedir } from 'node:os';
-import type { CodexDeviceAuthState, CodexLoginStatus } from '@hi-harness/contracts';
+import type {
+  CodexDeviceAuthState,
+  CodexLoginStatus,
+  CodexOAuthRequest,
+  CodexOAuthResult,
+} from '@hi-harness/contracts';
 import { codexLoginStatus } from './codex.js';
 import { killWindowsProcessTree, windowsShimCommand } from './environment.js';
 
@@ -65,10 +71,32 @@ export function parseCodexDeviceAuthOutput(raw: string): {
   };
 }
 
+// Keep raw CLI output (which can contain credentials) inside the manager.
+function deviceAuthFailure(output: string, issued: boolean) {
+  if (
+    /error sending request|failed to connect|dns error|connection refused|network is unreachable|timed out|certificate verify|connection reset|could not resolve|tls handshake/i.test(
+      output,
+    )
+  )
+    return 'codex_device_auth_unreachable';
+  if (/\b429\b|too many requests/i.test(output)) return 'codex_device_auth_rate_limited';
+  if (/\b(?:401|403)\b|forbidden|access denied|unsupported_country_region_territory/i.test(output))
+    return 'codex_device_auth_denied';
+  return issued ? 'codex_device_auth_failed' : 'codex_device_auth_unavailable';
+}
+
 function terminateChild(child: ChildProcess, shell = false): Promise<void> {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+  if (child.pid === undefined) return Promise.resolve();
+  // A launcher may have exited while its worker still holds the output pipes.
+  if (process.platform !== 'win32') {
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      child.kill('SIGKILL');
+    }
     return Promise.resolve();
   }
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   const closed = new Promise<void>((resolve) => {
     const done = () => resolve();
     child.once('close', done);
@@ -141,6 +169,18 @@ export function createCodexDeviceAuthManager(options: {
   const authTtlMs = options.authTtlMs ?? AUTH_TTL_MS;
   const checkLoginStatus = options.checkLoginStatus ?? codexLoginStatus;
 
+  let loggingOut = false;
+  const browser = createBrowserLogin({
+    discover: options.discover,
+    home: resolveHome,
+    invalidate: options.invalidate,
+    check: checkLoginStatus,
+    ttl: authTtlMs,
+  });
+  async function oauth(input: CodexOAuthRequest, owner: string): Promise<CodexOAuthResult> {
+    if (disposed || loggingOut || starting || active) return { phase: 'failed', error: 'busy' };
+    return browser.run(input, owner);
+  }
   let state: CodexDeviceAuthState = { status: 'idle' };
   let generation = 0;
   let disposed = false;
@@ -149,6 +189,7 @@ export function createCodexDeviceAuthManager(options: {
     | {
         generation: number;
         child: ChildProcess;
+        released: Promise<void>;
         shell: boolean;
         timer: NodeJS.Timeout;
         cancelled: boolean;
@@ -178,6 +219,7 @@ export function createCodexDeviceAuthManager(options: {
 
   async function start(): Promise<CodexDeviceAuthState> {
     if (disposed) return { status: 'cancelled' };
+    if (browser.active() || loggingOut) return { status: 'failed', error: 'codex_oauth_busy' };
     if (starting) return starting;
     if (active && state.status === 'pending') {
       return snapshot();
@@ -195,20 +237,35 @@ export function createCodexDeviceAuthManager(options: {
         ...(home ? { CODEX_HOME: home } : {}),
         NO_COLOR: '1',
       };
+      const release = await lockCodexLogin(home).catch(() => undefined);
+      if (!release) return { status: 'failed', error: 'codex_oauth_busy' };
+      if (disposed || generation !== startGen) {
+        await release();
+        return snapshot();
+      }
       const startedAtMs = now();
       const startedAt = new Date(startedAtMs).toISOString();
       const expiresAt = new Date(startedAtMs + authTtlMs).toISOString();
       state = { status: 'pending', startedAt, expiresAt };
 
       const shim = windowsShimCommand(entry.command);
-      const child = spawn(shim.command, [...entry.args, 'login', '--device-auth'], {
-        cwd: homedir(),
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-        ...(shim.shell ? { shell: true } : {}),
-      });
-
+      let child: ChildProcess;
+      try {
+        child = spawn(shim.command, [...entry.args, 'login', '--device-auth'], {
+          cwd: homedir(),
+          detached: process.platform !== 'win32',
+          env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+          ...(shim.shell ? { shell: true } : {}),
+        });
+      } catch (error) {
+        await release();
+        throw error;
+      }
+      const released = new Promise<void>((resolve) =>
+        child.once('close', () => void release().then(resolve, resolve)),
+      );
       let buffer = '';
       let settledReady = false;
       let resolveReady: (() => void) | undefined;
@@ -221,6 +278,7 @@ export function createCodexDeviceAuthManager(options: {
       });
 
       const handle = {
+        released,
         generation: startGen,
         child,
         shell: shim.shell,
@@ -266,7 +324,8 @@ export function createCodexDeviceAuthManager(options: {
         resolveReady?.();
       });
 
-      child.once('close', (code) => {
+      child.once('close', async (code) => {
+        await released;
         if (active !== handle) return;
         clearTimeout(handle.timer);
         active = undefined;
@@ -294,7 +353,10 @@ export function createCodexDeviceAuthManager(options: {
               resolveReady?.();
               return;
             }
-            state = { status: 'completed', startedAt, loginStatus };
+            state =
+              loginStatus === 'chatgpt' || loginStatus === 'localChatgpt'
+                ? { status: 'completed', startedAt, loginStatus }
+                : { status: 'failed', startedAt, loginStatus, error: 'codex_device_auth_failed' };
             resolveReady?.();
           })();
           return;
@@ -302,9 +364,7 @@ export function createCodexDeviceAuthManager(options: {
         state = {
           status: 'failed',
           startedAt,
-          ...(state.verificationUrl ? { verificationUrl: state.verificationUrl } : {}),
-          ...(state.userCode ? { userCode: state.userCode } : {}),
-          error: 'codex_device_auth_failed',
+          error: deviceAuthFailure(buffer, Boolean(state.userCode)),
         };
         resolveReady?.();
       });
@@ -333,39 +393,50 @@ export function createCodexDeviceAuthManager(options: {
     current.cancelled = true;
     clearTimeout(current.timer);
     await terminateChild(current.child, current.shell);
+    await current.released;
     if (active === current) active = undefined;
     state = { status: 'cancelled', ...(state.startedAt ? { startedAt: state.startedAt } : {}) };
     return snapshot();
   }
 
   async function logout(): Promise<{ ok: true; loginStatus: CodexLoginStatus }> {
-    await cancel();
-    const logoutGen = ++generation;
-    const entry = await options.discover();
-    if (!entry) throw new Error('harness_cli_missing');
-    const home = resolveHome();
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      ...(home ? { CODEX_HOME: home } : {}),
-      NO_COLOR: '1',
-    };
-    const shim = windowsShimCommand(entry.command);
+    if (browser.active() || loggingOut) throw new Error('codex_oauth_busy');
+    loggingOut = true;
     try {
-      await runCodexLogout(shim.command, entry.args, env, shim.shell);
-    } catch {
-      // `codex logout` may return non-zero if already signed out; verify via status below.
+      await cancel();
+      const logoutGen = ++generation;
+      const entry = await options.discover();
+      if (!entry) throw new Error('harness_cli_missing');
+      const home = resolveHome();
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        ...(home ? { CODEX_HOME: home } : {}),
+        NO_COLOR: '1',
+      };
+      const shim = windowsShimCommand(entry.command);
+      const release = await lockCodexLogin(home);
+      try {
+        await runCodexLogout(shim.command, entry.args, env, shim.shell);
+      } catch {
+        // `codex logout` may return non-zero if already signed out; verify via status below.
+      } finally {
+        await release();
+      }
+      await options.invalidate?.();
+      const loginStatus = await checkLoginStatus(entry.command, home, entry.args);
+      if (!disposed && generation === logoutGen) {
+        state = { status: 'idle', loginStatus };
+      }
+      if (loginStatus !== 'signedOut') throw new Error('codex_logout_failed');
+      return { ok: true, loginStatus };
+    } finally {
+      loggingOut = false;
     }
-    await options.invalidate?.();
-    const loginStatus = await checkLoginStatus(entry.command, home, entry.args);
-    if (!disposed && generation === logoutGen) {
-      state = { status: 'idle', loginStatus };
-    }
-    if (loginStatus !== 'signedOut') throw new Error('codex_logout_failed');
-    return { ok: true, loginStatus };
   }
 
   async function dispose(): Promise<void> {
     disposed = true;
+    await browser.dispose();
     generation += 1;
     const current = active;
     if (!current) return;
@@ -373,7 +444,8 @@ export function createCodexDeviceAuthManager(options: {
     clearTimeout(current.timer);
     active = undefined;
     await terminateChild(current.child, current.shell);
+    await current.released;
   }
 
-  return { status, start, cancel, logout, dispose };
+  return { oauth, status, start, cancel, logout, dispose };
 }

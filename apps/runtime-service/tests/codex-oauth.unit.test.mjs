@@ -1,0 +1,106 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:net';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { codexAuthorization, codexAuthorizationCode } from '@hi-harness/contracts';
+import { createCodexDeviceAuthManager } from '../dist/install/codex-device-auth.js';
+import { exchangeFailure } from '../dist/install/codex-oauth-login.js';
+
+const callback = 'http://localhost:1455/auth/callback';
+const url =
+  'https://auth.openai.com/oauth/authorize?response_type=code&code_challenge_method=S256&code_challenge=fixture&state=expected&redirect_uri=' +
+  encodeURIComponent(callback);
+test('only OpenAI PKCE and the exact CLI callback are accepted', () => {
+  assert.deepEqual(codexAuthorization(url), { port: 1455, state: 'expected' });
+  for (const other of [
+    url + '&state=expected',
+    url.replace('openai.com', 'openai.com.evil'),
+    url.replace('localhost', 'example.org'),
+    url.replace('1455', '8080'),
+    url.replace('S256', 'plain'),
+    url.replace('state=expected', 'state='),
+  ])
+    assert.equal(codexAuthorization(other), undefined);
+  const good = callback + '?code=fixture&state=expected';
+  for (const input of ['fixture', 'code=fixture', good, good.replace('localhost', '127.0.0.1')])
+    assert.deepEqual(codexAuthorizationCode(input, 'expected'), { code: 'fixture' });
+  for (const input of [
+    '',
+    good + '&code=x',
+    good + '&state=expected',
+    good.replace('expected', 'wrong'),
+    good.split('&')[0],
+    good.replace('localhost', 'localhost@evil'),
+    good.replace('1455', '1456'),
+    good.replace('localhost', '127.1'),
+    good.replace('callback', 'other'),
+    'code=x&state=y',
+    '//example.org',
+  ])
+    assert.ok(codexAuthorizationCode(input, 'expected').reason);
+});
+test('token errors expose only categories', () => {
+  for (const [raw, expected] of [
+    ['401 Unauthorized', 'code'],
+    ['403 Forbidden', 'denied'],
+    ['429', 'rate'],
+    ['error sending request', 'network'],
+    ['unknown', 'exchange'],
+  ])
+    assert.equal(exchangeFailure(raw), expected);
+});
+test('host lock, ownership, retry, fixed callback and CLI exit verification', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'codex-oauth-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const script = join(home, 'login.cjs');
+  await writeFile(
+    script,
+    `const server=require('node:http').createServer((req,res)=>{
+ if(req.url==='/auth/callback?code=fixture&state=expected'){
+ res.writeHead(302,{Location:'http://example.invalid/never'});res.end();return;
+ }
+ res.end('ok',()=>process.exit(req.url==='/success'?0:1));
+ }).listen(1455,'127.0.0.1',()=>console.error(${JSON.stringify(url)}));`,
+  );
+  let verified = false;
+  const m = createCodexDeviceAuthManager({
+    discover: async () => ({ command: process.execPath, args: [script], version: 'test' }),
+    codexHome: () => home,
+    checkLoginStatus: async () => (verified ? 'chatgpt' : 'signedOut'),
+    invalidate: async () => {
+      verified = true;
+    },
+  });
+  t.after(() => m.dispose());
+  const start = () => m.oauth({ action: 'start' }, 'a');
+  const busy = createServer();
+  await new Promise((resolve, reject) =>
+    busy.once('error', reject).listen(1455, '127.0.0.1', resolve),
+  );
+  try {
+    assert.equal((await start()).error, 'codex_oauth_port_busy');
+  } finally {
+    busy.close();
+  }
+  const pending = start();
+  assert.equal((await start()).error, 'busy');
+  assert.equal((await m.start()).error, 'codex_oauth_busy');
+  const { flowId } = await pending;
+  const other = createCodexDeviceAuthManager({
+    discover: async () => undefined,
+    codexHome: () => home,
+  });
+  assert.equal((await other.oauth({ action: 'start' }, 'b')).error, 'busy');
+  await other.dispose();
+  const cancel = { action: 'cancel', flowId };
+  assert.equal((await m.oauth(cancel, 'b')).error, 'expired');
+  assert.equal((await m.oauth(cancel, 'a')).phase, 'cancelled');
+  const second = await start();
+  assert.equal(second.phase, 'waiting');
+  const complete = (answer) => m.oauth({ action: 'complete', flowId: second.flowId, answer }, 'a');
+  assert.equal((await complete(callback + '?state=wrong&code=fixture')).phase, 'invalid');
+  assert.equal((await complete('fixture')).phase, 'signedIn');
+  assert.ok(verified);
+});

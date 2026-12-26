@@ -2953,9 +2953,10 @@ async function startWithProvider(
       installs &&
       createGeminiSetupManager({
         kind,
+        ...(kind === 'antigravity' ? { antigravityHome: homedir() } : {}),
         directory: config.storage.dataRoot,
         discover: (target) => installs.discover(target),
-        localRuntime: localGatewayHost,
+        localRuntime: localRuntimeMode,
         invalidate: async () => {
           await nativeRuntime?.runtimes.invalidateManagedCredentials(kind);
         },
@@ -2986,10 +2987,12 @@ async function startWithProvider(
           return {
             ...resolved,
             deviceAuthSupported: Boolean(codexDeviceAuth),
+            browserAuthSupported: Boolean(codexDeviceAuth),
           };
         },
         ...(codexDeviceAuth
           ? {
+              codexOAuth: codexDeviceAuth.oauth,
               codexDeviceAuthStatus: () => codexDeviceAuth.status(),
               startCodexDeviceAuth: () => codexDeviceAuth.start(),
               cancelCodexDeviceAuth: () => codexDeviceAuth.cancel(),
@@ -3129,6 +3132,7 @@ async function startWithProvider(
             : kind === 'kimi'
               ? kimiSetup!.cancel(true)
               : dshSetup!.cancelDshConfigure(true),
+        antigravityLogin: (input, owner) => keySetups.antigravity!.login.run(input, owner),
         configureGemini: (input, kind) => keySetups[kind]!.configure(input, true),
       };
     const { sidechatTitleSettings, outputReviewModels } =
@@ -3657,6 +3661,7 @@ async function startWithProvider(
             ['external_login', () => externalLogin?.close()],
             ['workbuddy_setup', () => workBuddySetup?.dispose()],
             ['kimi_setup', () => kimiSetup?.dispose()],
+            ['antigravity_login', () => keySetups.antigravity?.login.dispose()],
             ['dsh_setup', () => dshSetup?.dispose()],
             ['codex_device_auth', () => codexDeviceAuth?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],

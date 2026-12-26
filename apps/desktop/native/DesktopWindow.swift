@@ -1707,7 +1707,7 @@ private final class DesktopTitlebarDragView: NSView {
                       (verb == "POST" && path == "/v1/devices/push/settings/test") ||
                       (verb == "POST" && (path == "/v1/notifications/read" || path == "/v1/notifications/items/read")) ||
                       (verb == "GET" && (path == "/v1/status" || path == "/v1/direct-access/status" || path == "/v1/devices" || path == "/v1/harness-installations/progress" || path == "/v1/harness-installations/codex/device-auth")) ||
-                      (verb == "POST" && (path == "/v1/harness-installations/codex/device-auth" || path == "/v1/harness-installations/codex/device-auth/cancel" || path == "/v1/harness-installations/codex/logout")) ||
+                      (verb == "POST" && (path == "/v1/model-providers/test" || path == "/v1/harness-installations/codex/device-auth" || path == "/v1/harness-installations/codex/device-auth/cancel" || path == "/v1/harness-installations/codex/oauth" || path == "/v1/harness-installations/codex/logout")) ||
                       (verb == "GET" && path.range(of: #"^/v1/channel-applications(?:\?logos=deferred(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,3}|/[a-z][a-z0-9-]{0,63}/logos/[a-f0-9]{64})$"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/(?:revoke|rename)$"#, options: .regularExpression) != nil)) ||
                       path == "/v1/sidechat-title/settings" || path == "/v1/browser/pairing" || (verb == "POST" && path == "/v1/browser/revoke") ||

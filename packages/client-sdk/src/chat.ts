@@ -477,6 +477,18 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       request<import('@hi-harness/contracts').RuntimeModelConfiguration[]>(
         '/v1/model-configurations',
       ),
+    testResponses: (input: { baseUrl: string; apiKey: string; model: string }) =>
+      request<{ ok: boolean; httpStatus?: number; reason?: string }>(
+        '/v1/model-providers/test',
+        'POST',
+        input,
+      ),
+    saveModelProvider: (input: import('@hi-harness/contracts').SaveRuntimeModelConfiguration) =>
+      request<import('@hi-harness/contracts').RuntimeModelConfiguration>(
+        '/v1/model-providers',
+        'POST',
+        input,
+      ),
     saveModelConfiguration: (
       input: import('@hi-harness/contracts').SaveRuntimeModelConfiguration,
     ) =>
@@ -578,6 +590,18 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     harnessSetupStatus: (kind: 'workbuddy' | 'kimi' | 'dsh' | 'gemini' | 'antigravity') =>
       request<import('@hi-harness/contracts').NativeCliSetupStatus>(
         '/v1/harness-installations/' + kind + '/setup',
+      ),
+    codexOAuth: (input: import('@hi-harness/contracts').CodexOAuthRequest) =>
+      request<import('@hi-harness/contracts').CodexOAuthResult>(
+        '/v1/harness-installations/codex/oauth',
+        'POST',
+        input,
+      ),
+    antigravityLogin: (input: import('@hi-harness/contracts').AntigravityLoginRequest) =>
+      request<import('@hi-harness/contracts').AntigravityLoginResult>(
+        '/v1/harness-installations/antigravity/configure',
+        'POST',
+        input,
       ),
     configureGemini: (
       input: { apiKey?: string; clear?: boolean },
