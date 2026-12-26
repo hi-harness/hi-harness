@@ -288,6 +288,8 @@ async function create(api) {
 
 渠道插件把上游条目转成 `Event`，用渠道上下文发布事件并保存采集位置。同一来源条目应使用稳定的 `request_id`。回执包含 `eventId`，以及 `persisted` 或 `duplicate` 状态。确认事件已持久化后再推进采集位置；结果未知时保留原位置。
 
+已绑定的 Composio 账号在启动时暂时不可用，仍会显示在「我的连接」中。运行时会在 15 秒后重试，间隔逐次翻倍，最长两分钟，重启时也会再次检查。主动断开会停止重试。自动恢复不会打开授权页面。
+
 Composio 渠道在首次连接时安装 CLI，支持 Windows x64，以及 macOS 和 Linux 的 arm64/x64。
 
 公版通过 Composio 连接 Gmail。例如，调用 `GET /v1/channel-applications?search=gmail` 搜索 Gmail 时，返回的 Gmail 应用中，`pluginId` 为 `composio`，`applicationId` 为 `gmail`。

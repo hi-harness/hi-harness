@@ -63,6 +63,10 @@ export function macNotificationEntry(selectedApplications: number | undefined, r
   return ready ? 'connected' : 'attention';
 }
 
+export function showAccount(item: ChannelConnectionView) {
+  return item.state !== 'disconnected' || !!item.account || item.lastError === 'unavailable';
+}
+
 // Keep simultaneous connections distinct and resume the in-flight account first.
 export function preferredAccounts(
   items: readonly ChannelConnectionView[],

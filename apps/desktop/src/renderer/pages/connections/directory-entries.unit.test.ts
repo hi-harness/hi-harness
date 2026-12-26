@@ -9,6 +9,7 @@ import {
   mergeApplications,
   preferredAccounts,
   shortCaption,
+  showAccount,
 } from './directory-entries.js';
 
 function app(applicationId: string, pluginId = 'composio'): ChannelApplication {
@@ -97,4 +98,16 @@ test('macOS notification membership follows selected sources even when the colle
   assert.equal(macNotificationEntry(0, true), 'unconfigured');
   assert.equal(macNotificationEntry(2, false), 'attention');
   assert.equal(macNotificationEntry(1, true), 'connected');
+});
+
+test('My connections keeps unavailable accounts without a live label and hides clean disconnects', () => {
+  const row: ChannelConnectionView = {
+    ...app('github'),
+    connectionId: 'work',
+    state: 'disconnected',
+  };
+  assert.equal(showAccount({ ...row, lastError: 'unavailable' }), true);
+  assert.equal(showAccount(row), false);
+  assert.equal(showAccount({ ...row, lastError: 'not_connected' }), false);
+  assert.equal(showAccount({ ...row, state: 'reauthorization_required' }), true);
 });

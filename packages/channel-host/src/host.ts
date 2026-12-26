@@ -401,6 +401,16 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     for (const flow of flows) flow.abort.abort();
     await Promise.all(flows.map((flow) => flow.work));
   }
+  async function canRetryStart(registration: ChannelRegistration) {
+    if (registration.enabledByDefault) return true;
+    try {
+      return (await registration.hasSavedAccount?.()) === true;
+    } catch {
+      // Missing or unreadable credentials cannot establish consent to resume.
+      return false;
+    }
+  }
+
   function cancelConnectionRetry(identity: string) {
     clearTimeout(connectionRetries.get(identity)?.timer);
     connectionRetries.delete(identity);
@@ -1529,7 +1539,11 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
               ? { missingPermissionSources: error.missingPermissionSources }
               : {}),
           });
-          if (code === 'unavailable' && registrations.get(id)?.enabledByDefault)
+          if (
+            code === 'unavailable' &&
+            (await canRetryStart(registration)) &&
+            registrations.get(id) === registration
+          )
             scheduleConnectionRetry(
               context,
               id,
@@ -1818,10 +1832,10 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
                 if (
                   current?.value.state === 'connected' ||
                   current?.value.state === 'connecting' ||
-                  (currentRegistration.enabledByDefault &&
-                    (!current ||
-                      (current.value.state === 'disconnected' &&
-                        current.value.lastError === 'unavailable')))
+                  (!current && currentRegistration.enabledByDefault) ||
+                  (current?.value.state === 'disconnected' &&
+                    current.value.lastError === 'unavailable' &&
+                    (await canRetryStart(currentRegistration)))
                 ) {
                   try {
                     await host.connect(context, id, {

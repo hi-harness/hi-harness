@@ -7,7 +7,7 @@ import { ChannelError } from '../../packages/contracts/dist/index.js';
 import { createChannelHost } from '../../packages/channel-host/dist/index.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 
-test('default connections recover from temporary startup failure on a timer and after restart', async (t) => {
+test('default and saved connections recover from temporary startup failure on a timer and after restart', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const directory = await mkdtemp(join(tmpdir(), 'hh-channel-start-retry-'));
   const storage = await openSqliteStorage({ dataRoot: directory });
@@ -18,14 +18,20 @@ test('default connections recover from temporary startup failure on a timer and 
     traceId: 'recovery',
   };
   const failures = new Map([
+    ['saved', 'unavailable'],
+    ['saved-restart', 'unavailable'],
+    ['unsigned', 'unavailable'],
+    ['unreadable', 'unavailable'],
     ['recover', 'unavailable'],
     ['restart', 'unavailable'],
     ['paused', 'unavailable'],
+    ['saved-paused', 'unavailable'],
     ['expired', 'unavailable'],
     ['denied', 'insufficient_scope'],
     ['uncertain', 'unknown_outcome'],
   ]);
   const connectionIds = [...failures.keys()];
+  const optional = ['saved', 'saved-restart', 'unsigned', 'unreadable', 'saved-paused'];
   const attempts = new Map();
   let authorizations = 0;
   const makeHost = () =>
@@ -36,7 +42,11 @@ test('default connections recover from temporary startup failure on a timer and 
       },
       channels: connectionIds.map((connectionId) => ({
         connectionId,
-        enabledByDefault: true,
+        enabledByDefault: !optional.includes(connectionId),
+        async hasSavedAccount() {
+          if (connectionId === 'unreadable') throw new Error('Invalid binding');
+          return connectionId.startsWith('saved');
+        },
         authorization: {
           async begin() {
             authorizations++;
@@ -84,15 +94,25 @@ test('default connections recover from temporary startup failure on a timer and 
   }
 
   await host.restore(context);
+  for (const id of optional) {
+    assert.equal(attempts.has(id), false);
+    await assert.rejects(host.connect(context, id), { code: 'unavailable' });
+  }
+  failures.delete('saved');
   assert.equal((await connection('recover')).lastError, 'unavailable');
   await host.disconnect(context, 'paused');
+  await host.disconnect(context, 'saved-paused');
   failures.delete('recover');
   failures.set('expired', 'unauthorized');
   t.mock.timers.tick(15_000);
   await waitFor('recover', 'connected', 2);
+  await waitFor('saved', 'connected', 2);
+  await waitFor('saved-restart', 'disconnected', 2);
+  await host.disconnect(context, 'saved');
   await waitFor('expired', 'reauthorization_required', 2);
   await waitFor('restart', 'disconnected', 2);
   assert.equal(attempts.get('paused'), 1);
+  assert.equal(attempts.get('saved-paused'), 1);
   assert.equal(attempts.get('denied'), 1);
   assert.equal(attempts.get('uncertain'), 1);
   assert.equal(authorizations, 0);
@@ -114,11 +134,18 @@ test('default connections recover from temporary startup failure on a timer and 
   await host.close();
   t.mock.timers.tick(120_000);
   assert.equal(attempts.get('restart'), attemptCount);
+  const savedAttempts = attempts.get('saved-restart');
+  failures.delete('saved-restart');
   failures.delete('restart');
   host = makeHost();
   await host.restore(context);
   await waitFor('restart', 'connected', attemptCount + 1);
+  await waitFor('saved-restart', 'connected', savedAttempts + 1);
+  assert.equal(attempts.get('saved'), 2);
+  assert.equal(attempts.get('unsigned'), 1);
+  assert.equal(attempts.get('unreadable'), 1);
   assert.equal(attempts.get('paused'), 1);
+  assert.equal(attempts.get('saved-paused'), 1);
   assert.equal(attempts.get('expired'), 2);
   assert.equal(attempts.get('denied'), 1);
   assert.equal(attempts.get('uncertain'), 1);

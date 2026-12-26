@@ -36,6 +36,8 @@ export interface ChannelRegistration {
   scope?: DataScope;
   principalId?: string;
   enabledByDefault?: boolean;
+  /** Check local binding only. The host calls this after an unavailable start, never to authorize. */
+  hasSavedAccount?(): Promise<boolean>;
   plugin: ChannelPluginDefinition;
   /** 仅在用户主动连接时准备本机依赖。 */
   prepareConnection?(

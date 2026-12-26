@@ -11,7 +11,7 @@ import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { localizeChannelPresentation } from '@hi-harness/plugin-sdk/browser';
 import { ApplicationPicker, ConnectionSettings } from './channel-settings.js';
 import { ApplicationCard } from './application-directory.js';
-import { macNotificationEntry } from './directory-entries.js';
+import { macNotificationEntry, showAccount } from './directory-entries.js';
 import { CapabilityDirectory } from './channel-capabilities.js';
 import { ConnectionState } from './connection-progress.js';
 import { ConnectionFlowDialog, usesConnectionFlowDialog } from './connection-flow-dialog.js';
@@ -848,9 +848,8 @@ export function ConnectionsPanel({
     return (
       (onboarding &&
         (['dingtalk', 'feishu'].includes(item.pluginId) || notificationDevice(item))) ||
-      item.state !== 'disconnected' ||
+      showAccount(item) ||
       (authorization.error && authorization.errorId === item.connectionId) ||
-      item.account ||
       authorization.busyId === item.connectionId ||
       authorization.continueId === item.connectionId ||
       (!onboarding && authorization.selection?.id === item.connectionId)
