@@ -408,12 +408,17 @@ export function planOperation(
     if (merge) appliedMerge = true;
     const edit = merge && t.memory_path === op.edit_target;
     const latest = Math.max(...old.sources.map((s) => Date.parse(s.sourceTime)));
-    const independent = independentSources(old, sources);
-    let fresh = independent;
+    const fresh = independentSources(old, sources);
+    let restored = false;
     // A user can switch back to an earlier value verbatim. Record the new
     // message for ordering, but do not count its text as independent support.
-    if (!fresh.length && edit && old.type === 'user' && old.content !== candidate.content) {
-      fresh = unseenMessages(old, sources).filter(
+    if (
+      edit &&
+      old.type === 'user' &&
+      old.content !== candidate.content &&
+      !fresh.some(isTrustedUserSource)
+    ) {
+      const repeated = unseenMessages(old, sources).filter(
         (s) =>
           isTrustedUserSource(s) &&
           Date.parse(s.sourceTime) > latest &&
@@ -422,6 +427,8 @@ export function planOperation(
               Date.parse(prior.sourceTime) === latest && prior.text.trim() === s.text.trim(),
           ),
       );
+      restored = repeated.length > 0;
+      fresh.push(...repeated);
     }
     // External timestamps cannot make a stale or replayed user citation current.
     const isNewer = fresh.some(
@@ -442,7 +449,7 @@ export function planOperation(
       });
       continue;
     }
-    const confidence = !independent.length
+    const confidence = restored
       ? prior
       : merge
         ? prior + effectiveConfidence * (1 - prior)

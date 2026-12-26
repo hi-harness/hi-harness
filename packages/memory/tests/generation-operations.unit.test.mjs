@@ -343,6 +343,22 @@ test('untrusted evidence cannot corroborate a preference in either order or alon
   }
 });
 
+test('restoring an earlier preference survives an untrusted citation without raising confidence', () => {
+  const changed = makeSource('Give detailed replies.', '2026-12-12T10:00:00.000Z', 'changed');
+  const base = planPreference([first]).addition;
+  const [old] = planPreference([changed], { old: base }).changes;
+  const again = makeSource(first.text, '2026-12-13T10:00:00.000Z', 'again');
+  const card = {
+    ...makeSource('Concise', '2026-12-13T10:00:00.000Z', 'card'),
+    preferenceEligible: false,
+  };
+  const [restored] = planPreference([again, card], { old }).changes;
+  assert.equal(restored.content, first.text);
+  assert.equal(restored.confidence, old.confidence);
+  const late = { ...again, sourceTime: '2026-12-11T10:00:00.000Z' };
+  assert.deepEqual(planPreference([late, card], { old }).changes, []);
+});
+
 test('a direct correction inherits promotion only from a promoted conflict target', () => {
   const old = planPreference([first, second]).addition;
   const correction = makeSource('Give detailed replies.');
