@@ -20,6 +20,18 @@ Replace LAN_IP with the host's private address. Generate secrets once, save both
 
 In Settings → Gateways, add http://192.168.1.100:8080 and the API token. Check HTTP and WebSocket connectivity, switch to the service and sign in to Codex using its device code. For Antigravity, configure an API key or run `docker compose exec box agy acp --login`. Check the selected executor and model before starting a chat.
 
+## Outbound proxy
+
+For outbound traffic, set these variables before starting Compose (also supported by the multi-box example). Leave them unset for direct connections.
+
+```sh
+export HTTP_PROXY=http://proxy.example.com:3128
+export HTTPS_PROXY=http://proxy.example.com:3128
+export NO_PROXY=api.example.com
+```
+
+The sandbox accepts lowercase names too. Uppercase proxy URLs take precedence. A single URL covers both protocols. Alternatively set `HH_OUTBOUND_PROXY` as a fallback, or set it to `off` or `none` to disable proxies. The entrypoint merges both bypass lists and always excludes loopback addresses for health checks and sign-in callbacks. It enables Node's environment proxy support for Runtime fetch when configured. Restart by recreating the container after changes. Tools can read these variables, so keep credentials out of shared configuration.
+
 ## HTTPS reverse proxy
 
 Set HH_GATEWAY_EXPOSURE to `trusted-proxy` and HH_PUBLIC_URL to the exact external origin, such as https://hh.example.com, without a path or trailing slash. Forward the original Host and WebSocket upgrades. Keep port 8080 private. Only the proxy should be reachable from the internet.

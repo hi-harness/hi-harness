@@ -9,6 +9,13 @@ services:
   a:
     image: hh-sandbox:local
     environment:
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-}
+      http_proxy: ${http_proxy:-}
+      https_proxy: ${https_proxy:-}
+      no_proxy: ${no_proxy:-}
+      HH_OUTBOUND_PROXY: ${HH_OUTBOUND_PROXY:-}
       HH_GATEWAY_EXPOSURE: trusted-proxy
       HH_PUBLIC_URL: https://box-a.example.com
       HH_API_TOKEN: ${TOKEN_A:?set token A}
@@ -18,6 +25,13 @@ services:
   b:
     image: hh-sandbox:local
     environment:
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-}
+      http_proxy: ${http_proxy:-}
+      https_proxy: ${https_proxy:-}
+      no_proxy: ${no_proxy:-}
+      HH_OUTBOUND_PROXY: ${HH_OUTBOUND_PROXY:-}
       HH_GATEWAY_EXPOSURE: trusted-proxy
       HH_PUBLIC_URL: https://box-b.example.com
       HH_API_TOKEN: ${TOKEN_B:?set token B}
