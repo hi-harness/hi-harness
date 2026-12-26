@@ -15,6 +15,7 @@ import type { PluginHost } from '@hi-harness/plugin-sdk';
 import type { AgentDirectory, AccountAuthentication } from '@hi-harness/identity';
 
 export interface GatewayOptions {
+  exposure?: 'loopback' | 'trusted-proxy' | 'lan';
   host: string;
   publicUrl?: string;
   tls?: { certFile: string; keyFile: string };
@@ -48,6 +49,7 @@ export interface DirectAccessGatewayPort {
 }
 
 export interface GatewayDependencies {
+  acceptsAccountToken?(token: string): boolean;
   outputs?: import('@hi-harness/contracts').OutputService;
   voiceCalls?: import('@hi-harness/contracts').VoiceCallService;
   attentionReads?: Pick<
