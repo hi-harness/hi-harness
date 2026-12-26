@@ -18,7 +18,7 @@ import {
 } from '@hi-harness/contracts';
 import type { ChannelPluginFactory } from '@hi-harness/plugin-sdk';
 import { readOptionalTextFile, writePrivateTextFile, removePrivateFile } from '@hi-harness/fs';
-import { projectAccess, readProject, projectRequest } from './project.js';
+import { fetchProjectData, projectAccess, readProject, projectRequest } from './project.js';
 import { applicationCatalog, presentation } from './catalog.js';
 import { activityPreview, activityTitle, displayFields } from './activity.js';
 
@@ -32,6 +32,18 @@ export const manifest = {
 } as const;
 const slug = z.string().regex(/^[a-z0-9_][a-z0-9_-]{0,127}$/);
 const jsonObject = z.record(z.string(), z.json());
+const activeTriggers = z.object({
+  items: z.array(
+    z.object({
+      id: z.string(),
+      connected_account_id: z.string(),
+      disabled_at: z.string().nullable(),
+      trigger_name: z.string(),
+      trigger_config: jsonObject.nullish(),
+    }),
+  ),
+  next_cursor: z.string().nullish(),
+});
 const remoteTool = z.object({
   slug: z.string(),
   name: z.string(),
@@ -374,7 +386,8 @@ export const channelPlugin: ChannelPluginFactory = {
               let linked: string | undefined;
               let accountLabel: string | undefined;
               let listening = false;
-              let stopped = false;
+              const shutdown = new AbortController();
+              const lifetime = AbortSignal.any([host.signal, shutdown.signal]);
               let retry: ReturnType<typeof setTimeout> | undefined;
               let state: ChannelSettings['listener'] = 'idle';
               let lastReceivedAt: string | undefined;
@@ -419,21 +432,33 @@ export const channelPlugin: ChannelPluginFactory = {
                 return event;
               }
               async function active() {
-                if (!linked) return;
+                const accountId = linked;
+                if (!accountId) return;
+                // The SDK releases the abort signal at response headers. Keep it through
+                // body reads and share one deadline across all pages of the refresh.
+                const signal = AbortSignal.any([lifetime, AbortSignal.timeout(30000)]);
                 subscriptions = await pages(async (cursor) => {
-                  const page = await sdk.triggers.listActive(
-                    { connectedAccountIds: [linked!], limit: 100, ...(cursor ? { cursor } : {}) },
-                    { signal: host.signal },
+                  const query = new URLSearchParams({
+                    connected_account_ids: accountId,
+                    limit: '50',
+                  });
+                  if (cursor) query.set('cursor', cursor);
+                  const page = activeTriggers.parse(
+                    await fetchProjectData(
+                      project,
+                      '/api/v3.1/trigger_instances/active?' + query,
+                      signal,
+                    ),
                   );
                   return {
                     items: page.items
-                      .filter((t) => !t.disabledAt && t.connectedAccountId === linked)
+                      .filter((t) => !t.disabled_at && t.connected_account_id === accountId)
                       .map((t) => ({
                         id: t.id,
-                        label: titles.get(t.triggerName) ?? activityTitle(t.triggerName, id),
-                        scope: displayFields(jsonObject.parse(t.triggerConfig)),
+                        label: titles.get(t.trigger_name) ?? activityTitle(t.trigger_name, id),
+                        scope: displayFields(t.trigger_config ?? {}),
                       })),
-                    nextCursor: page.nextCursor,
+                    nextCursor: page.next_cursor,
                   };
                 });
               }
@@ -452,7 +477,7 @@ export const channelPlugin: ChannelPluginFactory = {
                 });
               }
               function failed(phase: string) {
-                if (stopped || host.signal.aborted) return;
+                if (lifetime.aborted) return;
                 state = 'unavailable';
                 reportFailure(phase);
                 retry ??= setTimeout(() => {
@@ -463,10 +488,10 @@ export const channelPlugin: ChannelPluginFactory = {
               let pending: Promise<void> = Promise.resolve();
               function reconcile(restart = false) {
                 const next = pending.then(async () => {
-                  if (stopped || host.signal.aborted) return;
+                  if (lifetime.aborted) return;
                   try {
                     await active();
-                    if (stopped || host.signal.aborted) return;
+                    if (lifetime.aborted) return;
                     if (listening && (restart || !subscriptions.length)) {
                       await sdk.triggers.unsubscribe();
                       listening = false;
@@ -480,8 +505,7 @@ export const channelPlugin: ChannelPluginFactory = {
                     await sdk.triggers.subscribe(
                       (message) => {
                         if (
-                          stopped ||
-                          host.signal.aborted ||
+                          lifetime.aborted ||
                           message.userId !== user ||
                           message.metadata.connectedAccount.id !== linked ||
                           !subscriptions.some((s) => s.id === message.id)
@@ -548,7 +572,7 @@ export const channelPlugin: ChannelPluginFactory = {
                   }
                 },
                 async stop() {
-                  stopped = true;
+                  shutdown.abort();
                   clearTimeout(retry);
                   await sdk.triggers.unsubscribe();
                   await pending;
