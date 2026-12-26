@@ -38,7 +38,8 @@ async function readModule(load: ReadSource, path: string, commonjs: boolean) {
         const data = await load(filename);
         if (data) return { filename, data };
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'EISDIR') throw error;
       }
     }
   } else {
