@@ -1828,16 +1828,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   async function snapshot(
     context: RequestContext,
     id: string,
-    window: number | { quoteSource: number | { messageId: string } } = 200,
+    messageWindow: number | { messageId: string } = 200,
     before?: { beforeSeq: number } | { beforeMessageId: string },
     nativePage?: { cursor?: string; limit?: number; localOnly?: boolean; nativeOnly?: boolean },
   ): Promise<ChatSnapshot | null> {
-    // A quote lookup needs the original body, even when it is empty.
-    const forDisplay = typeof window === 'number';
-    const messageWindow = forDisplay ? window : window.quoteSource;
     function chatBody(text: string, { quote, quotes }: Pick<ChatMessage, 'quote' | 'quotes'>) {
       if (!quotes?.length) return quote ? { text, quote } : { text };
-      return { text: forDisplay && !text.trim() ? '（无正文）' : text, quotes, quote: quotes[0]! };
+      return { text, quotes, quote: quotes[0]! };
     }
     const limit = typeof messageWindow === 'number' ? messageWindow : Number.MAX_SAFE_INTEGER;
     const state = await conversations.snapshot(
@@ -2822,7 +2819,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       !parsed.success ||
       (requested !== undefined && quotes !== undefined) ||
       typeof input.text !== 'string' ||
-      (quotes === undefined && !(input.displayText ?? input.text).trim()) ||
+      !input.text.trim() ||
+      (input.displayText !== undefined && !input.displayText.trim()) ||
       input.text.length > 32_000
     )
       throw new ApplicationError('invalid_request', 'Invalid message quote');
@@ -2830,7 +2828,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const snapshots = await resolveMessageQuotes(
       Array.isArray(parsed.data) ? parsed.data : [parsed.data],
       conversation.purpose,
-      (quoteSource) => snapshot(context, input.conversationId, { quoteSource }),
+      (messageWindow) => snapshot(context, input.conversationId, messageWindow),
     );
     if (quotes !== undefined) {
       return {

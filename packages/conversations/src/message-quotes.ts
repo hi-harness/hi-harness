@@ -25,7 +25,7 @@ export async function renderMessageQuotes(quotes: readonly MessageQuote[], messa
   return text;
 }
 
-// A quote-only message has no body to copy into a plain-text history or a new quote.
+// Preserve older quote-only messages in plain-text history.
 export function quoteHistoryText(quotes?: readonly MessageQuote[]) {
   return (
     quotes?.flatMap(({ text, comment }) => (comment ? [text, comment] : [text])).join('\n\n') ?? ''
@@ -56,10 +56,7 @@ export async function resolveMessageQuotes(
   // Only reads are deduplicated. Each selection and comment belongs to its own entry.
   return items.map((item) => {
     const source = sources.get(item.messageId)!;
-    const text =
-      item.mode === 'selection'
-        ? item.text
-        : source.text || quoteHistoryText(source.quotes) || source.quote?.text || '';
+    const text = item.mode === 'selection' ? item.text : source.text || source.quote?.text || '';
     if (!text.trim()) throw new ApplicationError('invalid_request', 'Empty quote');
     return {
       mode: item.mode,

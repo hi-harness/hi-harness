@@ -1715,11 +1715,10 @@ export async function routeRuntime(
         : attachmentLines.length > 0 && v.text === undefined
           ? ''
           : text(v.text);
-    const messageText = (value: string) => (quotes ? value : text(value));
     const combinedText =
       attachmentLines.length > 0
         ? [rawText.trim(), ...attachmentLines].filter(Boolean).join('\n')
-        : messageText(rawText);
+        : text(rawText);
     const rawDisplayText =
       v.displayText === undefined
         ? undefined
@@ -1731,7 +1730,7 @@ export async function routeRuntime(
         ? undefined
         : attachmentLines.length > 0
           ? [rawDisplayText.trim(), ...attachmentLines].filter(Boolean).join('\n')
-          : messageText(rawDisplayText);
+          : text(rawDisplayText);
     const message = {
       conversationId: id,
       clientMessageId,

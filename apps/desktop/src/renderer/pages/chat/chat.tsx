@@ -1108,7 +1108,6 @@ export function ChatView({
   const draftKey = chat?.conversationId;
   const groupedQuotes = useMemo(() => quotesByMessage(quotes), [quotes]);
   const hasQuotes = quotes.length > 0;
-  const hasQuoteComment = quotes.some((item) => item.preview.comment?.trim());
   const [composingText, setComposingText] = useState(false);
   const [localDrafts] = useState(() => new ConversationDrafts());
   const drafts = (draftKey && composerDrafts) || localDrafts;
@@ -2244,7 +2243,7 @@ export function ChatView({
     if (
       !chat ||
       (!canUseModel && !packageCommand) ||
-      (!visibleText && !hasQuoteComment) ||
+      !visibleText ||
       attachmentBusy ||
       sending.current ||
       submissions.get(key).pending ||
@@ -3583,8 +3582,7 @@ export function ChatView({
             sentQuotes?.length &&
             !message.attachments?.length &&
             !message.references?.length &&
-            (!message.text.trim() ||
-              (message.text === '（无正文）' && message.quotes?.some((q) => q.comment?.trim())));
+            !message.text.trim();
           const quoteEnabled =
             Boolean(chat && canQuoteMessage(message, chat)) &&
             !isLocal &&
@@ -4203,7 +4201,7 @@ export function ChatView({
                   onActive={setSpeechActive}
                   onSend={(text) => void send(text)}
                 />
-                {!canStop || hasVisibleDraft(composer) || hasQuoteComment ? (
+                {!canStop || hasVisibleDraft(composer) ? (
                   <button
                     type="submit"
                     className="send icon-button"
@@ -4226,7 +4224,6 @@ export function ChatView({
                       attachmentBusy ||
                       (!draft.trim() &&
                         !attachments.length &&
-                        !hasQuoteComment &&
                         (hasQuotes || !sessionRefs.references.length))
                     }
                   >

@@ -86,9 +86,9 @@ modelConfigurations / saveModelConfiguration / deleteModelConfiguration 管理�
 
 `schedules(cursor?, goalId?)` 按一次性、重复、暂停、历史的顺序分页读取计划，每组内按创建时间倒序。继续翻页时原样传回 nextCursor。goalId 按创建该计划的 Goal 筛选，不解析指令正文中的名称或会话标识。
 
-`send` 的第六个参数为 `readonly ChatQuoteInput[]`。单条引用传 `[quote]`。无引用或仅有一条无批注且带可见正文的引用走 V1。多条引用、带批注或只有引用没有可见正文时，SDK 直接请求 `POST /v1/chat/v2/conversations/:id/messages`，需要 Runtime 支持该路由。
+`send` 的第六个参数为 `readonly ChatQuoteInput[]`。单条引用传 `[quote]`。无引用或仅有一条无批注且带可见正文的引用走 V1。多条引用、带批注或引用的可见正文由附件生成时，SDK 直接请求 `POST /v1/chat/v2/conversations/:id/messages`，需要 Runtime 支持该路由。
 
-仅 V2 返回 `not_found` 时，SDK 抛出 `Error('runtime_upgrade_required')`，原始错误保存在 `cause`。V2 应将 `not_found` 保留给路由缺失，会话或附件等资源不存在时返回 `resource_not_found`，由 SDK 原样抛出。SDK 不查询版本、不降级、不自动补发。`steer` 保持原有签名。
+发送引用消息时要提供可见正文。批注和隐藏上下文不能代替正文。仅 V2 返回 `not_found` 时，SDK 抛出 `Error('runtime_upgrade_required')`，原始错误保存在 `cause`。V2 应将 `not_found` 保留给路由缺失，会话或附件等资源不存在时返回 `resource_not_found`，由 SDK 原样抛出。SDK 不查询版本、不降级、不自动补发。`steer` 保持原有签名。
 
 `updateGoalRule(goalId, number, text, expectedRevision)` 保存单条 Goal 规则；序号从 1 开始，版本取自开始编辑时的 Goal，失败不自动重发。
 
