@@ -171,6 +171,7 @@ export interface ConversationDependencies {
     root: string,
     filename: string,
     session?: ConversationSession,
+    context?: RequestContext,
   ): Promise<import('@hi-harness/contracts').ArtifactPreview>;
   /** 首次接纳输入后的只读通知；失败不影响消息或执行。 */
   onQuery?(

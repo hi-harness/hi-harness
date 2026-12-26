@@ -1,0 +1,47 @@
+/* Register: editorial — Dead Language Society inspired crisp literary serif magazine */
+:root {
+  --hz-bg: #ffffff;
+  --hz-surface: #ffffff;
+  --hz-surface-alt: #fafafa;
+  --hz-ink: #18181b;
+  --hz-ink-muted: #52525b;
+  --hz-accent: #7a2e2e;
+  --hz-accent-soft: #faf0f0;
+  --hz-border: #e5e7eb;
+  --hz-code-bg: #f4f4f5;
+  --hz-font-body:
+    'Songti SC', 'STSong', 'Noto Serif CJK SC', 'Source Han Serif SC', Georgia, 'Times New Roman',
+    serif;
+  --hz-font-heading:
+    'Songti SC', 'STSong', 'Noto Serif CJK SC', 'Source Han Serif SC', Georgia, 'Times New Roman',
+    serif;
+  --hz-measure: 62ch;
+  --hz-radius: 4px;
+  --hz-line-height: 1.88;
+}
+
+.hz-article[data-register='editorial'] .hz-masthead {
+  border-bottom: 3px double var(--hz-border);
+  font-family: var(--hz-font-mono);
+  text-transform: uppercase;
+}
+
+.hz-article[data-register='editorial'] .hz-lead {
+  font-style: italic;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--hz-border);
+}
+
+.hz-article[data-register='editorial'] h2 {
+  margin-top: 28px;
+  font-weight: 700;
+}
+
+.hz-article[data-register='editorial'] blockquote {
+  margin: 24px 0;
+  padding: 14px 20px;
+  border-left: 2px solid var(--hz-accent);
+  background-color: transparent;
+  font-style: italic;
+  color: var(--hz-ink);
+}

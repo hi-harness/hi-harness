@@ -1299,8 +1299,22 @@ export async function assembleRuntime(
     root: string,
     filename: string,
     session?: Parameters<typeof generatedImages>[0],
+    context?: RequestContext,
   ) {
-    return previewArtifactFile(root, filename, generatedImages(session));
+    return previewArtifactFile(
+      root,
+      filename,
+      generatedImages(session),
+      context
+        ? {
+            goalsRoot,
+            isOwnedGoal: async (goalId) => {
+              const goal = await storage.goals.get(context.scope, goalId);
+              return Boolean(goal && goal.ownerPrincipalId === context.principalId);
+            },
+          }
+        : undefined,
+    );
   }
   const chatInlineImages = createChatInlineImages(
     bundle.chatImageSource,

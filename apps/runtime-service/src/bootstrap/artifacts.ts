@@ -118,6 +118,57 @@ const textExtensions = new Set([
 ]);
 
 export type GeneratedImages = { codexHome: string; historyHome?: string; threadId: string };
+export interface OwnedGoalWorkspaceFallback {
+  goalsRoot: string;
+  isOwnedGoal(goalId: string): Promise<boolean>;
+}
+export async function resolveOwnedGoalArtifactPath(
+  filename: string,
+  fallback: OwnedGoalWorkspaceFallback,
+): Promise<{ root: string; relative: string } | null> {
+  if (!path.isAbsolute(filename) || /[\u0000-\u001f\u007f]/.test(filename)) return null;
+  if (filename.split(/[\\/]/).includes('..')) return null;
+  const canonicalGoalsRoot = await canonicalWorkspaceRoot(fallback.goalsRoot).catch(
+    (e: unknown) => {
+      if (e instanceof WorkspaceReadError && e.code === 'not_found') return undefined;
+      throw e;
+    },
+  );
+  if (!canonicalGoalsRoot) return null;
+  let relFromGoals: string | null = null;
+  for (const base of new Set([path.resolve(fallback.goalsRoot), canonicalGoalsRoot])) {
+    const candidate = path.relative(base, filename);
+    if (
+      candidate &&
+      candidate !== '.' &&
+      candidate !== '..' &&
+      !candidate.startsWith('..' + path.sep) &&
+      !path.isAbsolute(candidate)
+    ) {
+      relFromGoals = candidate;
+      break;
+    }
+  }
+  if (!relFromGoals) return null;
+  const segments = relFromGoals.split(path.sep).filter(Boolean);
+  if (segments.length < 2) return null;
+  const [goalId, ...rest] = segments;
+  if (!goalId || goalId === '.' || goalId === '..') return null;
+  if (!(await fallback.isOwnedGoal(goalId))) return null;
+  const goalDir = path.join(canonicalGoalsRoot, goalId);
+  const canonicalGoalDir = await canonicalWorkspaceRoot(goalDir).catch((e: unknown) => {
+    if (e instanceof WorkspaceReadError && e.code === 'not_found') return undefined;
+    throw e;
+  });
+  if (!canonicalGoalDir) return null;
+  if (
+    path.dirname(canonicalGoalDir) !== canonicalGoalsRoot ||
+    path.basename(canonicalGoalDir) !== goalId
+  ) {
+    return null;
+  }
+  return { root: canonicalGoalDir, relative: path.join(...rest) };
+}
 export async function resolveGeneratedImagePath(
   filename: string,
   generatedImages: GeneratedImages,
@@ -147,6 +198,7 @@ export async function previewArtifactFile(
   root: string,
   filename: string,
   generatedImages?: GeneratedImages,
+  ownedGoals?: OwnedGoalWorkspaceFallback,
 ): Promise<ArtifactPreview> {
   const subtype = path.extname(filename).slice(1).toLowerCase();
   const kind =
@@ -184,6 +236,13 @@ export async function previewArtifactFile(
     }
     if (kind === 'image' && relative.startsWith('..' + path.sep) && generatedImages) {
       const resolved = await resolveGeneratedImagePath(filename, generatedImages);
+      if (resolved) ({ root, relative } = resolved);
+    }
+    if (
+      (relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) &&
+      ownedGoals
+    ) {
+      const resolved = await resolveOwnedGoalArtifactPath(filename, ownedGoals);
       if (resolved) ({ root, relative } = resolved);
     }
     const bytes = await readWorkspaceBytes(
