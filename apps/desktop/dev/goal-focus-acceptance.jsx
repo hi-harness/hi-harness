@@ -1,5 +1,6 @@
 import { preserveNewerGoals, useGoalPages } from '../src/renderer/pages/goals/goal-pages';
 import { GoalRuntimeDetail } from '../src/renderer/app/App';
+import { ChatView } from '../src/renderer/pages/chat/chat';
 import { ItemsPage } from '../src/renderer/pages/goals/items-page';
 import { client } from '../src/renderer/host/chat-client';
 import { useState } from 'react';
@@ -240,8 +241,25 @@ async function verifyWorkspace() {
     emoji: '📌',
   };
   const page = (items) => ({ items });
+  const source = {
+    messageId: '11111111-1111-4111-8111-111111111111',
+    conversationId: 'goal-chat',
+    goalId: goal.goalId,
+    purpose: 'goal',
+    seq: 43,
+    preview: 'Original instruction',
+    createdAt: now,
+  };
+  let openedMessage;
   let olderRequests = 0;
   Object.assign(client, {
+    goalUpdateDetailV2: async () => ({
+      ...report,
+      content: report.preview,
+      attachments: [],
+      evidenceRefs: [source.messageId],
+    }),
+    chatEvidenceSources: async (ids) => (ids.includes(source.messageId) ? [source] : []),
     goal: async () => goal,
     progress: async () => ({ ...page([]), scopeApplied: 'goal_only' }),
     goalUpdatesFeedV2: async ({ goalId, cursor }) => {
@@ -325,6 +343,9 @@ async function verifyWorkspace() {
         }}
       >
         <GoalRuntimeDetail
+          onOpenMessage={(message) => {
+            openedMessage = message;
+          }}
           latestDelta={latestDelta}
           goalId={goal.goalId}
           state={goal.state}
@@ -401,6 +422,16 @@ async function verifyWorkspace() {
   verifyCount(9);
   renderWorkspace({ seq: 15, items: [fresh] });
   verifyCount(9);
+  click('.workspace-feed .progress-row[data-update-id=first] .progress-open');
+  await waitFor('.followup-evidence summary');
+  click('.followup-evidence summary');
+  const citation = await waitFor('.evidence-message');
+  flushSync(() => citation.click());
+  if (openedMessage?.messageId !== source.messageId || openedMessage.seq !== source.seq)
+    throw Error('The citation did not open the original message');
+  if (citation.closest('dialog[open]:not([inert])'))
+    throw Error('Progress details still block the cited message in the same goal');
+  const citedMessage = openedMessage;
   click('.goal-tabs button');
   click('button.goal-complete');
   const dialog = await waitFor('dialog.completion-check');
@@ -526,6 +557,54 @@ async function verifyWorkspace() {
     action.disabled
   )
     throw Error('The idea preview needs a scrollable message and a visible action');
+
+  // Return from a historical page opened by the citation above.
+  const live = {
+    conversationId: citedMessage.conversationId,
+    goalId: goal.goalId,
+    purpose: 'goal',
+    profileId: 'test',
+    kind: 'codex',
+    model: { id: 'test' },
+    status: 'succeeded',
+    canSend: true,
+    messages: [{ id: 'latest', seq: 501, role: 'user', text: 'Latest', createdAt: now }],
+    events: [],
+    runs: [],
+  };
+  Object.assign(client, {
+    watch: () => ({ close() {}, refresh() {} }),
+    profiles: async () => [{ profileId: 'test', kind: 'codex', availability: 'ready' }],
+    models: async () => [],
+    get: async (_id, _limit, options) =>
+      options?.beforeSeq === citedMessage.seq + 1
+        ? {
+            ...live,
+            messages: [{ ...live.messages[0], id: citedMessage.messageId, seq: citedMessage.seq }],
+          }
+        : live,
+  });
+  flushSync(() =>
+    root.render(
+      <ChatView
+        scopeKey="qa"
+        goal={goal}
+        agentName="Sam"
+        initialChat={live}
+        attention={{ ...citedMessage, kind: 'result', evidenceSeq: citedMessage.seq }}
+        harnessRevision={0}
+        modelSettingsRevision={0}
+        onOpenSettings={() => {}}
+      />,
+    ),
+  );
+  const backToLatest = await waitFor('.evidence-return');
+  backToLatest.focus();
+  if (document.activeElement !== backToLatest) throw Error('Cannot focus the return button');
+  flushSync(() => backToLatest.click());
+  await waitFor('[data-chat-message="latest"]');
+  if (!document.activeElement.matches('.reference-composer[contenteditable=true]'))
+    throw Error('Returning from a citation should restore focus to the live composer');
 }
 function verifyProgressEmptyStates() {
   let ideasOpened = 0;

@@ -76,6 +76,7 @@ const routes: Record<string, readonly string[]> = {
     '/v1/skills/:name',
   ],
   POST: [
+    '/v1/message-sources',
     '/v1/harness-installations/:kind/install/cancel',
     '/v1/runtime-profiles/codex/default-connection',
     '/v1/browser/pairing',

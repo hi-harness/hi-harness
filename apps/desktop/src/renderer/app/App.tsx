@@ -102,9 +102,11 @@ import { OutputRulesSettings } from '../pages/settings/output-rules-settings.js'
 import { MultiDeviceAccessSettings } from '../pages/settings/multi-device-access.js';
 import { MemorySettingsPage } from '../pages/memory/memory-settings.js';
 import { preserveNewerGoals, useGoalPages, useGoalVersions } from '../pages/goals/goal-pages.js';
+import { EvidenceLinks } from '../pages/chat/followup-links.js';
 import { client, subscribeThemeChanges, runtimeConnection } from '../host/chat-client.js';
 import type {
   Goal as FullGoal,
+  ChatEvidenceSource,
   GoalProgress,
   GoalSummary,
   GoalUpdateV2FeedItem,
@@ -382,6 +384,7 @@ function ProgressContinuation({
 }
 
 export function GoalRuntimeDetail({
+  onOpenMessage,
   onRuleSaved,
   conversation,
   savedGoal,
@@ -412,6 +415,7 @@ export function GoalRuntimeDetail({
   state: GoalSummary['state'];
   managing: boolean;
   onCloseManagement(): void;
+  onOpenMessage(source: ChatEvidenceSource): void;
   activeTaskId: string;
   selectedTaskSnapshot?: Task | undefined;
   onSelectTask(task: Task, scrollTop: number): void;
@@ -462,7 +466,7 @@ export function GoalRuntimeDetail({
   const [legacyFailed, setLegacyFailed] = useState(false);
   const [legacyLoadedOnce, setLegacyLoadedOnce] = useState(false);
 
-  const progressOverlays = useProgressOverlays({});
+  const progressOverlays = useProgressOverlays({ onOpenMessage });
 
   useEffect(() => {
     let live = true;
@@ -757,6 +761,7 @@ export function GoalRuntimeDetail({
     if (activeTask) {
       return (
         <GoalTaskDetailPanel
+          onOpenMessage={onOpenMessage}
           readOnly={!editable}
           agentName={agentName}
           key={activeTask.taskId}
@@ -1128,7 +1133,13 @@ export function GoalRuntimeDetail({
                   <WorkspaceTaskSheet
                     task={activeTask}
                     history={
-                      activeTask && <TaskHistory task={activeTask} latestDelta={latestDelta} />
+                      activeTask && (
+                        <TaskHistory
+                          onOpenMessage={onOpenMessage}
+                          task={activeTask}
+                          latestDelta={latestDelta}
+                        />
+                      )
                     }
                     drafts={conversation.drafts}
                     tasks={tasks.items}
@@ -1247,6 +1258,13 @@ export function GoalRuntimeDetail({
                   />
                 </div>
               )}
+            <EvidenceLinks
+              refs={fallbackDetailItem.evidenceRefs}
+              onOpenMessage={(source) => {
+                setFallbackDetailItem(undefined);
+                onOpenMessage(source);
+              }}
+            />
           </Drawer>
         )}
       </OverlayPresence>
@@ -2101,6 +2119,32 @@ function PersonalAgentApp({
       />
     );
   }
+  async function openEvidenceMessage(source: ChatEvidenceSource) {
+    const target: AttentionNavigation = {
+      kind: 'result',
+      conversationId: source.conversationId,
+      messageId: source.messageId,
+      evidenceSeq: source.seq,
+    };
+    if (source.purpose === 'history') {
+      try {
+        await navigationGuard.openLatest(
+          () => client.get(source.conversationId, 1),
+          (snapshot) => {
+            navigateChatTarget({ kind: 'history', snapshot });
+            show('chat');
+            focusAttention(target);
+          },
+        );
+      } catch {
+        setAttentionOpenError(t('desktop.evidence.unavailable'));
+      }
+      return;
+    }
+    if (source.goalId) openGoalChat({ goalId: source.goalId, title: source.title });
+    else navigate('chat');
+    focusAttention(target);
+  }
   function openGoalChat(goal: Pick<GoalSummary, 'goalId' | 'title'>, request = '') {
     show('goals', 'conversation');
     selectGoal(goal.goalId);
@@ -2463,6 +2507,7 @@ function PersonalAgentApp({
         </>
       )}
       <GoalRuntimeDetail
+        onOpenMessage={openEvidenceMessage}
         onRuleSaved={syncGoal}
         savedGoal={
           goalReceipt?.scope === connectionScope && goalReceipt.goal.goalId === selectedGoal.goalId
@@ -2655,6 +2700,7 @@ function PersonalAgentApp({
             <GoalUpdatesPanel
               key={scopeKey + ':' + goalUpdates.goalId}
               feed={goalUpdates}
+              onOpenMessage={openEvidenceMessage}
               filtered={!!goalUpdates.goalId}
               onTask={(goalId, taskId, title) =>
                 setSelectedGoalTask({ taskId, title, scrollTop: 0, sourceGoalId: goalId })
@@ -2670,6 +2716,7 @@ function PersonalAgentApp({
       )}
       {itemsOpened && (
         <ItemsPage
+          onOpenMessage={openEvidenceMessage}
           key={'items:' + scopeKey}
           agentName={agentName}
           versions={versions}

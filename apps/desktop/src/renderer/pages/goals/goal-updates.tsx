@@ -9,6 +9,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import {
   dataScopeKey,
   type ArtifactPreview,
+  type ChatEvidenceSource,
   type DataScope,
   type GoalUpdate,
   type GoalUpdateV2Attachment,
@@ -1135,11 +1136,13 @@ export function ProgressUpdateCard({
 }
 
 export function useProgressOverlays({
+  onOpenMessage,
   onGoal,
   onTask,
   isLegacyMode,
   getLegacyDetail,
 }: {
+  onOpenMessage?: ((source: ChatEvidenceSource) => void) | undefined;
   onGoal?: ((id: string) => boolean) | undefined;
   onTask?: (goalId: string, taskId: string, title: string) => void;
   isLegacyMode?: boolean | undefined;
@@ -1443,7 +1446,16 @@ export function useProgressOverlays({
                       </div>
                     </section>
                   )}
-                  <EvidenceLinks refs={detail.evidenceRefs} />
+                  <EvidenceLinks
+                    refs={detail.evidenceRefs}
+                    onOpenMessage={
+                      onOpenMessage &&
+                      ((source) => {
+                        closeUpdate();
+                        onOpenMessage(source);
+                      })
+                    }
+                  />
                 </>
               ) : null}
               {goalError && (
@@ -1659,9 +1671,11 @@ export function GoalUpdatesPanel({
   filtered,
   onTask,
   onGoal,
+  onOpenMessage,
   onIdeas,
 }: {
   feed: ReturnType<typeof useGoalUpdates>;
+  onOpenMessage?: ((source: ChatEvidenceSource) => void) | undefined;
   filtered: boolean;
   onTask(goalId: string, taskId: string, title: string): void;
   onGoal(id: string): boolean;
@@ -1688,6 +1702,7 @@ export function GoalUpdatesPanel({
   const { openUpdate, openAttachmentFromCard, openGoal, goalError, overlays } = useProgressOverlays(
     {
       onGoal,
+      onOpenMessage,
       onTask: openTask,
       isLegacyMode: feed.isLegacyMode,
       getLegacyDetail: feed.getLegacyDetail,

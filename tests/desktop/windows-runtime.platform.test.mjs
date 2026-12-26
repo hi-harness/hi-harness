@@ -423,6 +423,11 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
     ['GET', '/v1/goals/goal-id/edit-draft'],
     ['POST', '/v1/goals/goal-id/edit'],
     ['POST', '/v1/goals/goal-id/attention'],
+    ['POST', '/v1/chat/message-sources'],
+    ...[1, 25, 100, 199, 200].map((limit) => [
+      'GET',
+      `/v1/chat/conversations/chat-id?limit=${limit}&beforeSeq=42&paged=1&source=conversation`,
+    ]),
   ]) {
     const response = await fetch(origin + '/hh-api' + route, {
       method,
@@ -450,6 +455,11 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
     '/v1/goals/goal-id/edit',
     '/v1/chat/conversations/chat-id/approvals?runId=run_1&extra=1',
     '/v1/chat/conversations/chat-id/approvals?runId=',
+    '/v1/chat/message-sources',
+    ...[0, 201, '01', '1.5'].map(
+      (limit) =>
+        `/v1/chat/conversations/chat-id?limit=${limit}&beforeSeq=42&paged=1&source=conversation`,
+    ),
     '/v1/chat/conversations/chat-id/edit-draft',
     '/v1/chat/conversations/chat-id/attention',
   ]) {

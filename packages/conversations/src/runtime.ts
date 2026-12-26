@@ -2964,6 +2964,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     return (await snapshot(context, id))!;
   }
   const chat: ChatService = traceServiceObject<ChatService>('conversation.chat', {
+    chatEvidenceSources: (context, ids) => conversations.chatEvidenceSources(context, ids),
     async fileRoot(context, id, source) {
       if ('runId' in source)
         return options.storage.transaction(context, async (tx) => {
