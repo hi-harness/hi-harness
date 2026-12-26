@@ -208,3 +208,9 @@ const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'zh-CN
 切换会保留会话 ID 和已保存的消息。如果最近的原生会话使用了其他配置或驱动，下一轮会新建原生会话，并附上最近最多 36,000 个字符的聊天记录。记录更长时，Runtime 还会在其数据目录下提供只读快照，最多保留最近 1,000,000 个字符。在其他配置上运行一轮后再切回，也会新建原生会话。
 
 当会话跨越多个 Runtime 时，单个原生会话无法核对完整记录，因此无法使用原生复制和分支操作。
+
+## 管理独立的 Linux Runtime
+
+本机使用时保留默认回环监听。独立部署时，可信私网可设置 `HH_GATEWAY_EXPOSURE=lan`，HTTPS 反向代理后可用 `trusted-proxy`。用 `HH_PUBLIC_URL` 指定完整源地址，并提供至少 32 个字符的随机管理员密钥。详见 [Linux 部署指南](https://github.com/hi-harness/hi-harness/tree/main/deploy/linux-sandbox)。
+
+从 `GET /v1/status` 读取 `runtimeMode` 和 `capabilities`。当 `codexDeviceAuth` 可用时，向 `/v1/harness-installations/codex/device-auth` 发送 POST 请求，在同一路径用 GET 轮询状态，向其 `/cancel` 子路径发送 POST 可取消登录。CLI 在服务端完成登录。设备会话和 Direct 连接均无主机管理权限。

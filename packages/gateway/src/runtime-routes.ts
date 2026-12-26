@@ -221,7 +221,21 @@ export async function routeRuntime(
       send(await service.codexStatus(context, url.searchParams.get('view') === 'selected'));
       return true;
     }
+    if (
+      parts.length === 4 &&
+      kind === 'codex' &&
+      parts[3] === 'device-auth' &&
+      request.method === 'GET' &&
+      service.codexDeviceAuthStatus
+    ) {
+      send(await service.codexDeviceAuthStatus());
+      return true;
+    }
     if (parts.length === 5 && request.method === 'POST' && parts[4] === 'cancel') {
+      if (kind === 'codex' && parts[3] === 'device-auth' && service.cancelCodexDeviceAuth) {
+        send(await service.cancelCodexDeviceAuth());
+        return true;
+      }
       if (statusKind && parts[3] === 'install' && service.cancelInstall) {
         const { attemptId } = await input();
         if (
@@ -266,6 +280,14 @@ export async function routeRuntime(
             kind,
           ),
         );
+        return true;
+      }
+      if (kind === 'codex' && parts[3] === 'device-auth' && service.startCodexDeviceAuth) {
+        send(await service.startCodexDeviceAuth());
+        return true;
+      }
+      if (kind === 'codex' && parts[3] === 'logout' && service.logoutCodex) {
+        send(await service.logoutCodex());
         return true;
       }
       if (kind === 'codex' && (parts[3] === 'select' || parts[3] === 'update')) {

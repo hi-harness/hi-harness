@@ -208,3 +208,9 @@ For an idle sidechat, choose a profile from `ChatSnapshot.sidechatRuntimeIds` an
 The thread and its saved messages stay together. When the latest native session belongs to another profile or driver, the next turn starts a fresh session with up to 36,000 characters of recent saved chat. For longer histories, the Runtime also supplies a read-only snapshot under its data directory, limited to the latest 1,000,000 characters. Returning to a previously used profile after a turn elsewhere starts another fresh session.
 
 Native copy and fork actions are unavailable when the saved thread spans multiple Runtimes. A single native session cannot verify the full timeline.
+
+## Manage a standalone Linux Runtime
+
+Keep the default loopback listener for local use. A standalone service can opt into `HH_GATEWAY_EXPOSURE=lan` on a trusted private network or `trusted-proxy` behind HTTPS. Set the exact external origin in `HH_PUBLIC_URL` and supply a random administrator token of at least 32 characters. See the [Linux deployment guide](https://github.com/hi-harness/hi-harness/tree/main/deploy/linux-sandbox).
+
+Read `runtimeMode` and `capabilities` from `GET /v1/status`. When `codexDeviceAuth` is available, POST to `/v1/harness-installations/codex/device-auth` and poll the same path with GET. POST to its `/cancel` subpath to stop the attempt. The CLI signs in on the service host. Device sessions and Direct access cannot administer the host.
