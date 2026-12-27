@@ -105,10 +105,10 @@ struct DesktopLocation {
     static func allowsHarnessInstallRoute(verb: String, path: String) -> Bool {
         guard path.utf8.count <= 600 else { return false }
         if verb == "GET" {
-            return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|claude-code|dsh)/status$"#, options: .regularExpression) != nil
+            return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|trae|claude-code|dsh)/status$"#, options: .regularExpression) != nil
         }
         guard verb == "POST" else { return false }
-        return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|claude-code|dsh)/(?:install|connect|status)(?:/cancel)?$"#, options: .regularExpression) != nil
+        return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|trae|claude-code|dsh)/(?:install|connect|status)(?:/cancel)?$"#, options: .regularExpression) != nil
     }
 
     // Match the SDK's unread page and its single optional history cursor in wire order.

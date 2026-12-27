@@ -1433,6 +1433,12 @@ export const zhCN = {
     '使用本机已安装的 Qwen Code（qwen）及其账号、服务商配置和模型。',
   'settings.harnessSettings.qwenCodeSignIn':
     '如需登录，请在服务主机终端运行下面的命令，然后输入 /auth 完成配置，再点击「重新检测」。',
+  'settings.harnessSettings.usesYourConfiguredTrae':
+    '使用本机已安装的 TRAE CLI（traecli）及其账号、组织模型和配置。',
+  'settings.harnessSettings.traeSignIn':
+    '如需登录，请在服务主机终端运行下面的命令，然后点击「重新检测」。',
+  'settings.harnessSettings.traeNoCliAccess':
+    'TRAE CLI 已登录，但当前账号没有可用的 CLI 模型或权限。请联系组织管理员确认 TRAE CLI 访问权限。',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
   'settings.harnessSettings.antigravitySignIn':
     '可沿用已有登录。如需登录，在服务主机运行 agy acp --login，然后重新检查。',
@@ -3588,6 +3594,7 @@ export const zhCN = {
   'settings.runtime.openclaw': '安装后连接 OpenClaw 网关。',
   'settings.runtime.gemini': '使用 Google 账号登录，或配置 API Key。',
   'settings.runtime.qwen-code': '沿用 Qwen Code 的配置，并在终端完成登录或 /auth。',
+  'settings.runtime.trae': '沿用 TRAE CLI 的登录和组织模型配置。',
   'settings.runtime.opencode': '连接服务主机上的 OpenCode，沿用已有凭据。',
   'settings.runtime.antigravity': '安装后使用 Google 账号登录。',
   'settings.runtime.dsh': '沿用已有的模型配置，或添加 API Key。',
@@ -5604,6 +5611,12 @@ export const en = {
     'Uses your installed Qwen Code CLI (qwen), account or provider configuration, and models.',
   'settings.harnessSettings.qwenCodeSignIn':
     'To sign in, run the command below on the service host, then enter /auth, and select Check again.',
+  'settings.harnessSettings.usesYourConfiguredTrae':
+    'Uses your installed TRAE CLI (traecli), account, organization models, and configuration.',
+  'settings.harnessSettings.traeSignIn':
+    'To sign in, run the command below on the service host, then select Check again.',
+  'settings.harnessSettings.traeNoCliAccess':
+    'TRAE CLI is signed in, but this account has no CLI models or access. Ask your organization administrator to confirm TRAE CLI access.',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
   'settings.harnessSettings.antigravitySignIn':
     'Use your existing sign-in or run agy acp --login on the Runtime host, then click Check again.',
@@ -7959,6 +7972,7 @@ export const en = {
   'settings.runtime.gemini': 'Sign in with Google or configure an API key.',
   'settings.runtime.qwen-code':
     'Reuse Qwen Code configuration and complete sign-in or /auth in a terminal.',
+  'settings.runtime.trae': 'Reuse TRAE CLI sign-in and organization model settings.',
   'settings.runtime.opencode':
     'Connect to OpenCode on the service host using your saved credentials.',
   'settings.runtime.antigravity': 'Sign in with your Google account after installing.',

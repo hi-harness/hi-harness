@@ -8,6 +8,9 @@ import {
   claudeCodeLoginCommand,
   openCodeTransport,
   qwenCodeSignInCommand,
+  traeLoginStatus,
+  traeModelStatus,
+  traeSignInCommand,
   harnessKinds,
   installPluginPackage,
   latestPluginRelease,
@@ -2941,7 +2944,8 @@ async function startWithProvider(
                 kind === 'dsh' ||
                 kind === 'claude-code' ||
                 kind === 'opencode' ||
-                kind === 'qwen-code'
+                kind === 'qwen-code' ||
+                kind === 'trae'
               )
                 await nativeRuntime?.runtimes.invalidateManagedEntry(
                   kind,
@@ -2954,6 +2958,12 @@ async function startWithProvider(
                 status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
               if (kind === 'qwen-code' && entry && canManage)
                 status.qwenCodeSignInCommand = qwenCodeSignInCommand(entry);
+              if (kind === 'trae' && entry && canManage) {
+                status.traeSignInCommand = traeSignInCommand(entry);
+                status.traeLoginStatus = await traeLoginStatus(entry);
+                status.traeModelStatus =
+                  status.traeLoginStatus === 'signed_in' ? await traeModelStatus(entry) : 'unknown';
+              }
               if (kind === 'opencode' && entry?.version && !entry.unsupportedOpenCode) {
                 status.openCodeVersion = entry.version;
                 if (openCodeTransport(entry.version) === 'acp')
@@ -2972,6 +2982,11 @@ async function startWithProvider(
             await nativeRuntime?.runtimes.invalidateManagedEntry(
               kind,
               await acpEntryIdentity(entry),
+            );
+          else if (kind === 'trae')
+            await nativeRuntime?.runtimes.invalidateManagedEntry(
+              kind,
+              await acpEntryIdentity(entry, { kind }),
             );
           else if (
             kind === 'antigravity' ||
