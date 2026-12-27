@@ -113,7 +113,7 @@ GET /v1/chat/sidechats 与 POST /v1/chat/sidechats 使用既有账号/Agent 认�
 
 `GET /v1/chat/conversations/:id/file-roots` 供桌面宿主核验目录。打开、定位、下载文件或添加到聊天时，从 `messageId`、`artifactId` 和 `runId` 中只传一个。执行详情使用 `runId`。服务端按来源检查归属，找不到可信目录时返回空列表。无参数请求仍返回会话目录。设备直连无权访问。
 
-`POST /v1/chat/conversations/:id/preview-file` 供桌面预览助手回复中的文件。请求仅接受 `messageId` 与可见 Markdown 中链接起点的 UTF-16 偏移量 `offset`，沿用产物预览响应，拒绝设备直连和客户端自选路径。
+`POST /v1/chat/conversations/:id/preview-file` 供桌面预览助手回复中的文件。请求仅接受 `messageId` 与可见 Markdown 中链接起点的 UTF-16 偏移量 `offset`，沿用产物预览响应，拒绝设备直连和客户端自选路径。服务端按原执行目录、PA 工作区、当前主体拥有的 Goal 工作区和已授权旁聊 Profile 工作目录核验路径边界。
 
 `GET /v1/conversations/:id/artifacts` 读取会话产物，`GET /v1/conversations/:id/artifacts/:artifactId/preview` 读取受权预览；沿用账号/Agent 认证，不接受原生工具专用凭据。预览按 ID 解析保存记录，不接受客户端任意路径。
 

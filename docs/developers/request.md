@@ -61,6 +61,8 @@ Use the Client SDK's `splitChatInlineImages` with the conversation and message I
 
 For an inherited reply in a copied or forked side chat, use the new chat and message IDs. The Runtime resolves the image using the original reply’s workspace and native session. The branch does not duplicate the image file.
 
+File previews also allow the PA workspace, Goal workspaces owned by the current principal, and the working directories of authorized Sidechat profiles. Path boundaries and symlink checks still apply.
+
 ## Track a worker dispatched from Main Chat
 
 Main Chat can call `sidechat_dispatch` with a task such as `{"harness":"codex","title":"Check the build","prompt":"Run the release checks."}`. The Runtime saves the title and queues the prompt before returning `conversationId`, `title`, `harness` and `status`. If the requested harness is missing, the first configured sidechat profile handles the task. Compare `requestedHarness` with `harness` to detect that fallback.

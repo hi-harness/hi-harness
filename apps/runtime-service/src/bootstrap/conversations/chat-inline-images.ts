@@ -1,4 +1,4 @@
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import { ApplicationError, stripSidechatSystemText } from '@hi-harness/contracts';
 import type { createRuntimeConversationService } from '@hi-harness/conversations';
 import { readWorkspaceBytes, sniffSafeImageMimeType, WorkspaceReadError } from '@hi-harness/fs';
@@ -18,14 +18,50 @@ import {
 type ImageSource = ReturnType<typeof createRuntimeConversationService>['chatImageSource'];
 type Source = NonNullable<Awaited<ReturnType<ImageSource>>>;
 
+export interface PreviewAuthorization {
+  root?: string;
+  workspace?: string;
+  generated?: GeneratedImages;
+  sidechatRoots?: readonly string[];
+  goals?: {
+    root: string;
+    isOwned(goalId: string): Promise<boolean>;
+  };
+}
+
 const unavailable = () => new ApplicationError('not_found', 'Chat image unavailable');
+
+async function resolvePreviewFile(
+  authorization: PreviewAuthorization,
+  candidate: string,
+): Promise<{ root: string; relative: string } | null> {
+  const { root, workspace, sidechatRoots, goals } = authorization;
+  // Resolve relative links against the conversation root once so ../AGENT.md can match
+  // the PA workspace or a managed Goal or Sidechat workspace.
+  const absolute = isAbsolute(candidate)
+    ? candidate
+    : root && isAbsolute(root)
+      ? resolve(root, candidate)
+      : undefined;
+  if (!absolute) return null;
+  for (const authorized of [root, workspace, ...(sidechatRoots ?? [])]) {
+    if (!authorized) continue;
+    const file = await resolveAuthorizedPathPair(authorized, absolute);
+    if (file) return file;
+  }
+  if (goals) {
+    const file = await resolveAuthorizedPathPair(goals.root, absolute);
+    const goalId = file?.relative.split(sep)[0];
+    if (file && goalId && goalId !== '.' && goalId !== '..' && file.relative.includes(sep)) {
+      if (await goals.isOwned(goalId)) return file;
+    }
+  }
+  return null;
+}
 
 export function createChatInlineImages(
   sourceFor: ImageSource,
-  authorize: (
-    context: Parameters<ImageSource>[0],
-    source: Source,
-  ) => Promise<{ root?: string; workspace?: string; generated?: GeneratedImages }>,
+  authorize: (context: Parameters<ImageSource>[0], source: Source) => Promise<PreviewAuthorization>,
 ): NonNullable<GatewayServices['chatInlineImages']> &
   Required<Pick<GatewayServices, 'previewMessageFile'>> {
   return {
@@ -48,8 +84,8 @@ export function createChatInlineImages(
       const candidate = chatFileLinkAt(text, offset);
       if (!candidate || /(?:^|[\\/])(?:\.hh-attachments|generated_images)[\\/]/i.test(candidate))
         return unavailable;
-      const { root } = await authorize(context, source);
-      const file = root && (await resolveAuthorizedPathPair(root, candidate));
+      const authorization = await authorize(context, source);
+      const file = await resolvePreviewFile(authorization, candidate);
       if (!file) return unavailable;
       return previewArtifactFile(file.root, join(file.root, file.relative));
     },

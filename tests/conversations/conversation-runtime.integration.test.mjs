@@ -2667,6 +2667,106 @@ test('OpenCode previews from Main re-read the saved transcript and original run'
   }
 });
 
+test('Main Chat previews PA workspace, owned Goal and Sidechat files while rejecting unowned Goals', async (t) => {
+  const root = await directory(t);
+  const pa = join(root, 'pa');
+  const mainRoot = join(pa, 'main');
+  const sidechatRoot = join(root, 'runtime-workspace');
+  await mkdir(mainRoot, { recursive: true });
+  await mkdir(sidechatRoot, { recursive: true });
+  await writeFile(join(pa, 'AGENT.md'), '# Agent');
+  await writeFile(join(sidechatRoot, 'sidechat.md'), '# Sidechat');
+  const storage = await openSqliteStorage({ dataRoot: root });
+  const goalsRoot = join(storage.databasePath, '..', '..', 'goals');
+  const owned = await storage.goals.create(owner.scope, {
+    ownerPrincipalId: owner.principalId,
+    homeConversationId: 'home',
+    title: 'Owned',
+    description: 'Owned goal',
+    kind: 'outcome',
+    rules: [],
+    doneWhen: ['Done'],
+  });
+  const foreign = await storage.goals.create(owner.scope, {
+    ownerPrincipalId: 'other',
+    homeConversationId: 'home',
+    title: 'Foreign',
+    description: 'Foreign goal',
+    kind: 'outcome',
+    rules: [],
+    doneWhen: ['Done'],
+  });
+  await mkdir(join(goalsRoot, owned.goalId), { recursive: true });
+  await mkdir(join(goalsRoot, foreign.goalId), { recursive: true });
+  await writeFile(join(goalsRoot, owned.goalId, 'brief.md'), '# Owned brief');
+  await writeFile(join(goalsRoot, foreign.goalId, 'secret.md'), '# Foreign secret');
+  const config = join(root, 'runtime.json');
+  await writeFile(
+    config,
+    JSON.stringify({ profiles: [{ profileId: 'codex', kind: 'codex', cwd: sidechatRoot }] }),
+  );
+  const links = [
+    ['Agent', '../AGENT.md'],
+    ['Sidechat', join(sidechatRoot, 'sidechat.md')],
+    ['Owned', join(goalsRoot, owned.goalId, 'brief.md')],
+    ['Foreign', join(goalsRoot, foreign.goalId, 'secret.md')],
+  ];
+  const text = links.map(([label, path]) => `[${label}](<${path}>)`).join('\n\n');
+  const runtime = await assembleRuntime(storage, owner, config, {
+    storage,
+    workspace: async () => pa,
+    context: {
+      compile: (ctx, input) =>
+        compileConversationContext(ctx, {
+          ...input,
+          agentDefinition: { scope: ctx.scope, name: 'Assistant', workspace: pa },
+        }),
+    },
+  });
+  t.after(async () => {
+    await runtime.close();
+    await storage.close();
+  });
+  const fake = fakeRuntimes();
+  Object.assign(runtime.runtimes, {
+    acquire: fake.acquire,
+    release: fake.release,
+    capabilities: fake.capabilities,
+    models: async () => [],
+    definition: async () => ({ systemPrompt: '', version: '3', tools: [] }),
+  });
+  const main = await runtime.queue.main(owner);
+  await runtime.queue.deliver(owner, {
+    conversationId: main.conversationId,
+    clientMessageId: randomUUID(),
+    text: 'write the files',
+    wake: 'now',
+  });
+  const runId = await eventually(async () => {
+    const snapshot = await runtime.queue.snapshot(owner, main.conversationId);
+    return snapshot.turns.find((turn) => turn.state === 'succeeded')?.runId;
+  });
+  const { messageId } = await runtime.queue.appendExternalMessage(owner, {
+    conversationId: main.conversationId,
+    messageKey: 'preview-links',
+    sourceRef: 'speak:' + main.conversationId + ':' + runId,
+    text,
+  });
+  const preview = (label) =>
+    runtime.chatInlineImages.previewMessageFile(
+      owner,
+      main.conversationId,
+      messageId,
+      text.indexOf('[' + label + ']'),
+    );
+  assert.deepEqual(await preview('Agent'), { kind: 'markdown', content: '# Agent' });
+  assert.deepEqual(await preview('Sidechat'), { kind: 'markdown', content: '# Sidechat' });
+  assert.deepEqual(await preview('Owned'), { kind: 'markdown', content: '# Owned brief' });
+  const blocked = await preview('Foreign');
+  assert.equal(blocked.kind, 'unavailable');
+  assert.doesNotMatch(JSON.stringify(blocked), /Foreign secret/);
+});
+
 test('a reference interleaves Main and sidechat messages in the same native session', async (t) => {
   const runtimes = fakeRuntimes();
   const { bundle, profileId } = await transcriptFixture(t, runtimes, () =>
