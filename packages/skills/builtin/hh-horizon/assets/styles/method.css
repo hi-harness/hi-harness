@@ -1,0 +1,72 @@
+/* Register: method — Anthropic / METR inspired analytical typography & precision tables */
+:root {
+  --hz-bg: #ffffff;
+  --hz-surface: #ffffff;
+  --hz-surface-alt: #fafafa;
+  --hz-ink: #18181b;
+  --hz-ink-muted: #52525b;
+  --hz-accent: #b4532a;
+  --hz-accent-soft: #fdf2ee;
+  --hz-border: #e5e7eb;
+  --hz-code-bg: #f4f4f5;
+  --hz-font-heading:
+    'Songti SC', 'STSong', 'Noto Serif CJK SC', 'Source Han Serif SC', Georgia, serif;
+  --hz-radius: 6px;
+  --hz-line-height: 1.78;
+}
+
+.hz-article[data-register='method'] h1 {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.hz-article[data-register='method'] h2 {
+  font-weight: 700;
+  color: var(--hz-ink);
+  margin-top: 26px;
+}
+
+.hz-article[data-register='method'] section > ol {
+  counter-reset: hz-step;
+  list-style: none;
+  padding-left: 0;
+}
+
+.hz-article[data-register='method'] section > ol > li {
+  counter-increment: hz-step;
+  position: relative;
+  padding: 10px 12px 10px 42px;
+  margin-bottom: 10px;
+  border: 1px solid var(--hz-border);
+  border-radius: var(--hz-radius);
+  background-color: var(--hz-surface);
+}
+
+.hz-article[data-register='method'] section > ol > li::before {
+  content: counter(hz-step);
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background-color: var(--hz-accent-soft);
+  color: var(--hz-accent);
+  font-family: var(--hz-font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 22px;
+  text-align: center;
+}
+
+.hz-article[data-register='method'] blockquote {
+  background-color: var(--hz-surface);
+  border-left: 3px solid var(--hz-accent);
+}
+
+.hz-article[data-register='method'] thead th {
+  font-family: var(--hz-font-body);
+  font-size: 0.82rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}

@@ -299,6 +299,11 @@ function parseProgressMetaSafe(
       obj['taskId'].trim() === obj['taskId']
         ? { taskId: obj['taskId'] }
         : {}),
+      ...(typeof obj['idempotencyKey'] === 'string' &&
+      obj['idempotencyKey'].length > 0 &&
+      obj['idempotencyKey'].trim() === obj['idempotencyKey']
+        ? { idempotencyKey: obj['idempotencyKey'] }
+        : {}),
       ...(cover ? { cover } : {}),
       ...(attachments ? { attachments } : {}),
       ...(typeof obj['requestDigest'] === 'string' && obj['requestDigest']

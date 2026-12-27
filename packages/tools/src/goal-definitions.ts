@@ -66,6 +66,7 @@ const dependsOnHint =
 const dependsOn = strings.meta({ uniqueItems: true });
 const goalStates = z.enum(['active', 'paused', 'achieved', 'cancelled']);
 const nonEmpty = (patch: object) => Object.keys(patch).length > 0;
+const progressIdempotencyKey = z.string().trim().min(1).max(128).optional();
 const progressAttachmentInput = z.union([
   z.strictObject({
     artifactId: text.describe('当前可信来源会话中已注册的产物 ID。'),
@@ -215,6 +216,9 @@ export const goalToolInputs = {
       .describe(
         '仅用于当前运行的目标内的记忆洞察。从本轮同一次 memory_search_local 的结果中原样选出 2–4 个：返回了 sourceKey 时必须带上它，其余为支撑结论的候选 memoryId；publishable 为 false 的候选不能使用。宿主只接受本轮发给本目标的标识，生成记忆在发布时仍须是查询时的版本，否则返回 evidence_not_issued。同一组标识重复命中只记录一次，顺序无关。另用 evidenceRefs 提供可核对的来源。不要设置 force。',
       ),
+    idempotencyKey: progressIdempotencyKey.describe(
+      '可选的按目标隔离的跨轮幂等键（1–128 字符，如 hh-horizon:2026-12-23）；不可与 dedupeEvidence 同时传入。相同键与相同载荷重放返回已发布回执，载荷变化返回 conflict。',
+    ),
     card: z
       .strictObject({
         title: text.max(200),
@@ -247,6 +251,9 @@ export const goalToolInputs = {
       .max(128)
       .optional()
       .describe('按 progressId 精确回查本目标下的单条进展（含类型、任务与附件元信息）。'),
+    idempotencyKey: progressIdempotencyKey.describe(
+      '按 idempotencyKey 精确回查本目标下已发布的单条进展回执；不可与 progressId 同时传入。',
+    ),
     ...pagination,
   }),
   tasks_create: z.strictObject({
@@ -354,7 +361,7 @@ const descriptions: Record<GoalToolName, string> = {
   goals_publish_progress:
     '向用户发布面向异步阅读的进展，进入「动态」。对照最近已发布进展（不含 legacy，必要时按 progressId 回查），仅在有实质新结果、有价值发现、风险或待决事项时调用；时间经过、定时触发或例行检查完成不构成发布理由，无实质增量可静默。查询失败不等于无变化，排查写 note/；直接提问在原会话答复。每次决定发布后须主动显式传入 kind（update/insight/risk）与贴合具体主题的单个原生 emoji（risk 显式传 ⚠️，勿为换图标改变分类）。summary 为可独立读懂的单句核心结论（≤200 字），一句说清可省略 content；新发 content 最多 800 字，长文存为 Markdown 或静态 HTML 文件经 attachments 引用，禁止截断或拆条绕限，配图经 cover 或正文工作区图片引用，不额外发对话产物卡。每个目标每 3 小时（北京时间固定窗口）最多 2 次，超出拒绝且不写入；仅重大问题用 force。不通知主聊，紧急事项另用 goals_notify。已发布不可修改或删除。',
   goals_list_progress:
-    '按时间倒序分页查看目标历史进展，或传 progressId 按 ID 精确回查本目标单条进展（含类型、任务与附件元信息）；legacy 为 true 的是迁移前的旧记录，只读。nextCursor 存在表示未读完。',
+    '按时间倒序分页查看目标历史进展，或传 progressId / idempotencyKey 精确回查本目标单条进展（含类型、任务与附件元信息）；legacy 为 true 的是迁移前的旧记录，只读。nextCursor 存在表示未读完。',
   tasks_create:
     'Creates a lightweight task (initial state open; does not create a session or execute automatically) to track a concrete follow-up across turns, with worker (human or agent) set explicitly by who performs the work. Check for duplicates first (tasks_list) and update/merge compatible items instead of creating duplicates. Ownership is bound by the host; align with the user before out-of-scope actions or unclear responsibility. checkAt/dueAt deliver a check trigger to the owning session without auto-completing or scheduling the next cycle; use Schedule for recurrence. Follow session rules and hh-goal guides for creation boundaries and batching.',
   tasks_get: 'Reads full task details and current revision.',

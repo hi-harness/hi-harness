@@ -147,6 +147,12 @@ function todayPublishedHint(count: number) {
     softHint: true as const,
   };
 }
+function deriveProgressIdempotencyOperationId(goalId: string, idempotencyKey: string): string {
+  const digest = createHash('sha256')
+    .update(JSON.stringify([goalId, idempotencyKey]))
+    .digest('hex');
+  return `idempotency:${digest}`;
+}
 function projectProgressForTool(
   progress: import('@hi-harness/contracts').GoalProgress,
   meta?: ProgressMetaV1,
@@ -168,6 +174,7 @@ function projectProgressForTool(
     kind,
     ...(emoji ? { emoji } : {}),
     ...(taskId ? { taskId } : {}),
+    ...(meta?.idempotencyKey ? { idempotencyKey: meta.idempotencyKey } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(meta?.cover ? { hasCover: true } : {}),
   };
@@ -425,6 +432,7 @@ async function run(
         goalId,
         force,
         dedupeEvidence,
+        idempotencyKey,
         kind: rawKind,
         emoji: rawEmoji,
         taskId,
@@ -433,6 +441,9 @@ async function run(
         content: rawContent,
         ...restInput
       } = rawInput;
+      if (dedupeEvidence && idempotencyKey) {
+        return fail('invalid_input', 'Cannot combine idempotencyKey with dedupeEvidence.');
+      }
       if (Buffer.byteLength(rawInput.summary, 'utf8') > PROGRESS_SUMMARY_MAX_BYTES) {
         return fail('invalid_input', 'summary exceeds 800 UTF-8 bytes');
       }
@@ -469,6 +480,8 @@ async function run(
           .update(JSON.stringify([goalId, [...dedupeEvidence].sort()]))
           .digest('hex');
         operationId = `memory-insight:${digest}`;
+      } else if (idempotencyKey) {
+        operationId = deriveProgressIdempotencyOperationId(goalId, idempotencyKey);
       }
 
       const normalizedMedia = normalizeMediaInputForDigest(
@@ -554,6 +567,7 @@ async function run(
         return ok({
           status: 'duplicate',
           progress: existing.progress,
+          ...(idempotencyKey ? { payloadUnchanged: true } : {}),
           used,
           quota: quotaHint(window, now, used),
           todayPublished: todayPublishedHint(todayCount),
@@ -608,6 +622,7 @@ async function run(
         goalSessionId: goal.goalSessionId,
         requestDigest,
         mediaDigest,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
         ...(taskId ? { taskId } : {}),
         ...(resolvedMedia?.cover ? { cover: resolvedMedia.cover } : {}),
         ...(resolvedMedia?.attachments?.length ? { attachments: resolvedMedia.attachments } : {}),
@@ -678,6 +693,7 @@ async function run(
       return ok({
         status: published.status,
         progress: published.progress,
+        ...(published.status === 'duplicate' && idempotencyKey ? { payloadUnchanged: true } : {}),
         used: published.used,
         quota: quotaHint(window, now, published.used),
         todayPublished: todayPublishedHint(todayCount),
@@ -685,7 +701,11 @@ async function run(
       });
     }
     case 'goals_list_progress': {
-      const { goalId, progressId, ...page } = data as GoalToolInput<'goals_list_progress'>;
+      const { goalId, progressId, idempotencyKey, ...page } =
+        data as GoalToolInput<'goals_list_progress'>;
+      if (progressId && idempotencyKey) {
+        return fail('invalid_input', 'Cannot combine progressId with idempotencyKey.');
+      }
       if (!(await operations.getGoal(context, goalId))) return fail('not_found');
       if (progressId) {
         const entry = await storage.goalProgress.getById(scope, context.principalId, progressId);
@@ -697,6 +717,21 @@ async function run(
           return fail('not_found');
         }
         return ok({ item: projectProgressForTool(entry.progress, entry.meta ?? undefined) });
+      }
+      if (idempotencyKey) {
+        const entry = await storage.goalProgress.getByOperation(
+          scope,
+          deriveProgressIdempotencyOperationId(goalId, idempotencyKey),
+        );
+        const matched =
+          entry && entry.progress.subject.type === 'goal' && entry.progress.subject.id === goalId
+            ? entry
+            : null;
+        return ok({
+          item: matched
+            ? projectProgressForTool(matched.progress, matched.meta ?? undefined)
+            : null,
+        });
       }
       const query = withoutUndefined(page);
       const subject = { type: 'goal' as const, id: goalId };

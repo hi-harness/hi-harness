@@ -1,0 +1,38 @@
+/* Register: brief — Ruanyifeng Weekly inspired crisp hierarchy & concept cards */
+:root {
+  --hz-bg: #ffffff;
+  --hz-surface: #ffffff;
+  --hz-surface-alt: #f8fafc;
+  --hz-ink: #18181b;
+  --hz-ink-muted: #52525b;
+  --hz-accent: #1d5f7a;
+  --hz-accent-soft: #eaf4f8;
+  --hz-border: #e5e7eb;
+  --hz-code-bg: #f4f4f5;
+  --hz-radius: 7px;
+  --hz-line-height: 1.76;
+}
+
+.hz-article[data-register='brief'] .hz-masthead {
+  border-bottom: 2px solid var(--hz-accent);
+}
+
+.hz-article[data-register='brief'] .hz-lead {
+  padding: 14px 16px;
+  border-radius: var(--hz-radius);
+  background-color: var(--hz-surface-alt);
+  color: var(--hz-ink);
+  border: 1px solid var(--hz-border);
+}
+
+.hz-article[data-register='brief'] h2 {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--hz-border);
+}
+
+.hz-article[data-register='brief'] blockquote {
+  background-color: var(--hz-surface);
+  border: 1px solid var(--hz-border);
+  border-left: 4px solid var(--hz-accent);
+  border-radius: var(--hz-radius);
+}

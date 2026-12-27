@@ -64,3 +64,79 @@ test('artifact preview resolves symlinked workspace root aliases while still blo
   await writeFile(outside, 'secret');
   assert.equal((await previewArtifactFile(aliasRoot, outside)).kind, 'unavailable');
 });
+
+test('artifact preview allows authorized owned Goal HTML files from Main while rejecting unowned goals and symlinks', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'hh-preview-goal-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const mainRoot = join(directory, 'workspace', 'main');
+  const goalsRoot = join(directory, 'goals');
+  const ownedIssueDir = join(goalsRoot, 'goal-owned', 'note', 'issues');
+  const foreignIssueDir = join(goalsRoot, 'goal-foreign', 'note', 'issues');
+  await mkdir(mainRoot, { recursive: true });
+  await mkdir(ownedIssueDir, { recursive: true });
+  await mkdir(foreignIssueDir, { recursive: true });
+
+  const ownedHtml = join(ownedIssueDir, '2026-12-23-news.html');
+  const foreignHtml = join(foreignIssueDir, '2026-12-23-news.html');
+  const outsideHtml = join(directory, 'outside.html');
+  await writeFile(ownedHtml, '<!doctype html><html><body>Owned Daily Brief</body></html>');
+  await writeFile(foreignHtml, '<!doctype html><html><body>Foreign Secret</body></html>');
+  await writeFile(outsideHtml, '<!doctype html><html><body>Host Secret</body></html>');
+  const symlinkedHtml = join(ownedIssueDir, 'escaped.html');
+  await symlink(outsideHtml, symlinkedHtml);
+
+  const ownedGoals = {
+    goalsRoot,
+    isOwnedGoal: async (goalId) => goalId === 'goal-owned',
+  };
+
+  const ok = await previewArtifactFile(mainRoot, ownedHtml, undefined, ownedGoals);
+  assert.deepEqual(ok, {
+    kind: 'html',
+    content: '<!doctype html><html><body>Owned Daily Brief</body></html>',
+  });
+
+  for (const blockedPath of [foreignHtml, symlinkedHtml, outsideHtml]) {
+    const res = await previewArtifactFile(mainRoot, blockedPath, undefined, ownedGoals);
+    assert.equal(res.kind, 'unavailable');
+    assert.equal(res.reasonCode, 'invalid_path');
+    assert.doesNotMatch(JSON.stringify(res), /Secret/);
+  }
+});
+
+test('artifact preview rejects a symlink inside an owned Goal pointing to a sibling unowned Goal', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'hh-preview-goal-sibling-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const mainRoot = join(directory, 'workspace', 'main');
+  const goalsRoot = join(directory, 'goals');
+  const ownedIssueDir = join(goalsRoot, 'goal-owned', 'note', 'issues');
+  const siblingGoalDir = join(goalsRoot, 'unowned-goal');
+  await mkdir(mainRoot, { recursive: true });
+  await mkdir(ownedIssueDir, { recursive: true });
+  await mkdir(siblingGoalDir, { recursive: true });
+
+  const siblingSecret = join(siblingGoalDir, 'secret.html');
+  await writeFile(siblingSecret, '<!doctype html><html><body>Sibling Goal Secret</body></html>');
+
+  const crossGoalSymlink = join(ownedIssueDir, 'peek-sibling.html');
+  await symlink(join('..', '..', '..', 'unowned-goal', 'secret.html'), crossGoalSymlink);
+
+  const symlinkedOwnedGoal = join(goalsRoot, 'goal-symlinked');
+  await symlink(
+    siblingGoalDir,
+    symlinkedOwnedGoal,
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+
+  const ownedGoals = {
+    goalsRoot,
+    isOwnedGoal: async (goalId) => goalId === 'goal-owned' || goalId === 'goal-symlinked',
+  };
+
+  for (const blockedPath of [crossGoalSymlink, join(symlinkedOwnedGoal, 'secret.html')]) {
+    const res = await previewArtifactFile(mainRoot, blockedPath, undefined, ownedGoals);
+    assert.equal(res.kind, 'unavailable');
+    assert.equal(res.reasonCode, 'invalid_path');
+    assert.doesNotMatch(JSON.stringify(res), /Sibling Goal Secret/);
+  }
+});
