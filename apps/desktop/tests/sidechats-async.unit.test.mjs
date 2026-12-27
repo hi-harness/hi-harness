@@ -72,6 +72,7 @@ function sidebar(t, client) {
     if (name === '@hi-harness/contracts') return { stripSidechatSystemText };
     if (name === 'react') return hooks;
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
+    if (name.endsWith('sidechat-projects.js')) return loadSource('sidechat-projects.ts', resolve);
     if (name.endsWith('sidechat-create.js')) return helpers;
     if (name.endsWith('sidechat-fork.js')) return fork;
     if (name.endsWith('chat-client.js')) return { runtimeConnection: { isConnected: () => true } };
@@ -82,9 +83,8 @@ function sidebar(t, client) {
       return { sidechatEmptyCopy: () => ({ title: 'empty' }) };
     if (name.endsWith('project-picker.js'))
       return {
-        ProjectSwitcherPopover: 'ProjectSwitcherPopover',
-        projectMonogram: (value) => value.slice(0, 2).toUpperCase(),
-        projectTone: () => 'purple',
+        ProjectCreatePopover: 'ProjectCreatePopover',
+        ProjectMonogram: 'ProjectMonogram',
         readProjectMeta: () => ({}),
       };
     return components;
@@ -158,6 +158,7 @@ function sidebar(t, client) {
       events.dispatchEvent(new CustomEvent('hh-sidechats-changed', { detail: ids })),
     action: (name) =>
       find(tree, (node) => node.props?.['aria-label'] === 'desktop.sidechats.' + name)?.props,
+    more: () => find(tree, (node) => node.props?.className === 'sidechat-project-more')?.props,
     row: (title) => find(tree, (node) => node.props?.['data-ui-tooltip'] === title)?.props,
     section: (name) =>
       find(
@@ -168,8 +169,8 @@ function sidebar(t, client) {
           JSON.stringify(node).includes('desktop.sidechats.' + name),
       )?.props,
     menu: () => find(tree, (node) => node.type === 'SidechatCreateMenu').props,
-    projects: () =>
-      find(tree, (node) => node.type === 'ProjectSwitcherPopover')?.props?.projects ?? [],
+    archiveToggle: () =>
+      find(tree, (node) => node.props?.className === 'sidechat-archive-toggle')?.props,
     editor: () => find(tree, (node) => node.type?.name === 'SidechatEditor')?.props,
     text: () => JSON.stringify(tree),
   };
@@ -193,6 +194,107 @@ const workspace = (title) => ({
         },
       ]
     : [],
+});
+
+test('project previews expand independently and new chats inherit the chosen folder', async (t) => {
+  const plan = workspace('Unassigned');
+  plan.folders = [
+    { id: 'p', name: 'Trips', parentId: null },
+    { id: 'q', name: 'Other', parentId: null },
+  ];
+  for (let i = 1; i <= 7; i++) {
+    plan.sessions.push({
+      ...plan.sessions[0],
+      conversationId: 'c' + i,
+      title: 'Trip ' + i,
+      folderId: 'p',
+    });
+  }
+  plan.sessions.push({
+    ...plan.sessions[1],
+    conversationId: 'running',
+    title: 'In progress',
+    status: 'running',
+  });
+  const drafts = [];
+  const ui = sidebar(t, { sidechats: async () => plan });
+  ui.render({ onNewSidechat: (draft) => drafts.push(draft) });
+  await tick();
+  ui.render();
+  assert.ok(ui.row('In progress'));
+  assert.ok(ui.row('Trip 4'));
+  assert.equal(ui.row('Trip 5'), undefined);
+  assert.equal(ui.row('Trip 6'), undefined);
+  assert.ok(ui.text().includes('desktop.sidechats.emptyFolder'));
+  ui.more().onClick();
+  ui.render();
+  assert.ok(ui.row('Trip 7'));
+  ui.more().onClick();
+  ui.render({ selectedId: 'c7' });
+  assert.ok(ui.row('Trip 7'));
+  assert.equal(ui.row('Trip 6'), undefined);
+  ui.row('Trips').onClick();
+  ui.render();
+  assert.equal(ui.row('Trip 1'), undefined);
+  assert.ok(ui.row('Unassigned'));
+  ui.action('newChatInProject').onClick({ currentTarget: {} });
+  ui.render();
+  assert.ok(ui.row('Trip 1'));
+  ui.menu().onCreateChat({});
+  assert.deepEqual(drafts, [
+    { projectId: 'p', projectName: 'Trips', sources: plan.sources },
+    { projectId: null, projectName: undefined, sources: plan.sources },
+  ]);
+  assert.equal(ui.archiveToggle(), undefined);
+});
+
+test('archived chats are reachable directly from the sidebar and can be left again', async (t) => {
+  const plan = workspace('Current');
+  plan.sessions.push({
+    ...plan.sessions[0],
+    conversationId: 'old',
+    title: 'Previous',
+    archived: true,
+  });
+  const ui = sidebar(t, { sidechats: async () => plan });
+  ui.render();
+  await tick();
+  ui.render();
+  assert.equal(ui.row('Previous'), undefined);
+  ui.archiveToggle().onClick();
+  ui.render();
+  assert.ok(ui.row('Previous'));
+  assert.equal(ui.row('Current'), undefined);
+  ui.archiveToggle().onClick();
+  ui.render();
+  assert.ok(ui.row('Current'));
+  assert.equal(ui.row('Previous'), undefined);
+});
+
+test('explicit folders take priority over repository labels and nesting preserves unassigned chats', async (t) => {
+  const plan = workspace('Unassigned');
+  plan.folders = [
+    { id: 'parent', name: 'Parent', parentId: null },
+    { id: 'child', name: 'Child', parentId: 'parent' },
+  ];
+  plan.sessions.push(
+    { ...plan.sessions[0], conversationId: 'a', title: 'Manual', folderId: 'child', repo: 'Repo' },
+    { ...plan.sessions[0], conversationId: 'b', title: 'Discovered', repo: 'Repo' },
+  );
+  const ui = sidebar(t, { sidechats: async () => plan });
+  ui.render();
+  await tick();
+  ui.render();
+  assert.ok(ui.row('Manual'));
+  ui.row('Parent').onClick();
+  ui.render();
+  assert.equal(ui.row('Child'), undefined);
+  assert.equal(ui.row('Manual'), undefined);
+  assert.ok(ui.row('Discovered'));
+  assert.ok(ui.row('Unassigned'));
+  ui.render({ query: 'manual' });
+  assert.ok(ui.row('Manual'));
+  assert.equal(ui.row('Discovered'), undefined);
 });
 
 async function copySidebar(t, forkSidechat, session = { profileId: 'pi', canCopy: true }) {
@@ -883,7 +985,7 @@ test('a local folder write cannot discard the final worker update', async (t) =>
   assert.ok(ui.row('Worker'));
   assert.equal(ui.section('working'), undefined);
   assert.match(ui.text(), /sidechats.done/);
-  assert.ok(ui.projects().some((project) => project.name === 'New folder'));
+  assert.ok(ui.row('New folder'));
 });
 
 test('hiding the sidebar discards queued refreshes and late list results', async (t) => {

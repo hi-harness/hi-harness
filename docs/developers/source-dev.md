@@ -126,6 +126,10 @@ Open a goal with unread messages. Check that the goal row and the **Conversation
 
 In a side chat, delay the send request and switch to another chat. The pending message should appear only in the original chat when you return. After confirmation, check that the message appears once and the sending indicator clears. Repeat with a failed request and check that the original chat shows the error.
 
+In the side chat list, click **Create project** next to **Projects**. Try each option under **Sources** using a project name, a local path, a Git URL, or a GitHub `owner/repo`. Check that the path and repository options suggest a name and that a custom name takes precedence. Verify the new project appears in the sidebar. Sources are used for grouping only.
+
+Use **+** next to a project to start a chat in it. Collapse and reopen the project, then use **Expand** to see more than five chats. Check that chats without a project appear under **Other chats**. After archiving a chat, open **Archived chats** at the bottom of the list and choose **Back to chats** to return.
+
 ### Desktop pet
 
 On a fresh public install, **Settings → Pets** should list only hi. Import another pet and select it. In the session list, hover over the Main Chat portrait and click it. The portrait stays still while the floating pet and the chat header can animate.

@@ -13,13 +13,12 @@ export function SidechatCreateMenu({
   return (
     <button
       type="button"
-      className="icon-button sidechat-create-trigger"
-      aria-label={t('desktop.sidechats.newChat')}
-      data-ui-tooltip={t('desktop.sidechats.newChat')}
+      className="sidechat-create-trigger"
       disabled={disabled}
       onClick={(event) => onCreateChat(event.currentTarget)}
     >
       <Icon name="plus" />
+      {t('desktop.sidechats.newChat')}
     </button>
   );
 }

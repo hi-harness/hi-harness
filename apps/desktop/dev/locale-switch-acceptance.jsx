@@ -5,6 +5,7 @@ import {
 } from './dsh-reference-acceptance.jsx';
 import { configureAntigravity, verifyAntigravity } from './antigravity-acceptance.js';
 import { configureOpenCodeChat, verifyOpenCodeModelPicker } from './opencode-model-acceptance.js';
+import { ProjectCreatePopover } from '../src/renderer/pages/chat/project-picker.js';
 import { ScheduleRuns } from '../src/renderer/pages/schedules/schedule-runs.js';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -370,6 +371,8 @@ function App() {
           )}
           <DshReferenceChat chat={referenceChat} hidden={hidden} />
         </>
+      ) : screen === 'projects' ? (
+        <ProjectCreatePopover manage={async () => {}} onCreatedProject={() => {}} />
       ) : screen === 'tasks' ? (
         <ItemsPage
           agentName="Nova"
@@ -451,7 +454,10 @@ async function checkTaskFilter(label, id, titles) {
 }
 
 function searchSkills(value) {
-  const field = root.querySelector('.skills-search input');
+  setInputValue(root.querySelector('.skills-search input'), value);
+}
+
+function setInputValue(field, value) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value);
   field.dispatchEvent(new Event('input', { bubbles: true }));
 }
@@ -862,6 +868,39 @@ async function verifyInstallRetry() {
 }
 
 async function verify() {
+  if (screen === 'projects') {
+    const shortcut = await waitFor(() => root.querySelector('.project-create-shortcut'));
+    assert(shortcut.getAttribute('aria-label') === '创建项目', 'Missing project creation label');
+    shortcut.click();
+    const picker = await waitFor(() => document.querySelector('.project-switcher-popover'));
+    assert(shortcut.getAttribute('aria-controls') === picker.id, 'Unexpected project trigger');
+    assert(picker.querySelector('input').placeholder === '搜索项目来源…', 'Missing source search');
+    match(picker.textContent, /来源.*新建项目.*本地文件夹.*Git URL.*GitHub 仓库/);
+    assert(!picker.querySelector('kbd'), 'Unexpected shortcut footer in the sources menu');
+    await changeLanguage('en');
+    match(picker.textContent, /Sources.*New project.*Local folder.*Git URL.*GitHub repository/);
+    const search = picker.querySelector('input');
+    assert(search.placeholder === 'Search project sources…', 'Source search did not update');
+    setInputValue(search, 'GitHub');
+    await waitFor(() => picker.querySelectorAll('.project-switcher-source').length === 1);
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const form = await waitFor(() => picker.querySelector('form'));
+    const [repo, name] = form.querySelectorAll('input');
+    assert(repo.placeholder === 'owner/repo', 'Missing GitHub example');
+    setInputValue(repo, 'org/Trips');
+    await waitFor(() => name.placeholder === 'Trips');
+    setInputValue(name, 'My trips');
+    await changeLanguage('zh-CN');
+    match(form.textContent, /GitHub 仓库.*仓库地址.*项目名称/);
+    assert(
+      repo.value === 'org/Trips' && name.value === 'My trips',
+      'Project inputs changed with language',
+    );
+    form.querySelector('.project-switcher-back').click();
+    await waitFor(() => picker.querySelector('.project-switcher-source'));
+    assert(picker.querySelector('input').value === 'GitHub', 'Source search changed on return');
+    return;
+  }
   if (screen === 'runs') {
     await waitFor(() => root.querySelector('[data-state="running"]'));
     const first = root.querySelector('details');
