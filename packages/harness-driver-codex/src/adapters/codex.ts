@@ -217,6 +217,17 @@ function computerUseApproval(params: Record<string, unknown>) {
   };
 }
 
+/** Keep the MCP server identity so downstream progress and trace views can tell providers apart. */
+function codexToolName(item: { type?: string; name?: string; server?: string; tool?: string }) {
+  if (item.type === 'mcpToolCall') {
+    const server = typeof item.server === 'string' ? item.server.trim() : '';
+    const tool = typeof item.tool === 'string' ? item.tool.trim() : '';
+    // A bare tool name could be mistaken for a first-party tool by downstream consumers.
+    return server && tool ? `mcp__${server}__${tool}` : 'mcpToolCall';
+  }
+  return item.tool ?? item.name ?? item.type!;
+}
+
 /** What a native Codex item was asked to do: command, file changes, web action or tool arguments. */
 function nativeInput(item: Record<string, unknown>): unknown {
   if (item['type'] === 'commandExecution') return item['command'];
@@ -1807,7 +1818,7 @@ export class CodexDriver implements DriverPort {
         );
       }
       if (item?.id && item.type && !separatelyHandledItems.has(item.type)) {
-        const name = item.tool ?? item.name ?? item.type!;
+        const name = codexToolName(item);
         const detail = p.item as Record<string, unknown>;
         if (message.method === 'item/started')
           execution?.emit({

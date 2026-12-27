@@ -54,6 +54,11 @@ test('execution details expose only allowlisted progress metadata', () => {
     '打开网页',
   );
   assert.equal(runToolPreview('mcp__browser__open', '{"url":"https://example.com"}'), '');
+  assert.equal(
+    runToolLabel('mcp__browser__web_fetch', '{"url":"https://example.com"}'),
+    '读取网页',
+  );
+  assert.equal(runToolLabel('mcp__browser__fetchurl', '{"url":"https://example.com"}'), '读取网页');
   assert.equal(runToolPreview('pwsh', powershell), 'Check Tonghuashun process state');
   const powershellWithSecret = JSON.stringify({
     command: "Write-Output 'PS_PRIVATE_SENTINEL'",
@@ -141,6 +146,7 @@ test('failure notices use localized labels without leaking private tool inputs',
   }
   assert.equal(notice(base.name), '打开网页：调用失败');
   assert.equal(notice('CommandExecution'), '执行命令：调用失败');
+  assert.equal(notice('mcp__browser__web_fetch'), '读取网页：调用失败');
   const secret = 'PS_NOTICE_PRIVATE_SENTINEL';
   const events = [
     {
@@ -162,4 +168,35 @@ test('failure notices use localized labels without leaking private tool inputs',
   const failureNotice = runToolNotice({ runId, events, status: 'failed' }, runToolLabel);
   assert.equal(failureNotice, '运行 PowerShell：调用失败');
   assert.doesNotMatch(failureNotice ?? '', new RegExp(secret));
+
+  const codexName = 'mcp__calendar__Read';
+  const codexSecret = 'CODEX_CALENDAR_PRIVATE_MARKER';
+  const codexEvents = [
+    {
+      runId,
+      event: {
+        type: 'tool_started' as const,
+        name: codexName,
+        callId: 'calendar-read',
+        input: JSON.stringify({ path: `/work/${codexSecret}` }),
+        nativeRunId: runId,
+        sequence: 1,
+      },
+    },
+    {
+      runId,
+      event: {
+        type: 'tool_completed' as const,
+        name: codexName,
+        callId: 'calendar-read',
+        failed: true,
+        output: 'denied',
+        nativeRunId: runId,
+        sequence: 2,
+      },
+    },
+  ];
+  const codexNotice = runToolNotice({ runId, events: codexEvents, status: 'failed' }, runToolLabel);
+  assert.equal(codexNotice, '执行操作：调用失败');
+  assert.doesNotMatch(codexNotice ?? '', new RegExp(codexSecret));
 });

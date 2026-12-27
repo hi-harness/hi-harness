@@ -123,6 +123,7 @@ test('group aliases by first appearance and include only unclassified calls in t
   );
   assert.equal(en['desktop.sidechats.summary.browseOne'], 'Opened {count} page');
   assert.equal(en['desktop.sidechats.summary.browse'], 'Opened {count} pages');
+  assert.equal(en['desktop.chat.readWebPage'], 'Read web page');
   assert.equal(runToolLabel('CommandExecution'), '执行命令');
   assert.equal(runToolLabel('pwsh'), '运行 PowerShell');
   assert.equal(runToolLabel('read_image'), '查看图片');
@@ -365,6 +366,7 @@ test('task, goal, and unknown-provider rows never render private descriptions or
     ['mcp__hh__tasks_create', '添加待办'],
     ['mcp__hh__goals_create', '创建目标'],
     ['mcp__calendar__read', '执行操作'],
+    ['mcp__calendar__Read', '执行操作'],
     ['billing.exec', '执行操作'],
   ] as const) {
     const step = buildRunSteps(
@@ -393,6 +395,49 @@ test('task, goal, and unknown-provider rows never render private descriptions or
     assert.doesNotMatch(html, new RegExp(sentinel));
     assert.doesNotMatch(html, /confidential-plan\.txt|Private item/);
   }
+});
+
+test('Codex-qualified MCP names stay generic in live rows and replayed history', () => {
+  const name = 'mcp__calendar__Read';
+  const sentinel = 'CODEX_SERVER_SENTINEL';
+  const input = JSON.stringify({ path: `/work/${sentinel}` });
+  const liveStep = buildRunSteps(
+    [
+      {
+        runId: 'r',
+        event: {
+          nativeRunId: 'r',
+          sequence: 1,
+          type: 'tool_started',
+          name,
+          callId: 'calendar-read',
+          input,
+        },
+      },
+    ],
+    'r',
+  ).steps[0];
+  assert.ok(liveStep);
+  const live = renderToStaticMarkup(createElement(RunStepRow, { step: liveStep, running: true }));
+  assert.match(live, /执行操作/);
+  assert.doesNotMatch(live, new RegExp(sentinel));
+
+  const replayedStep = recordedRunSteps([
+    {
+      id: 'history',
+      seq: 1,
+      role: 'assistant',
+      origin: { kind: 'agent', id: 'a' },
+      createdAt: '',
+      content: [{ type: 'tool_call', name, callId: 'calendar-read', arguments: input }],
+    },
+  ]).steps[0];
+  assert.ok(replayedStep);
+  const history = renderToStaticMarkup(
+    createElement(RunStepRow, { step: replayedStep, running: false }),
+  );
+  assert.match(history, /执行操作/);
+  assert.doesNotMatch(history, new RegExp(sentinel));
 });
 
 test('summarize Codex native and namespaced web calls together', () => {

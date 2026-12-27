@@ -59,6 +59,9 @@ const browserActions = new Map<string, MessageKey>([
   ['navigate', 'desktop.chat.openWebPage'],
   ['goto', 'desktop.chat.openWebPage'],
   ['visit', 'desktop.chat.openWebPage'],
+  ['webfetch', 'desktop.chat.readWebPage'],
+  ['fetchurl', 'desktop.chat.readWebPage'],
+  ['fetchwebpage', 'desktop.chat.readWebPage'],
 ]);
 const fileDetailLabels = new Set<MessageKey>([
   'desktop.chat.readFile',
