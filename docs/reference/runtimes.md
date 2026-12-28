@@ -1,6 +1,6 @@
 # Runtime support
 
-hi harness v1.3.0 includes eight harness drivers. OpenCode 1.x and 2.x share one driver. Choose any of the eight for Main Chat once you’ve set it up.
+hi harness v1.3.0 includes eight harness drivers. Development builds from `main` also include Qwen Code (`qwen`). OpenCode 1.x and 2.x share one driver. Choose any of them for Main Chat once it is set up.
 
 ![hi bot and the harnesses you can use for Main Chat.](../assets/readme/hero-en.webp)
 
@@ -24,8 +24,27 @@ Driver selection makes a runtime available for configuration. Its live capabilit
 | Google Antigravity CLI | `agy` with an existing CLI sign-in or a Gemini API key.                                                        | `packages/harness-driver-antigravity` |
 | DeepSeek Harness       | The `dsh` CLI with a model provider and credentials configured.                                                | `packages/harness-driver-dsh`         |
 | Gemini CLI             | `gemini` with an existing CLI sign-in or a Gemini API key.                                                     | `packages/harness-driver-gemini`      |
+| Qwen Code              | The `qwen` CLI with an existing provider configuration or sign-in.                                             | `packages/harness-driver-qwen-code`   |
 
 See the [v1.3.0 driver list](https://github.com/hi-harness/hi-harness/blob/v1.3.0/distributions/public/harness.build.json). For a custom build, check `distributions/public/harness.build.json` in your checkout.
+
+## Model capabilities
+
+Each bundled driver declares which model sources it can run. Native models come from the harness CLI. Custom endpoints are saved under **Settings → Models** and require a supported protocol. Account providers are supplied by a distribution and must declare the harness and protocol pair.
+
+| Driver                 | Native models | Custom endpoints | Account providers | Protocols                       |
+| ---------------------- | ------------- | ---------------- | ----------------- | ------------------------------- |
+| Codex                  | Yes           | Yes              | Yes               | `responses`                     |
+| Claude Code            | Yes           | No               | No                | None                            |
+| OpenCode               | Yes           | Yes              | Yes               | `responses`, `chat-completions` |
+| OpenClaw               | Yes           | Yes              | Yes               | `responses`, `chat-completions` |
+| Pi                     | Yes           | Yes              | Yes               | `responses`, `chat-completions` |
+| Google Antigravity CLI | Yes           | No               | No                | None                            |
+| DeepSeek Harness       | Yes           | No               | No                | None                            |
+| Gemini CLI             | Yes           | No               | No                | None                            |
+| Qwen Code              | Yes           | No               | No                | None                            |
+
+Antigravity CLI exposes the models available to the signed-in account through `agy acp`. With a Gemini API key, it can also add Gemini-compatible endpoints through `customModelsConfig` using `gemini-api://<base_url>/models/<model>` entries. It does not accept the Responses or Chat Completions protocols used by hi harness custom models, so the Antigravity driver declares no custom protocols and hides custom and account models. See [Antigravity settings](https://antigravity.google/docs/settings/#custommodelsconfig-and-gcp) and [Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/#models-thinking-level-and-modes).
 
 ## Antigravity and Gemini CLI credentials
 
