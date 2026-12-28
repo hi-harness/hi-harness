@@ -22,6 +22,31 @@ Codex inherits the original tool declarations on resume and fork. If a thread sa
 
 Continue the original chat without editing its history. Use the tags from the latest recall or an explicit memory path. Expired tags stay expired.
 
+## Xiaomi MiMo Code over ACP
+
+Select `mimo` in the build manifest. The Runtime starts `mimo acp` over stdio in the trusted profile directory or an authorized Main or Goal workspace. The CLI owns credentials. Run `mimo auth login` on the Runtime host if needed. This example reads the native catalog without sending a prompt.
+
+```ts
+const harness = createHarness('mimo', { cwd: trustedWorkspace });
+try {
+  const models = await harness.listModels();
+  console.log(models.find((model) => model.isDefault)?.id);
+} finally {
+  await harness.dispose();
+}
+```
+
+Keep the provider-qualified model ID intact. The driver uses the native default unless the session requests a model, and applies supported changes through ACP. Save the session receipt and its matching options to resume. A lost connection can leave a turn with an unknown outcome. Never replay that turn automatically. See [Runtime setup](../reference/runtimes.md).
+
+### Verify MiMo in isolation
+
+1. Enable only the MiMo profile in a disposable workspace. In a new side chat, send a unique marker without picking a model. Repeat after the catalog loads. Confirm both use the native default, then choose a different model in a separate chat. After changing providers in the terminal, recheck the Runtime and reopen the picker. The previous provider's entries should disappear.
+2. Record the first chat's native session ID and message count. Exit Desktop and stop its Runtime after the turn finishes. Restart both with the same data directory. Reopen that chat and send a distinct follow-up. Check that ACP loads the original ID, retains the selected model and adds one prompt. Reject a mismatched ID.
+3. Use the mock peer for disconnects. Drop the transport after accepting a prompt but before returning its result. Check for an unknown outcome, no automatic replay and no second prompt on an immediate retry. Reconcile the original receipt and inspect any tool effects before deciding whether a new request is safe. If the outcome remains uncertain, do not repeat the action.
+4. In Ask mode, exercise native allow, ask and deny separately. Only ask sends a permission request. For a hi harness counter tool, deny once (zero increments) and approve a new call once (one increment).
+
+The simulated checks in `packages/harness-driver-mimo/tests/driver.integration.test.mjs` and `tests/harness/sidechat-runtimes.e2e.test.mjs` cover ACP and a Runtime restart. Successful provider inference and a full Desktop restart require a separate manual check.
+
 ## Runtime instructions in OpenCode 2.x and DeepSeek Harness
 
 These ACP drivers send `systemPrompt` as part of a native user message. A confirmed delivery carries over to later turns and OpenCode forks. After detecting successful context compaction, the driver sends the current instructions with the next prompt.

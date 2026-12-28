@@ -9,6 +9,7 @@ export const runtimeKinds = [
   'claude-code',
   'antigravity',
   'gemini',
+  'mimo',
   'dsh',
   'qwen-code',
 ] as const;
@@ -20,6 +21,7 @@ export const installableHarnessKinds = [
   'claude-code',
   'antigravity',
   'gemini',
+  'mimo',
   'dsh',
   'qwen-code',
 ] as const;
@@ -74,6 +76,8 @@ export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, b
   installPlans?: Partial<Record<InstallableHarnessKind, HarnessInstallPlan>>;
   /** Only administrators receive the login command, which can include a private host path. */
   claudeCodeLoginCommand?: string;
+  /** Administrator-only command for terminal sign-in on the Runtime host. */
+  mimoLoginCommand?: string;
   /** Shell command that launches Qwen Code on the Runtime host for /auth sign-in. */
   qwenCodeSignInCommand?: string;
   /** Usable default on the Runtime host, across supported transports. */
@@ -218,6 +222,7 @@ export interface RuntimeRunHandle {
 export type RuntimeFailureReason =
   | 'model_quota_exhausted'
   | 'model_authorization_failed'
+  | 'model_no_output'
   | 'model_rate_limited'
   | 'model_tools_require_responses'
   | 'model_tool_regex_unsupported'

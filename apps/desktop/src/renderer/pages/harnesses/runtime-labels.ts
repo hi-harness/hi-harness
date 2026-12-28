@@ -8,6 +8,7 @@ export const runtimeDisplayOrder = [
   'openclaw',
   'opencode',
   'gemini',
+  'mimo',
   'qwen-code',
   'dsh',
 ] as const satisfies readonly InstallableHarnessKind[];
@@ -21,6 +22,7 @@ export const harnessLabels = {
   opencode: 'OpenCode',
   antigravity: 'Antigravity',
   gemini: 'Gemini CLI',
+  mimo: 'Xiaomi MiMo Code',
   'qwen-code': 'Qwen Code',
 };
 
@@ -33,6 +35,7 @@ export const runtimeIcons = {
   opencode: './source-opencode.png',
   antigravity: './source-antigravity.svg',
   gemini: './source-gemini.svg',
+  mimo: './source-mimo.svg',
   'qwen-code': './source-qwen.svg',
 };
 
@@ -41,6 +44,7 @@ const runtimeSearchAliases: Partial<Record<InstallableHarnessKind, string[]>> = 
   'claude-code': ['anthropic'],
   antigravity: ['google'],
   gemini: ['google'],
+  mimo: ['xiaomi', '小米'],
   dsh: ['deepseek'],
 };
 

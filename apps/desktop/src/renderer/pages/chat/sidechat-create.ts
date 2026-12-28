@@ -1,5 +1,23 @@
 import type { createChatClient } from '@hi-harness/client-sdk';
-import type { ChatProfile, SidechatWorkspace } from '@hi-harness/contracts';
+import type {
+  ChatProfile,
+  RuntimeModel,
+  RuntimeModelSelection,
+  SidechatWorkspace,
+} from '@hi-harness/contracts';
+
+export function firstSidechatModel(
+  kind: string,
+  selected: RuntimeModelSelection | undefined,
+  models: readonly RuntimeModel[] | undefined,
+): RuntimeModelSelection | undefined {
+  // Leave implicit MiMo selection to the Runtime even if discovery finishes before Send.
+  if (selected || kind === 'mimo') return selected;
+  const fallback = models?.find((m) => m.available !== false) ?? models?.[0];
+  return fallback
+    ? { id: fallback.id, ...(fallback.provider && { provider: fallback.provider }) }
+    : undefined;
+}
 
 /** Only the lookups a create-time readiness check needs. */
 export type ReadinessClient = Pick<

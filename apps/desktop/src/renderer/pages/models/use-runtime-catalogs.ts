@@ -279,8 +279,8 @@ export function createRuntimeCatalogs(api: CatalogApi, identity: string | null =
         }
       }
       const items = await api.models(targetId);
-      rememberCatalog(identity, targetId, items);
       if (epoch !== catalogEpoch) return;
+      rememberCatalog(identity, targetId, items);
       const catalogs = new Map(snapshot.catalogs);
       if (targetId !== profileId) catalogs.delete(profileId);
       catalogs.set(targetId, { profileId: targetId, items, loading: false });
@@ -338,6 +338,8 @@ export function useRuntimeCatalogs(
     () => createRuntimeCatalogs(api, identity),
     [api, identity, harnessRevision],
   );
+  // A replaced store must not write a late response into the next store's persistent cache.
+  useEffect(() => () => store.invalidateCatalogs(), [store]);
   const catalogVersion = useRef({ store, modelSettingsRevision, catalogRevision });
   useEffect(() => {
     const prev = catalogVersion.current;

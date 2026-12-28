@@ -50,7 +50,7 @@ async function main(
   if (!directory || !resources) throw new Error('desktop_host_arguments_required');
   if (command === 'inspect-onboarding-harnesses') {
     const {
-      claudeCodeLoginCommand,
+      terminalLoginCommand,
       createHarnessInstallations,
       harnessKinds,
       qwenCodeSignInCommand,
@@ -66,7 +66,8 @@ async function main(
         status[kind] = Boolean(entry && !entry.unsupportedOpenCode);
         if (entry?.unsupportedOpenCode) status.unsupportedOpenCode = entry.unsupportedOpenCode;
         if (kind === 'claude-code' && entry)
-          status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
+          status.claudeCodeLoginCommand = terminalLoginCommand(entry);
+        if (kind === 'mimo' && entry) status.mimoLoginCommand = terminalLoginCommand(entry);
         if (kind === 'qwen-code' && entry)
           status.qwenCodeSignInCommand = qwenCodeSignInCommand(entry);
       }),

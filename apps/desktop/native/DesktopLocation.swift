@@ -104,6 +104,10 @@ struct DesktopLocation {
 
     static func allowsHarnessInstallRoute(verb: String, path: String) -> Bool {
         guard path.utf8.count <= 600 else { return false }
+        if path == "/v1/harness-installations/mimo/status" { return verb == "GET" }
+        if path == "/v1/harness-installations/mimo/install" || path == "/v1/harness-installations/mimo/install/cancel" {
+            return verb == "POST"
+        }
         if verb == "GET" {
             return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|claude-code|dsh)/status$"#, options: .regularExpression) != nil
         }

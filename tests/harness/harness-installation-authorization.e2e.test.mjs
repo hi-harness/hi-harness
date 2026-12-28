@@ -218,6 +218,7 @@ test('zero-profile Runtime separates installation privileges from account-scoped
     'claude-code': false,
     antigravity: false,
     gemini: false,
+    mimo: false,
     dsh: false,
     'qwen-code': false,
     canManage: false,
@@ -551,7 +552,7 @@ test('signed-in employee keeps account scope; only an owned desktop can use its 
   assert.deepEqual(calls, ['pi', 'dsh', 'claude-code']);
 });
 
-test('the desktop proxy supports Antigravity setup and Claude Code installation and recheck', async (t) => {
+test('the desktop proxy supports Antigravity setup and terminal sign-in for Claude Code and MiMo', async (t) => {
   const admin = localAccount('operator', true);
   const member = localAccount('member');
   let antigravityInstalled = false;
@@ -569,6 +570,7 @@ test('the desktop proxy supports Antigravity setup and Claude Code installation 
       if (kind === 'antigravity' && antigravityInstalled)
         return { command: '/test/agy', args: [], version: '1.5.26' };
       if (kind === 'claude-code' && claudeInstalled) return claudeEntry;
+      if (kind === 'mimo') return { command: '/test/mimo', args: [], version: '0.1.15' };
       if (kind === 'qwen-code' && qwenInstalled) return qwenEntry;
       return undefined;
     },
@@ -668,6 +670,14 @@ test('the desktop proxy supports Antigravity setup and Claude Code installation 
   );
   assert.equal(proxiedClaude.status, 200);
   assert.deepEqual(await proxiedClaude.json(), { 'claude-code': false, canManage: true });
+  const mimo = await client.harnessInstallation('mimo');
+  assert.equal(mimo.mimo, true);
+  assert.match(mimo.mimoLoginCommand, /mimo' auth login$/);
+  assert.equal((await request(member.token, '/mimo/install', {})).status, 403);
+  assert.deepEqual((await request(member.token, '/mimo/status')).body, {
+    mimo: true,
+    canManage: false,
+  });
   assert.equal((await request(member.token, '/claude-code/install', {})).status, 403);
   assert.equal(claudeInstalled, false);
   assert.deepEqual(await client.installHarness('claude-code'), { version: '2.1.348' });

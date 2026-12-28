@@ -27,6 +27,7 @@ export interface RuntimeProfileConfiguration
     | 'artifactRoot'
     | 'desktopDefaultConnection'
     | 'boundToolOrigin'
+    | 'authorizeAccess'
   > {
   requireConnection?: boolean;
   /** Awaited before connecting to a background-starting local managed harness. */
@@ -46,6 +47,7 @@ export interface RuntimeProfileConfiguration
     | (BuiltDriver<'pi'> & { historyDirectory?: string })
     | BuiltDriver<'antigravity'>
     | BuiltDriver<'gemini'>
+    | BuiltDriver<'mimo'>
     | BuiltDriver<'qwen-code'>
     | BuiltDriver<'claude-code'>
     | (BuiltDriver<'codex'> & {
@@ -58,6 +60,8 @@ export interface RuntimeHarnessOptions extends RuntimeHostOptions {
   harnessInstallations?: import('./api.js').RuntimeServiceDependencies['harnessInstallations'];
   geminiDataRoot?: string;
   profiles: readonly RuntimeProfileConfiguration[];
+  isManagedWorkspace?(context: RequestContext, cwd: string): Promise<boolean>;
+  canUseHostCredentials?(context: RequestContext): Promise<boolean>;
   shellEnvironment?: (context: RequestContext) => ShellEnvironment;
   completeInference(
     harness: Harness,

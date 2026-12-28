@@ -210,6 +210,8 @@ export interface AcpStartOptions {
   cwd: string;
   env?: Readonly<Record<string, string | undefined>>;
   handshakeTimeoutMs?: number;
+  /** Remove provider-specific details before errors leave the transport. */
+  mapRpcError?: (error: AcpRpcError) => AcpRpcError;
 }
 
 const maxFrameBytes = 16 * 1024 * 1024;
@@ -248,7 +250,10 @@ export class AcpClient {
   onNotification?: (method: string, params: unknown) => void;
   onServerRequest?: (method: string, params: unknown) => Promise<unknown>;
 
-  private constructor(child: ChildProcessWithoutNullStreams) {
+  private constructor(
+    child: ChildProcessWithoutNullStreams,
+    private readonly mapRpcError?: AcpStartOptions['mapRpcError'],
+  ) {
     this.process = child;
     this.closedPromise = once(child, 'close').then(
       () => undefined,
@@ -291,7 +296,7 @@ export class AcpClient {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
-    const client = new AcpClient(child);
+    const client = new AcpClient(child, options.mapRpcError);
     const { signal } = options;
     if (signal) {
       const abort = () => void client.stop().catch(() => {});
@@ -369,7 +374,8 @@ export class AcpClient {
         const err = msg.error as Record<string, unknown>;
         const code = typeof err.code === 'number' ? err.code : -32000;
         const message = typeof err.message === 'string' ? err.message : 'ACP request failed';
-        entry.reject(new AcpRpcError(code, message, err.data));
+        const error = new AcpRpcError(code, message, err.data);
+        entry.reject(this.mapRpcError?.(error) ?? error);
         return;
       }
       entry.resolve(msg.result);
@@ -792,6 +798,7 @@ export abstract class AcpSessionDriver implements DriverPort {
     permission: true,
   };
 
+  protected readonly requireTurnOutput: boolean = false;
   protected readonly sessions = new Map<string, AcpManagedSession>();
   protected readonly starting = new Set<Promise<unknown>>();
   protected cachedModels?: HarnessModel[];
@@ -911,7 +918,7 @@ export abstract class AcpSessionDriver implements DriverPort {
   protected abstract mapPermissionMode(
     permission: Snapshot['permission'],
     availableModes?: readonly AcpModeInfo[],
-  ): string;
+  ): string | undefined;
 
   protected mapFailureReason(error: unknown): RunFailureReason {
     if (error instanceof AcpTransportError) return error.reason;
@@ -1020,7 +1027,7 @@ export abstract class AcpSessionDriver implements DriverPort {
     currentModeId?: string,
   ): Promise<void> {
     const modeId = this.mapPermissionMode(permission, availableModes);
-    if (modeId === currentModeId) return;
+    if (modeId === undefined || modeId === currentModeId) return;
     await client.request('session/set_mode', { sessionId: nativeId, modeId }, 15_000);
   }
 
@@ -1287,6 +1294,8 @@ export abstract class AcpSessionDriver implements DriverPort {
         30_000,
       );
       const nativeId = result.sessionId || resumeId;
+      if (resumeId && nativeId !== resumeId)
+        throw new Error(`${this.label} ACP resumed a different session`);
       if (!nativeId) throw new Error(`${this.label} ACP returned no sessionId`);
 
       const nativeModelInfos = Array.isArray(result.models?.availableModels)
@@ -1541,6 +1550,7 @@ export abstract class AcpSessionDriver implements DriverPort {
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     let cancelTimer: ReturnType<typeof setTimeout> | undefined;
     let text = '';
+    let toolCompleted = false;
     const diagnostic = this.modelStartupDiagnostic;
     let replaySafe = true;
     let recovering: AbortController | undefined;
@@ -1565,9 +1575,11 @@ export abstract class AcpSessionDriver implements DriverPort {
       }
       promptStart = text.length;
     };
-    const invoke: ToolInvoker = (...args) => {
+    const invoke: ToolInvoker = async (...args) => {
       replaySafe = false;
-      return callTool(...args);
+      const result = await callTool(...args);
+      toolCompleted = true;
+      return result;
     };
     const activeNativeTools = new Map<string, { name: string }>();
 
@@ -1681,6 +1693,7 @@ export abstract class AcpSessionDriver implements DriverPort {
               ...optional('input', traceText(update.rawInput ?? update.args)),
             });
           }
+          if (status === 'completed') toolCompleted = true;
           activeNativeTools.delete(callId);
           execution?.emit({
             type: 'tool.completed',
@@ -1944,6 +1957,15 @@ export abstract class AcpSessionDriver implements DriverPort {
         };
       }
       if (stopReason === undefined || stopReason === 'end_turn') {
+        if (this.requireTurnOutput && !toolCompleted && !text.trim()) {
+          return {
+            nativeId: run.id,
+            status: 'failed',
+            text: '',
+            failureReason: 'model_no_output',
+            failureDetails: `${this.label} returned no message or completed tool call. Check provider settings and sign-in on the Runtime host.`,
+          };
+        }
         return { nativeId: run.id, status: 'completed', text };
       }
       if (stopReason === 'refusal') {

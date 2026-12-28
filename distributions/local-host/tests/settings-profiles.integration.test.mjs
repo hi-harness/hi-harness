@@ -55,11 +55,22 @@ test('installed desktop forwards push settings to the Runtime launch input', asy
   });
 });
 
-test('writeLaunchConfiguration registers default Antigravity profile in a clean installed directory and exposes it via Runtime profiles API', async (t) => {
+test('writeLaunchConfiguration registers default profiles and exposes them via the Runtime profiles API', async (t) => {
+  // Close SQLite before setupResources removes the data directory on Windows.
+  let service;
+  t.after(() => service?.stop());
   const { dir, resources } = await setupResources(t);
   await writeLaunchConfiguration(dir, resources, false);
 
   const written = JSON.parse(await readFile(join(dir, 'runtime-profiles.json'), 'utf8'));
+  assert.deepEqual(
+    written.profiles.find((profile) => profile.profileId === 'mimo'),
+    {
+      profileId: 'mimo',
+      kind: 'mimo',
+      cwd: join(dir, 'runtime-workspace'),
+    },
+  );
   const antigravity = written.profiles.find((profile) => profile.profileId === 'antigravity');
   assert.deepEqual(antigravity, {
     profileId: 'antigravity',
@@ -96,8 +107,7 @@ test('writeLaunchConfiguration registers default Antigravity profile in a clean 
       ],
     },
   );
-  const service = await startRuntimeService(config);
-  t.after(() => service.stop());
+  service = await startRuntimeService(config);
 
   const res = await fetch(service.url + '/v1/runtime-profiles?kind=antigravity', {
     headers: { authorization: 'Bearer test-token-value-123456' },
@@ -124,6 +134,11 @@ test('writeLaunchConfiguration registers default Antigravity profile in a clean 
   });
   assert.equal(geminiRes.status, 200);
   const geminiProfiles = await geminiRes.json();
+  const mimoRes = await fetch(service.url + '/v1/runtime-profiles?kind=mimo', {
+    headers: { authorization: 'Bearer test-token-value-123456' },
+  });
+  assert.equal(mimoRes.status, 200);
+  assert.ok((await mimoRes.json()).some((p) => p.profileId === 'mimo' && p.kind === 'mimo'));
   assert.equal(
     geminiProfiles.some((p) => p.profileId === 'gemini' && p.kind === 'gemini'),
     true,
@@ -193,11 +208,16 @@ test('writeLaunchConfiguration adds Antigravity alongside existing Codex/Pi prof
         customProfile,
         customClaudeProfile,
         customGeminiProfile,
+        { profileId: 'local-mimo', kind: 'mimo', cwd: dir },
       ],
     }),
   );
   await writeLaunchConfiguration(dir, resources, false);
   const preserved = JSON.parse(await readFile(join(dir, 'runtime-profiles.json'), 'utf8'));
+  assert.deepEqual(
+    preserved.profiles.filter((p) => p.kind === 'mimo'),
+    [{ profileId: 'local-mimo', kind: 'mimo', cwd: dir }],
+  );
   assert.deepEqual(
     preserved.profiles.filter((profile) => profile.kind === 'antigravity'),
     [customProfile],

@@ -52,7 +52,8 @@ export function extractAttachmentViews(text: string): {
 
 export function attachmentMarkdown(file: { path: string; name: string; kind: 'file' | 'image' }) {
   const name = file.name.replace(/[\[\]\\]/g, '\\$&');
-  const segments = file.path.split('/');
+  const path = /^[A-Za-z]:[\\/]/.test(file.path) ? file.path.replaceAll('\\', '/') : file.path;
+  const segments = path.split('/');
   return (
     (file.kind === 'image' ? '!' : '') +
     '[' +

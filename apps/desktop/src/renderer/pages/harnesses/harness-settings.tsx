@@ -77,6 +77,7 @@ const descriptions = {
   opencode: 'settings.harnessSettings.startsADedicatedServiceWith',
   antigravity: 'settings.harnessSettings.usesYourConfiguredAntigravity',
   gemini: 'settings.harnessSettings.usesYourConfiguredGemini',
+  mimo: 'settings.runtime.mimo',
   'qwen-code': 'settings.harnessSettings.usesYourConfiguredQwenCode',
 } as const;
 export type CodexCliStatus = {
@@ -715,6 +716,7 @@ export function HarnessSettingsPanel({
       if (!(kind in status)) delete next[kind];
       if (kind === 'claude-code' && !status.claudeCodeLoginCommand)
         delete next.claudeCodeLoginCommand;
+      if (kind === 'mimo' && !status.mimoLoginCommand) delete next.mimoLoginCommand;
       if (kind === 'qwen-code' && !status.qwenCodeSignInCommand) delete next.qwenCodeSignInCommand;
       if (kind === 'opencode') {
         if (!status.openCodeVersion) delete next.openCodeVersion;
@@ -760,6 +762,7 @@ export function HarnessSettingsPanel({
         kind === 'dsh' ||
         kind === 'antigravity' ||
         kind === 'claude-code' ||
+        kind === 'mimo' ||
         kind === 'gemini' ||
         kind === 'qwen-code'
           ? client.harnessInstallation(kind).catch(() => undefined)
@@ -785,6 +788,7 @@ export function HarnessSettingsPanel({
           ((kind === 'dsh' ||
             kind === 'antigravity' ||
             kind === 'gemini' ||
+            kind === 'mimo' ||
             kind === 'qwen-code' ||
             kind === 'claude-code') &&
             !items.some((item) => item.availability === 'ready'))
@@ -846,9 +850,9 @@ export function HarnessSettingsPanel({
           const ready = readyProfiles.length > 0;
           const isDsh = kind === 'dsh';
           const isPi = kind === 'pi';
-          const isClaudeCode = kind === 'claude-code';
+          const terminalLogin = kind === 'claude-code' || kind === 'mimo';
           const isQwenCode = kind === 'qwen-code';
-          const showCliStatus = isDsh || isClaudeCode || isQwenCode;
+          const showCliStatus = isDsh || terminalLogin || isQwenCode;
           if (
             showCliStatus &&
             result &&
@@ -939,9 +943,10 @@ export function HarnessSettingsPanel({
             plan?.estimatedBytes === undefined ? undefined : (plan.estimatedBytes / 1e6).toFixed(1);
           const checking =
             result === undefined ||
-            (isClaudeCode && !ready && !recovering && localHarnesses === undefined && !localError);
+            (terminalLogin && !ready && !recovering && localHarnesses === undefined && !localError);
           const status =
-            result === null || (isClaudeCode && (profileErrors[kind] || (!ready && localError))) ? (
+            result === null ||
+            (terminalLogin && (profileErrors[kind] || (!ready && localError))) ? (
               t('settings.harnessSettings.unknown')
             ) : checking ? (
               <LoadingLabel>{t('settings.harnessSettings.loading')}</LoadingLabel>
@@ -973,7 +978,7 @@ export function HarnessSettingsPanel({
           const showConnect =
             local &&
             (!showCliStatus || !checking) &&
-            (!isClaudeCode || (!localError && !profileErrors[kind])) &&
+            (!terminalLogin || (!localError && !profileErrors[kind])) &&
             !ready &&
             !recovering &&
             (localHarnesses?.canManage || installed) &&
@@ -1043,7 +1048,7 @@ export function HarnessSettingsPanel({
             if (profileErrors[kind])
               return t('settings.harnessSettings.couldNotLoadConnectionStatus');
             if (current) return t('settings.harnessSettings.cliCurrent', { runtime });
-            if (isClaudeCode && ready) return t(descriptions[kind]);
+            if (terminalLogin && ready) return t(descriptions[kind]);
             if (ready) return t('settings.harnessSettings.cliReady', { runtime });
             if (recovering) return t('settings.harnessSettings.preparing');
             if (localError || result === null)
@@ -1565,7 +1570,7 @@ export function HarnessSettingsPanel({
                         !isDsh &&
                         !isPi &&
                         !isAntigravity &&
-                        !isClaudeCode &&
+                        !terminalLogin &&
                         !activity &&
                         !progress &&
                         !incompatible &&
@@ -1580,16 +1585,24 @@ export function HarnessSettingsPanel({
                                   : t('settings.harnessSettings.installACompatibleCliThen')}
                           </p>
                         )}
-                      {isClaudeCode &&
+                      {terminalLogin &&
                         !job &&
                         !progress &&
-                        installed &&
+                        (installed || (kind === 'mimo' && ready)) &&
                         localHarnesses?.canManage &&
                         !localError && (
                           <>
-                            <p>{t('settings.harnessSettings.claudeCodeSignIn')}</p>
+                            <p>
+                              {t(
+                                kind === 'mimo'
+                                  ? 'settings.harnessSettings.mimoSignIn'
+                                  : 'settings.harnessSettings.claudeCodeSignIn',
+                              )}
+                            </p>
                             <CliCode>
-                              {localHarnesses.claudeCodeLoginCommand ?? 'claude auth login'}
+                              {kind === 'mimo'
+                                ? (localHarnesses.mimoLoginCommand ?? 'mimo auth login')
+                                : (localHarnesses.claudeCodeLoginCommand ?? 'claude auth login')}
                             </CliCode>
                           </>
                         )}
@@ -1638,7 +1651,7 @@ export function HarnessSettingsPanel({
                       {local &&
                         !isDsh &&
                         !isAntigravity &&
-                        !isClaudeCode &&
+                        !terminalLogin &&
                         !ready &&
                         setupUnavailable && <p>{t('settings.harnessSettings.setupUnavailable')}</p>}
                       {local && localError && localHarnesses && (

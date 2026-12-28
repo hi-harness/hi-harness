@@ -121,7 +121,9 @@ export async function preparePromptInput(
     if (historyUserRange?.length) {
       const { start, length } = historyUserRange;
       const current = extractAttachmentLinks(instruction.slice(start, start + length));
-      const sent = new Set(attachments.map(({ attachment }) => attachment.path));
+      const sent = new Set(
+        attachments.map(({ attachment }) => attachment.path.replaceAll(sep, '/')),
+      );
       if (current.attachments.length && current.attachments.every((item) => sent.has(item.path))) {
         historyUserText = current.text;
         text = instruction.slice(0, start) + current.text + instruction.slice(start + length);

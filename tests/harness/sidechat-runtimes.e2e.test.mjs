@@ -16,6 +16,9 @@ import { eventDispatchTools } from '../../packages/contracts/dist/index.js';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
 import { createChatClient } from '../../packages/client-sdk/dist/index.js';
 
+const mockMiMo = fileURLToPath(
+  new URL('../../packages/harness-driver-mimo/tests/fixtures/mock-acp.mjs', import.meta.url),
+);
 const mockAcp = fileURLToPath(
   new URL('../../packages/harness-driver-antigravity/tests/fixtures/mock-acp.mjs', import.meta.url),
 );
@@ -117,7 +120,7 @@ async function startService(
   t,
   root,
   profiles,
-  { manageHarnesses = true, extraAccounts = [], authenticate } = {},
+  { accountId = 'owner', manageHarnesses = true, extraAccounts = [], authenticate } = {},
 ) {
   const runtimeConfigPath = join(root, 'profiles.json');
   await writeFile(runtimeConfigPath, JSON.stringify({ profiles }));
@@ -131,10 +134,7 @@ async function startService(
       runtimeConfigPath,
       storage: { dataRoot: root },
       agent: { config: { workspaceRoot: join(root, 'agents') } },
-      accounts: [
-        { tenantId: 'test', accountId: 'owner', token, manageHarnesses },
-        ...extraAccounts,
-      ],
+      accounts: [{ tenantId: 'test', accountId, token, manageHarnesses }, ...extraAccounts],
     },
   );
   const start = () => startRuntimeService(config, { authenticate });
@@ -156,6 +156,7 @@ async function startService(
   };
   return {
     client: createChatClient({ request }),
+    request,
     get service() {
       return service;
     },
@@ -333,10 +334,14 @@ for (const [mode, options] of [
 ]) {
   test('host files are inaccessible with ' + mode, async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'hh-references-private-'));
-    const local = ['claude-code', 'antigravity', 'gemini'].map((kind) => ({
+    const local = ['claude-code', 'antigravity', 'gemini', 'mimo'].map((kind) => ({
       kind,
       profileId: 'local-' + kind,
       cwd: root,
+      ...(kind === 'mimo' && {
+        command: process.execPath,
+        commandArgs: [mockMiMo],
+      }),
     }));
     const { client } = await startService(
       t,
@@ -344,6 +349,8 @@ for (const [mode, options] of [
       [...local, { kind: 'pi', profileId: 'scoped', cwd: root }],
       options,
     );
+    const [mimo] = await client.profiles('mimo');
+    assert.equal(mimo.availability, 'unavailable');
     assert.deepEqual(await client.referenceSources(), []);
     assert.deepEqual(await client.referenceSessions({ sourceId: 'pi:scoped' }), { items: [] });
     for (const { kind, profileId } of local) {
@@ -353,6 +360,88 @@ for (const [mode, options] of [
     }
   });
 }
+
+test('MiMo rejects a claimed guest with the same account ID on warm and restarted hosts', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-mimo-guest-'));
+  const trace = join(root, 'requests');
+  const env = await startService(
+    t,
+    root,
+    [
+      {
+        kind: 'mimo',
+        profileId: 'mimo',
+        cwd: root,
+        command: process.execPath,
+        commandArgs: [mockMiMo, '--trace', trace],
+      },
+    ],
+    { accountId: 'local-user' },
+  );
+  const models = () => env.client.models('mimo');
+  assert.equal((await models()).find((m) => m.isDefault).id, 'native/default');
+  const { transferGuest } = await env.request('/v1/auth/providers');
+  assert.equal(transferGuest, 'local-user');
+  const { token } = await env.request('/v1/auth/register', 'POST', {
+    username: 'claimant@example.com',
+    password: 'Synthetic-test-password-42',
+    transferGuest,
+  });
+  const before = await readFile(trace, 'utf8');
+  assert.match(before, /session\/new/);
+  const attempt = async () => {
+    const response = await fetch(env.service.url + '/v1/runtime-profiles/mimo/models', {
+      headers: { authorization: 'Bearer ' + token },
+    });
+    assert.equal(response.status, 403);
+    assert.equal(await readFile(trace, 'utf8'), before);
+  };
+  await attempt();
+  await env.restart();
+  await attempt();
+  // The device credential now resolves to a different, authorized guest.
+  assert.equal((await models()).find((m) => m.isDefault).id, 'native/default');
+});
+
+test('MiMo alone supports independent side chat models and restores the same session after a Runtime restart', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-mimo-runtime-'));
+  const env = await startService(t, root, [
+    {
+      kind: 'mimo',
+      profileId: 'mimo',
+      cwd: root,
+      command: process.execPath,
+      commandArgs: [mockMiMo],
+    },
+  ]);
+  const { client } = env;
+  const draft = await client.createHistoryDraft('mimo', 'mimo-draft');
+  const second = await client.createHistoryDraft('mimo', 'mimo-other');
+  assert.equal(draft.permission, 'ask');
+  await client.selectRuntime(draft.conversationId, {
+    profileId: 'mimo',
+    model: { id: 'native/other' },
+  });
+  async function send(chat, key, model) {
+    await client.send(chat.conversationId, key, key);
+    const snap = await t.waitFor(
+      async () => {
+        const view = await client.get(chat.conversationId);
+        assert.equal(view.status, 'succeeded');
+        const answer = view.messages.filter((m) => m.role === 'assistant').at(-1);
+        assert.equal(JSON.parse(answer.text).model, model);
+        assert.ok(view.nativeSessionId);
+        return view;
+      },
+      { timeout: 12000, interval: 100 },
+    );
+    return snap.nativeSessionId;
+  }
+  const id = await send(draft, 'mimo-turn-one', 'native/other');
+  assert.notEqual(await send(second, 'mimo-turn-two', 'native/default'), id);
+  await env.restart();
+  assert.equal(await send(draft, 'mimo-turn-three', 'native/other'), id);
+});
 
 test('Runtime Service supports creating and continuing multi-turn sidechats on Antigravity, Claude Code, and OpenCode 1.x while keeping native history gated', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-sidechat-runtimes-e2e-'));

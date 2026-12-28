@@ -7,6 +7,7 @@ import type {
   RuntimeModelSelection,
   SidechatWorkspace,
 } from '@hi-harness/contracts';
+import { firstSidechatModel } from './sidechat-create.js';
 import { ModelPicker, type ExecutionSelectionPatch } from '../models/model-picker.js';
 import { useModelFavorites } from '../models/model-favorites.js';
 import { useRuntimeCatalogs } from '../models/use-runtime-catalogs.js';
@@ -106,17 +107,7 @@ export function NewSidechatPage({
   }, [activeProfileId, directory.ensureCatalog]);
 
   const activeCatalog = directory.catalogs.get(activeProfileId);
-  const effectiveModel = useMemo<RuntimeModelSelection | undefined>(() => {
-    if (selectedModel) return selectedModel;
-    const models = activeCatalog?.items;
-    if (!models?.length) return undefined;
-    const fallback = models.find((m) => m.available !== false) ?? models[0];
-    if (!fallback) return undefined;
-    return {
-      id: fallback.id,
-      ...(fallback.provider ? { provider: fallback.provider } : {}),
-    };
-  }, [activeCatalog?.items, selectedModel]);
+  const effectiveModel = firstSidechatModel(activeKind, selectedModel, activeCatalog?.items);
 
   function handleSelectExecution(patch: ExecutionSelectionPatch) {
     pendingSubmission.current = undefined;

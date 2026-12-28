@@ -2481,12 +2481,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         if (
           (selectedProfile.kind !== 'pi' &&
             selectedProfile.kind !== 'gemini' &&
+            selectedProfile.kind !== 'mimo' &&
             selectedProfile.kind !== 'qwen-code') ||
           !(error instanceof ApplicationError || error instanceof ChannelError) ||
           error.code !== 'unavailable'
         )
           throw error;
-        // Pi can be selected without a model while its catalog is temporarily unavailable.
+        // These CLIs can use the native default while the model catalog is unavailable.
         reportError(context, selectedProfile.kind, 'conversation.default_model', error);
       }
     }
@@ -3499,6 +3500,8 @@ function harnessSourceLabel(kind: import('@hi-harness/contracts').RuntimeKind): 
       return 'Claude Code';
     case 'gemini':
       return 'Gemini CLI';
+    case 'mimo':
+      return 'Xiaomi MiMo Code';
     case 'dsh':
       return 'DeepSeek Harness';
     case 'qwen-code':

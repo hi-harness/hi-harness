@@ -52,6 +52,7 @@ import {
   shellArgument,
   windowsShimCommand,
 } from './environment.js';
+import { mimoCliVersion, mimoRelease } from './mimo.js';
 import { createNpmBootstrap } from './npm-bootstrap.js';
 import {
   estimatedBytes,
@@ -102,15 +103,17 @@ export const harnessKinds = installableHarnessKinds.filter(
       kind !== 'antigravity' &&
       kind !== 'claude-code' &&
       kind !== 'gemini' &&
+      kind !== 'mimo' &&
       kind !== 'qwen-code') ||
     selectedHarnesses().includes(kind),
 );
 type ManagedInstallKind = Exclude<InstallKind, 'codex'>;
 type Entry = { command: string; args: string[] };
-export function claudeCodeLoginCommand(entry: Entry) {
+export function terminalLoginCommand(entry: Entry) {
   const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
   return (windows ? '& ' : '') + command + ' auth login';
 }
+export { terminalLoginCommand as claudeCodeLoginCommand };
 export function qwenCodeSignInCommand(entry: Entry) {
   const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
   return (windows ? '& ' : '') + command;
@@ -136,6 +139,7 @@ const versions: Record<ManagedInstallKind, string> = {
   openclaw: '2026.10.9',
   antigravity: antigravityCliVersion,
   gemini: '0.73.0',
+  mimo: mimoCliVersion,
   'qwen-code': '0.30.9',
 };
 const piHashes: Record<string, string> = {
@@ -149,6 +153,8 @@ const piHashes: Record<string, string> = {
 
 const openCodePackage = '@opencode/cli';
 const claudeCodePackage = '@anthropic-ai/claude-code';
+type MiMoRelease = Awaited<ReturnType<typeof mimoRelease>>;
+
 // The npm package links its platform binary at bin/claude.exe on Unix as well as Windows.
 function claudeCodeEntry(root: string) {
   return direct(join(root, 'node_modules', claudeCodePackage, 'bin', 'claude.exe'));
@@ -158,9 +164,11 @@ function openCodeEntry(root: string, name = openCodePackage) {
   return direct(join(root, 'node_modules', name, 'bin', 'opencode.exe'));
 }
 
-function* executableEntries(dir: string, name: string) {
+function* executableEntries(dir: string, name: string, mimo?: MiMoRelease) {
   yield direct(join(dir, windows ? name + '.exe' : name));
   if (windows && name === 'claude') yield claudeCodeEntry(dir);
+  if (windows && name === 'mimo' && mimo)
+    for (const command of mimo.entries(dir)) yield direct(command);
   if (windows && name === 'opencode') {
     // npm may only expose a .cmd shim. Probe its native executable directly.
     yield openCodeEntry(dir);
@@ -189,7 +197,7 @@ async function isHarnessExecutableFile(command: string) {
     : isLocalExecutableFile(command);
 }
 
-function managedEntry(kind: ManagedInstallKind, root: string): Entry {
+function managedEntry(kind: Exclude<ManagedInstallKind, 'mimo'>, root: string): Entry {
   if (kind === 'antigravity') return direct(join(root, windows ? 'agy.exe' : 'antigravity'));
   if (kind === 'pi') return direct(join(root, 'pi', windows ? 'pi.exe' : 'pi'));
   if (kind === 'opencode') return openCodeEntry(root);
@@ -419,7 +427,7 @@ function usesPrivateNode(kind: InstallKind) {
 }
 
 async function installPackage(
-  kind: ManagedInstallKind,
+  kind: Exclude<ManagedInstallKind, 'mimo'>,
   stage: string,
   scratch: string,
   progress: InstallProgress,
@@ -559,6 +567,7 @@ async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSig
       kind === 'dsh' ||
       kind === 'antigravity' ||
       kind === 'gemini' ||
+      kind === 'mimo' ||
       kind === 'qwen-code'
     ) {
       return await withPrivateTempDirectory(async (cwd) => {
@@ -804,7 +813,23 @@ export function createHarnessInstallations(
       }),
     ]);
   }
+  // Share one lazy host probe across discovery, hasEntry and staged installs.
+  let detectingMiMo: ReturnType<typeof mimoRelease> | undefined;
+  const resolveMiMo = () => (detectingMiMo ??= mimoRelease(process.platform, process.arch));
+
   async function* candidates(kind: InstallKind, signal?: AbortSignal): AsyncGenerator<Entry> {
+    const mimo = kind === 'mimo' ? await resolveMiMo() : undefined;
+    function* managed(kind: ManagedInstallKind, directory: string) {
+      if (kind !== 'mimo') yield managedEntry(kind, directory);
+      else if (mimo) {
+        for (const command of mimo.entries(directory)) yield direct(command);
+      }
+    }
+    if (kind === 'mimo') {
+      for (const dir of (process.env.PATH ?? '').split(delimiter).filter(isAbsolute))
+        yield* executableEntries(dir, 'mimo', mimo);
+      yield* executableEntries(join(homedir(), '.mimocode', 'bin'), 'mimo', mimo);
+    }
     if (kind === 'opencode' || kind === 'claude-code') {
       // Prefer the host's unqualified command, even when an earlier directory has only opencode2.
       const path = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute);
@@ -819,7 +844,7 @@ export function createHarnessInstallations(
       if (saved.lastVerified && isAbsolute(saved.lastVerified)) yield direct(saved.lastVerified);
       if (saved.fallback && isAbsolute(saved.fallback)) yield direct(saved.fallback);
     } else {
-      yield managedEntry(kind, root(kind));
+      yield* managed(kind, root(kind));
       const otherVersions = (await listDirectories(tools))
         .filter((name) => {
           const match = /^([\w-]+?)-(\d+\.\d+\.\d+(?:-[\w.]+)?)-managed$/.exec(name);
@@ -828,7 +853,7 @@ export function createHarnessInstallations(
         .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
       for (const name of otherVersions) {
         const previous = join(tools, name);
-        yield managedEntry(kind, previous);
+        yield* managed(kind, previous);
         if (kind === 'opencode') yield openCodeEntry(previous, 'opencode-ai');
       }
       // Entries installed by releases preceding the Runtime-managed layout.
@@ -852,7 +877,7 @@ export function createHarnessInstallations(
     ];
     const directories = new Set(dirs.filter(isAbsolute));
     for (const dir of directories) {
-      for (const binaryName of binaryNames) yield* executableEntries(dir, binaryName);
+      for (const binaryName of binaryNames) yield* executableEntries(dir, binaryName, mimo);
       if (windows && kind === 'openclaw')
         yield {
           command: process.execPath,
@@ -899,7 +924,7 @@ export function createHarnessInstallations(
         for (const dir of shellDirs) {
           if (signal?.aborted) return;
           if (directories.has(dir)) continue;
-          yield* executableEntries(dir, binaryName);
+          yield* executableEntries(dir, binaryName, mimo);
         }
       }
       for (const apps of ['/Applications', join(home, 'Applications')]) {
@@ -966,6 +991,7 @@ export function createHarnessInstallations(
       kind !== 'opencode' &&
       kind !== 'antigravity' &&
       kind !== 'gemini' &&
+      kind !== 'mimo' &&
       kind !== 'dsh' &&
       kind !== 'claude-code' &&
       kind !== 'qwen-code'
@@ -1127,9 +1153,19 @@ export function createHarnessInstallations(
       }
     } else {
       await installPrivateDirectory(root(kind), async (stage, scratch) => {
-        await installPackage(kind, stage, scratch, progress);
+        let entry: Entry;
+        if (kind === 'mimo') {
+          const release = await resolveMiMo();
+          if (!release) throw new Error('harness_install_unsupported');
+          progress.phase('preparing', 'npm');
+          const installWith = await npmInstaller(scratch, undefined, progress);
+          entry = direct(await release.install(stage, installWith));
+        } else {
+          await installPackage(kind, stage, scratch, progress);
+          entry = managedEntry(kind, stage);
+        }
         progress.phase('checking');
-        const version = await probeHarness(kind, managedEntry(kind, stage));
+        const version = await probeHarness(kind, entry);
         if (
           !version ||
           typeof version !== 'string' ||
