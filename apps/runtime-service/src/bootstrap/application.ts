@@ -2962,13 +2962,16 @@ async function startWithProvider(
         },
       });
     const keySetups = { gemini: googleSetup('gemini'), antigravity: googleSetup('antigravity') };
-    const codexHome = () => nativeRuntime?.codexHome ?? installs?.codexHome();
+    const codexTarget = async (context: RequestContext) =>
+      (await nativeRuntime?.codexTarget(context)) ?? {
+        profileId: 'codex',
+        home: installs?.codexHome(),
+      };
     const remoteLogin = localRuntimeMode
       ? undefined
       : installs &&
         createCodexRemoteLogin({
           discover: () => installs.discover('codex'),
-          codexHome,
           invalidate: async () => {
             await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
           },
@@ -2981,7 +2984,7 @@ async function startWithProvider(
         async codexStatus(context, selectedOnly) {
           const status = await installs.codexStatus(
             selectedOnly,
-            localRuntimeMode ? undefined : codexHome(),
+            localRuntimeMode ? undefined : (await codexTarget(context)).home,
           );
           const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
           const resolved =
@@ -2995,8 +2998,21 @@ async function startWithProvider(
         },
         ...(remoteLogin
           ? {
-              codexOAuth: remoteLogin.oauth,
-              logoutCodex: () => remoteLogin.logout(),
+              async codexOAuth(
+                input: import('@hi-harness/contracts').CodexOAuthRequest,
+                owner: string,
+                context: RequestContext,
+              ) {
+                const target = await codexTarget(context);
+                return remoteLogin.oauth(
+                  input,
+                  JSON.stringify([owner, target.profileId, target.home]),
+                  target.home,
+                );
+              },
+              async logoutCodex(context: RequestContext) {
+                return remoteLogin.logout((await codexTarget(context)).home);
+              },
             }
           : {}),
         async configureCodex(action, value, pickerToken) {

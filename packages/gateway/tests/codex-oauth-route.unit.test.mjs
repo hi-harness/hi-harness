@@ -41,7 +41,14 @@ test('Codex OAuth and logout routes enforce canManage and dispatch correctly', a
       configureCodex: async () => {},
       install: async () => ({ version: '0.180.0' }),
       connect: async () => ({ profileId: 'openclaw' }),
-      logoutCodex: async () => {
+      codexOAuth: async (input, owner, request) => {
+        assert.equal(request, context);
+        assert.equal(input.action, 'start');
+        calls.push('start');
+        return { phase: 'failed', error: 'busy' };
+      },
+      logoutCodex: async (request) => {
+        assert.equal(request, context);
         calls.push('logout');
         return { ok: true, loginStatus: 'signedOut' };
       },
@@ -74,6 +81,7 @@ test('Codex OAuth and logout routes enforce canManage and dispatch correctly', a
 
   allowManage = true;
   for (const [method, path, expectedKey, expectedValue] of [
+    ['POST', '/v1/harness-installations/codex/oauth', 'error', 'busy'],
     ['POST', '/v1/harness-installations/codex/logout', 'loginStatus', 'signedOut'],
   ]) {
     const res = createRes();
@@ -83,13 +91,13 @@ test('Codex OAuth and logout routes enforce canManage and dispatch correctly', a
       new URL('http://127.0.0.2:8080' + path),
       createReq(method, path),
       res,
-      async () => ({}),
+      async () => ({ action: 'start' }),
     );
     assert.equal(handled, true);
     assert.equal(res.statusCode, 200);
     assert.equal(JSON.parse(res.body)[expectedKey], expectedValue);
   }
-  assert.deepEqual(calls, ['logout']);
+  assert.deepEqual(calls, ['start', 'logout']);
   for (const [verb, suffix] of [
     ['GET', ''],
     ['POST', ''],

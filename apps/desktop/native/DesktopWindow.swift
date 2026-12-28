@@ -111,6 +111,7 @@ private final class DesktopTitlebarDragView: NSView {
     var localDevelopmentConnection = false
     var connectionOverride = false
     var fileConnection: CollectorConfig?
+    var fileCaptureEnabled = false
     var onStorageInstances: (([String: Any], @escaping () -> Bool) async throws -> [String: Any])?
     private let speechCapture = DesktopSpeechCapture()
     private lazy var deviceAccess = DesktopDeviceAccess { [weak self] in
@@ -1944,7 +1945,8 @@ private final class DesktopTitlebarDragView: NSView {
             throw BridgeError(code: "unavailable")
         }
         if target == nil { try await DesktopGateways.verify(destination, in: directory, transport: transport) }
-        let next = DesktopWindow(config: destination, location: location, initialPage: "chat", collectNotifications: false)
+        let next = DesktopWindow(config: destination, location: location, initialPage: "chat", collectNotifications: fromFile && fileCaptureEnabled)
+        next.fileCaptureEnabled = fileCaptureEnabled
         next.gatewayDirectory = directory
         next.hasLocalRuntime = hasLocalRuntime
         next.localGatewayConfig = localGatewayConfig
@@ -2111,7 +2113,11 @@ extension DesktopGateways {
                     let connection = try JSONDecoder().decode(RuntimeConnection.self, from: Data(contentsOf: file))
                     let target = try connection.configuration(in: directory.appendingPathComponent("connections"))
                     try await DesktopGateways.verify(target, in: directory, transport: transport)
-                    try await connect(target, fromFile: true) { UserDefaults.standard.set(file.path, forKey: "runtimeConnectionFile") }
+                    try await connect(target, fromFile: true) {
+                        UserDefaults.standard.set(file.path, forKey: "runtimeConnectionFile")
+                        UserDefaults.standard.removeObject(forKey: "runtimeConnectionDirectory")
+                        CollectorApp.rememberFile(file.path, descriptor: true, directory: directory, config: target, capture: false)
+                    }
                     replyHandler(NSNull(), nil)
                     return
                 }

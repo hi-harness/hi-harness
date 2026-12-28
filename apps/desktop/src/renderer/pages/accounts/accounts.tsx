@@ -234,7 +234,8 @@ export function AccountGate({
           rememberLoginAccount(value.session?.account);
           setStatus(value);
           refreshSession = hasSetup(value.session?.account.providerId);
-          verifyProviderAfterInitial = Boolean(value.session?.account.providerId);
+          verifyProviderAfterInitial =
+            !value.providerVerified && Boolean(value.session?.account.providerId);
           if (refreshSession)
             timer = window.setInterval(() => void check(), presentation!.sessionRefreshMs);
         } else if (!value.session || value.revision !== identity) {

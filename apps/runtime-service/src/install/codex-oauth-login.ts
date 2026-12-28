@@ -82,13 +82,12 @@ function launch(command: string, args: string[], home?: string) {
 
 export function createBrowserLogin(options: {
   discover(): Promise<{ command: string; args: string[] } | undefined>;
-  home(): string | undefined;
   invalidate: (() => Promise<void>) | undefined;
   check(command: string, home?: string, args?: string[]): Promise<CodexLoginStatus>;
   ttl: number;
 }) {
   let current: ReturnType<typeof begin> | undefined;
-  function begin(owner: string) {
+  function begin(owner: string, home: string | undefined) {
     const flowId = randomUUID();
     let result: Result | undefined,
       child: ChildProcess | undefined,
@@ -115,7 +114,6 @@ export function createBrowserLogin(options: {
       }
     }
     async function execute(): Promise<Result> {
-      const home = options.home();
       const unlock = await lockCodexLogin(home).catch(() => undefined);
       if (!unlock) return failed('busy');
       try {
@@ -205,10 +203,14 @@ export function createBrowserLogin(options: {
       },
     };
   }
-  async function run(input: CodexOAuthRequest, owner: string): Promise<Result> {
+  async function run(
+    input: CodexOAuthRequest,
+    owner: string,
+    home: string | undefined,
+  ): Promise<Result> {
     if (input.action === 'start') {
       if (current) return failed('busy');
-      current = begin(owner);
+      current = begin(owner, home);
       return current.started;
     }
     if (!current || current.owner !== owner || current.flowId !== input.flowId)

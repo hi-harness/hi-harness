@@ -47,14 +47,17 @@ export function createCodexRemoteLogin(options: {
   let loggingOut = false;
   const browser = createBrowserLogin({
     discover: options.discover,
-    home: resolveHome,
     invalidate: options.invalidate,
     check: checkLoginStatus,
     ttl: authTtlMs,
   });
-  async function oauth(input: CodexOAuthRequest, owner: string): Promise<CodexOAuthResult> {
+  async function oauth(
+    input: CodexOAuthRequest,
+    owner: string,
+    home = resolveHome(),
+  ): Promise<CodexOAuthResult> {
     if (disposed || loggingOut) return { phase: 'failed', error: 'busy' };
-    return browser.run(input, owner);
+    return browser.run(input, owner, home);
   }
   let disposed = false;
   function resolveHome(): string | undefined {
@@ -64,13 +67,14 @@ export function createCodexRemoteLogin(options: {
     return fromEnv || undefined;
   }
 
-  async function logout(): Promise<{ ok: true; loginStatus: CodexLoginStatus }> {
+  async function logout(
+    home = resolveHome(),
+  ): Promise<{ ok: true; loginStatus: CodexLoginStatus }> {
     if (disposed || browser.active() || loggingOut) throw new Error('codex_oauth_busy');
     loggingOut = true;
     try {
       const entry = await options.discover();
       if (!entry) throw new Error('harness_cli_missing');
-      const home = resolveHome();
       const env: NodeJS.ProcessEnv = {
         ...process.env,
         ...(home ? { CODEX_HOME: home } : {}),

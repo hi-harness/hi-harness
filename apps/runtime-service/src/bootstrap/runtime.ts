@@ -1381,13 +1381,27 @@ export async function assembleRuntime(
   );
   const conversations = bundle.chat;
   const hostFiles = new Set(profiles.filter(usesHostHistory).map(({ profileId }) => profileId));
-  // Account management targets the standard Codex profile, or the first configured
-  // Codex executor when a deployment gives it a custom ID.
   const codexProfiles = config.profiles.filter((profile) => profile.kind === 'codex');
-  const codexProfile =
-    codexProfiles.find((profile) => profile.profileId === 'codex') ?? codexProfiles[0];
   return {
-    codexHome: codexProfile?.codexHome,
+    async codexTarget(request: RequestContext) {
+      if (!codexProfiles.length) return undefined;
+      const visible = runtimes.list(request).filter((p) => p.kind === 'codex');
+      if (!visible.length) throw new ApplicationError('forbidden', 'No visible Codex profile');
+      const selected =
+        visible.length > 1
+          ? (await bundle.conversations.main(request)).runtimeProfileId
+          : undefined;
+      const target =
+        visible.find((p) => p.profileId === selected) ??
+        visible.find((p) => p.profileId === 'codex') ??
+        visible[0]!;
+      const profile = codexProfiles.find((p) => p.profileId === target.profileId);
+      if (!profile) throw new ApplicationError('not_found', 'Codex profile not found');
+      return {
+        profileId: profile.profileId,
+        home: profile.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
+      };
+    },
     previewRuntimeFile,
     chatInlineImages,
     desktopGoals: createDesktopGoals(

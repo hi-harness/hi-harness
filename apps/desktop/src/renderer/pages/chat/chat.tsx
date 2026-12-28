@@ -2529,7 +2529,10 @@ export function ChatView({
     const view = viewVersion.current;
     try {
       const entries = await client.profiles(kind, 'selection');
-      const target = entries.find((p) => p.profileId === kind) ?? entries[0];
+      const target =
+        entries.find((p) => p.profileId === profileId) ??
+        entries.find((p) => p.profileId === kind) ??
+        entries[0];
       if (!target) throw new Error('missing profile');
       const catalog = await client.models(target.profileId);
       const model = catalog.find(

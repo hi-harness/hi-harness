@@ -9,7 +9,7 @@ From the repository root, build for the Docker host. Both linux/amd64 and linux/
 ```sh
 docker buildx build --platform linux/arm64 --load -t hh-sandbox:local .
 cd deploy/linux-sandbox
-export LAN_IP=192.0.2.10
+export LAN_IP=192.168.1.10
 export HH_API_TOKEN="$(openssl rand -hex 32)"
 export HH_CREDENTIAL_KEY="$(openssl rand -hex 32)"
 docker compose up -d --no-build

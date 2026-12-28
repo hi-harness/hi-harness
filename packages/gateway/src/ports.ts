@@ -63,8 +63,9 @@ export interface GatewayServices {
     codexOAuth?(
       input: import('@hi-harness/contracts').CodexOAuthRequest,
       owner: string,
+      context: RequestContext,
     ): Promise<import('@hi-harness/contracts').CodexOAuthResult>;
-    logoutCodex?(): Promise<{
+    logoutCodex?(context: RequestContext): Promise<{
       ok: true;
       loginStatus: import('@hi-harness/contracts').CodexLoginStatus;
     }>;

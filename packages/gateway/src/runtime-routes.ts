@@ -272,20 +272,21 @@ export async function routeRuntime(
         const value = await input();
         const { action, flowId, answer } = value;
         const owner = createHash('sha256')
-          .update(JSON.stringify([context.principalId, bearer]))
+          .update(JSON.stringify([context.principalId, context.scope, bearer]))
           .digest('hex');
         const count = Object.keys(value).length;
-        if (action === 'start' && count === 1) send(await service.codexOAuth({ action }, owner));
+        if (action === 'start' && count === 1)
+          send(await service.codexOAuth({ action }, owner, context));
         else if (typeof flowId === 'string' && /^[a-f0-9-]{36}$/.test(flowId)) {
           if (action === 'cancel' && count === 2)
-            send(await service.codexOAuth({ action, flowId }, owner));
+            send(await service.codexOAuth({ action, flowId }, owner, context));
           else if (
             action === 'complete' &&
             count === 3 &&
             typeof answer === 'string' &&
             answer.length <= 16384
           )
-            send(await service.codexOAuth({ action, flowId, answer }, owner));
+            send(await service.codexOAuth({ action, flowId, answer }, owner, context));
           else throw new ChannelError('invalid_input');
         } else throw new ChannelError('invalid_input');
         return true;
@@ -339,7 +340,7 @@ export async function routeRuntime(
         return true;
       }
       if (kind === 'codex' && parts[3] === 'logout' && service.logoutCodex) {
-        send(await service.logoutCodex());
+        send(await service.logoutCodex(context));
         return true;
       }
       if (kind === 'codex' && (parts[3] === 'select' || parts[3] === 'update')) {

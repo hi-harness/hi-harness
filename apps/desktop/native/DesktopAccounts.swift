@@ -35,13 +35,17 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
             guard let current else { return ["session": NSNull(), "revision": NSNull()] }
             // Default to verifyProvider=true for safety; only initial cold-start hydration opts out
             // (verifyProvider=false) to avoid blocking first paint on external provider verification.
-            let verifyProvider = (input["input"] as? [String: Any])?["verifyProvider"] as? Bool ?? true
+            // A staged window must not commit until the provider accepts the session.
+            let verifyProvider = stagingGateway || ((input["input"] as? [String: Any])?["verifyProvider"] as? Bool ?? true)
             let path = verifyProvider ? "/v1/auth/session?verifyProvider=1" : "/v1/auth/session"
             do {
                 let session = try await request(path, credential: current)
-                return ["session": session, "revision": identity.revision, "serviceId": identity.serviceId]
+                return ["session": session, "revision": identity.revision, "serviceId": identity.serviceId, "providerVerified": verifyProvider]
             } catch let error as BridgeError where error.code == "unauthenticated" {
-                if stagingGateway { throw error }
+                if stagingGateway {
+                    try identity.invalidateExpired(current)
+                    throw error
+                }
                 try identity.save(nil)
                 return ["session": NSNull(), "revision": NSNull()]
             }

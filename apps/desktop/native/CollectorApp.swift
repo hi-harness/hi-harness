@@ -166,6 +166,38 @@ struct Receipt: Decodable { let eventId: String; let status: String }
 }
 
 @main struct CollectorApp {
+    // Remember the source, never a second copy of the token. Bind capture to the
+    // original pairing and data directory, not just to a replaceable file path.
+    private static func fileKey(_ directory: URL) -> String {
+        "gatewayFile:" + directory.standardizedFileURL.path
+    }
+    private static func pairing(_ config: CollectorConfig) -> String {
+        let fields = [config.url, config.token, config.connectionId, config.deviceId, config.agentId ?? ""]
+        return Data(SHA256.hash(data: Data(fields.joined(separator: "\u{0}").utf8))).base64EncodedString()
+    }
+    static func rememberFile(_ path: String, descriptor: Bool, directory: URL, config: CollectorConfig, capture: Bool) {
+        let record: [String: Any] = ["path": path, "descriptor": descriptor,
+                                     "capture": capture ? pairing(config) : "",
+                                     "direct": descriptor && UserDefaults.standard.string(forKey: "runtimeConnectionDirectory") == directory.path]
+        UserDefaults.standard.set(record, forKey: fileKey(directory))
+    }
+    static func restoredFile(in directory: URL) throws -> (config: CollectorConfig, capture: Bool)? {
+        guard let record = UserDefaults.standard.dictionary(forKey: fileKey(directory)),
+              let path = record["path"] as? String, let descriptor = record["descriptor"] as? Bool else { return nil }
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        let config: CollectorConfig
+        if descriptor {
+            let connection = try JSONDecoder().decode(RuntimeConnection.self, from: data)
+            let root = record["direct"] as? Bool == true
+                ? directory : directory.appendingPathComponent("connections")
+            config = try connection.configuration(in: root)
+        } else {
+            config = try JSONDecoder().decode(CollectorConfig.self, from: data)
+            try validate(config)
+        }
+        return (config, (record["capture"] as? String) == pairing(config))
+    }
+
     @MainActor static var petAppLink: DesktopPetAppLink?
     @MainActor static var desktop: DesktopWindow?
     @MainActor static var disconnected: DisconnectedDesktop?
@@ -256,16 +288,24 @@ struct Receipt: Decodable { let eventId: String; let status: String }
         let gatewayDataDirectory = overrideDataDir.map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(appDataName)", isDirectory: true)
         var preloadedGatewayConfig: CollectorConfig?
+        let rememberedFile = UserDefaults.standard.dictionary(forKey: fileKey(gatewayDataDirectory))
         var descriptor = explicitConnection
+        var rememberedConfig: String?
         if legacyConfig == nil && explicitConnection == nil {
             if let active = DesktopGateways.activeRemoteConfig(in: gatewayDataDirectory) {
                 preloadedGatewayConfig = active.config
-            } else if let remembered = UserDefaults.standard.string(forKey: "runtimeConnectionFile"),
+            } else if let rememberedFile, let path = rememberedFile["path"] as? String {
+                if FileManager.default.fileExists(atPath: path) {
+                    if rememberedFile["descriptor"] as? Bool == true { descriptor = path }
+                    else { rememberedConfig = path }
+                }
+            } else if overrideDataDir == nil, let remembered = UserDefaults.standard.string(forKey: "runtimeConnectionFile"),
                       FileManager.default.fileExists(atPath: remembered) {
                 descriptor = remembered
             }
         }
-        var configPath = legacyConfig ?? UserDefaults.standard.string(forKey: "desktopConfigPath")
+        let legacyPath = overrideDataDir == nil && rememberedFile == nil ? UserDefaults.standard.string(forKey: "desktopConfigPath") : nil
+        var configPath = legacyConfig ?? rememberedConfig ?? legacyPath
         if preloadedGatewayConfig != nil {
             app.setActivationPolicy(.regular)
             configPath = nil
@@ -314,6 +354,10 @@ struct Receipt: Decodable { let eventId: String; let status: String }
                 } else {
                     throw CollectorError.invalidConfig
                 }
+                if legacyConfig == nil && explicitConnection == nil {
+                    // A legacy path without a directory-scoped pairing grants no capture rights.
+                    capture = capture && (rememberedFile?["capture"] as? String) == pairing(config)
+                }
                 loaded = config
                 try validate(config)
                 let location = try DesktopLocation(arguments: arguments)
@@ -327,8 +371,15 @@ struct Receipt: Decodable { let eventId: String; let status: String }
                     let window = DesktopWindow(config: config, location: location, initialPage: chatOnly || connectionFile ? "chat" : "connections", collectNotifications: capture); desktop = window
                     window.gatewayDirectory = gatewayDataDirectory
                     window.hasLocalRuntime = false
-                    window.connectionOverride = preloadedGatewayConfig == nil && connectionFile
-                    if window.connectionOverride { window.fileConnection = config }
+                    window.connectionOverride = preloadedGatewayConfig == nil
+                    if let configPath {
+                        window.fileConnection = config
+                        window.fileCaptureEnabled = capture
+                        rememberFile(configPath, descriptor: connectionFile, directory: gatewayDataDirectory, config: config, capture: capture)
+                    } else if let restored = try? restoredFile(in: gatewayDataDirectory) {
+                        window.fileConnection = restored.config
+                        window.fileCaptureEnabled = !chatOnly && restored.capture
+                    }
                     #if HH_DESKTOP_DEV
                     let host = URL(string: config.url)?.host?.lowercased() ?? ""
                     window.localDevelopmentConnection = preloadedGatewayConfig == nil &&
