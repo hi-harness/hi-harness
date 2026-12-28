@@ -1,3 +1,4 @@
+import { isolateAgyHome } from './antigravity-home.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -598,6 +599,7 @@ async function geminiCatalog(t, beforeReply) {
 }
 
 async function antigravitySetup(t, beforeReply) {
+  await isolateAgyHome(t);
   const requests = await geminiCatalog(t, beforeReply);
   const directory = await temporary(t);
   const mock = join(
@@ -605,13 +607,10 @@ async function antigravitySetup(t, beforeReply) {
     '../../packages/harness-driver-antigravity/tests/fixtures/mock-acp.mjs',
   );
   const priorUrl = process.env.GOOGLE_GEMINI_BASE_URL;
-  const priorKey = process.env.GEMINI_API_KEY;
-  delete process.env.GEMINI_API_KEY;
   process.env.GOOGLE_GEMINI_BASE_URL = process.env.GEMINI_API_BASE_URL;
   t.after(() => {
     if (priorUrl === undefined) delete process.env.GOOGLE_GEMINI_BASE_URL;
     else process.env.GOOGLE_GEMINI_BASE_URL = priorUrl;
-    if (priorKey !== undefined) process.env.GEMINI_API_KEY = priorKey;
   });
   return { directory, mock, requests };
 }
@@ -727,18 +726,13 @@ test('Antigravity key probes leave the host ACP login alone on failure, save, st
   const path = join(cache, 'acp-auth-state.json');
   const login = JSON.stringify({ methodId: 'oauth-personal' });
   await writeFile(path, login);
-  for (const [name, value] of Object.entries({
-    HOME: home,
-    USERPROFILE: home,
-    MOCK_REQUIRE_GEMINI_AUTH: 'probe',
-  })) {
-    const previous = process.env[name];
-    process.env[name] = value;
-    t.after(() => {
-      if (previous === undefined) delete process.env[name];
-      else process.env[name] = previous;
-    });
-  }
+  process.env.HOME = process.env.USERPROFILE = home;
+  const previous = process.env.MOCK_REQUIRE_GEMINI_AUTH;
+  process.env.MOCK_REQUIRE_GEMINI_AUTH = 'probe';
+  t.after(() => {
+    if (previous === undefined) delete process.env.MOCK_REQUIRE_GEMINI_AUTH;
+    else process.env.MOCK_REQUIRE_GEMINI_AUTH = previous;
+  });
   const create = () =>
     createGeminiSetupManager({
       directory,
@@ -1168,4 +1162,38 @@ console.log(process.argv.includes('--version') ? '1.19.6' : 'serve');`,
   const recovered = await manager.discover('opencode', true);
   assert.equal(recovered?.command, wrapper);
   assert.equal(recovered?.version, '1.19.6');
+});
+
+test('Antigravity clear invalidates connections even when cache cleanup fails', async (t) => {
+  const { directory } = await antigravitySetup(t);
+  const cache = join(homedir(), '.gemini', 'antigravity-cli', 'cache');
+  await mkdir(cache, { recursive: true });
+  const path = join(cache, 'acp-auth-state.json');
+  await writeFile(path, JSON.stringify({ methodId: 'gemini-api-key' }));
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const rename = fs.rename;
+  t.mock.method(fs, 'rename', async (from, to) => {
+    if (from === path) throw Object.assign(Error('denied'), { code: 'EACCES' });
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  let invalidated = 0;
+  const manager = createGeminiSetupManager({
+    directory,
+    kind: 'antigravity',
+    localRuntime: false,
+    discover: async () => undefined,
+    invalidate: async () => {
+      invalidated++;
+    },
+  });
+  const result = await manager.configure({ clear: true }, true);
+  assert.equal(result.status, 'completed');
+  assert.equal(result.refreshFailed, true);
+  assert.equal(invalidated, 1);
 });

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   cardResponseSchema,
   TaskConfirmationReplySchema,
@@ -246,6 +247,30 @@ export async function routeRuntime(
       }
       if (supportsGeminiKey && parts[3] === 'configure' && service.configureGemini) {
         const value = await input();
+        if ('action' in value || 'flowId' in value || 'answer' in value || 'cliAction' in value) {
+          if (kind !== 'antigravity' || !service.antigravityLogin)
+            throw new ChannelError('invalid_input');
+          const { action, flowId, answer } = value;
+          const count = Object.keys(value).length;
+          const owner = createHash('sha256')
+            .update(JSON.stringify([context.principalId, bearer]))
+            .digest('hex');
+          if ((action === 'check' || action === 'start') && count === 1)
+            send(await service.antigravityLogin({ action }, owner));
+          else if (typeof flowId === 'string' && /^[a-f0-9-]{36}$/.test(flowId)) {
+            if ((action === 'cancel' || action === 'status') && count === 2)
+              send(await service.antigravityLogin({ action, flowId }, owner));
+            else if (
+              action === 'complete' &&
+              count === 3 &&
+              typeof answer === 'string' &&
+              answer.length <= 16384
+            )
+              send(await service.antigravityLogin({ action, flowId, answer }, owner));
+            else throw new ChannelError('invalid_input');
+          } else throw new ChannelError('invalid_input');
+          return true;
+        }
         const apiKey = typeof value.apiKey === 'string' ? value.apiKey : undefined;
         const clear = value.clear === true;
         if (
