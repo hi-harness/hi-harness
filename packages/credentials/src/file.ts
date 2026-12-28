@@ -22,6 +22,8 @@ export function isUnreadableCredentialError(error: unknown): boolean {
   );
 }
 
+const maxBytes = 1_048_576;
+
 type Stored = string | { dpapi: string };
 function decode(text: string | undefined, encrypted: boolean): Record<string, Stored> {
   if (text === undefined) return {};
@@ -61,13 +63,16 @@ function openStore(file: string, helper?: string): RuntimeSecretStore {
   const cipher = helper ? undefined : credentialCipher(file);
   const load = async (text: string | undefined) =>
     decode(cipher ? await cipher.decrypt(text) : text, Boolean(helper));
-  const save = (values: Record<string, Stored>) => {
+  const save = async (values: Record<string, Stored>) => {
     const text = JSON.stringify(values, null, 2) + '\n';
-    return cipher ? cipher.encrypt(text) : text;
+    const serialized = cipher ? await cipher.encrypt(text) : text;
+    if (Buffer.byteLength(serialized, 'utf8') > maxBytes)
+      throw new Error('credential_file_too_large');
+    return serialized;
   };
   return {
     async read(key) {
-      const values = await load(await readLocalConfigText(file, { optional: true }));
+      const values = await load(await readLocalConfigText(file, { optional: true, maxBytes }));
       if (!Object.hasOwn(values, key)) return null;
       const stored = values[key]!;
       if (typeof stored === 'string') return stored;
@@ -83,8 +88,10 @@ function openStore(file: string, helper?: string): RuntimeSecretStore {
             ),
           }
         : value;
-      await updatePrivateTextFile(file, async (current) =>
-        save({ ...(await load(current)), [key]: stored }),
+      await updatePrivateTextFile(
+        file,
+        async (current) => save({ ...(await load(current)), [key]: stored }),
+        { maxBytes },
       );
     },
     async delete(key, options) {
@@ -102,7 +109,7 @@ function openStore(file: string, helper?: string): RuntimeSecretStore {
           delete values[key];
           return save(values);
         },
-        { resetInvalidContent: reset },
+        { maxBytes, resetInvalidContent: reset },
       );
     },
   };

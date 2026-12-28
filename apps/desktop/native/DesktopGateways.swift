@@ -165,7 +165,8 @@ enum DesktopGateways {
         in directory: URL,
         currentConfig: CollectorConfig?,
         hasLocalRuntime: Bool,
-        connectionOverride: Bool
+        connectionOverride: Bool,
+        fileConnection: CollectorConfig? = nil
     ) throws -> [String: Any] {
         let store = try loadStoreStrict(in: directory)
         let matched = currentConfig.flatMap { currentConfig in store.items.first {
@@ -190,7 +191,7 @@ enum DesktopGateways {
             activeId = "connection"
             activeName = URL(string: activeUrl)?.host ?? activeUrl
         }
-        let items: [[String: Any]] = store.items.map { item in
+        var items: [[String: Any]] = store.items.map { item in
             var entry: [String: Any] = [
                 "id": item.id,
                 "name": item.name,
@@ -201,6 +202,11 @@ enum DesktopGateways {
             ]
             if let agentId = item.agentId { entry["agentId"] = agentId }
             return entry
+        }
+        // The renderer already synthesizes the active connection. Never export the file token.
+        if let fileConnection, activeId != "connection" {
+            items.insert(["id": "connection", "name": URL(string: fileConnection.url)?.host ?? fileConnection.url,
+                          "url": fileConnection.url, "isActive": false], at: 0)
         }
         return [
             "activeId": activeId,
@@ -422,7 +428,8 @@ enum DesktopGateways {
     }
 
     // Stage edits in memory. A failed or stale probe must never change the active profile.
-    static func stageSwitch(_ input: [String: Any], saving: Bool, in directory: URL, hasLocalRuntime: Bool)
+    static func stageSwitch(_ input: [String: Any], saving: Bool, in directory: URL, hasLocalRuntime: Bool,
+                            fileConnection: CollectorConfig? = nil)
         throws -> (target: CollectorConfig?, id: String, commit: () throws -> Void) {
         let previous = try loadStoreStrict(in: directory)
         var next = previous
@@ -437,6 +444,11 @@ enum DesktopGateways {
         if id == localId {
             guard hasLocalRuntime else { throw BridgeError(code: "unavailable") }
             target = nil
+            next.activeId = nil
+        } else if id == "connection" {
+            guard let fileConnection else { throw BridgeError(code: "not_found") }
+            try CollectorApp.validate(fileConnection)
+            target = fileConnection
             next.activeId = nil
         } else {
             guard let profile = next.items.first(where: { $0.id == id }) else { throw BridgeError(code: "not_found") }

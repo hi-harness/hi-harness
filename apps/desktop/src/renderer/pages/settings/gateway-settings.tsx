@@ -565,6 +565,7 @@ export function GatewayRecovery() {
 export function DisconnectedDesktop() {
   const [settings, setSettings] = useState(false);
   const [add, setAdd] = useState(false);
+  const [fileError, setFileError] = useState(false);
   useDesktopLanguage();
   const label = t('settings.nav.gateways');
   return (
@@ -600,10 +601,20 @@ export function DisconnectedDesktop() {
           </Button>
           <Button
             variant="ghost"
-            onPress={() => void desktopBridge()?.postMessage({ method: 'chooseConnectionFile' })}
+            onPress={async () => {
+              setFileError(false);
+              try {
+                const bridge = desktopBridge();
+                if (!bridge) throw Error('unavailable');
+                await bridge.postMessage({ method: 'chooseConnectionFile' });
+              } catch {
+                setFileError(true);
+              }
+            }}
           >
             {t('settings.gateways.chooseFile')}
           </Button>
+          {fileError && <p role="alert">{t('settings.gateways.fileError')}</p>}
         </div>
       )}
     </main>

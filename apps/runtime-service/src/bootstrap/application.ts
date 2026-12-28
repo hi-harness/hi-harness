@@ -2962,12 +2962,13 @@ async function startWithProvider(
         },
       });
     const keySetups = { gemini: googleSetup('gemini'), antigravity: googleSetup('antigravity') };
+    const codexHome = () => nativeRuntime?.codexHome ?? installs?.codexHome();
     const remoteLogin = localRuntimeMode
       ? undefined
       : installs &&
         createCodexRemoteLogin({
           discover: () => installs.discover('codex'),
-          codexHome: () => installs.codexHome(),
+          codexHome,
           invalidate: async () => {
             await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
           },
@@ -2978,7 +2979,10 @@ async function startWithProvider(
         progress: installs.progress,
         cancelInstall: installs.cancelInstall,
         async codexStatus(context, selectedOnly) {
-          const status = await installs.codexStatus(selectedOnly);
+          const status = await installs.codexStatus(
+            selectedOnly,
+            localRuntimeMode ? undefined : codexHome(),
+          );
           const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
           const resolved =
             active && active !== status.runningPath

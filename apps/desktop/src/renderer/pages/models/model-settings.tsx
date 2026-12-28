@@ -17,6 +17,7 @@ import type {
   RuntimeModelProtocol,
 } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
+import { windowsHost } from '../../host/desktop-bridge.js';
 import { GptModelImport } from './gpt-model-import.js';
 import { UiSelect } from '../../ui/ui-select.js';
 
@@ -441,6 +442,7 @@ export function ModelForm({
   ].filter((p) => protocols.some((protocol) => protocol === p.protocol));
   const [provider, setProvider] = useState(direct ? 'custom' : (presets[0]?.url ?? 'custom'));
   const manual = provider === 'custom' && protocol === 'responses' && !value;
+  const canProbe = direct && !windowsHost();
   const [verified, setVerified] = useState(false);
   const [catalog, setCatalog] = useState<ModelCatalogEntry[]>();
   const url = provider === 'custom' ? baseUrl : provider;
@@ -610,59 +612,61 @@ export function ModelForm({
                 }}
               />
             </label>
-            <div className="cr-actions">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                isDisabled={busy || !url.trim() || !key.trim() || !model.trim()}
-                onPress={async () => {
-                  setBusy(true);
-                  setError('');
-                  setVerified(false);
-                  try {
-                    const result = await client.testResponses({
-                      baseUrl: url.trim(),
-                      apiKey: key.trim(),
-                      model: model.trim(),
-                    });
-                    if (result.ok) setVerified(true);
-                    else
-                      setError(
-                        result.httpStatus
-                          ? 'HTTP ' +
-                              result.httpStatus +
-                              ' · ' +
-                              t(
-                                [401, 403].includes(result.httpStatus)
-                                  ? 'settings.remote.keyRejected'
-                                  : 'settings.remote.checkEndpoint',
-                              )
-                          : t(
-                              result.reason === 'network'
-                                ? 'settings.remote.network'
-                                : 'settings.remote.protocol',
-                            ),
-                      );
-                  } catch {
-                    setError(t('settings.remote.testFailed'));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                {t('settings.remote.test')}
-              </Button>
-              <span role="status">
-                {error ? (
-                  <span role="alert" style={{ color: 'var(--danger)' }}>
-                    {error}
-                  </span>
-                ) : (
-                  t(verified ? 'settings.remote.verified' : 'settings.remote.probe')
-                )}
-              </span>
-            </div>
+            {canProbe && (
+              <div className="cr-actions">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  isDisabled={busy || !url.trim() || !key.trim() || !model.trim()}
+                  onPress={async () => {
+                    setBusy(true);
+                    setError('');
+                    setVerified(false);
+                    try {
+                      const result = await client.testResponses({
+                        baseUrl: url.trim(),
+                        apiKey: key.trim(),
+                        model: model.trim(),
+                      });
+                      if (result.ok) setVerified(true);
+                      else
+                        setError(
+                          result.httpStatus
+                            ? 'HTTP ' +
+                                result.httpStatus +
+                                ' · ' +
+                                t(
+                                  [401, 403].includes(result.httpStatus)
+                                    ? 'settings.remote.keyRejected'
+                                    : 'settings.remote.checkEndpoint',
+                                )
+                            : t(
+                                result.reason === 'network'
+                                  ? 'settings.remote.network'
+                                  : 'settings.remote.protocol',
+                              ),
+                        );
+                    } catch {
+                      setError(t('settings.remote.testFailed'));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {t('settings.remote.test')}
+                </Button>
+                <span role="status">
+                  {error ? (
+                    <span role="alert" style={{ color: 'var(--danger)' }}>
+                      {error}
+                    </span>
+                  ) : (
+                    t(verified ? 'settings.remote.verified' : 'settings.remote.probe')
+                  )}
+                </span>
+              </div>
+            )}
           </>
         )}
         {catalog && !manual && (
@@ -687,7 +691,7 @@ export function ModelForm({
           disabled={busy}
           onChange={setMaxOutputTokens}
         />
-        {error && !manual && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+        {error && !(manual && canProbe) && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </SettingsFormDialog>
     );
   return (

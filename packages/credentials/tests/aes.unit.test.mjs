@@ -38,3 +38,27 @@ test('GCM migrates legacy values, authenticates before mutation and shares the a
   process.env.HH_CREDENTIAL_KEY = 'short';
   assert.throws(() => createFileSecretStore(file), /invalid_credential_key/);
 });
+
+test('oversized encrypted migration leaves the readable legacy store unchanged', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'aes-limit-'));
+  const previous = process.env.HH_CREDENTIAL_KEY;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.HH_CREDENTIAL_KEY;
+    else process.env.HH_CREDENTIAL_KEY = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  process.env.HH_CREDENTIAL_KEY = randomBytes(32).toString('hex');
+  const file = join(root, 'auth.json');
+  const large = '界'.repeat(273_000);
+  const legacy = JSON.stringify({ large, small: 'keep' });
+  await writeFile(file, legacy);
+  const store = createFileSecretStore(file);
+  await assert.rejects(store.write('new', 'value'), /credential_file_too_large/);
+  await assert.rejects(store.delete('small'), /credential_file_too_large/);
+  assert.equal(await readFile(file, 'utf8'), legacy);
+  assert.equal(await store.read('large'), large);
+  await store.delete('large');
+  await store.write('new', 'value');
+  assert.equal(await store.read('small'), 'keep');
+  assert.equal(await store.read('new'), 'value');
+});

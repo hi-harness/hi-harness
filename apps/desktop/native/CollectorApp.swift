@@ -327,7 +327,8 @@ struct Receipt: Decodable { let eventId: String; let status: String }
                     let window = DesktopWindow(config: config, location: location, initialPage: chatOnly || connectionFile ? "chat" : "connections", collectNotifications: capture); desktop = window
                     window.gatewayDirectory = gatewayDataDirectory
                     window.hasLocalRuntime = false
-                    window.connectionOverride = explicitConnection != nil
+                    window.connectionOverride = preloadedGatewayConfig == nil && connectionFile
+                    if window.connectionOverride { window.fileConnection = config }
                     #if HH_DESKTOP_DEV
                     let host = URL(string: config.url)?.host?.lowercased() ?? ""
                     window.localDevelopmentConnection = preloadedGatewayConfig == nil &&

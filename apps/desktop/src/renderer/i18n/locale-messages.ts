@@ -785,6 +785,7 @@ export const zhCN = {
   'settings.gateways.welcome': '欢迎使用 hi harness',
   'settings.gateways.offlineHint': '连接远端环境后，即可开始对话和运行任务。',
   'settings.gateways.chooseFile': '选择连接文件…',
+  'settings.gateways.fileError': '无法连接，请检查连接文件、访问密钥和网络后重试。',
   'settings.gateways.editTitle': '编辑远端环境',
   'settings.gateways.addHint':
     '支持 https:// 公网地址，以及局域网/私网 http:// 地址（如 http://sandbox.local:8080）。密钥仅保存在本机隔离配置中。',
@@ -5097,6 +5098,8 @@ export const en = {
   'settings.gateways.welcome': 'Welcome to hi harness',
   'settings.gateways.offlineHint': 'Connect to a remote environment to chat and run tasks.',
   'settings.gateways.chooseFile': 'Choose connection file…',
+  'settings.gateways.fileError':
+    'Could not connect. Check the file, access token and network, then retry.',
   'settings.gateways.editTitle': 'Edit remote environment',
   'settings.gateways.addHint':
     'Supports https:// endpoints and private/LAN http:// endpoints (e.g. http://sandbox.local:8080). Tokens are stored locally with 0600 permissions.',

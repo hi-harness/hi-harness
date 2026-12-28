@@ -1495,7 +1495,10 @@ export function createHarnessInstallations(
     );
   }
   return {
-    async codexStatus(selectedOnly = false): Promise<CodexInstallationStatus> {
+    async codexStatus(
+      selectedOnly = false,
+      profileHome?: string,
+    ): Promise<CodexInstallationStatus> {
       const abort = new AbortController();
       const allTask = selectedOnly
         ? discover('codex', true).then((entry) => (entry ? [entry] : []))
@@ -1521,7 +1524,7 @@ export function createHarnessInstallations(
       const selected = selectedHarnesses().includes('codex') ? all[0] : undefined;
       const local = login.isolatedCodexHome ? await readLocalCodexLogin() : undefined;
       const loginStatus =
-        login.reuseLocalCodexLogin && login.isolatedCodexHome
+        !profileHome && login.reuseLocalCodexLogin && login.isolatedCodexHome
           ? local &&
             (!login.localCodexAccountKey || login.localCodexAccountKey === local.accountKey)
             ? 'localChatgpt'
@@ -1529,7 +1532,8 @@ export function createHarnessInstallations(
           : selected
             ? await codexLoginStatus(
                 selected.command,
-                login.isolatedCodexHome ? join(directory, 'codex-home') : undefined,
+                profileHome ??
+                  (login.isolatedCodexHome ? join(directory, 'codex-home') : undefined),
               )
             : 'unknown';
       return {

@@ -1381,7 +1381,13 @@ export async function assembleRuntime(
   );
   const conversations = bundle.chat;
   const hostFiles = new Set(profiles.filter(usesHostHistory).map(({ profileId }) => profileId));
+  // Account management targets the standard Codex profile, or the first configured
+  // Codex executor when a deployment gives it a custom ID.
+  const codexProfiles = config.profiles.filter((profile) => profile.kind === 'codex');
+  const codexProfile =
+    codexProfiles.find((profile) => profile.profileId === 'codex') ?? codexProfiles[0];
   return {
+    codexHome: codexProfile?.codexHome,
     previewRuntimeFile,
     chatInlineImages,
     desktopGoals: createDesktopGoals(

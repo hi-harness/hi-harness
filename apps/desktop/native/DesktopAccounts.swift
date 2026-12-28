@@ -27,7 +27,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         guard let credential = try? identity.current(), !credential.local else { return }
         _ = try? await request("/v1/auth/session/reopen", post: true, credential: credential)
     }
-    func perform(_ input: [String: Any]) async throws -> Any {
+    func perform(_ input: [String: Any], stagingGateway: Bool = false) async throws -> Any {
         guard let action = input["action"] as? String else { throw BridgeError(code: "invalid_request") }
         if action == "providers" { return try await request("/v1/auth/providers", credential: identity.local) }
         let current = try identity.current()
@@ -41,6 +41,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
                 let session = try await request(path, credential: current)
                 return ["session": session, "revision": identity.revision, "serviceId": identity.serviceId]
             } catch let error as BridgeError where error.code == "unauthenticated" {
+                if stagingGateway { throw error }
                 try identity.save(nil)
                 return ["session": NSNull(), "revision": NSNull()]
             }

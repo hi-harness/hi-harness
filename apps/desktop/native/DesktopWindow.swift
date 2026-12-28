@@ -110,6 +110,7 @@ private final class DesktopTitlebarDragView: NSView {
     var usesBundledRuntime = false
     var localDevelopmentConnection = false
     var connectionOverride = false
+    var fileConnection: CollectorConfig?
     var onStorageInstances: (([String: Any], @escaping () -> Bool) async throws -> [String: Any])?
     private let speechCapture = DesktopSpeechCapture()
     private lazy var deviceAccess = DesktopDeviceAccess { [weak self] in
@@ -1233,8 +1234,9 @@ private final class DesktopTitlebarDragView: NSView {
             window.standardWindowButton(.zoomButton)?.isEnabled = true
             return NSNull()
         }
-        if method == "launchContentReady" {
-            if let gatewayLoad { gatewayLoad(true); return NSNull() }
+        if method == "launchContentReady" || method == "launchContentFailed" {
+            // On first launch show the retry screen. A staged switch must restore the source view.
+            if let gatewayLoad { gatewayLoad(method == "launchContentReady"); return NSNull() }
             let show = onLaunchContentReady
             onLaunchContentReady = nil
             show?(window)
@@ -1273,7 +1275,10 @@ private final class DesktopTitlebarDragView: NSView {
             }
             defer { if switching && webView != nil { switchingGateway = false } }
             return try await DesktopGateways.perform(method, input, directory: dir, config: config, transport: transport,
-                hasLocalRuntime: hasLocalRuntime, connectionOverride: connectionOverride, activate: switchGateway)
+                hasLocalRuntime: hasLocalRuntime, connectionOverride: connectionOverride, fileConnection: fileConnection) { target, commit in
+                let fromFile = method == "gatewaySelect" && (input["id"] as? String) == "connection"
+                try await self.switchGateway(target, fromFile: fromFile, commit: commit)
+            }
         }
         if method == "account" { return try await account(input) }
         if ["chatSyncClose", "chatSyncPing"].contains(method) == false {
@@ -1892,7 +1897,7 @@ private final class DesktopTitlebarDragView: NSView {
     }
     private func account(_ input: [String: Any]) async throws -> Any {
         let previous = identity.revision
-        let result = try await accounts.perform(input)
+        let result = try await accounts.perform(input, stagingGateway: gatewayLoad != nil)
         guard webView != nil else { throw BridgeError(code: "identity_changed") }
         if previous != identity.revision {
             computerUse.close()
@@ -1928,7 +1933,7 @@ private final class DesktopTitlebarDragView: NSView {
         }
         return result
     }
-    private func switchGateway(_ target: CollectorConfig?, commit: () throws -> Void) async throws {
+    private func switchGateway(_ target: CollectorConfig?, fromFile: Bool, commit: () throws -> Void) async throws {
         #if !HH_STANDALONE_CLIENT
         if let installed = CollectorApp.installed {
             try await installed.switchGateway(target, from: self, window: window, commit: commit)
@@ -1943,6 +1948,8 @@ private final class DesktopTitlebarDragView: NSView {
         next.gatewayDirectory = directory
         next.hasLocalRuntime = hasLocalRuntime
         next.localGatewayConfig = localGatewayConfig
+        next.fileConnection = fileConnection
+        next.connectionOverride = fromFile
         next.localDevelopmentConnection = target == nil
         if target == nil { next.storageDirectory = directory }
         guard !DesktopRelaunch.pending, webView != nil else { throw BridgeError(code: "conflict") }
@@ -2009,16 +2016,17 @@ extension DesktopGateways {
 
     @MainActor static func perform(_ method: String, _ input: [String: Any], directory: URL,
         config: CollectorConfig?, transport: LocalTransport, hasLocalRuntime: Bool, connectionOverride: Bool,
+        fileConnection: CollectorConfig? = nil,
         activate: (CollectorConfig?, () throws -> Void) async throws -> Void) async throws -> Any {
         func profiles() throws -> [String: Any] {
-            try list(in: directory, currentConfig: config, hasLocalRuntime: hasLocalRuntime, connectionOverride: connectionOverride)
+            try list(in: directory, currentConfig: config, hasLocalRuntime: hasLocalRuntime, connectionOverride: connectionOverride, fileConnection: fileConnection)
         }
         guard !DesktopRelaunch.pending else { throw BridgeError(code: "conflict") }
         #if !HH_STANDALONE_CLIENT
         guard CollectorApp.installed?.quitting != true else { throw BridgeError(code: "conflict") }
         #endif
         if isSwitch(method, input) {
-            let staged = try stageSwitch(input, saving: method == "gatewaySave", in: directory, hasLocalRuntime: hasLocalRuntime)
+            let staged = try stageSwitch(input, saving: method == "gatewaySave", in: directory, hasLocalRuntime: hasLocalRuntime, fileConnection: fileConnection)
             if let target = staged.target { try await verify(target, in: directory, transport: transport) }
             try await activate(staged.target, staged.commit)
             return ["switched": true, "savedId": staged.id] as [String: Any]
@@ -2103,7 +2111,7 @@ extension DesktopGateways {
                     let connection = try JSONDecoder().decode(RuntimeConnection.self, from: Data(contentsOf: file))
                     let target = try connection.configuration(in: directory.appendingPathComponent("connections"))
                     try await DesktopGateways.verify(target, in: directory, transport: transport)
-                    try await connect(target) { UserDefaults.standard.set(file.path, forKey: "runtimeConnectionFile") }
+                    try await connect(target, fromFile: true) { UserDefaults.standard.set(file.path, forKey: "runtimeConnectionFile") }
                     replyHandler(NSNull(), nil)
                     return
                 }
@@ -2117,9 +2125,11 @@ extension DesktopGateways {
         }
     }
 
-    private func connect(_ target: CollectorConfig, commit: () throws -> Void) async throws {
+    private func connect(_ target: CollectorConfig, fromFile: Bool = false, commit: () throws -> Void) async throws {
         let next = DesktopWindow(config: target, location: location, initialPage: "chat", collectNotifications: false)
         next.gatewayDirectory = directory
+        next.fileConnection = fromFile ? target : nil
+        next.connectionOverride = fromFile
         let previousWeb = window.contentView as? WKWebView
         try await next.presentGateway(in: window, commit: commit)
         previousWeb?.configuration.userContentController.removeScriptMessageHandler(forName: "hh", contentWorld: .page)

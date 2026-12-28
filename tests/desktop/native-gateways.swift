@@ -53,6 +53,19 @@ extension RuntimeConnection {
         precondition(a.config.queuePath != b.config.queuePath)
         let list = try DesktopGateways.list(in: directory, currentConfig: a.config, hasLocalRuntime: true, connectionOverride: false)
         precondition(list["activeId"] as? String != second.id)
+        let file = CollectorConfig(url: "https://file.example", token: UUID().uuidString, agentId: nil, queuePath: directory.path)
+        let saved = try DesktopGateways.list(in: directory, currentConfig: b.config, hasLocalRuntime: false,
+                                             connectionOverride: false, fileConnection: file)
+        let entries = saved["items"] as! [[String: Any]]
+        precondition(entries.first?["id"] as? String == "connection" && entries.first?["token"] == nil)
+        let back = try DesktopGateways.stageSwitch(["id": "connection"], saving: false, in: directory,
+                                                    hasLocalRuntime: false, fileConnection: file)
+        precondition(back.target?.token == file.token)
+        precondition(DesktopGateways.activeRemoteConfig(in: directory)?.profile.id == second.id)
+        try back.commit()
+        precondition(DesktopGateways.activeRemoteConfig(in: directory) == nil)
+        let registry = try String(contentsOf: directory.appendingPathComponent("gateways.json"), encoding: .utf8)
+        precondition(!registry.contains(file.token))
         try undo()
         precondition(DesktopGateways.activeRemoteConfig(in: directory)?.profile.id == first.id)
         try DesktopGateways.delete(id: second.id, in: directory)

@@ -48,7 +48,7 @@ export async function selectGateway(
   const bridge = desktopBridge();
   if (!bridge) throw Error('unavailable');
   const item = list.items.find((it) => it.id === id);
-  if (item) {
+  if (item && id !== 'connection') {
     const result = (await bridge.postMessage({
       method: 'gatewayTest',
       quick: true,

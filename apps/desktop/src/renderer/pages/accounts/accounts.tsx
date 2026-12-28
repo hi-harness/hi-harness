@@ -268,7 +268,7 @@ export function AccountGate({
     };
   }, [retry]);
 
-  useLaunchContent(Boolean(error || (status && !status.session)));
+  useLaunchContent(Boolean(error || (status && !status.session)), Boolean(error));
   if (status?.session) {
     const identity = status.revision;
     return children(status.session, (session) => {
