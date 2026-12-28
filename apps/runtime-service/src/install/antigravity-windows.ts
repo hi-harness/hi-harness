@@ -24,7 +24,7 @@ public static class LoginJob {
   [DllImport("kernel32.dll")]
   static extern bool QueryInformationJobObject(IntPtr job, int kind, [Out] byte[] data, int length, IntPtr written);
 
-  public static int Run(string file, string args) {
+  public static int Run(string file, string args, int limit) {
     IntPtr job = CreateJobObject(IntPtr.Zero, null);
     // JOBOBJECT_EXTENDED_LIMIT_INFORMATION (64-bit), BasicLimitInformation.LimitFlags
     byte[] limits = new byte[144];
@@ -36,7 +36,6 @@ public static class LoginJob {
 
     // Bound the job even if the host loses both the process handle and pipe.
     var lifetime = Stopwatch.StartNew();
-    const int limit = 310000; // Runtime's five-minute flow deadline plus cleanup grace.
     var info = new ProcessStartInfo(file, args) { UseShellExecute = false, RedirectStandardInput = true };
     int code;
     using (Process cli = Process.Start(info)) {
@@ -57,7 +56,8 @@ public static class LoginJob {
         }
         Environment.Exit(2);
       });
-      if (!cli.WaitForExit(limit)) return 2;
+      int remaining = limit - (int)lifetime.ElapsedMilliseconds;
+      if (remaining <= 0 || !cli.WaitForExit(remaining)) return 2;
       code = cli.ExitCode;
     }
     // JOBOBJECT_BASIC_ACCOUNTING_INFORMATION.ActiveProcesses includes us.
@@ -73,8 +73,9 @@ public static class LoginJob {
 '@
 $file = $env:HH_AGY_FILE
 $arguments = $env:HH_AGY_ARGS
-Remove-Item Env:HH_AGY_FILE, Env:HH_AGY_ARGS
-exit [LoginJob]::Run($file, $arguments)
+$limit = [int]$env:HH_LOGIN_JOB_LIMIT_MS
+Remove-Item Env:HH_AGY_FILE, Env:HH_AGY_ARGS, Env:HH_LOGIN_JOB_LIMIT_MS
+exit [LoginJob]::Run($file, $arguments, $limit)
 `;
 
 // ProcessStartInfo.Arguments uses Windows command-line escaping, not shell syntax.
@@ -87,7 +88,10 @@ export function spawnWindowsLogin(
   args: string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
+  limitMs = 310_000, // Antigravity: five minutes plus cleanup grace.
 ) {
+  if (!Number.isInteger(limitMs) || limitMs < 1 || limitMs > 0x7fffffff)
+    throw new RangeError('Invalid Windows login lifetime');
   if (!process.env.SystemRoot) throw new Error('Windows system directory unavailable');
   return spawn(
     join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
@@ -96,7 +100,12 @@ export function spawnWindowsLogin(
       cwd,
       windowsHide: true,
       stdio: 'pipe',
-      env: { ...env, HH_AGY_FILE: command, HH_AGY_ARGS: args.map(quote).join(' ') },
+      env: {
+        ...env,
+        HH_LOGIN_JOB_LIMIT_MS: String(limitMs),
+        HH_AGY_FILE: command,
+        HH_AGY_ARGS: args.map(quote).join(' '),
+      },
     },
   );
 }

@@ -53,7 +53,16 @@ function loopback(port: number, path: string, signal: AbortSignal) {
     req.on('error', reject);
   });
 }
-function launch(command: string, args: string[], home?: string, cwd = homedir()) {
+const startupMs = 15_000;
+const exchangeMs = 30_000;
+const cleanupMs = 10_000;
+
+// The job starts before the CLI emits its URL; the user TTL starts only after that.
+export function codexJobLifetimeMs(ttl: number) {
+  return startupMs + ttl + exchangeMs + cleanupMs;
+}
+
+function launch(command: string, args: string[], ttl: number, home?: string, cwd = homedir()) {
   const env = {
     ...process.env,
     ...(home ? { CODEX_HOME: home } : {}),
@@ -64,7 +73,8 @@ function launch(command: string, args: string[], home?: string, cwd = homedir())
     DBUS_SESSION_BUS_ADDRESS: '',
   };
   const argv = [...args, 'login'];
-  if (process.platform === 'win32') return spawnWindowsLogin(command, argv, cwd, env);
+  if (process.platform === 'win32')
+    return spawnWindowsLogin(command, argv, cwd, env, codexJobLifetimeMs(ttl));
   // macOS webbrowser can use LaunchServices directly, bypassing BROWSER.
   const mac = process.platform === 'darwin';
   return spawn(
@@ -104,7 +114,7 @@ export function createBrowserLogin(options: {
     const started = new Promise<Result>((resolve) => {
       ready = resolve;
     });
-    let timer = setTimeout(() => stop(failed('start')), 15000);
+    let timer = setTimeout(() => stop(failed('start')), startupMs);
     function stop(value: Result) {
       if (result) return;
       result = value;
@@ -134,7 +144,7 @@ export function createBrowserLogin(options: {
       if (!(await portFree())) return failed('codex_oauth_port_busy');
       if (result) return result;
 
-      const proc = (child = launch(entry.command, entry.args, home, cli.cwd));
+      const proc = (child = launch(entry.command, entry.args, options.ttl, home, cli.cwd));
       let output = '';
       function read(chunk: Buffer) {
         if (result) return;
@@ -186,7 +196,7 @@ export function createBrowserLogin(options: {
       if ('reason' in parsed) return { phase: 'invalid', reason: parsed.reason };
       submitted = true;
       clearTimeout(timer);
-      timer = setTimeout(() => stop(failed('network')), 30000);
+      timer = setTimeout(() => stop(failed('network')), exchangeMs);
       const params = new URLSearchParams({ code: parsed.code, state: link.state });
       try {
         const status = await loopback(link.port, '/auth/callback?' + params, controller.signal);

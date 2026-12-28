@@ -802,3 +802,54 @@ test(
     assert.equal(service.listening, true);
   },
 );
+
+test(
+  'Windows login supervisor accepts a delayed callback and bounds abandoned jobs',
+  { skip: process.platform !== 'win32', timeout: 45_000 },
+  async (t) => {
+    const { spawnWindowsLogin, stopWindowsLogin } = await import(
+      '../../apps/runtime-service/dist/install/antigravity-windows.js'
+    );
+    const fixture = `
+      const server = require('node:http').createServer((req, res) => {
+        res.end('ok', () => process.exit(0));
+      });
+      server.listen(0, '127.0.0.1', () => console.log(server.address().port));
+    `;
+    async function listener(limit, shim = false) {
+      const script = shim
+        ? `require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(fixture)}],{stdio:['ignore','inherit','inherit']}).unref();`
+        : fixture;
+      const child = spawnWindowsLogin(
+        process.execPath,
+        ['-e', script],
+        tmpdir(),
+        process.env,
+        limit,
+      );
+      t.after(() => {
+        stopWindowsLogin(child);
+      });
+      const closed = once(child, 'close');
+      const lines = createInterface({ input: child.stdout });
+      const [port] = await Promise.race([
+        once(lines, 'line'),
+        closed.then(() => {
+          throw new Error('fixture exited before listening');
+        }),
+      ]);
+      assert.match(port, /^\d+$/);
+      return { url: 'http://127.0.0.1:' + port, closed };
+    }
+    const delayed = await listener(10_000);
+    await delay(3_500);
+    assert.equal(await (await fetch(delayed.url)).text(), 'ok');
+    assert.equal((await delayed.closed)[0], 0);
+    // Exercise both WaitForExit and the remaining job after a launcher exits.
+    for (const shim of [false, true]) {
+      const abandoned = await listener(3_000, shim);
+      assert.equal((await abandoned.closed)[0], 2);
+      await assert.rejects(fetch(abandoned.url));
+    }
+  },
+);

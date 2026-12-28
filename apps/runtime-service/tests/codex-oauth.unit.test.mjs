@@ -189,3 +189,9 @@ test('unresolved relative commands cannot fall back to an executable on PATH', a
     undefined,
   );
 });
+
+test('Codex Windows job includes startup, user wait, exchange and cleanup', async () => {
+  const { codexJobLifetimeMs } = await import('../dist/install/codex-oauth-login.js');
+  assert.equal(codexJobLifetimeMs(900_000), 955_000);
+  assert.equal(codexJobLifetimeMs(500), 55_500);
+});
