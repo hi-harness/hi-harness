@@ -31,6 +31,7 @@ export interface RuntimeHost {
   models?(
     context: RequestContext,
     profileId: string,
+    refresh?: boolean,
   ): Promise<readonly import('@hi-harness/contracts').RuntimeModel[]>;
   capabilities(context: RequestContext, profileId: string): Promise<RuntimeCapabilities>;
   acquire(

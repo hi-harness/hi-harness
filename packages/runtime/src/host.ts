@@ -1360,12 +1360,14 @@ export function createRuntimeHost(
       const profile = authorized(context, id);
       return (await acquire(context, profile)).capabilities();
     },
-    async models(context, id) {
+    async models(context, id, refresh) {
       const profile = authorized(context, id);
       const start = performance.now();
       const connection = await connectionFor(context, profile);
       const connected = performance.now();
-      const native = connection.harness.canListModels ? await connection.harness.listModels() : [];
+      const native = connection.harness.canListModels
+        ? await connection.harness.listModels(refresh && profile.kind === 'antigravity')
+        : [];
       const nativeReady = performance.now();
       const registered = (await options.modelRegistry?.list(context, modelTarget(profile))) ?? [];
       options.onModelDiscovery?.(id, {

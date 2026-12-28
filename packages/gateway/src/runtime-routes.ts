@@ -1426,7 +1426,22 @@ export async function routeRuntime(
     parts[3] === 'models' &&
     request.method === 'GET'
   ) {
-    send(await conversations.models(context, text(parts[2])));
+    const profileId = text(parts[2]);
+    if (url.searchParams.get('view') !== 'sidechat') {
+      send(await conversations.models(context, profileId));
+      return true;
+    }
+    try {
+      send({ models: await conversations.models(context, profileId, true) });
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !('code' in error) ||
+        error.code !== 'antigravity_login_required'
+      )
+        throw error;
+      send({ models: [], loginRequired: true });
+    }
     return true;
   }
   if (

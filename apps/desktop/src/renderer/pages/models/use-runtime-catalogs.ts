@@ -6,14 +6,21 @@ import {
   type RuntimeModel,
 } from '@hi-harness/contracts';
 import { t } from '../../i18n/locale.js';
+import { sidechatCapable } from '../chat/sidechat-create.js';
 import type { ModelCatalog } from './model-catalog.js';
 import type { client } from '../../host/chat-client.js';
 
+export const ANTIGRAVITY_SETUP_ID = 'setup:antigravity';
 export const UNCONNECTED_OPENCODE_PROFILE_ID = '__opencode_connect__';
 const INSTALLATIONS_STORAGE_PREFIX = 'hh.harnessInstallations:';
 const CATALOG_STORAGE_PREFIX = 'hh.runtimeCatalog:';
 
-export type Catalog = ModelCatalog & { loading: boolean };
+export type Catalog = ModelCatalog & {
+  loading: boolean;
+  nativeDefault?: boolean;
+  loginRequired?: boolean;
+  unverified?: boolean;
+};
 interface Snapshot {
   profiles?: ChatProfile[];
   directoryLoading?: boolean;
@@ -140,13 +147,28 @@ export function filterInstalledProfiles(
   return filtered;
 }
 
-type CatalogApi = Pick<typeof client, 'profiles' | 'models'> & {
-  harnessInstallations?: typeof client.harnessInstallations;
-  connectHarness?: typeof client.connectHarness;
-};
+// The selection view intentionally skips a connection probe for unmanaged Codex.
+export function canCheckSidechatModels(profile: ChatProfile) {
+  return (
+    !profile.connectionFailure &&
+    (profile.availability === 'ready' ||
+      (profile.kind === 'codex' &&
+        (!profile.desktopDefaultConnection || profile.recovering === true)))
+  );
+}
+
+type CatalogApi = Partial<Pick<typeof client, 'sidechatModels' | 'startDesktopDefault'>> &
+  Pick<typeof client, 'profiles' | 'models'> & {
+    harnessInstallations?: typeof client.harnessInstallations;
+    connectHarness?: typeof client.connectHarness;
+  };
 
 // One store per (identity, harnessRevision). Subscribers leave the old store before late responses can update the UI.
-export function createRuntimeCatalogs(api: CatalogApi, identity: string | null = null) {
+export function createRuntimeCatalogs(
+  api: CatalogApi,
+  identity: string | null = null,
+  sidechat = false,
+) {
   let snapshot: Snapshot = { catalogs: new Map() };
   let catalogEpoch = 0;
   let lastRawProfiles: readonly ChatProfile[] | undefined;
@@ -161,6 +183,7 @@ export function createRuntimeCatalogs(api: CatalogApi, identity: string | null =
   const pending = new Map<string, Promise<void>>();
   function fetchFreshInstallations(): Promise<HarnessInstallationStatus | undefined> {
     if (!api.harnessInstallations) return Promise.resolve(undefined);
+    if (sidechat) return api.harnessInstallations().catch(() => undefined);
     if (inflightInstallations && inflightInstallations.identity === identity)
       return inflightInstallations.promise;
     const promise = api
@@ -189,7 +212,9 @@ export function createRuntimeCatalogs(api: CatalogApi, identity: string | null =
   function loadSelectableProfiles(retry = false) {
     if (directory) return directory;
     if (snapshot.profiles && !retry) return Promise.resolve();
-    const cached = !retry && api.harnessInstallations ? cachedInstallations() : undefined;
+    if (sidechat && retry) invalidateCatalogs();
+    const cached =
+      !sidechat && !retry && api.harnessInstallations ? cachedInstallations() : undefined;
     if (cached) {
       // Render immediately using the cached installation status, then revalidate silently if stale.
       directory = api
@@ -228,9 +253,23 @@ export function createRuntimeCatalogs(api: CatalogApi, identity: string | null =
       .then(
         ([profiles, installations]) => {
           lastRawProfiles = profiles;
+          const visible = filterInstalledProfiles(profiles, installations);
+          // Installation does not grant access to a profile. Only offer setup and recheck.
+          if (
+            sidechat &&
+            installations?.antigravity &&
+            !visible.some((p) => p.kind === 'antigravity')
+          ) {
+            visible.push({
+              kind: 'antigravity',
+              profileId: ANTIGRAVITY_SETUP_ID,
+              hostId: 'local',
+              availability: 'unavailable',
+            });
+          }
           publish({
             ...snapshot,
-            profiles: filterInstalledProfiles(profiles, installations),
+            profiles: visible,
             directoryLoading: false,
             directoryError: false,
           });
@@ -248,15 +287,22 @@ export function createRuntimeCatalogs(api: CatalogApi, identity: string | null =
     if (snapshot.catalogs.size) publish({ ...snapshot, catalogs: new Map() });
   }
   function ensureCatalog(profileId: string, retry = false) {
+    if (
+      sidechat &&
+      (snapshot.directoryLoading ||
+        snapshot.directoryError ||
+        !snapshot.profiles?.some((p) => p.profileId === profileId && canCheckSidechatModels(p)))
+    )
+      return Promise.resolve();
     const request = pending.get(profileId);
     if (request) return request;
     const current = snapshot.catalogs.get(profileId);
     if (current && !retry) return Promise.resolve();
     const stored =
-      !current && !retry && profileId !== UNCONNECTED_OPENCODE_PROFILE_ID
+      !sidechat && !current && !retry && profileId !== UNCONNECTED_OPENCODE_PROFILE_ID
         ? readStoredCatalog(identity, profileId)
         : undefined;
-    const previous = current?.items ?? stored ?? [];
+    const previous = sidechat ? [] : (current?.items ?? stored ?? []);
     const epoch = catalogEpoch;
     const loadModels = async () => {
       let targetId = profileId;
@@ -278,12 +324,46 @@ export function createRuntimeCatalogs(api: CatalogApi, identity: string | null =
           publish({ ...snapshot, profiles: nextProfiles });
         }
       }
-      const items = await api.models(targetId);
-      rememberCatalog(identity, targetId, items);
+      const profile = sidechat
+        ? snapshot.profiles?.find((p) => p.profileId === targetId)
+        : undefined;
+      if (profile?.kind === 'codex' && profile.desktopDefaultConnection && profile.recovering) {
+        // Join the host's pending startup attempt without forcing a reconnect.
+        const ready = await api.startDesktopDefault?.(false);
+        if (epoch !== catalogEpoch) return;
+        if (
+          ready?.profileId !== targetId ||
+          ready.availability !== 'ready' ||
+          ready.connectionFailure
+        )
+          throw new Error('codex_connection_unavailable');
+      }
+      if (profile?.kind === 'openclaw') {
+        // The selection directory skips live capability checks, even for read-only gateways.
+        const live = (await api.profiles('openclaw', true, targetId)).find(
+          (p) => p.profileId === targetId && p.kind === profile.kind && p.hostId === profile.hostId,
+        );
+        if (epoch !== catalogEpoch) return;
+        if (!live || !canCheckSidechatModels(live) || !sidechatCapable(live)) {
+          put({ profileId, items: [], loading: false, unverified: true });
+          return;
+        }
+      }
+      const { models: items, ...status } =
+        profile?.kind === 'antigravity'
+          ? await (api.sidechatModels?.(targetId) ?? { models: [], unverified: true })
+          : { models: await api.models(targetId) };
       if (epoch !== catalogEpoch) return;
+      if (!sidechat) rememberCatalog(identity, targetId, items);
       const catalogs = new Map(snapshot.catalogs);
       if (targetId !== profileId) catalogs.delete(profileId);
-      catalogs.set(targetId, { profileId: targetId, items, loading: false });
+      catalogs.set(targetId, {
+        profileId: targetId,
+        items,
+        ...status,
+        loading: false,
+        ...(profile?.kind === 'openclaw' && !items.length ? { nativeDefault: true } : {}),
+      });
       publish({ ...snapshot, catalogs });
     };
     const result = loadModels()
@@ -324,6 +404,7 @@ export function useRuntimeCatalogs(
   harnessRevision: number,
   modelSettingsRevision: number,
   catalogRevision: number,
+  sidechat = false,
 ) {
   const previousHarness = useRef({ identity, harnessRevision });
   if (
@@ -335,8 +416,15 @@ export function useRuntimeCatalogs(
     previousHarness.current = { identity, harnessRevision };
   }
   const store = useMemo(
-    () => createRuntimeCatalogs(api, identity),
-    [api, identity, harnessRevision],
+    () => createRuntimeCatalogs(api, identity, sidechat),
+    [
+      api,
+      identity,
+      harnessRevision,
+      sidechat,
+      sidechat ? modelSettingsRevision : null,
+      sidechat ? catalogRevision : null,
+    ],
   );
   const catalogVersion = useRef({ store, modelSettingsRevision, catalogRevision });
   useEffect(() => {
@@ -353,6 +441,7 @@ export function useRuntimeCatalogs(
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   return {
     ...snapshot,
+    getSnapshot: store.getSnapshot,
     ensureCatalog: store.ensureCatalog,
     loadSelectableProfiles: store.loadSelectableProfiles,
   };

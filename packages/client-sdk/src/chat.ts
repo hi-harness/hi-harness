@@ -635,6 +635,14 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         ...(input.title ? { title: input.title } : {}),
         ...(input.cwd ? { cwd: input.cwd } : {}),
       }),
+    sidechatModels: async (profileId: string) => {
+      type Model = import('@hi-harness/contracts').RuntimeModel;
+      const result = await request<Model[] | { models: Model[]; loginRequired?: boolean }>(
+        '/v1/runtime-profiles/' + encodeURIComponent(profileId) + '/models?view=sidechat',
+      );
+      // Older gateways ignore the view and return a potentially cached list.
+      return Array.isArray(result) ? { models: [], unverified: true } : result;
+    },
     models: (profileId: string) =>
       request<import('@hi-harness/contracts').RuntimeModel[]>(
         '/v1/runtime-profiles/' + encodeURIComponent(profileId) + '/models',

@@ -39,7 +39,7 @@ export function isSidechatModelRequired(error: unknown) {
  * readiness alone must not offer it. The other runtimes report these as supported whenever they
  * are ready in their side chat configuration.
  */
-function sidechatCapable(profile: ChatProfile): boolean {
+export function sidechatCapable(profile: ChatProfile): boolean {
   if (profile.kind !== 'openclaw') return true;
   const capabilities = profile.capabilities;
   const actions = capabilities?.actions;

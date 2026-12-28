@@ -82,6 +82,7 @@ export interface ChatService {
   models(
     context: RequestContext,
     profileId: string,
+    refresh?: boolean,
   ): Promise<readonly import('@hi-harness/contracts').RuntimeModel[]>;
   /** Update the PA default, pin a Goal selection, or change a sidechat model or permission. Prepared Runs stay frozen. */
   selectRuntime(

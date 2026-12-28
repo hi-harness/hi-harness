@@ -150,6 +150,12 @@ rl.on('line', async (line) => {
         });
         break;
       case 'session/new': {
+        const errorFile = arg('--mock-discovery-error');
+        const message = errorFile && readFileSync(errorFile, 'utf8');
+        if (message) {
+          send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message } });
+          return;
+        }
         const sid = 'mock-session-' + (sessions.size + 1);
         sessions.set(sid, {
           cwd: msg.params?.cwd,

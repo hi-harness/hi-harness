@@ -61,6 +61,8 @@ While the assistant is working, type a follow-up and click the send arrow or pre
 
 In an OpenCode 1.x side chat, select another available model to use it from the next message. The conversation keeps its native session and earlier messages, including after a Runtime Service restart.
 
+If a writable OpenClaw gateway supports starting and continuing side chats but does not list models, choose **OpenClaw gateway default**. A read-only gateway cannot start a side chat.
+
 To start a side chat with Pi, add a usable model under **Settings → Runtime → Pi**. Pi appears in New chat once a model is available.
 
 A new side chat initially uses the beginning of your first message as its title. As soon as that message is saved, the harness that opened the chat makes one background attempt to name it in the language of your request. The title can appear while the first turn is waiting for approval.
@@ -122,6 +124,8 @@ OpenCode 2.x loads recent history first and fetches older messages as you page b
 Model usage includes cache reads and writes in input tokens and reasoning in output tokens. The cache hit rate is available when OpenCode reports cache reads.
 
 ### Antigravity
+
+In a new side chat, Antigravity appears in the model picker only after the Runtime verifies an available model. If you already have a model selected, it stays selected. If it becomes unavailable, your draft is preserved and sending pauses. After setup, choose **Recheck Antigravity** in the picker or **Check again** below the draft.
 
 In **Settings → Runtime → Antigravity**, you can use the existing CLI sign-in or enter a Gemini API key and choose **Verify and save**. The Runtime checks access to the model catalog without sending a chat message. If verification fails, the previous key stays in use.
 
