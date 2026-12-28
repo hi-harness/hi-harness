@@ -1381,7 +1381,7 @@ export async function assembleRuntime(
   );
   const conversations = bundle.chat;
   const hostFiles = new Set(profiles.filter(usesHostHistory).map(({ profileId }) => profileId));
-  const codexProfiles = config.profiles.filter((profile) => profile.kind === 'codex');
+  const codexProfiles = profiles.filter((profile) => profile.kind === 'codex');
   return {
     async codexTarget(request: RequestContext, requested?: string) {
       if (!codexProfiles.length && !requested) return undefined;
@@ -1398,10 +1398,18 @@ export async function assembleRuntime(
         visible.find((p) => p.profileId === 'codex') ??
         visible[0]!;
       const profile = codexProfiles.find((p) => p.profileId === target.profileId);
-      if (!profile) throw new ApplicationError('not_found', 'Codex profile not found');
+      if (profile?.driver.kind !== 'codex')
+        throw new ApplicationError('not_found', 'Codex profile not found');
+      const { command, commandArgs, env, cwd } = profile.driver.options;
       return {
         profileId: profile.profileId,
-        home: profile.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
+        cli: {
+          ...(cwd ? { cwd } : {}),
+          ...(command ? { command } : {}),
+          ...(commandArgs ? { commandArgs } : {}),
+          ...(env?.PATH !== undefined ? { searchPath: env.PATH } : {}),
+        },
+        home: env?.CODEX_HOME ?? join(homedir(), '.codex'),
       };
     },
     previewRuntimeFile,

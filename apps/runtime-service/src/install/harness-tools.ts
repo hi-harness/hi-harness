@@ -1,3 +1,4 @@
+import { codexAccountEntry, type CodexCommand } from './codex-entry.js';
 import { z } from 'zod';
 import { checkPluginRuntimeApi } from '@hi-harness/plugin-sdk';
 import { readLocalCodexLogin } from '@hi-harness/credentials';
@@ -1485,7 +1486,7 @@ export function createHarnessInstallations(
     const results = await Promise.allSettled(
       entries.map(async (entry) => {
         const version = await probe('codex', entry);
-        return typeof version === 'string' ? { command: entry.command, version } : undefined;
+        return typeof version === 'string' ? { ...entry, version } : undefined;
       }),
     );
     const failure = results.find((result) => result.status === 'rejected');
@@ -1498,14 +1499,20 @@ export function createHarnessInstallations(
     async codexStatus(
       selectedOnly = false,
       profileHome?: string,
+      cli?: CodexCommand,
     ): Promise<CodexInstallationStatus> {
       const abort = new AbortController();
-      const allTask = selectedOnly
-        ? discover('codex', true).then((entry) => (entry ? [entry] : []))
-        : codexCandidates();
-      const releaseTask = selectedOnly
-        ? Promise.resolve(undefined)
-        : releaseForStatus(directory, abort.signal);
+      const allTask = cli
+        ? codexAccountEntry(cli, () => discover('codex')).then((entry) =>
+            entry ? [{ ...entry, version: entry.version ?? null }] : [],
+          )
+        : selectedOnly
+          ? discover('codex', true).then((entry) => (entry ? [entry] : []))
+          : codexCandidates();
+      const releaseTask =
+        selectedOnly || (cli?.command && cli.command !== 'codex')
+          ? Promise.resolve(undefined)
+          : releaseForStatus(directory, abort.signal);
       const policyTask = distributionPolicy(resources);
       void allTask.catch(() => abort.abort());
       void releaseTask.catch(() => abort.abort());
@@ -1534,6 +1541,8 @@ export function createHarnessInstallations(
                 selected.command,
                 profileHome ??
                   (login.isolatedCodexHome ? join(directory, 'codex-home') : undefined),
+                selected.args,
+                cli?.cwd,
               )
             : 'unknown';
       return {
@@ -1552,7 +1561,7 @@ export function createHarnessInstallations(
         latestVersionIsCached: release?.latestVersionIsCached ?? false,
         canRepair: supported && !selected,
         canUpdate:
-          !!selected &&
+          !!selected?.version &&
           !!release?.release &&
           needsUpdate(selected.version, release.release.version),
         helperFailures: [],

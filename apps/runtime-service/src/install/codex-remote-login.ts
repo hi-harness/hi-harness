@@ -1,3 +1,4 @@
+import { codexAccountEntry, type CodexCommand } from './codex-entry.js';
 import { createBrowserLogin, lockCodexLogin } from './codex-oauth-login.js';
 import { execFile } from 'node:child_process';
 import type { CodexLoginStatus, CodexOAuthRequest, CodexOAuthResult } from '@hi-harness/contracts';
@@ -14,6 +15,7 @@ function runCodexLogout(
   args: string[],
   env: NodeJS.ProcessEnv,
   shell: boolean,
+  cwd?: string,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -21,6 +23,7 @@ function runCodexLogout(
       [...args, 'logout'],
       {
         env,
+        cwd,
         timeout: LOGOUT_TIMEOUT_MS,
         maxBuffer: 32_768,
         windowsHide: true,
@@ -39,7 +42,12 @@ export function createCodexRemoteLogin(options: {
   codexHome?: () => string | undefined;
   invalidate?: () => Promise<void>;
   authTtlMs?: number;
-  checkLoginStatus?: (command: string, home?: string, args?: string[]) => Promise<CodexLoginStatus>;
+  checkLoginStatus?: (
+    command: string,
+    home?: string,
+    args?: string[],
+    cwd?: string,
+  ) => Promise<CodexLoginStatus>;
 }) {
   const authTtlMs = options.authTtlMs ?? AUTH_TTL_MS;
   const checkLoginStatus = options.checkLoginStatus ?? codexLoginStatus;
@@ -56,9 +64,10 @@ export function createCodexRemoteLogin(options: {
     owner: string,
     home = resolveHome(),
     profileId?: string,
+    cli: CodexCommand = {},
   ): Promise<CodexOAuthResult> {
     if (disposed || loggingOut) return { phase: 'failed', error: 'busy' };
-    return browser.run(input, owner, home, profileId);
+    return browser.run(input, owner, home, profileId, cli);
   }
   let disposed = false;
   function resolveHome(): string | undefined {
@@ -70,11 +79,12 @@ export function createCodexRemoteLogin(options: {
 
   async function logout(
     home = resolveHome(),
+    cli: CodexCommand = {},
   ): Promise<{ ok: true; loginStatus: CodexLoginStatus }> {
     if (disposed || browser.active() || loggingOut) throw new Error('codex_oauth_busy');
     loggingOut = true;
     try {
-      const entry = await options.discover();
+      const entry = await codexAccountEntry(cli, options.discover);
       if (!entry) throw new Error('harness_cli_missing');
       const env: NodeJS.ProcessEnv = {
         ...process.env,
@@ -84,14 +94,14 @@ export function createCodexRemoteLogin(options: {
       const shim = windowsShimCommand(entry.command);
       const release = await lockCodexLogin(home);
       try {
-        await runCodexLogout(shim.command, entry.args, env, shim.shell);
+        await runCodexLogout(shim.command, entry.args, env, shim.shell, cli.cwd);
       } catch {
         // `codex logout` may return non-zero if already signed out; verify via status below.
       } finally {
         await release();
       }
       await options.invalidate?.();
-      const loginStatus = await checkLoginStatus(entry.command, home, entry.args);
+      const loginStatus = await checkLoginStatus(entry.command, home, entry.args, cli.cwd);
       if (loginStatus !== 'signedOut') throw new Error('codex_logout_failed');
       return { ok: true, loginStatus };
     } finally {

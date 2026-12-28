@@ -833,6 +833,7 @@ export async function codexLoginStatus(
   path: string,
   home?: string,
   commandArgs: string[] = [],
+  cwd?: string,
 ): Promise<CodexLoginStatus> {
   if (!isAbsolute(path)) return 'unknown';
   return new Promise((resolve) => {
@@ -840,6 +841,7 @@ export async function codexLoginStatus(
       path,
       [...commandArgs, 'login', 'status'],
       {
+        cwd,
         windowsHide: true,
         env: { ...process.env, ...(home ? { CODEX_HOME: home } : {}) },
         timeout: probeTimeout,

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, readFile, mkdir, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codexAuthorization, codexAuthorizationCode } from '@hi-harness/contracts';
@@ -128,5 +128,64 @@ test('host lock, ownership, retry, fixed callback and CLI exit verification', as
       )
     ).phase,
     'signedIn',
+  );
+});
+
+test(
+  'profile commands, arguments and homes stay paired across account operations',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { createHarnessInstallations } = await import('../dist/install/harness-tools.js');
+    const root = await mkdtemp(join(tmpdir(), 'codex-profile-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const installs = createHarnessInstallations(root, root);
+    const manager = createCodexRemoteLogin({
+      discover: async () => assert.fail('unexpected global discovery'),
+    });
+    t.after(() => manager.dispose());
+    const script = join(root, 'cli.cjs');
+    await writeFile(
+      script,
+      `const fs=require('node:fs'),path=require('node:path');
+const home=process.env.CODEX_HOME;
+if(path.basename(home)!==process.argv[2]||path.dirname(process.argv0)!==home)process.exit(2);
+const action=process.argv.slice(3).join(' ');
+fs.appendFileSync(path.join(home,'calls'),action+'\\n');
+if(action==='login status'){console.error('Not logged in');process.exit(1)}
+if(action==='login')require('node:http').createServer().listen(1455,'127.0.0.1',()=>console.error(${JSON.stringify(url)}));`,
+    );
+    for (const id of ['A', 'B']) {
+      const home = join(root, id);
+      await mkdir(home);
+      const command = join(home, 'node');
+      await symlink(process.execPath, command);
+      await symlink(script, join(home, 'wrapper.cjs'));
+      const cli = { command, commandArgs: ['./wrapper.cjs', id], cwd: home };
+      const status = await installs.codexStatus(true, home, cli);
+      assert.equal(status.runningPath, command);
+      assert.equal(status.loginStatus, 'signedOut');
+      const flow = await manager.oauth({ action: 'start' }, 'owner', home, id, cli);
+      assert.equal(flow.phase, 'waiting');
+      assert.equal(
+        (await manager.oauth({ action: 'cancel', flowId: flow.flowId }, 'owner')).phase,
+        'cancelled',
+      );
+      await manager.logout(home, cli);
+      assert.equal(
+        await readFile(join(home, 'calls'), 'utf8'),
+        'login status\nlogin\nlogout\nlogin status\n',
+      );
+    }
+  },
+);
+
+test('unresolved relative commands cannot fall back to an executable on PATH', async () => {
+  const { codexAccountEntry } = await import('../dist/install/codex-entry.js');
+  assert.equal(
+    await codexAccountEntry(
+      { command: './node', searchPath: join(process.execPath, '..') },
+      async () => assert.fail('unexpected discovery'),
+    ),
+    undefined,
   );
 });

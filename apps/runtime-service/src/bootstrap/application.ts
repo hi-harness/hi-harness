@@ -2968,6 +2968,7 @@ async function startWithProvider(
       return (
         (await nativeRuntime?.codexTarget(context, profileId)) ?? {
           profileId: 'codex',
+          cli: {},
           home: installs?.codexHome(),
         }
       );
@@ -2987,11 +2988,9 @@ async function startWithProvider(
         progress: installs.progress,
         cancelInstall: installs.cancelInstall,
         async codexStatus(context, selectedOnly, profileId) {
-          const status = await installs.codexStatus(
-            selectedOnly,
-            localRuntimeMode ? undefined : (await codexTarget(context, profileId)).home,
-          );
-          const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
+          const target = localRuntimeMode ? undefined : await codexTarget(context, profileId);
+          const status = await installs.codexStatus(selectedOnly, target?.home, target?.cli);
+          const active = !target && nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
           const resolved =
             active && active !== status.runningPath
               ? { ...status, pendingPath: status.runningPath, runningPath: active }
@@ -3012,10 +3011,11 @@ async function startWithProvider(
                 // Cancellation releases an existing process; never resolve a newly selected home.
                 if (input.action === 'cancel') return remoteLogin.oauth(input, owner);
                 const target = await codexTarget(context, profileId);
-                return remoteLogin.oauth(input, owner, target.home, target.profileId);
+                return remoteLogin.oauth(input, owner, target.home, target.profileId, target.cli);
               },
               async logoutCodex(context: RequestContext, profileId?: string) {
-                return remoteLogin.logout((await codexTarget(context, profileId)).home);
+                const target = await codexTarget(context, profileId);
+                return remoteLogin.logout(target.home, target.cli);
               },
             }
           : {}),

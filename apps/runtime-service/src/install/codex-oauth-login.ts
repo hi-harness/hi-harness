@@ -1,3 +1,4 @@
+import { codexAccountEntry, type CodexCommand } from './codex-entry.js';
 import { acquireStorageFileLock } from '@hi-harness/fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -52,7 +53,7 @@ function loopback(port: number, path: string, signal: AbortSignal) {
     req.on('error', reject);
   });
 }
-function launch(command: string, args: string[], home?: string) {
+function launch(command: string, args: string[], home?: string, cwd = homedir()) {
   const env = {
     ...process.env,
     ...(home ? { CODEX_HOME: home } : {}),
@@ -63,7 +64,7 @@ function launch(command: string, args: string[], home?: string) {
     DBUS_SESSION_BUS_ADDRESS: '',
   };
   const argv = [...args, 'login'];
-  if (process.platform === 'win32') return spawnWindowsLogin(command, argv, homedir(), env);
+  if (process.platform === 'win32') return spawnWindowsLogin(command, argv, cwd, env);
   // macOS webbrowser can use LaunchServices directly, bypassing BROWSER.
   const mac = process.platform === 'darwin';
   return spawn(
@@ -76,18 +77,23 @@ function launch(command: string, args: string[], home?: string) {
           ...argv,
         ]
       : argv,
-    { env, cwd: homedir(), detached: true, stdio: 'pipe' },
+    { env, cwd, detached: true, stdio: 'pipe' },
   );
 }
 
 export function createBrowserLogin(options: {
   discover(): Promise<{ command: string; args: string[] } | undefined>;
   invalidate: (() => Promise<void>) | undefined;
-  check(command: string, home?: string, args?: string[]): Promise<CodexLoginStatus>;
+  check(command: string, home?: string, args?: string[], cwd?: string): Promise<CodexLoginStatus>;
   ttl: number;
 }) {
   let current: ReturnType<typeof begin> | undefined;
-  function begin(owner: string, home: string | undefined, profileId?: string) {
+  function begin(
+    owner: string,
+    home: string | undefined,
+    profileId: string | undefined,
+    cli: CodexCommand,
+  ) {
     const flowId = randomUUID();
     let result: Result | undefined,
       child: ChildProcess | undefined,
@@ -123,12 +129,12 @@ export function createBrowserLogin(options: {
       }
     }
     async function signIn(home: string | undefined): Promise<Result> {
-      const entry = await options.discover();
+      const entry = await codexAccountEntry(cli, options.discover);
       if (!entry || result) return result ?? failed('start');
       if (!(await portFree())) return failed('codex_oauth_port_busy');
       if (result) return result;
 
-      const proc = (child = launch(entry.command, entry.args, home));
+      const proc = (child = launch(entry.command, entry.args, home, cli.cwd));
       let output = '';
       function read(chunk: Buffer) {
         if (result) return;
@@ -160,7 +166,7 @@ export function createBrowserLogin(options: {
       if (!link) return failed('start');
       // A stale model cache must not suppress the independent CLI status check.
       await options.invalidate?.().catch(() => undefined);
-      const status = await options.check(entry.command, home, entry.args);
+      const status = await options.check(entry.command, home, entry.args, cli.cwd);
       return status === 'chatgpt' || status === 'localChatgpt'
         ? { phase: 'signedIn' }
         : failed('unverified');
@@ -210,10 +216,11 @@ export function createBrowserLogin(options: {
     owner: string,
     home: string | undefined,
     profileId?: string,
+    cli: CodexCommand = {},
   ): Promise<Result> {
     if (input.action === 'start') {
       if (current) return failed('busy');
-      current = begin(owner, home, profileId);
+      current = begin(owner, home, profileId, cli);
       return current.started;
     }
     if (!current || current.owner !== owner || current.flowId !== input.flowId)
