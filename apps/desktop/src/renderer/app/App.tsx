@@ -1392,7 +1392,6 @@ function PersonalAgentApp({
   };
   const channelAuthorization = useChannelAuthorization();
   const gateway = useGateway();
-  const [addingGateway, setAddingGateway] = useState(false);
   const connectionScope = JSON.stringify([
     account.tenantId,
     account.accountId,
@@ -1427,6 +1426,7 @@ function PersonalAgentApp({
   const [archiveRequest, setArchiveRequest] = useState(() =>
     pageFromHash() === 'memory' ? { id: 1, manage: true } : undefined,
   );
+  const [addGateway, setAddGateway] = useState(false);
   const [settingsPage, setSettingsPage] = useState<string | null>(() =>
     isSettingsPage(pageFromHash()) ? pageFromHash() : null,
   );
@@ -1879,7 +1879,6 @@ function PersonalAgentApp({
     if (!chatsPinned && sessionDrawerRef.current?.contains(document.activeElement)) {
       sessionToggleRef.current?.focus();
     }
-    setAddingGateway(false);
     setSettingsPage(null);
     setPage(next);
     if (next === 'todo') setItemsOpened(true);
@@ -1902,6 +1901,7 @@ function PersonalAgentApp({
       setAttentionOpenError('');
       if (next === 'runtime' || (next === 'models' && !configuringGoalModel))
         setMainChatOpened(true);
+      setAddGateway(false);
       setSettingsPage(next);
       setDrawerOverride(undefined);
       history.replaceState(null, '', '#' + next);
@@ -1929,7 +1929,6 @@ function PersonalAgentApp({
   }
   function closeSettings() {
     setOpenCodexRepair(false);
-    setAddingGateway(false);
     setSettingsPage(null);
     history.replaceState(null, '', '#' + page);
   }
@@ -2809,6 +2808,7 @@ function PersonalAgentApp({
       {settingsPage === 'output-rules' && <OutputRulesSettings key={connectionScope} />}
       {settingsPage === 'gateways' && (
         <GatewaySettingsPanel
+          focusAdd={addGateway}
           hasDraft={hasUnsentDraft}
           key={connectionScope}
           status={gateway.status}
@@ -2818,7 +2818,6 @@ function PersonalAgentApp({
           }}
           onModelsChanged={() => setModelSettingsRevision((v) => v + 1)}
           onRemoteModelSaved={(id) => setRemoteModel({ scope: connectionScope, id })}
-          focusAdd={addingGateway}
         />
       )}
       {settingsPage === 'devices' && (
@@ -2861,6 +2860,16 @@ function PersonalAgentApp({
         />
       )}
     </>
+  );
+  const gatewaySwitcher = (
+    <GatewaySwitcher
+      hasDraft={hasUnsentDraft}
+      gateway={gateway}
+      manage={(add) => {
+        navigate('gateways');
+        setAddGateway(add);
+      }}
+    />
   );
   const settingsPlugin = pages.items.find((item) => item.id === settingsPage && item.plugin);
 
@@ -3015,6 +3024,7 @@ function PersonalAgentApp({
                   navigateChatTarget({ kind: 'main' });
               }}
             >
+              {showChatSessions && gatewaySwitcher}
               <button
                 className={'main-chat-card' + (chatTarget.kind === 'main' ? ' selected' : '')}
                 style={mainChatColorStyle(mainChatColor)}
@@ -3044,14 +3054,7 @@ function PersonalAgentApp({
         className="app-main"
         data-gateway-row={page !== 'chat' || chatTarget.kind !== 'main' ? '' : undefined}
       >
-        <GatewaySwitcher
-          hasDraft={hasUnsentDraft}
-          gateway={gateway}
-          manage={(add) => {
-            setAddingGateway(add);
-            navigate('gateways');
-          }}
-        />
+        {!showChatSessions && gatewaySwitcher}
         <InstalledStatus
           warnings={installedStatus?.settingsAvailable ? installedStatus.warnings : []}
           codexWarning={installedStatus?.codexWarning}

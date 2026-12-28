@@ -38,6 +38,15 @@ extension RuntimeConnection {
         _ = try DesktopGateways.save(input: ["id": first.id, "name": "Edited", "url": endpoint, "select": true], in: directory)
         guard let a = DesktopGateways.activeRemoteConfig(in: directory) else { fatalError() }
         precondition(a.config.agentId == "agent-a")
+        let staged = try DesktopGateways.stageSwitch(["id": second.id], saving: false, in: directory, hasLocalRuntime: true)
+        precondition(staged.target?.agentId == "agent-b")
+        precondition(DesktopGateways.activeRemoteConfig(in: directory)?.profile.id == first.id)
+        _ = try DesktopGateways.save(input: ["id": second.id, "name": "Changed", "url": endpoint], in: directory)
+        do {
+            try staged.commit()
+            fatalError("A stale switch must not overwrite updated profiles")
+        } catch let error as BridgeError where error.code == "conflict" {}
+        precondition(DesktopGateways.activeRemoteConfig(in: directory)?.profile.id == first.id)
         let undo = try DesktopGateways.rollback(in: directory)
         try DesktopGateways.select(id: second.id, in: directory, hasLocalRuntime: true)
         guard let b = DesktopGateways.activeRemoteConfig(in: directory) else { fatalError() }

@@ -1,4 +1,6 @@
-import { useGatewayDraftGuard } from './gateway-switcher.js';
+import { SettingsPageActions } from './settings.js';
+import { Icon } from '../../ui/components.js';
+import * as Popover from '@radix-ui/react-popover';
 import { createPortal } from 'react-dom';
 import { useEffect, useState, useRef } from 'react';
 import { Button } from '@heroui/react/button';
@@ -6,7 +8,7 @@ import { Card } from '@heroui/react/card';
 import type { GatewayStatus } from '@hi-harness/contracts';
 import { RemoteSetup } from '../harnesses/remote-setup.js';
 import { desktopBridge } from '../../host/desktop-bridge.js';
-import { t } from '../../i18n/locale.js';
+import { desktopLanguage, t } from '../../i18n/locale.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { ModelSettingsPanel } from '../models/model-settings.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
@@ -19,7 +21,12 @@ import {
   type GatewayListPayload,
   type GatewayTestResult,
 } from '../../host/gateway-state.js';
-import { GatewayTransition, errorLabel } from './gateway-switcher.js';
+import {
+  errorLabel,
+  environments,
+  EnvironmentIcon,
+  useGatewayDraftGuard,
+} from './gateway-switcher.js';
 
 function executorLabel(status: GatewayTestResult['status'], kind: 'codex' | 'antigravity') {
   const ready = status?.[kind === 'codex' ? 'codexReady' : 'antigravityReady'];
@@ -43,6 +50,7 @@ export function GatewaySettingsPanel({
   onRemoteModelSaved?: (id: string) => void;
   focusAdd?: boolean;
 }) {
+  const [showForm, setShowForm] = useState(focusAdd);
   const guard = useGatewayDraftGuard(hasDraft);
   const [models, setModels] = useState(false);
   const diagnosis = useRef<HTMLDivElement>(null);
@@ -65,10 +73,10 @@ export function GatewaySettingsPanel({
   const requests = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
-    if (focusAdd && !loading) focusForm();
-  }, [focusAdd, loading]);
+    if (showForm && !loading) focusForm();
+  }, [showForm, loading]);
   const [busy, setBusy] = useState(false);
-  const [relaunching, setRelaunching] = useState(false);
+
   const [error, setError] = useState<string | null>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -105,6 +113,7 @@ export function GatewaySettingsPanel({
   }, [bridge]);
 
   function resetForm() {
+    setShowForm(false);
     invalidate();
     setEditingId(null);
     setName('');
@@ -116,7 +125,7 @@ export function GatewaySettingsPanel({
 
   function startEdit(item: GatewayListItem) {
     invalidate();
-    focusForm();
+    setShowForm(true);
     setEditingId(item.id);
     setName(item.name);
     setUrl(item.url);
@@ -130,7 +139,7 @@ export function GatewaySettingsPanel({
   const validToken = token
     ? token.trim().length >= 16 && !/[\x00-\x1f\x7f]/.test(token)
     : !!existing && existing.url === normalized;
-  const disabled = busy || testing || relaunching || !normalized || !validToken;
+  const disabled = busy || testing || !normalized || !validToken;
   async function runTest(quick = false) {
     if (!bridge) return;
     const id = ++sequence.current;
@@ -157,26 +166,31 @@ export function GatewaySettingsPanel({
   }
 
   async function saveGateway(connect: boolean) {
-    if (!bridge) return;
+    if (!bridge || busy || guard.pending()) return;
     setBusy(true);
     setError(null);
     try {
-      if (connect && (!(await runTest(true)) || !(await guard.allowRestart()))) return;
-      const result = (await bridge.postMessage({
-        method: 'gatewaySave',
-        ...(editingId ? { id: editingId } : {}),
-        name,
-        url: normalized,
-        ...(token.trim() ? { token: token.trim() } : {}),
-        select: connect,
-      })) as GatewayListPayload & { relaunching?: boolean };
-      if (result.relaunching) {
-        setRelaunching(true);
-        return;
-      }
-      window.dispatchEvent(new Event('hh-gateways-changed'));
-      setData(result);
-      resetForm();
+      const save = async () => {
+        if (connect && (!(await runTest(true)) || !(await guard.confirmDraft()))) return false;
+        const result = (await bridge.postMessage({
+          method: 'gatewaySave',
+          ...(editingId ? { id: editingId } : {}),
+          name,
+          url: normalized,
+          ...(token.trim() ? { token: token.trim() } : {}),
+          select: connect,
+        })) as GatewayListPayload & { switched?: boolean };
+        if (connect) {
+          if (!result.switched) throw Error('unavailable');
+          return true;
+        }
+        window.dispatchEvent(new Event('hh-gateways-changed'));
+        setData(result);
+        resetForm();
+        return false;
+      };
+      if (connect) await guard.run(save);
+      else await save();
     } catch (err) {
       setError(errorLabel(err instanceof Error ? err.message : undefined));
     } finally {
@@ -185,16 +199,18 @@ export function GatewaySettingsPanel({
   }
 
   async function selectGateway(id: string) {
-    if (!bridge) return;
+    if (!bridge || busy || guard.pending()) return;
     setBusy(true);
     setError(null);
     try {
-      if (!data) throw Error('unavailable');
-      if (!(await switchTo(id, data, guard.allowRestart, requests.current?.signal))) {
+      const list = data;
+      if (!list) throw Error('unavailable');
+      if (
+        !(await guard.run(() => switchTo(id, list, guard.confirmDraft, requests.current?.signal)))
+      ) {
         setBusy(false);
         return;
       }
-      setRelaunching(true);
     } catch (err) {
       setError(errorLabel(err instanceof Error ? err.message : undefined));
       setBusy(false);
@@ -225,73 +241,22 @@ export function GatewaySettingsPanel({
       ? 'remote'
       : (liveStatus?.runtimeMode ?? 'local');
 
+  const addAction = !showForm && (
+    <button
+      className="pill gateway-add"
+      disabled={busy || loading}
+      onClick={() => setShowForm(true)}
+    >
+      <Icon name="plus" />
+      {t('settings.gateways.addTitle')}
+    </button>
+  );
   return (
     <section className="page gateway-settings">
       {guard.dialog}
-      {relaunching && <GatewayTransition />}
-      {busy && !testing && !relaunching && (
-        <FeedbackToast>{t('settings.gateways.testing')}</FeedbackToast>
-      )}
+      {guard.loading}
+      {busy && !testing && <FeedbackToast>{t('settings.gateways.testing')}</FeedbackToast>}
       {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
-
-      <Card className="settings-group gateway-current-card">
-        <div className="gateway-header-row">
-          <div className="gateway-header-copy">
-            <h3>{t('settings.gateways.currentTitle')}</h3>
-            <p>
-              {data
-                ? `${data.activeName} · ${data.activeUrl}`
-                : loading
-                  ? t('settings.gateways.loading')
-                  : location.origin}
-            </p>
-          </div>
-          <span className="gateway-badge" data-mode={runtimeMode}>
-            {t(
-              runtimeMode === 'local'
-                ? 'settings.gateways.modeLocal'
-                : 'settings.gateways.modeRemote',
-            )}
-          </span>
-        </div>
-        {liveStatus && runtimeMode === 'remote' && (
-          <p className="gateway-item-url">
-            {t('settings.gateways.statusLine')
-              .replace('{execution}', liveStatus.execution)
-              .replace(
-                '{codexAuth}',
-                liveStatus.capabilities?.codexDeviceAuth
-                  ? t('settings.gateways.supported')
-                  : t('settings.gateways.notSupported'),
-              )}
-          </p>
-        )}
-        {runtimeMode === 'remote' && onCodex && (
-          <>
-            <p className="gateway-item-url">{t('settings.gateways.remoteHint')}</p>
-            <div className="gateway-form-actions">
-              {liveStatus?.capabilities?.codexDeviceAuth && (
-                <Button size="sm" variant="outline" onPress={onCodex}>
-                  {t('settings.gateways.checkCodex')}
-                </Button>
-              )}
-              {liveStatus?.capabilities?.modelProviders && (
-                <Button size="sm" variant="outline" onPress={() => setModels(true)}>
-                  {t('settings.nav.models')}
-                </Button>
-              )}
-            </div>
-            {liveStatus?.capabilities?.codexDeviceAuth && (
-              <RemoteSetup
-                onReady={(_, id) => {
-                  if (id) onRemoteModelSaved?.(id);
-                  onModelsChanged?.();
-                }}
-              />
-            )}
-          </>
-        )}
-      </Card>
 
       <OverlayPresence>
         {models && onModelsChanged && (
@@ -306,232 +271,270 @@ export function GatewaySettingsPanel({
         <FeedbackToast>{t('settings.gateways.desktopOnly')}</FeedbackToast>
       ) : (
         <>
-          <Card className="settings-group gateway-list-card">
-            <div className="gateway-header-copy">
-              <h3>{t('settings.gateways.savedTitle')}</h3>
-              <p>{t('settings.gateways.savedHint')}</p>
-            </div>
-            <div className="gateway-list">
-              {data?.hasLocalRuntime && (
-                <div className="gateway-item" data-active={data.activeId === 'local'}>
-                  <div className="gateway-item-meta">
-                    <div className="gateway-item-title">
-                      <span>{t('settings.gateways.localName')}</span>
-                      {data.activeId === 'local' && (
-                        <span className="gateway-badge" data-mode="local">
-                          {t('settings.gateways.active')}
+          {hasDraft ? (
+            <SettingsPageActions>{addAction}</SettingsPageActions>
+          ) : (
+            !showForm && addAction
+          )}
+          {!showForm && (
+            <>
+              <div className="gateway-explanation">
+                {t('settings.gateways.savedHint')}
+                <br />
+                {t('settings.gateways.isolation')}
+              </div>
+              <div className="gateway-list">
+                {loading && <p>{t('settings.gateways.loading')}</p>}
+                {data &&
+                  environments(data).map((item) => (
+                    <div key={item.id} className="gateway-item">
+                      <EnvironmentIcon local={item.id === 'local'} />
+                      <div className="gateway-item-meta">
+                        <div className="gateway-item-title">
+                          <span>{item.name}</span>
+                        </div>
+                        <span className="gateway-item-url" title={item.url}>
+                          {item.id === 'local' ? item.url : item.url.replace(/^https?:\/\//, '')}
                         </span>
-                      )}
+                      </div>
+                      <div className="gateway-item-actions">
+                        {item.isActive ? (
+                          <span className="gateway-current">{t('settings.gateways.active')}</span>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            isDisabled={busy}
+                            onPress={() => void selectGateway(item.id)}
+                          >
+                            {t('settings.gateways.switch')}
+                          </Button>
+                        )}
+                        {item.id !== 'local' && item.id !== 'connection' && (
+                          <Popover.Root>
+                            <Popover.Trigger
+                              className="gateway-more"
+                              disabled={busy}
+                              aria-label={t('settings.gateways.manage') + ' · ' + item.name}
+                            >
+                              <Icon name="more" />
+                            </Popover.Trigger>
+                            <Popover.Content
+                              className="gateway-actions-menu"
+                              align="end"
+                              sideOffset={4}
+                            >
+                              <Popover.Close onClick={() => startEdit(item)}>
+                                {t('settings.gateways.edit')}
+                              </Popover.Close>
+                              <Popover.Close
+                                disabled={item.isActive}
+                                onClick={() => void deleteGateway(item.id)}
+                              >
+                                {t('settings.gateways.delete')}
+                              </Popover.Close>
+                            </Popover.Content>
+                          </Popover.Root>
+                        )}
+                      </div>
                     </div>
-                    <span className="gateway-item-url">
-                      {t('settings.gateways.localDescription')}
-                    </span>
-                  </div>
-                  <div className="gateway-item-actions">
-                    {data.activeId !== 'local' && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        isDisabled={testing || busy || relaunching}
-                        onPress={() => void selectGateway('local')}
-                      >
-                        {t('settings.gateways.switch')}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {data?.items.map((item) => (
-                <div key={item.id} className="gateway-item" data-active={item.isActive}>
-                  <div className="gateway-item-meta">
-                    <div className="gateway-item-title">
-                      <span>{item.name}</span>
-                      {item.isActive && (
-                        <span className="gateway-badge" data-mode="remote">
-                          {t('settings.gateways.active')}
-                        </span>
-                      )}
-                    </div>
-                    <span className="gateway-item-url">{item.url}</span>
-                  </div>
-                  <div className="gateway-item-actions">
-                    {!item.isActive && (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        isDisabled={testing || busy || relaunching}
-                        onPress={() => void selectGateway(item.id)}
-                      >
-                        {t('settings.gateways.switch')}
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      isDisabled={testing || busy || relaunching}
-                      onPress={() => startEdit(item)}
-                    >
-                      {t('settings.gateways.edit')}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      isDisabled={testing || busy || relaunching || item.isActive}
-                      onPress={() => void deleteGateway(item.id)}
-                    >
-                      {t('settings.gateways.delete')}
-                    </Button>
-                  </div>
-                </div>
-              ))}
-
-              {data && !data.hasLocalRuntime && data.items.length === 0 && (
-                <p className="gateway-item-url">{t('settings.gateways.empty')}</p>
-              )}
-            </div>
-          </Card>
-
-          <Card className="settings-group gateway-form-card">
-            <div className="gateway-header-copy">
-              <h3>{t(editingId ? 'settings.gateways.editTitle' : 'settings.gateways.addTitle')}</h3>
-              <p>{t('settings.gateways.addHint')}</p>
-            </div>
-            <div className="gateway-form">
-              <label className="gateway-field">
-                <span>{t('settings.gateways.fieldName')}</span>
-                <input
-                  disabled={busy || relaunching}
-                  type="text"
-                  value={name}
-                  placeholder={t('settings.gateways.placeholderName')}
-                  onChange={(event) => setName(event.target.value)}
-                />
-              </label>
-              <label className="gateway-field">
-                <span>{t('settings.gateways.fieldUrl')}</span>
-                <input
-                  disabled={busy || relaunching}
-                  type="url"
-                  ref={address}
-                  aria-invalid={!!url && !normalized}
-                  onBlur={() => {
-                    if (normalized) setUrl(normalized);
-                  }}
-                  value={url}
-                  placeholder="http://sandbox.local:8080"
-                  onChange={(event) => {
-                    invalidate();
-                    setUrl(event.target.value);
-                  }}
-                />
-                {!!url && !normalized && (
-                  <span role="alert">{errorLabel('invalid_gateway_url')}</span>
-                )}
-              </label>
-              <label className="gateway-field">
-                <span>{t('settings.gateways.fieldToken')}</span>
-                <input
-                  disabled={busy || relaunching}
-                  autoComplete="new-password"
-                  type="password"
-                  value={token}
-                  placeholder={
-                    editingId && normalized === existing?.url
-                      ? t('settings.gateways.placeholderTokenKeep')
-                      : t('settings.gateways.placeholderToken')
-                  }
-                  onChange={(event) => {
-                    invalidate();
-                    setToken(event.target.value);
-                  }}
-                />
-              </label>
-
-              {existing && normalized && existing.url !== normalized && !token && (
-                <small role="alert">{t('settings.gateways.newKey')}</small>
-              )}
-              {!!token && !validToken && <small role="alert">{errorLabel('invalid_token')}</small>}
-              {testResult && (
-                <div role="status" className="gateway-test-result" data-ok={testResult.ok}>
-                  {testResult.ok ? (
-                    <>
-                      <strong>
-                        {t('settings.gateways.testSuccess').replace(
-                          '{latency}',
-                          String(testResult.latencyMs ?? '—'),
-                        )}{' '}
-                        · HTTP + WS
-                      </strong>
-                      <span>
-                        {testResult.status?.runtimeMode === 'remote'
-                          ? t('settings.gateways.remote')
-                          : testResult.status?.runtimeMode === 'local'
-                            ? t('settings.gateways.local')
-                            : '—'}{' '}
-                        · API v{testResult.status?.protocolVersion ?? '—'}
-                      </span>
-                      <span>
-                        Codex · {executorLabel(testResult.status, 'codex')}　Antigravity ·{' '}
-                        {executorLabel(testResult.status, 'antigravity')}
-                      </span>
-                      {testResult.status?.loginRequired && (
-                        <span>Codex · {t('settings.gateways.needLogin')}</span>
-                      )}
-                      {testResult.status?.modelsConfigured === false && (
-                        <span>{t('settings.gateways.needModel')}</span>
-                      )}
-                    </>
-                  ) : (
-                    errorLabel(testResult.error)
-                  )}
-                </div>
-              )}
-
-              <div ref={diagnosis} className="gateway-form-actions">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  isDisabled={disabled}
-                  onPress={() => void runTest()}
-                >
-                  {t(
-                    testing
-                      ? 'settings.gateways.testing'
-                      : testResult && !testResult.ok
-                        ? 'settings.gateways.retry'
-                        : 'settings.gateways.test',
-                  )}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  isDisabled={disabled || !!existing?.isActive}
-                  onPress={() => void saveGateway(false)}
-                >
-                  {t('settings.gateways.saveOnly')}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  isDisabled={disabled}
-                  onPress={() => void saveGateway(true)}
-                >
-                  {t('settings.gateways.saveAndConnect')}
-                </Button>
-                {editingId && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    isDisabled={testing || busy || relaunching}
-                    onPress={resetForm}
-                  >
-                    {t('settings.gateways.cancelEdit')}
-                  </Button>
+                  ))}
+                {data && !environments(data).length && (
+                  <p className="gateway-item-url">{t('settings.gateways.empty')}</p>
                 )}
               </div>
-            </div>
-          </Card>
+            </>
+          )}
+          {data?.activeId && runtimeMode === 'remote' && onCodex && !showForm && (
+            <Card className="settings-group gateway-current-card">
+              {liveStatus && runtimeMode === 'remote' && (
+                <p className="gateway-item-url">
+                  {t('settings.gateways.statusLine')
+                    .replace('{execution}', liveStatus.execution)
+                    .replace(
+                      '{codexAuth}',
+                      liveStatus.capabilities?.codexDeviceAuth
+                        ? t('settings.gateways.supported')
+                        : t('settings.gateways.notSupported'),
+                    )}
+                </p>
+              )}
+              {runtimeMode === 'remote' && onCodex && (
+                <>
+                  <p className="gateway-item-url">{t('settings.gateways.remoteHint')}</p>
+                  <div className="gateway-form-actions">
+                    {liveStatus?.capabilities?.codexDeviceAuth && (
+                      <Button size="sm" variant="outline" onPress={onCodex}>
+                        {t('settings.gateways.checkCodex')}
+                      </Button>
+                    )}
+                    {liveStatus?.capabilities?.modelProviders && (
+                      <Button size="sm" variant="outline" onPress={() => setModels(true)}>
+                        {t('settings.nav.models')}
+                      </Button>
+                    )}
+                  </div>
+                  {liveStatus?.capabilities?.codexDeviceAuth && (
+                    <RemoteSetup
+                      onReady={(_, id) => {
+                        if (id) onRemoteModelSaved?.(id);
+                        onModelsChanged?.();
+                      }}
+                    />
+                  )}
+                </>
+              )}
+            </Card>
+          )}
+
+          {showForm && (
+            <Card className="settings-group gateway-form-card">
+              <div className="gateway-header-copy">
+                <h3>
+                  {t(editingId ? 'settings.gateways.editTitle' : 'settings.gateways.addTitle')}
+                </h3>
+                <p>{t('settings.gateways.addHint')}</p>
+              </div>
+              <div className="gateway-form">
+                <label className="gateway-field">
+                  <span>{t('settings.gateways.fieldName')}</span>
+                  <input
+                    disabled={busy}
+                    type="text"
+                    value={name}
+                    placeholder={t('settings.gateways.placeholderName')}
+                    onChange={(event) => setName(event.target.value)}
+                  />
+                </label>
+                <label className="gateway-field">
+                  <span>{t('settings.gateways.fieldUrl')}</span>
+                  <input
+                    disabled={busy}
+                    type="url"
+                    ref={address}
+                    aria-invalid={!!url && !normalized}
+                    onBlur={() => {
+                      if (normalized) setUrl(normalized);
+                    }}
+                    value={url}
+                    placeholder="http://sandbox.local:8080"
+                    onChange={(event) => {
+                      invalidate();
+                      setUrl(event.target.value);
+                    }}
+                  />
+                  {!!url && !normalized && (
+                    <span role="alert">{errorLabel('invalid_gateway_url')}</span>
+                  )}
+                </label>
+                <label className="gateway-field">
+                  <span>{t('settings.gateways.fieldToken')}</span>
+                  <input
+                    disabled={busy}
+                    autoComplete="new-password"
+                    type="password"
+                    onCopy={(e) => e.preventDefault()}
+                    onCut={(e) => e.preventDefault()}
+                    value={token}
+                    placeholder={
+                      editingId && normalized === existing?.url
+                        ? t('settings.gateways.placeholderTokenKeep')
+                        : t('settings.gateways.placeholderToken')
+                    }
+                    onChange={(event) => {
+                      invalidate();
+                      setToken(event.target.value);
+                    }}
+                  />
+                </label>
+
+                {existing && normalized && existing.url !== normalized && !token && (
+                  <small role="alert">{t('settings.gateways.newKey')}</small>
+                )}
+                {!!token && !validToken && (
+                  <small role="alert">{errorLabel('invalid_token')}</small>
+                )}
+                {testResult && (
+                  <div role="status" className="gateway-test-result" data-ok={testResult.ok}>
+                    {testResult.ok ? (
+                      <>
+                        <strong>
+                          {t('settings.gateways.testSuccess').replace(
+                            '{latency}',
+                            String(testResult.latencyMs ?? '—'),
+                          )}{' '}
+                          · HTTP + WS
+                        </strong>
+                        <span>
+                          {testResult.status?.runtimeMode === 'remote'
+                            ? t('settings.gateways.remote')
+                            : testResult.status?.runtimeMode === 'local'
+                              ? t('settings.gateways.local')
+                              : '—'}{' '}
+                          · API v{testResult.status?.protocolVersion ?? '—'}
+                        </span>
+                        <span>
+                          Codex · {executorLabel(testResult.status, 'codex')}　Antigravity ·{' '}
+                          {executorLabel(testResult.status, 'antigravity')}
+                        </span>
+                        {testResult.status?.loginRequired && (
+                          <span>Codex · {t('settings.gateways.needLogin')}</span>
+                        )}
+                        {testResult.status?.modelsConfigured === false && (
+                          <span>{t('settings.gateways.needModel')}</span>
+                        )}
+                      </>
+                    ) : (
+                      errorLabel(testResult.error)
+                    )}
+                  </div>
+                )}
+
+                <div ref={diagnosis} className="gateway-form-actions">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    isDisabled={disabled}
+                    onPress={() => void runTest()}
+                  >
+                    {t(
+                      testing
+                        ? 'settings.gateways.testing'
+                        : testResult && !testResult.ok
+                          ? 'settings.gateways.retry'
+                          : 'settings.gateways.test',
+                    )}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    isDisabled={disabled || !!existing?.isActive}
+                    onPress={() => void saveGateway(false)}
+                  >
+                    {t('settings.gateways.saveOnly')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    isDisabled={disabled}
+                    onPress={() => void saveGateway(true)}
+                  >
+                    {t('settings.gateways.saveAndConnect')}
+                  </Button>
+                  {showForm && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      isDisabled={testing || busy}
+                      onPress={resetForm}
+                    >
+                      {t('desktop.action.cancel')}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </Card>
+          )}
         </>
       )}
     </section>
@@ -567,5 +570,57 @@ export function GatewayRecovery() {
           document.body,
         )}
     </>
+  );
+}
+
+export function DisconnectedDesktop() {
+  const [settings, setSettings] = useState(false);
+  const [add, setAdd] = useState(false);
+  const zh = desktopLanguage() === 'zh-CN';
+  const label = t('settings.nav.gateways');
+  return (
+    <main className="gateway-home">
+      <header>
+        <strong>hi harness</strong>
+        <Button
+          variant="outline"
+          onPress={() => {
+            setAdd(false);
+            setSettings(!settings);
+          }}
+        >
+          {settings ? t('settings.gateways.close') : label}
+        </Button>
+      </header>
+      {settings ? (
+        <div className="gateway-preferences">
+          <h2>{label}</h2>
+          <GatewaySettingsPanel focusAdd={add} />
+        </div>
+      ) : (
+        <div className="gateway-welcome">
+          <h1>{zh ? '欢迎使用 hi harness' : 'Welcome to hi harness'}</h1>
+          <p>
+            {zh
+              ? '连接远端环境后，即可开始对话和运行任务。'
+              : 'This client is offline. Connect a server to start conversations and run tasks.'}
+          </p>
+          <Button
+            onPress={() => {
+              setAdd(true);
+              setSettings(true);
+            }}
+          >
+            {t('settings.gateways.addTitle')}
+          </Button>
+          <Button
+            variant="ghost"
+            onPress={() => void desktopBridge()?.postMessage({ method: 'chooseConnectionFile' })}
+          >
+            {zh ? '选择连接文件…' : 'Choose connection file…'}
+          </Button>
+        </div>
+      )}
+    </main>
   );
 }

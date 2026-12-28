@@ -42,7 +42,7 @@ export type GatewayTestResult = {
 export async function selectGateway(
   id: string,
   list: GatewayListPayload,
-  allowRestart: () => Promise<boolean>,
+  confirmDraft: () => Promise<boolean>,
   signal?: AbortSignal,
 ) {
   const bridge = desktopBridge();
@@ -58,12 +58,12 @@ export async function selectGateway(
     if (!result.ok) throw Error(result.error);
   }
   signal?.throwIfAborted();
-  if (!(await allowRestart())) return false;
+  if (!(await confirmDraft())) return false;
   signal?.throwIfAborted();
   const result = (await bridge.postMessage({ method: 'gatewaySelect', id })) as {
-    relaunching?: boolean;
+    switched?: boolean;
   };
-  if (!result.relaunching) throw Error('unavailable');
+  if (!result.switched) throw Error('unavailable');
   return true;
 }
 export function useGateway() {

@@ -31,7 +31,7 @@ func normalizeGatewayURL(_ raw: String) throws -> String {
     return result
 }
 
-struct SavedGatewayProfile: Codable {
+struct SavedGatewayProfile: Codable, Equatable {
     let id: String
     var name: String
     var url: String
@@ -41,7 +41,7 @@ struct SavedGatewayProfile: Codable {
     var updatedAt: String
 }
 
-private struct GatewayRegistryFile: Codable {
+private struct GatewayRegistryFile: Codable, Equatable {
     var version: Int = 1
     var activeId: String?
     var items: [SavedGatewayProfile] = []
@@ -164,19 +164,23 @@ enum DesktopGateways {
 
     static func list(
         in directory: URL,
-        currentConfig: CollectorConfig,
+        currentConfig: CollectorConfig?,
         hasLocalRuntime: Bool,
         connectionOverride: Bool
     ) throws -> [String: Any] {
         let store = try loadStoreStrict(in: directory)
-        let matched = store.items.first {
+        let matched = currentConfig.flatMap { currentConfig in store.items.first {
             $0.id == store.activeId && $0.url == currentConfig.url && $0.token == currentConfig.token && $0.agentId == currentConfig.agentId
-        }
+        } }
         let activeId: String
         let activeName: String
-        if connectionOverride {
+        let activeUrl = currentConfig?.url ?? ""
+        if currentConfig == nil {
+            activeId = ""
+            activeName = ""
+        } else if connectionOverride {
             activeId = "connection"
-            activeName = (URL(string: currentConfig.url)?.host ?? currentConfig.url)
+            activeName = (URL(string: activeUrl)?.host ?? activeUrl)
         } else if let matched {
             activeId = matched.id
             activeName = matched.name
@@ -185,7 +189,7 @@ enum DesktopGateways {
             activeName = DesktopLanguage.text("本机 Gateway", "Local Gateway")
         } else {
             activeId = "connection"
-            activeName = URL(string: currentConfig.url)?.host ?? currentConfig.url
+            activeName = URL(string: activeUrl)?.host ?? activeUrl
         }
         let items: [[String: Any]] = store.items.map { item in
             var entry: [String: Any] = [
@@ -202,7 +206,7 @@ enum DesktopGateways {
         return [
             "activeId": activeId,
             "activeName": activeName,
-            "activeUrl": currentConfig.url,
+            "activeUrl": activeUrl,
             "hasLocalRuntime": hasLocalRuntime,
             "connectionOverride": connectionOverride,
             "items": items,
@@ -333,13 +337,19 @@ enum DesktopGateways {
     }
 
     static func save(input: [String: Any], in directory: URL) throws -> (id: String, selected: Bool) {
+        var store = try loadStoreStrict(in: directory)
+        let result = try edit(input, store: &store)
+        try saveStore(store, in: directory)
+        return result
+    }
+
+    private static func edit(_ input: [String: Any], store: inout GatewayRegistryFile) throws -> (id: String, selected: Bool) {
         let rawName = (input["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let rawUrl = (input["url"] as? String) ?? ""
         let normalizedUrl = try normalizeGatewayURL(rawUrl)
         let name = rawName.isEmpty ? (URL(string: normalizedUrl)?.host ?? normalizedUrl) : String(rawName.prefix(80))
         let providedToken = (input["token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let agentId = try validateAgentId(input["agentId"] as? String)
-        var store = try loadStoreStrict(in: directory)
         let now = iso.string(from: Date())
         let id = (input["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let targetId: String
@@ -382,7 +392,6 @@ enum DesktopGateways {
         }
         let select = input["select"] as? Bool ?? false
         if select { store.activeId = targetId }
-        try saveStore(store, in: directory)
         return (targetId, select)
     }
 
@@ -413,81 +422,38 @@ enum DesktopGateways {
         try saveStore(store, in: directory)
     }
 
-    static func relaunchArgumentsForSwitch(_ rawArguments: [String]) -> [String] {
-        var result: [String] = []
-        var i = 0
-        while i < rawArguments.count {
-            let arg = rawArguments[i]
-            if arg == "--connection" || arg == "--config" {
-                i += 2
-                continue
-            }
-            if arg.hasPrefix("--connection=") || arg.hasPrefix("--config=") {
-                i += 1
-                continue
-            }
-            result.append(arg)
-            i += 1
+    // Stage edits in memory. A failed or stale probe must never change the active profile.
+    static func stageSwitch(_ input: [String: Any], saving: Bool, in directory: URL, hasLocalRuntime: Bool)
+        throws -> (target: CollectorConfig?, id: String, commit: () throws -> Void) {
+        let previous = try loadStoreStrict(in: directory)
+        var next = previous
+        let id: String
+        if saving {
+            id = try edit(input, store: &next).id
+        } else {
+            guard let selection = input["id"] as? String, !selection.isEmpty else { throw BridgeError(code: "invalid_request") }
+            id = selection
         }
-        return result
+        let target: CollectorConfig?
+        if id == localId {
+            guard hasLocalRuntime else { throw BridgeError(code: "unavailable") }
+            target = nil
+            next.activeId = nil
+        } else {
+            guard let profile = next.items.first(where: { $0.id == id }) else { throw BridgeError(code: "not_found") }
+            target = try configuration(for: profile, in: directory)
+            next.activeId = id
+        }
+        return (target, id, {
+            guard try loadStoreStrict(in: directory) == previous else { throw BridgeError(code: "conflict") }
+            try saveStore(next, in: directory)
+        })
     }
 
-    @MainActor
-    static func promptInitialGateway(in directory: URL) -> (config: CollectorConfig?, chooseFile: Bool) {
-        let alert = NSAlert()
-        alert.messageText = DesktopLanguage.text("连接到 hi harness Gateway", "Connect to hi harness Gateway")
-        alert.informativeText = DesktopLanguage.text(
-            "输入远端 Docker 或局域网 Gateway 地址和访问密钥，即可直接连接并配置使用。",
-            "Enter the URL and access token of your Docker or LAN Gateway to connect directly."
-        )
-        alert.addButton(withTitle: DesktopLanguage.text("连接", "Connect"))
-        alert.addButton(withTitle: DesktopLanguage.text("选择连接文件…", "Choose File…"))
-        alert.addButton(withTitle: DesktopLanguage.text("取消", "Cancel"))
-
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 112))
-        let nameField = NSTextField(frame: NSRect(x: 0, y: 82, width: 380, height: 24))
-        nameField.placeholderString = DesktopLanguage.text("名称（例如：云端 Sandbox）", "Name (e.g. Cloud Sandbox)")
-        let urlField = NSTextField(frame: NSRect(x: 0, y: 46, width: 380, height: 24))
-        urlField.placeholderString = "http://10.x.x.x:8080 or https://..."
-        let tokenField = NSSecureTextField(frame: NSRect(x: 0, y: 10, width: 380, height: 24))
-        tokenField.placeholderString = DesktopLanguage.text("访问密钥 (HH_API_TOKEN)", "Access Token (HH_API_TOKEN)")
-        container.addSubview(nameField)
-        container.addSubview(urlField)
-        container.addSubview(tokenField)
-        alert.accessoryView = container
-
-        let response = alert.runModal()
-        if response == .alertSecondButtonReturn {
-            return (nil, true)
-        }
-        guard response == .alertFirstButtonReturn else {
-            return (nil, false)
-        }
-        do {
-            let saved = try save(
-                input: [
-                    "name": nameField.stringValue,
-                    "url": urlField.stringValue,
-                    "token": tokenField.stringValue,
-                    "select": true,
-                ],
-                in: directory
-            )
-            if let active = activeRemoteConfig(in: directory), active.profile.id == saved.id {
-                return (active.config, false)
-            }
-        } catch {
-            let err = NSAlert()
-            err.alertStyle = .warning
-            err.messageText = DesktopLanguage.text("连接配置无效", "Invalid Gateway configuration")
-            err.informativeText = DesktopLanguage.text(
-                "请检查地址格式（支持 https:// 及局域网/私网 http://）与至少 16 位的访问密钥。",
-                "Check the URL (https:// or private/LAN http://) and access token (at least 16 characters)."
-            )
-            err.addButton(withTitle: DesktopLanguage.text("重试", "Try Again"))
-            err.runModal()
-            return promptInitialGateway(in: directory)
-        }
-        return (nil, false)
+    static func verify(_ target: CollectorConfig, in directory: URL, transport: LocalTransport) async throws {
+        var probe: [String: Any] = ["url": target.url, "token": target.token, "quick": true]
+        probe["agentId"] = target.agentId
+        let result = try await test(input: probe, in: directory, transport: transport)
+        guard result["ok"] as? Bool == true else { throw BridgeError(code: result["error"] as? String ?? "unreachable") }
     }
 }

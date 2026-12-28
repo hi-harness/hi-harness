@@ -168,6 +168,7 @@ struct Receipt: Decodable { let eventId: String; let status: String }
 @main struct CollectorApp {
     @MainActor static var petAppLink: DesktopPetAppLink?
     @MainActor static var desktop: DesktopWindow?
+    @MainActor static var disconnected: DisconnectedDesktop?
     #if !HH_STANDALONE_CLIENT
     @MainActor static var installed: InstalledApplication?
     #endif
@@ -270,25 +271,14 @@ struct Receipt: Decodable { let eventId: String; let status: String }
             configPath = nil
         } else if legacyConfig == nil && (descriptor != nil || configPath == nil) {
             app.setActivationPolicy(.regular)
-            if descriptor == nil {
-                let prompt = DesktopGateways.promptInitialGateway(in: gatewayDataDirectory)
-                if let created = prompt.config {
-                    preloadedGatewayConfig = created
-                    configPath = nil
-                } else if prompt.chooseFile {
-                    let panel = NSOpenPanel()
-                    panel.prompt = DesktopLanguage.text("连接", "Connect")
-                    panel.message = DesktopLanguage.text("选择 Runtime 发行提供的连接文件。", "Choose the connection file for your Runtime service.")
-                    panel.canChooseDirectories = false
-                    guard panel.runModal() == .OK, let file = panel.url else { return }
-                    descriptor = file.path
-                    configPath = descriptor
-                } else {
-                    return
-                }
-            } else {
-                configPath = descriptor
+            guard let descriptor else {
+                let home = DisconnectedDesktop(directory: gatewayDataDirectory)
+                disconnected = home
+                home.show()
+                app.run()
+                return
             }
+            configPath = descriptor
         } else {
             descriptor = nil
             app.setActivationPolicy(.accessory)

@@ -105,6 +105,7 @@ private final class DesktopTitlebarDragView: NSView {
     var onSettings: (() -> Void)?
     var storageDirectory: URL?
     var gatewayDirectory: URL?
+    var localGatewayConfig: CollectorConfig?
     var hasLocalRuntime = false
     var usesBundledRuntime = false
     var localDevelopmentConnection = false
@@ -314,6 +315,42 @@ private final class DesktopTitlebarDragView: NSView {
         webView?.evaluateJavaScript("window.dispatchEvent(new Event('hh-wake'))")
     }
     private var switchingGateway = false
+    private var gatewayLoad: ((Bool) -> Void)?
+    // Keep the source view (including any draft) above the candidate until it can paint.
+    func presentGateway(in original: NSWindow, commit: () throws -> Void) async throws {
+        guard let old = original.contentView else { throw BridgeError(code: "unavailable") }
+        let delegate = original.delegate
+        let menu = NSApp.mainMenu
+        let previousUpdate = updates?.onChange
+        let ready = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            gatewayLoad = { [weak self] success in
+                self?.gatewayLoad = nil
+                continuation.resume(returning: success)
+            }
+            show(reusing: original)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(15))
+                self?.gatewayLoad?(false)
+            }
+        }
+        do {
+            guard ready, !DesktopRelaunch.pending, let webView else { throw BridgeError(code: "unavailable") }
+            try commit()
+            webView.evaluateJavaScript("window.dispatchEvent(new Event('hh-gateways-changed'))", completionHandler: nil)
+            let reveal = onLaunchContentReady
+            onLaunchContentReady = nil
+            reveal?(original)
+        } catch {
+            onLaunchContentReady = nil
+            retireGateway()
+            old.removeFromSuperview()
+            original.contentView = old
+            original.delegate = delegate
+            NSApp.mainMenu = menu
+            updates?.onChange = previousUpdate
+            throw error
+        }
+    }
     private func webConfiguration() -> WKWebViewConfiguration {
         let settings = WKWebViewConfiguration()
         // Keep existing local preferences. Remote services never share a cookie or storage partition.
@@ -721,9 +758,11 @@ private final class DesktopTitlebarDragView: NSView {
         webContentRecovery.finished(navigation, failed: false)
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        gatewayLoad?(false)
         webContentRecovery.finished(navigation, failed: true)
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        gatewayLoad?(false)
         webContentRecovery.finished(navigation, failed: true)
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -1195,6 +1234,7 @@ private final class DesktopTitlebarDragView: NSView {
             return NSNull()
         }
         if method == "launchContentReady" {
+            if let gatewayLoad { gatewayLoad(true); return NSNull() }
             let show = onLaunchContentReady
             onLaunchContentReady = nil
             show?(window)
@@ -1226,8 +1266,14 @@ private final class DesktopTitlebarDragView: NSView {
         }
         if DesktopGateways.methods.contains(method) {
             guard let dir = gatewayDirectory ?? storageDirectory else { throw BridgeError(code: "unavailable") }
+            let switching = DesktopGateways.isSwitch(method, input)
+            if switching {
+                guard gatewayLoad == nil else { throw BridgeError(code: "conflict") }
+                switchingGateway = true
+            }
+            defer { if switching && webView != nil { switchingGateway = false } }
             return try await DesktopGateways.perform(method, input, directory: dir, config: config, transport: transport,
-                hasLocalRuntime: hasLocalRuntime, connectionOverride: connectionOverride, restart: prepareAndTriggerGatewaySwitch)
+                hasLocalRuntime: hasLocalRuntime, connectionOverride: connectionOverride, activate: switchGateway)
         }
         if method == "account" { return try await account(input) }
         if ["chatSyncClose", "chatSyncPing"].contains(method) == false {
@@ -1847,6 +1893,7 @@ private final class DesktopTitlebarDragView: NSView {
     private func account(_ input: [String: Any]) async throws -> Any {
         let previous = identity.revision
         let result = try await accounts.perform(input)
+        guard webView != nil else { throw BridgeError(code: "identity_changed") }
         if previous != identity.revision {
             computerUse.close()
             deviceAccess.lock()
@@ -1881,33 +1928,44 @@ private final class DesktopTitlebarDragView: NSView {
         }
         return result
     }
-    private func prepareAndTriggerGatewaySwitch(undo: @escaping () throws -> Void) throws {
-        let args = DesktopGateways.relaunchArgumentsForSwitch(Array(CommandLine.arguments.dropFirst()))
-        do {
-            guard try DesktopRelaunch.prepare(arguments: args) else { throw BridgeError(code: "conflict") }
-        } catch {
-            try undo()
-            throw error
+    private func switchGateway(_ target: CollectorConfig?, commit: () throws -> Void) async throws {
+        #if !HH_STANDALONE_CLIENT
+        if let installed = CollectorApp.installed {
+            try await installed.switchGateway(target, from: self, window: window, commit: commit)
+            return
         }
+        #endif
+        guard let destination = target ?? localGatewayConfig, let directory = gatewayDirectory ?? storageDirectory else {
+            throw BridgeError(code: "unavailable")
+        }
+        if target == nil { try await DesktopGateways.verify(destination, in: directory, transport: transport) }
+        let next = DesktopWindow(config: destination, location: location, initialPage: "chat", collectNotifications: false)
+        next.gatewayDirectory = directory
+        next.hasLocalRuntime = hasLocalRuntime
+        next.localGatewayConfig = localGatewayConfig
+        next.localDevelopmentConnection = target == nil
+        if target == nil { next.storageDirectory = directory }
+        guard !DesktopRelaunch.pending, webView != nil else { throw BridgeError(code: "conflict") }
+        try await next.presentGateway(in: window, commit: commit)
+        retireGateway()
+        CollectorApp.desktop = next
+        NSApp.delegate = next
+    }
+
+    func retireGateway() {
         switchingGateway = true
-        sync.close()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        breadcrumbFlush?.cancel()
+        onDiagnosticSessionChanged = nil
+        onMonitoring = nil
+        accounts.cancelLogin()
+        collector.cancel()
+        closeSync()
         transport.invalidateAndCancel()
-        cancelAssets()
-        Task {
-            #if !HH_STANDALONE_CLIENT
-            if let installed = CollectorApp.installed {
-                await installed.restartForLanguage()
-                if !installed.quitting {
-                    do { try undo() } catch { NSLog("Gateway rollback failed") }
-                    switchingGateway = false
-                    webView?.reload()
-                }
-                return
-            }
-            #endif
-            await egoLite.waitForInstallation()
-            NSApp.terminate(nil)
-        }
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "hh", contentWorld: .page)
+        webView?.navigationDelegate = nil
+        webView?.uiDelegate = nil
+        webView = nil
     }
     func request(_ path: String, post: Bool = false, body: Any? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> Any {
         try await accounts.request(path, post: post, body: body, credential: credential, anonymous: anonymous)
@@ -1945,9 +2003,13 @@ struct BridgeError: Error { let code: String }
 extension DesktopGateways {
     static let methods: Set<String> = ["gatewayList", "gatewayTest", "gatewaySave", "gatewayDelete", "gatewaySelect"]
 
+    static func isSwitch(_ method: String, _ input: [String: Any]) -> Bool {
+        method == "gatewaySelect" || (method == "gatewaySave" && input["select"] as? Bool == true)
+    }
+
     @MainActor static func perform(_ method: String, _ input: [String: Any], directory: URL,
-        config: CollectorConfig, transport: LocalTransport, hasLocalRuntime: Bool, connectionOverride: Bool,
-        restart: (@escaping () throws -> Void) throws -> Void) async throws -> Any {
+        config: CollectorConfig?, transport: LocalTransport, hasLocalRuntime: Bool, connectionOverride: Bool,
+        activate: (CollectorConfig?, () throws -> Void) async throws -> Void) async throws -> Any {
         func profiles() throws -> [String: Any] {
             try list(in: directory, currentConfig: config, hasLocalRuntime: hasLocalRuntime, connectionOverride: connectionOverride)
         }
@@ -1955,30 +2017,115 @@ extension DesktopGateways {
         #if !HH_STANDALONE_CLIENT
         guard CollectorApp.installed?.quitting != true else { throw BridgeError(code: "conflict") }
         #endif
+        if isSwitch(method, input) {
+            let staged = try stageSwitch(input, saving: method == "gatewaySave", in: directory, hasLocalRuntime: hasLocalRuntime)
+            if let target = staged.target { try await verify(target, in: directory, transport: transport) }
+            try await activate(staged.target, staged.commit)
+            return ["switched": true, "savedId": staged.id] as [String: Any]
+        }
         switch method {
         case "gatewayList": return try profiles()
         case "gatewayTest": return try await test(input: input, in: directory, transport: transport)
         case "gatewaySave":
-            let undo = try rollback(in: directory)
             let saved = try save(input: input, in: directory)
-            if saved.selected {
-                try restart(undo)
-                return ["relaunching": true, "savedId": saved.id]
-            }
             var payload = try profiles()
             payload["savedId"] = saved.id
             return payload
-        case "gatewayDelete", "gatewaySelect":
+        case "gatewayDelete":
             guard let id = input["id"] as? String, !id.isEmpty else { throw BridgeError(code: "invalid_request") }
-            if method == "gatewayDelete" {
-                try delete(id: id, in: directory)
-                return try profiles()
-            }
-            let undo = try rollback(in: directory)
-            try select(id: id, in: directory, hasLocalRuntime: hasLocalRuntime)
-            try restart(undo)
-            return ["relaunching": true]
+            try delete(id: id, in: directory)
+            return try profiles()
         default: throw BridgeError(code: "invalid_request")
         }
+    }
+}
+
+// No runtime means no account, sync, or execution bridge. Only serve the bundled settings UI.
+@MainActor final class DisconnectedDesktop: NSObject, NSWindowDelegate, WKScriptMessageHandlerWithReply, WKURLSchemeHandler, WKNavigationDelegate {
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 740),
+        styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    private let directory: URL
+    private var switching = false
+    private let transport = LocalTransport()
+    private let location = try! DesktopLocation(arguments: [])
+
+    init(directory: URL) { self.directory = directory }
+
+    func show() {
+        DesktopWindow.installMenu(updates: nil)
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
+        DesktopLanguage.install(in: configuration)
+        configuration.setURLSchemeHandler(self, forURLScheme: "hh")
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        web.navigationDelegate = self
+        window.title = "hi harness"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.minSize = NSSize(width: 600, height: 460)
+        window.contentView = web
+        web.load(URLRequest(url: location.entry(page: "disconnected")))
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        transport.invalidateAndCancel()
+        NSApp.terminate(nil)
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(location.allows(navigationAction.request.url) ? .allow : .cancel)
+    }
+    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        do {
+            guard let url = task.request.url else { throw DesktopLocationError.invalidBundledAsset }
+            let (response, data) = try location.bundledResponse(url, root: Bundle.main.resourceURL!.appendingPathComponent("web"))
+            task.didReceive(response); task.didReceive(data); task.didFinish()
+        } catch { task.didFailWithError(error) }
+    }
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, location.allows(message.frameInfo.request.url),
+              let body = message.body as? [String: Any] else { replyHandler(nil, "invalid_request"); return }
+        guard let method = body["method"] as? String else { replyHandler(nil, "invalid_request"); return }
+        Task {
+            do {
+                guard !switching, CollectorApp.disconnected === self else { throw BridgeError(code: "conflict") }
+                let changing = DesktopGateways.isSwitch(method, body) || method == "chooseConnectionFile"
+                if changing { switching = true }
+                defer { if changing { switching = false } }
+                if method == "chooseConnectionFile" {
+                    let panel = NSOpenPanel()
+                    guard await panel.beginSheetModal(for: window) == .OK, let file = panel.url else {
+                        replyHandler(NSNull(), nil); return
+                    }
+                    let connection = try JSONDecoder().decode(RuntimeConnection.self, from: Data(contentsOf: file))
+                    let target = try connection.configuration(in: directory.appendingPathComponent("connections"))
+                    try await DesktopGateways.verify(target, in: directory, transport: transport)
+                    try await connect(target) { UserDefaults.standard.set(file.path, forKey: "runtimeConnectionFile") }
+                    replyHandler(NSNull(), nil)
+                    return
+                }
+                let result = try await DesktopGateways.perform(method, body, directory: directory, config: nil,
+                    transport: transport, hasLocalRuntime: false, connectionOverride: false) { target, commit in
+                        guard let target else { throw BridgeError(code: "unavailable") }
+                        try await self.connect(target, commit: commit)
+                    }
+                replyHandler(result, nil)
+            } catch { replyHandler(nil, (error as? BridgeError)?.code ?? "invalid_request") }
+        }
+    }
+
+    private func connect(_ target: CollectorConfig, commit: () throws -> Void) async throws {
+        let next = DesktopWindow(config: target, location: location, initialPage: "chat", collectNotifications: false)
+        next.gatewayDirectory = directory
+        let previousWeb = window.contentView as? WKWebView
+        try await next.presentGateway(in: window, commit: commit)
+        previousWeb?.configuration.userContentController.removeScriptMessageHandler(forName: "hh", contentWorld: .page)
+        transport.invalidateAndCancel()
+        CollectorApp.disconnected = nil
+        CollectorApp.desktop = next
+        NSApp.delegate = next
     }
 }
