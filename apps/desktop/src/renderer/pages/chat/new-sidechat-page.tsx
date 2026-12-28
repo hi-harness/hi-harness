@@ -88,7 +88,7 @@ export function NewSidechatPage({
 }) {
   const [choice, setChoice] = useState<{
     profile: ChatProfile;
-    model: RuntimeModelSelection;
+    model: RuntimeModelSelection | undefined;
     display?: RuntimeModel | undefined;
   }>();
   const [revision, refresh] = useState(0);
@@ -156,25 +156,33 @@ export function NewSidechatPage({
         }),
     [profiles],
   );
-  const available = (id: string) => catalogs.get(id)?.items.find((m) => m.available !== false);
+  const available = (id: string) => {
+    const catalog = catalogs.get(id);
+    if (!catalog || catalog.loading || catalog.error || catalog.loginRequired || catalog.unverified)
+      return undefined;
+    return catalog.items.find((m) => m.available !== false);
+  };
   // Stop at the first unresolved candidate even if a later prefetch finished first.
   const preferred = candidates.find(
     (p) =>
-      !catalogs.has(p.profileId) || catalogs.get(p.profileId)?.loading || available(p.profileId),
+      !catalogs.has(p.profileId) ||
+      catalogs.get(p.profileId)?.loading ||
+      catalogs.get(p.profileId)?.nativeDefault ||
+      available(p.profileId),
   );
   const activeProfile = choice?.profile ?? preferred ?? candidates[0] ?? selectableProfiles[0];
   const activeProfileId = activeProfile?.profileId ?? '';
   const activeKind = activeProfile?.kind ?? '';
   const activeCatalog = catalogs.get(activeProfileId);
   const fallback = available(activeProfileId);
-  const effectiveModel =
-    choice?.model ??
-    (fallback
+  const effectiveModel = choice
+    ? choice.model
+    : fallback
       ? selectRuntimeModel({
           ...fallback,
           reasoningEffort: resolveEffectiveEffort(fallback, fallback),
         })
-      : undefined);
+      : undefined;
 
   useEffect(() => {
     if (choice) {
@@ -195,23 +203,48 @@ export function NewSidechatPage({
     if (catalog.loginRequired) return 'signIn';
     if (catalog.unverified) return 'unverified';
     if (catalog.error) return 'failed';
-    if (!available(id)) return 'empty';
+    if (!catalog.nativeDefault && !available(id)) return 'empty';
     return undefined;
   }
+  const selectionMissing =
+    choice &&
+    (effectiveModel
+      ? !activeCatalog?.items.some((m) => supportsSelection(m, effectiveModel))
+      : !activeCatalog?.nativeDefault);
   const reason =
     !choice && profiles && !candidates.length && !directory.directoryError
       ? 'setup'
-      : (status(activeProfileId) ??
-        (choice && !activeCatalog?.items.some((m) => supportsSelection(m, choice.model))
-          ? 'missing'
-          : undefined));
-  const blocked = !!reason || !effectiveModel;
+      : (status(activeProfileId) ?? (selectionMissing ? 'missing' : undefined));
+  const blocked = !!reason || (!effectiveModel && !activeCatalog?.nativeDefault);
+  const hiddenAntigravity = selectableProfiles.filter(
+    (p) => p.kind === 'antigravity' && status(p.profileId),
+  );
+  const pickerProfiles = selectableProfiles.filter((p) => !hiddenAntigravity.includes(p));
+  const canRecheck = hiddenAntigravity.some((p) => status(p.profileId) !== 'checking');
+
+  function recheckAntigravity() {
+    if (directory.directoryError || hiddenAntigravity.some((p) => !canCheckSidechatModels(p)))
+      refresh((n) => n + 1);
+    else for (const p of hiddenAntigravity) void ensureCatalog(p.profileId, true);
+  }
   function notice(
     state: ReturnType<typeof status> | 'missing' | 'setup',
     id: string,
     settings: () => void,
   ) {
-    if (!state) return null;
+    if (!state)
+      return catalogs.get(id)?.nativeDefault ? (
+        <div className="model-picker-row" data-selected={activeProfileId === id && !effectiveModel}>
+          <button
+            type="button"
+            className="model-picker-choice"
+            disabled={submitting}
+            onClick={() => handleSelectExecution({ profileId: id })}
+          >
+            {t('desktop.newSidechat.gatewayDefault')}
+          </button>
+        </div>
+      ) : null;
     return (
       <UiEmptyState size="sm" title={t(`desktop.newSidechat.${state}`)}>
         {state !== 'checking' && (
@@ -246,7 +279,14 @@ export function NewSidechatPage({
 
   function handleSelectExecution(patch: ExecutionSelectionPatch) {
     const profile = profiles?.find((p) => p.profileId === patch.profileId);
-    if (locked.current || !profile || !patch.model || status(profile.profileId)) return;
+    if (locked.current || !profile || status(profile.profileId)) return;
+    if (!patch.model) {
+      if (catalogs.get(profile.profileId)?.nativeDefault) {
+        setError('');
+        setChoice({ profile, model: undefined });
+      }
+      return;
+    }
     const model = patch.model;
     const display = catalogs
       .get(profile.profileId)
@@ -256,7 +296,8 @@ export function NewSidechatPage({
     setChoice({ profile, model, display });
   }
 
-  // Invalidate an in-flight draft if the directory or selected catalog is replaced.
+  // Other runtimes can connect while this draft is being created.
+  const selectedProfile = profiles?.find((p) => p.profileId === activeProfileId);
   const current = useRef(getSnapshot);
   useLayoutEffect(() => {
     current.current = getSnapshot;
@@ -267,7 +308,9 @@ export function NewSidechatPage({
   function stillValid(expected = activeCatalog) {
     const latest = current.current();
     return (
-      latest.profiles === profiles &&
+      current.current === getSnapshot &&
+      !!selectedProfile &&
+      latest.profiles?.find((p) => p.profileId === activeProfileId) === selectedProfile &&
       latest.catalogs.get(activeProfileId) === expected &&
       !latest.directoryLoading &&
       !latest.directoryError
@@ -300,7 +343,7 @@ export function NewSidechatPage({
     const trimmed = text.trim();
     if ((!trimmed && !attachments.length) || submitting || attachmentBusy) return;
     const input = [trimmed, ...attachments.map(attachmentMarkdown)].filter(Boolean).join('\n\n');
-    if (!activeProfile || !effectiveModel) return;
+    if (!activeProfile) return;
     locked.current = true;
     if (!choice) setChoice({ profile: activeProfile, model: effectiveModel, display: fallback });
     setSubmitting(true);
@@ -308,7 +351,7 @@ export function NewSidechatPage({
 
     // Reuse clientConversationId & clientMessageId across unconfirmed retries
     // so server-side deduplication recovers the original draft instead of creating a duplicate run.
-    const model = JSON.stringify(selectRuntimeModel(effectiveModel));
+    const model = JSON.stringify(effectiveModel ? selectRuntimeModel(effectiveModel) : null);
     const existing = pendingSubmission.current;
     const submission =
       existing &&
@@ -331,18 +374,23 @@ export function NewSidechatPage({
         await ensureCatalog(activeProfileId, true);
         confirmed = getSnapshot().catalogs.get(activeProfileId);
         if (
+          !effectiveModel ||
           !stillValid(confirmed) ||
+          confirmed?.unverified ||
+          confirmed?.loginRequired ||
           !confirmed?.items.some((m) => supportsSelection(m, effectiveModel))
         )
           return;
       }
       const draft = await client.createHistoryDraft(activeProfileId, clientConversationId);
       if (!stillValid(confirmed)) return;
-      await client.selectRuntime(draft.conversationId, {
-        profileId: activeProfileId,
-        model: effectiveModel,
-      });
-      if (!stillValid(confirmed)) return;
+      if (effectiveModel) {
+        await client.selectRuntime(draft.conversationId, {
+          profileId: activeProfileId,
+          model: effectiveModel,
+        });
+        if (!stillValid(confirmed)) return;
+      }
       if (projectId && !projectId.startsWith('repo:')) {
         void Promise.allSettled([
           client.manageSidechats({
@@ -522,8 +570,16 @@ export function NewSidechatPage({
                   <div className="composer-model">
                     <ModelPicker
                       profileId={activeProfileId}
-                      kind={activeKind}
-                      profiles={selectableProfiles}
+                      kind={!choice && activeKind === 'antigravity' && blocked ? '' : activeKind}
+                      profiles={pickerProfiles}
+                      footerAction={() =>
+                        canRecheck && (
+                          <button type="button" disabled={submitting} onClick={recheckAntigravity}>
+                            <Icon name="refresh" />
+                            {t('desktop.newSidechat.checkAntigravity')}
+                          </button>
+                        )
+                      }
                       catalogs={directory.catalogs}
                       catalogNotice={(id, settings) => notice(status(id), id, settings)}
                       directoryLoading={directory.directoryLoading}
@@ -533,7 +589,11 @@ export function NewSidechatPage({
                       favorites={favorites}
                       scope="main"
                       label={t('desktop.chat.selectAgentModel')}
-                      placeholder={t('desktop.chat.model')}
+                      placeholder={
+                        activeCatalog?.nativeDefault
+                          ? t('desktop.newSidechat.gatewayDefault')
+                          : t('desktop.chat.model')
+                      }
                       selected={effectiveModel}
                       selectedDisplay={blocked ? choice?.display : undefined}
                       disabled={submitting}

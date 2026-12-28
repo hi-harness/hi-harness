@@ -6,6 +6,7 @@ import {
   type RuntimeModel,
 } from '@hi-harness/contracts';
 import { t } from '../../i18n/locale.js';
+import { sidechatCapable } from '../chat/sidechat-create.js';
 import type { ModelCatalog } from './model-catalog.js';
 import type { client } from '../../host/chat-client.js';
 
@@ -16,6 +17,7 @@ const CATALOG_STORAGE_PREFIX = 'hh.runtimeCatalog:';
 
 export type Catalog = ModelCatalog & {
   loading: boolean;
+  nativeDefault?: boolean;
   loginRequired?: boolean;
   unverified?: boolean;
 };
@@ -150,11 +152,12 @@ export function canCheckSidechatModels(profile: ChatProfile) {
   return (
     !profile.connectionFailure &&
     (profile.availability === 'ready' ||
-      (profile.kind === 'codex' && !profile.desktopDefaultConnection))
+      (profile.kind === 'codex' &&
+        (!profile.desktopDefaultConnection || profile.recovering === true)))
   );
 }
 
-type CatalogApi = Partial<Pick<typeof client, 'sidechatModels'>> &
+type CatalogApi = Partial<Pick<typeof client, 'sidechatModels' | 'startDesktopDefault'>> &
   Pick<typeof client, 'profiles' | 'models'> & {
     harnessInstallations?: typeof client.harnessInstallations;
     connectHarness?: typeof client.connectHarness;
@@ -321,18 +324,46 @@ export function createRuntimeCatalogs(
           publish({ ...snapshot, profiles: nextProfiles });
         }
       }
-      const check =
-        sidechat &&
-        snapshot.profiles?.some((p) => p.profileId === targetId && p.kind === 'antigravity');
+      const profile = sidechat
+        ? snapshot.profiles?.find((p) => p.profileId === targetId)
+        : undefined;
+      if (profile?.kind === 'codex' && profile.desktopDefaultConnection && profile.recovering) {
+        // Join the host's pending startup attempt without forcing a reconnect.
+        const ready = await api.startDesktopDefault?.(false);
+        if (epoch !== catalogEpoch) return;
+        if (
+          ready?.profileId !== targetId ||
+          ready.availability !== 'ready' ||
+          ready.connectionFailure
+        )
+          throw new Error('codex_connection_unavailable');
+      }
+      if (profile?.kind === 'openclaw') {
+        // The selection directory skips live capability checks, even for read-only gateways.
+        const live = (await api.profiles('openclaw', true, targetId)).find(
+          (p) => p.profileId === targetId && p.kind === profile.kind && p.hostId === profile.hostId,
+        );
+        if (epoch !== catalogEpoch) return;
+        if (!live || !canCheckSidechatModels(live) || !sidechatCapable(live)) {
+          put({ profileId, items: [], loading: false, unverified: true });
+          return;
+        }
+      }
       const { models: items, ...status } =
-        check && api.sidechatModels
-          ? await api.sidechatModels(targetId)
+        profile?.kind === 'antigravity'
+          ? await (api.sidechatModels?.(targetId) ?? { models: [], unverified: true })
           : { models: await api.models(targetId) };
       if (epoch !== catalogEpoch) return;
       if (!sidechat) rememberCatalog(identity, targetId, items);
       const catalogs = new Map(snapshot.catalogs);
       if (targetId !== profileId) catalogs.delete(profileId);
-      catalogs.set(targetId, { profileId: targetId, items, ...status, loading: false });
+      catalogs.set(targetId, {
+        profileId: targetId,
+        items,
+        ...status,
+        loading: false,
+        ...(profile?.kind === 'openclaw' && !items.length ? { nativeDefault: true } : {}),
+      });
       publish({ ...snapshot, catalogs });
     };
     const result = loadModels()

@@ -684,6 +684,8 @@ export class OpenClawDriver implements DriverPort {
   }
   async listModels(): Promise<readonly HarnessModel[]> {
     await this.prepareModels();
+    // Gateways without a catalog can still create sessions using their native default.
+    if (!this.methods.has('models.list')) return [];
     const native = await this.readModels();
     return [
       ...native.filter((m) => !this.custom.some((c) => c.provider === m.provider && c.id === m.id)),

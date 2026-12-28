@@ -54,6 +54,7 @@ interface PickerProps {
   loadProfiles(retry?: boolean): void;
   loadCatalog(profileId: string, retry?: boolean): void;
   onSelectExecution(patch: ExecutionSelectionPatch): void;
+  footerAction?(): React.ReactNode;
   catalogNotice?(id: string, settings: () => void): React.ReactNode;
   onSettings(page: 'runtime' | 'models'): void;
 }
@@ -153,10 +154,16 @@ export function ModelPicker(props: PickerProps) {
       ),
     [profiles, history, profileId, props.sidechatRuntimeIds],
   );
-  const resolvedTab =
+  const requestedTab =
     tab === UNCONNECTED_OPENCODE_PROFILE_ID
       ? (availableProfiles.find((p) => p.kind === 'opencode')?.profileId ?? tab)
       : tab;
+  const resolvedTab =
+    requestedTab === null || availableProfiles.some((p) => p.profileId === requestedTab)
+      ? requestedTab
+      : (availableProfiles.find((p) => p.profileId === profileId)?.profileId ??
+        availableProfiles[0]?.profileId ??
+        null);
   const ids = useMemo(
     () =>
       resolvedTab === null
@@ -611,6 +618,7 @@ export function ModelPicker(props: PickerProps) {
               <Icon name="sliders" />
               {t('desktop.chat.modelSettingsMenu')}
             </button>
+            {props.footerAction?.()}
             {scope === 'goal' && !!resolvedTab && resolvedTab !== profileId && (
               <span className="model-picker-scope">{t('desktop.modelPicker.goalHint')}</span>
             )}
