@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { rankFacts } from '../dist/graph-recall.js';
 import { ApplicationError } from '@hi-harness/contracts';
 import { parseMemoryConfiguration } from '../dist/config.js';
 import { recallMemory } from '../dist/retrieval.js';
@@ -55,6 +56,55 @@ const fact = {
     ],
   },
 };
+
+function graphPaths(query, entries, options = {}) {
+  return rankFacts({
+    query,
+    analysis: {},
+    minKeywordCoverage: 0,
+    minVectorScore: 0,
+    maxHops: 1,
+    ...options,
+    facts: entries.map(([statement, vector], i) => ({
+      ...fact,
+      fact: {
+        ...fact.fact,
+        subject: entity('strong:ACTOR:lin', 'Lin', 'ACTOR', 'person'),
+        object: entity('strong:CONCEPT:atlas', 'Atlas', 'CONCEPT', 'project'),
+        factId: String(i),
+        statement,
+        vector,
+        quotes: [{ start: 0, end: statement.length, text: statement }],
+      },
+      document: { ...document, content: statement },
+      chunk: { ...chunk, content: statement, sourceSpan: { start: 0, end: statement.length } },
+    })),
+  }).paths.map((path) => ({
+    score: path.score,
+    ids: path.hits.map((hit) => hit.fact.factId),
+  }));
+}
+
+test('dense graph expansion preserves direct matches and reaches the next relevant fact', () => {
+  const entries = Array.from({ length: 15 }, (_, i) => [`note ${i}`, [1, i]]);
+  const options = { queryVectors: [[1, 0]] };
+  const direct = graphPaths('unmatched', entries, options);
+  const expanded = graphPaths('unmatched', entries, { ...options, maxHops: 2 });
+  assert.equal(direct.length, 8);
+  assert.equal(expanded.length, 12);
+  assert.deepEqual(expanded.slice(0, 8), direct);
+  assert.deepEqual(
+    expanded.slice(8).map(({ ids }) => ids[1]),
+    ['8', '9', '10', '11'],
+  );
+});
+
+test('a relation can bring in a fact without a query match even in a dense cluster', () => {
+  const entries = Array.from({ length: 8 }, () => ['match']);
+  entries.push(['unrelated']);
+  const paths = graphPaths('match', entries, { maxHops: 2 });
+  assert.equal(paths[8].ids[1], '8');
+});
 
 function storage() {
   return {

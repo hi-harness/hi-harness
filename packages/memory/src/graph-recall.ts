@@ -23,7 +23,6 @@ const SEEDS = 8;
 const NEIGHBORS_PER_SEED = 5;
 const MAX_PATHS = 12;
 const MAX_TEMPORAL = 20;
-const HOP_DECAY = 0.7;
 const SEMANTIC_LINK = 0.8;
 const TEMPORAL_LINK_DAYS = 3;
 /** Generic concepts connect unrelated facts; they never bridge, as in the server evidence graph. */
@@ -216,57 +215,11 @@ export function rankFacts(input: {
     .map(([id, score]) => ({ hit: byId.get(id)!, score: score * weight(byId.get(id)!.fact) }))
     .sort((a, b) => b.score - a.score || a.hit.fact.factId.localeCompare(b.hit.fact.factId))
     .slice(0, SEEDS);
-
-  // A→B and B→A carry the same evidence; keep only the better-scored direction.
-  const paths = new Map<string, FactPath>();
-  const add = (candidate: FactPath) => {
-    const key = candidate.hits
-      .map((hit) => hit.fact.factId)
-      .sort()
-      .join('\u0000');
-    const previous = paths.get(key);
-    if (!previous || previous.score < candidate.score) paths.set(key, candidate);
-  };
-  for (const seed of seeds) {
-    add(path([seed.hit], seed.score, []));
-    if (input.maxHops === 1 || !canContinue(seed.hit.fact)) continue;
-    const neighbours: { hit: StoredMemoryFactHit; weight: number; type: MemoryLinkType }[] = [];
-    for (const hit of facts) {
-      const a = seed.hit.fact,
-        b = hit.fact;
-      if (b.factId === a.factId) continue;
-      const links: { type: MemoryLinkType; weight: number }[] = [];
-      const causal = analysis.causal ? 1.5 : 1;
-      if (a.causes.includes(b.factId)) links.push({ type: 'causal', weight: 2 * causal });
-      else if (b.causes.includes(a.factId)) links.push({ type: 'causal', weight: 1.5 * causal });
-      const linked = connected(a, b);
-      if (linked) links.push({ type: 'entity', weight: 1 });
-      const [ta, tb] = [factWhen(a), factWhen(b)];
-      if ((linked || hit.memoryId === seed.hit.memoryId) && ta && tb) {
-        const days = distanceDays(ta, tb);
-        if (days <= TEMPORAL_LINK_DAYS)
-          links.push({
-            type: 'temporal',
-            weight: (1 - (days / TEMPORAL_LINK_DAYS) * 0.5) * (analysis.timeWindow ? 1.5 : 1),
-          });
-      }
-      if (a.vector && b.vector) {
-        const similarity = cosine(a.vector, b.vector);
-        if (similarity >= SEMANTIC_LINK) links.push({ type: 'semantic', weight: similarity });
-      }
-      const best = links.sort((x, y) => y.weight - x.weight)[0];
-      if (best) neighbours.push({ hit, ...best });
-    }
-    neighbours
-      .sort((x, y) => y.weight - x.weight || x.hit.fact.factId.localeCompare(y.hit.fact.factId))
-      .slice(0, NEIGHBORS_PER_SEED)
-      .forEach((neighbour) =>
-        add(
-          path([seed.hit, neighbour.hit], seed.score * neighbour.weight * HOP_DECAY, [
-            { from: seed.hit.fact.factId, to: neighbour.hit.fact.factId, type: neighbour.type },
-          ]),
-        ),
-      );
+  const paths = seeds.map(({ hit, score }) => path([hit], score, []));
+  if (input.maxHops === 2) {
+    paths.push(
+      ...expandFacts(seeds, facts, analysis, relevance).slice(0, MAX_PATHS - paths.length),
+    );
   }
 
   const temporal: FactPath[] = [];
@@ -302,10 +255,75 @@ export function rankFacts(input: {
         ),
       );
   }
-  return {
-    paths: [...paths.values()]
-      .sort((a, b) => b.score - a.score || a.group.groupId.localeCompare(b.group.groupId))
-      .slice(0, MAX_PATHS),
-    temporal,
-  };
+  return { paths, temporal };
+}
+
+function expandFacts(
+  seeds: readonly { hit: StoredMemoryFactHit }[],
+  facts: readonly StoredMemoryFactHit[],
+  analysis: MemoryQueryAnalysis,
+  relevance: ReadonlyMap<string, number>,
+): FactPath[] {
+  const directIds = new Set(seeds.map(({ hit }) => hit.fact.factId));
+  const isDirect = (hit: StoredMemoryFactHit) => Number(directIds.has(hit.fact.factId));
+  const paths = new Map<string, FactPath>();
+  for (const seed of seeds) {
+    if (!canContinue(seed.hit.fact)) continue;
+    const neighbours: { hit: StoredMemoryFactHit; weight: number; type: MemoryLinkType }[] = [];
+    for (const hit of facts) {
+      const a = seed.hit.fact,
+        b = hit.fact;
+      if (b.factId === a.factId) continue;
+      const links: { type: MemoryLinkType; weight: number }[] = [];
+      const causal = analysis.causal ? 1.5 : 1;
+      if (a.causes.includes(b.factId)) links.push({ type: 'causal', weight: 2 * causal });
+      else if (b.causes.includes(a.factId)) links.push({ type: 'causal', weight: 1.5 * causal });
+      const linked = connected(a, b);
+      if (linked) links.push({ type: 'entity', weight: 1 });
+      const [ta, tb] = [factWhen(a), factWhen(b)];
+      if ((linked || hit.memoryId === seed.hit.memoryId) && ta && tb) {
+        const days = distanceDays(ta, tb);
+        if (days <= TEMPORAL_LINK_DAYS)
+          links.push({
+            type: 'temporal',
+            weight: (1 - (days / TEMPORAL_LINK_DAYS) * 0.5) * (analysis.timeWindow ? 1.5 : 1),
+          });
+      }
+      if (a.vector && b.vector) {
+        const similarity = cosine(a.vector, b.vector);
+        if (similarity >= SEMANTIC_LINK) links.push({ type: 'semantic', weight: similarity });
+      }
+      const best = links.sort((x, y) => y.weight - x.weight)[0];
+      if (best) {
+        // Favor new evidence over links between direct matches. Preserve explicit causes.
+        const novel = !directIds.has(b.factId);
+        const bonus = novel ? (relevance.get(b.factId) ?? 0) : 0;
+        neighbours.push({ hit, type: best.type, weight: best.weight * (1 + bonus) });
+      }
+    }
+    neighbours
+      .sort(
+        (x, y) =>
+          y.weight - x.weight ||
+          isDirect(x.hit) - isDirect(y.hit) ||
+          x.hit.fact.factId.localeCompare(y.hit.fact.factId),
+      )
+      .slice(0, NEIGHBORS_PER_SEED)
+      .forEach(({ hit, type, weight }) => {
+        const from = seed.hit.fact.factId;
+        const to = hit.fact.factId;
+        // Keep distinct causal explanations, but spend only one slot per new ordinary fact.
+        const key = !directIds.has(to) && type !== 'causal' ? to : [from, to].sort().join('\u0000');
+        if ((paths.get(key)?.score ?? 0) < weight) {
+          paths.set(key, path([seed.hit, hit], weight, [{ from, to, type }]));
+        }
+      });
+  }
+
+  return [...paths.values()].sort(
+    (a, b) =>
+      b.score - a.score ||
+      isDirect(a.hits[1]!) - isDirect(b.hits[1]!) ||
+      a.group.groupId.localeCompare(b.group.groupId),
+  );
 }
