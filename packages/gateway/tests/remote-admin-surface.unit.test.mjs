@@ -78,7 +78,7 @@ function createDeps({ adminToken, deviceToken }) {
       execution: 'external',
       persistence: 'sqlite',
       runtimeMode: 'remote',
-      capabilities: { codexDeviceAuth: true, modelProviders: true },
+      capabilities: { codexBrowserAuth: true, modelProviders: true },
     },
   };
 }
@@ -104,7 +104,7 @@ test('GET /v1/status exposes runtimeMode and capabilities, and lan exposure allo
     assert.equal(statusRes.status, 200);
     const statusJson = JSON.parse(statusRes.body);
     assert.equal(statusJson.runtimeMode, 'remote');
-    assert.equal(statusJson.capabilities?.codexDeviceAuth, true);
+    assert.equal(statusJson.capabilities?.codexBrowserAuth, true);
     assert.equal(statusJson.capabilities?.modelProviders, true);
 
     const adminDirect = await httpGet(base, '/v1/direct-access/status', {

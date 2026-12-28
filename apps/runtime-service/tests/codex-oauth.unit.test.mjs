@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codexAuthorization, codexAuthorizationCode } from '@hi-harness/contracts';
-import { createCodexDeviceAuthManager } from '../dist/install/codex-device-auth.js';
+import { createCodexRemoteLogin } from '../dist/install/codex-remote-login.js';
 import { exchangeFailure } from '../dist/install/codex-oauth-login.js';
 
 const callback = 'http://localhost:1455/auth/callback';
@@ -65,7 +65,7 @@ test('host lock, ownership, retry, fixed callback and CLI exit verification', as
  }).listen(1455,'127.0.0.1',()=>console.error(${JSON.stringify(url)}));`,
   );
   let verified = false;
-  const m = createCodexDeviceAuthManager({
+  const m = createCodexRemoteLogin({
     discover: async () => ({ command: process.execPath, args: [script], version: 'test' }),
     codexHome: () => home,
     checkLoginStatus: async () => (verified ? 'chatgpt' : 'signedOut'),
@@ -86,9 +86,9 @@ test('host lock, ownership, retry, fixed callback and CLI exit verification', as
   }
   const pending = start();
   assert.equal((await start()).error, 'busy');
-  assert.equal((await m.start()).error, 'codex_oauth_busy');
+  await assert.rejects(m.logout(), /codex_oauth_busy/);
   const { flowId } = await pending;
-  const other = createCodexDeviceAuthManager({
+  const other = createCodexRemoteLogin({
     discover: async () => undefined,
     codexHome: () => home,
   });
@@ -103,4 +103,19 @@ test('host lock, ownership, retry, fixed callback and CLI exit verification', as
   assert.equal((await complete(callback + '?state=wrong&code=fixture')).phase, 'invalid');
   assert.equal((await complete('fixture')).phase, 'signedIn');
   assert.ok(verified);
+  const again = await start();
+  assert.equal(again.phase, 'waiting');
+  assert.equal(
+    (
+      await m.oauth(
+        {
+          action: 'complete',
+          flowId: again.flowId,
+          answer: callback + '?code=fixture&state=expected',
+        },
+        'a',
+      )
+    ).phase,
+    'signedIn',
+  );
 });

@@ -162,7 +162,7 @@ export interface GatewayStatus {
   persistence: 'sqlite' | 'injected';
   runtimeMode?: 'local' | 'remote';
   capabilities?: {
-    codexDeviceAuth?: boolean;
+    codexBrowserAuth?: boolean;
     modelProviders?: boolean;
   };
 }

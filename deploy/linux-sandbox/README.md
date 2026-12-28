@@ -18,7 +18,7 @@ curl --noproxy '*' "http://$LAN_IP:8080/healthz"
 
 Replace LAN_IP with the host's private address and use its corresponding hostname. Generate secrets once, save both separately in a secret manager and reuse them after a restart. The API token grants installation and execution privileges. Keep plain HTTP on an isolated trusted network or inside an encrypted tunnel. Restrict inbound traffic with a firewall.
 
-In Settings → Environments, add the host URL (for example, `http://sandbox.local:8080`) and the API token. Check HTTP and WebSocket connectivity, then switch to the service. From a new chat or Gateway settings, sign in to Codex with a browser or device code, or test and save a Responses endpoint, API key and model ID. For Antigravity, open the Google link and paste the callback URL or code into the desktop. Both CLIs save credentials on the remote host. No SSH session or published callback port is required. Check the selected executor and model before starting a chat.
+In Settings → Environments, add the host URL (for example, `http://sandbox.local:8080`) and the API token. Check HTTP and WebSocket connectivity, then switch to the service. From a new chat or Gateway settings, sign in to Codex by pasting the browser authorization code or callback URL. In the separate model section you can test and save a Responses endpoint, API key and model ID. For Antigravity, open the Google link and paste the callback URL or code into the desktop. Both CLIs save credentials on the remote host. No SSH session or published callback port is required. Check the selected executor and model before starting a chat.
 
 ## Outbound proxy
 

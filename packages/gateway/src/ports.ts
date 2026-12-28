@@ -64,9 +64,6 @@ export interface GatewayServices {
       input: import('@hi-harness/contracts').CodexOAuthRequest,
       owner: string,
     ): Promise<import('@hi-harness/contracts').CodexOAuthResult>;
-    codexDeviceAuthStatus?(): Promise<import('@hi-harness/contracts').CodexDeviceAuthState>;
-    startCodexDeviceAuth?(): Promise<import('@hi-harness/contracts').CodexDeviceAuthState>;
-    cancelCodexDeviceAuth?(): Promise<import('@hi-harness/contracts').CodexDeviceAuthState>;
     logoutCodex?(): Promise<{
       ok: true;
       loginStatus: import('@hi-harness/contracts').CodexLoginStatus;

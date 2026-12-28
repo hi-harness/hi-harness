@@ -1,3 +1,4 @@
+import { ModelForm } from '../models/model-settings.js';
 import { useEffect, useState } from 'react';
 import type { CodexInstallationStatus, NativeCliSetupStatus } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
@@ -11,6 +12,7 @@ export function RemoteSetup({
 }: {
   onReady(kind: 'codex' | 'antigravity', configurationId?: string): void;
 }) {
+  const [adding, setAdding] = useState(false);
   const [access, setAccess] = useState<'checking' | 'restricted' | 'failed' | 'admin'>('checking');
   const [revision, reload] = useState(0);
   const [codex, setCodex] = useState<CodexInstallationStatus | null>();
@@ -78,12 +80,12 @@ export function RemoteSetup({
                   : 'settings.remote.empty',
             )}
           </p>
-          {codex?.deviceAuthSupported ? (
+          {codex?.browserAuthSupported ? (
             <CodexRemoteAccount
               status={codex}
               busy={false}
               checking={false}
-              refresh={(id) => refresh('codex', id)}
+              refresh={() => refresh('codex')}
             />
           ) : (
             <p>
@@ -97,6 +99,25 @@ export function RemoteSetup({
               )}
             </p>
           )}
+          <section className="cr-section">
+            <h3>{t('settings.nav.models')}</h3>
+            {adding ? (
+              <ModelForm
+                direct
+                value={null}
+                protocols={['responses']}
+                onCancel={() => setAdding(false)}
+                onSaved={async (id) => {
+                  setAdding(false);
+                  refresh('codex', id);
+                }}
+              />
+            ) : (
+              <Button type="button" size="sm" variant="secondary" onPress={() => setAdding(true)}>
+                {t('settings.remote.key')}
+              </Button>
+            )}
+          </section>
           <div className="cr-section">
             <h3>Antigravity</h3>
             {agy?.installed ? (

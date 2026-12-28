@@ -1,8 +1,6 @@
 import { isCodexSignedIn } from './codex-status.js';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@heroui/react/button';
-import type { CodexDeviceAuthState } from '@hi-harness/contracts';
-import { ModelForm } from '../models/model-settings.js';
 import { Input } from '@heroui/react/input';
 import {
   codexAuthorization,
@@ -19,22 +17,6 @@ import { Icon } from '../../ui/components.js';
 import type { CodexCliStatus } from './harness-settings.js';
 import './codex-account.css';
 
-function isSafeOpenAiVerificationUrl(raw: string | undefined): raw is string {
-  if (!raw) return false;
-  try {
-    const parsed = new URL(raw);
-    return (
-      parsed.pathname === '/codex/device' &&
-      parsed.protocol === 'https:' &&
-      parsed.host === 'auth.openai.com' &&
-      !parsed.username &&
-      !parsed.password
-    );
-  } catch {
-    return false;
-  }
-}
-
 export function CodexRemoteAccount({
   status,
   busy,
@@ -44,9 +26,8 @@ export function CodexRemoteAccount({
   status: CodexCliStatus;
   busy: boolean;
   checking: boolean;
-  refresh(configurationId?: string): void;
+  refresh(): void;
 }) {
-  const [authState, setAuthState] = useState<CodexDeviceAuthState | null>(null);
   const [working, setWorking] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -129,119 +110,13 @@ export function CodexRemoteAccount({
       if (request === sequence.current) setWorking(false);
     }
   }
-  const [adding, setAdding] = useState(false);
-  const [now, setNow] = useState(Date.now);
-  const expires = Date.parse(authState?.expiresAt ?? '');
-  const seconds = Math.max(0, Math.ceil((expires - now) / 1000));
-  const refreshRef = useRef(refresh);
-  refreshRef.current = refresh;
-  useEffect(() => {
-    if (authState?.status !== 'pending') return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [authState?.status]);
-  const failed = (state: CodexDeviceAuthState) =>
-    t(
-      state.error === 'codex_oauth_busy'
-        ? 'settings.oauth.busy'
-        : state.error === 'codex_device_auth_unreachable'
-          ? 'settings.remote.unreachable'
-          : state.error === 'codex_device_auth_denied'
-            ? 'settings.remote.denied'
-            : state.error === 'codex_device_auth_rate_limited'
-              ? 'settings.remote.limited'
-              : state.error === 'codex_device_auth_unavailable'
-                ? 'settings.remote.noCode'
-                : 'settings.codexRemote.failed',
-    );
-
   useEffect(() => {
     mounted.current = true;
-    void gatewayRequest('/v1/harness-installations/codex/device-auth', 'GET')
-      .then((res) => {
-        if (!mounted.current) return;
-        const next = res as CodexDeviceAuthState;
-        if (next.status === 'pending') setAuthState(next);
-      })
-      .catch(() => {});
     return () => {
       mounted.current = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (authState?.status !== 'pending') return;
-    let active = true;
-    let pending = false;
-    const timer = window.setInterval(() => {
-      if (pending) return;
-      pending = true;
-      void gatewayRequest('/v1/harness-installations/codex/device-auth', 'GET')
-        .then((res) => {
-          if (!active || !mounted.current) return;
-          setError(null);
-          const next = res as CodexDeviceAuthState;
-          setAuthState(next);
-          if (next.status === 'completed') {
-            refreshRef.current();
-          } else if (next.status === 'failed') {
-            setError(failed(next));
-          }
-        })
-        .catch(() => {
-          if (active) setError(t('settings.gateways.pollFailed'));
-        })
-        .finally(() => {
-          pending = false;
-        });
-    }, 2000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [authState?.status]);
-
   const signedIn = isCodexSignedIn(status.loginStatus);
-  const pending = authState?.status === 'pending';
-
-  async function startDeviceAuth() {
-    setWorking(true);
-    setError(null);
-    setCopied(false);
-    try {
-      const next = (await gatewayRequest(
-        '/v1/harness-installations/codex/device-auth',
-        'POST',
-        {},
-      )) as CodexDeviceAuthState;
-      if (!mounted.current) return;
-      setAuthState(next);
-      if (next.status === 'completed') refresh();
-      else if (next.status === 'failed') setError(failed(next));
-    } catch {
-      if (mounted.current) setError(t('settings.codexRemote.failed'));
-    } finally {
-      if (mounted.current) setWorking(false);
-    }
-  }
-
-  async function cancelDeviceAuth() {
-    setWorking(true);
-    try {
-      const next = (await gatewayRequest(
-        '/v1/harness-installations/codex/device-auth/cancel',
-        'POST',
-        {},
-      )) as CodexDeviceAuthState;
-      if (mounted.current) setAuthState(next);
-    } catch {
-      if (mounted.current) setError(t('settings.codexRemote.failed'));
-    } finally {
-      if (mounted.current) setWorking(false);
-    }
-  }
-
   async function logout() {
     setWorking(true);
     setError(null);
@@ -253,7 +128,6 @@ export function CodexRemoteAccount({
       )) as { loginStatus?: string };
       if (result.loginStatus !== 'signedOut') throw new Error('codex_logout_failed');
       if (mounted.current) {
-        setAuthState({ status: 'idle', loginStatus: result.loginStatus });
         refresh();
       }
     } catch {
@@ -394,55 +268,6 @@ export function CodexRemoteAccount({
             </Button>
           </div>
         </div>
-      ) : pending ? (
-        <div className="cr-prompt">
-          <strong role="status">
-            {t('settings.codexRemote.waitingTitle')}{' '}
-            {Number.isFinite(seconds) &&
-              Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')}
-          </strong>
-          <p>{t('settings.codexRemote.waitingHint')}</p>
-          {isSafeOpenAiVerificationUrl(authState?.verificationUrl) && (
-            <p>
-              <a href={authState.verificationUrl} target="_blank" rel="noreferrer">
-                {authState.verificationUrl}
-              </a>
-            </p>
-          )}
-          {authState?.userCode && (
-            <div className="cr-actions cr-login-actions">
-              <code
-                style={{
-                  fontSize: '24px',
-                  fontFamily: 'monospace',
-                  fontWeight: 700,
-                  letterSpacing: '0.08em',
-                }}
-              >
-                {authState.userCode}
-              </code>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onPress={() => void copyCode(authState.userCode!)}
-              >
-                {t(copied ? 'settings.codexRemote.copied' : 'settings.codexRemote.copyCode')}
-              </Button>
-            </div>
-          )}
-          <div className="cr-actions cr-login-actions">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              isDisabled={working}
-              onPress={() => void cancelDeviceAuth()}
-            >
-              {t('settings.codexAccount.cancel')}
-            </Button>
-          </div>
-        </div>
       ) : (
         <div className="cr-actions cr-login-actions">
           {status.browserAuthSupported && (
@@ -453,34 +278,9 @@ export function CodexRemoteAccount({
               isDisabled={busy || working || status.cliAvailability !== 'available'}
               onPress={() => void authorize({ action: 'start' })}
             >
-              {t('settings.oauth.login')}
+              {t(signedIn ? 'settings.codexRemote.switchAction' : 'settings.oauth.login')}
             </Button>
           )}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            isDisabled={busy || working || status.cliAvailability !== 'available'}
-            onPress={() => void startDeviceAuth()}
-          >
-            {t(
-              signedIn && !status.browserAuthSupported
-                ? 'settings.codexRemote.switchAction'
-                : 'settings.codexRemote.signInAction',
-            )}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            isDisabled={busy || working}
-            onPress={() => {
-              setError(null);
-              setAdding(true);
-            }}
-          >
-            {t('settings.remote.key')}
-          </Button>
           {signedIn && (
             <Button
               type="button"
@@ -500,18 +300,6 @@ export function CodexRemoteAccount({
         <p className="agy-login-error" role="alert">
           {error}
         </p>
-      )}
-      {adding && (
-        <ModelForm
-          direct
-          value={null}
-          protocols={['responses']}
-          onCancel={() => setAdding(false)}
-          onSaved={async (id) => {
-            setAdding(false);
-            refresh(id);
-          }}
-        />
       )}
     </section>
   );

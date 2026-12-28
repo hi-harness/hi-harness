@@ -1070,7 +1070,7 @@ function AgentSelection({
                       <p>
                         {t(loading ? 'settings.gateways.loading' : 'settings.gateways.restricted')}
                       </p>
-                    ) : codex.remoteStatus?.deviceAuthSupported ? (
+                    ) : codex.remoteStatus?.browserAuthSupported ? (
                       <CodexRemoteAccount
                         status={codex.remoteStatus}
                         busy={blocked}

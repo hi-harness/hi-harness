@@ -349,39 +349,28 @@ export function GatewaySettingsPanel({
             <Card className="settings-group gateway-current-card">
               {liveStatus && runtimeMode === 'remote' && (
                 <p className="gateway-item-url">
-                  {t('settings.gateways.statusLine')
-                    .replace('{execution}', liveStatus.execution)
-                    .replace(
-                      '{codexAuth}',
-                      liveStatus.capabilities?.codexDeviceAuth
-                        ? t('settings.gateways.supported')
-                        : t('settings.gateways.notSupported'),
-                    )}
+                  {t('settings.gateways.statusLine').replace('{execution}', liveStatus.execution)}
                 </p>
               )}
               {runtimeMode === 'remote' && onCodex && (
                 <>
                   <p className="gateway-item-url">{t('settings.gateways.remoteHint')}</p>
                   <div className="gateway-form-actions">
-                    {liveStatus?.capabilities?.codexDeviceAuth && (
-                      <Button size="sm" variant="outline" onPress={onCodex}>
-                        {t('settings.gateways.checkCodex')}
-                      </Button>
-                    )}
+                    <Button size="sm" variant="outline" onPress={onCodex}>
+                      {t('settings.gateways.checkCodex')}
+                    </Button>
                     {liveStatus?.capabilities?.modelProviders && (
                       <Button size="sm" variant="outline" onPress={() => setModels(true)}>
                         {t('settings.nav.models')}
                       </Button>
                     )}
                   </div>
-                  {liveStatus?.capabilities?.codexDeviceAuth && (
-                    <RemoteSetup
-                      onReady={(_, id) => {
-                        if (id) onRemoteModelSaved?.(id);
-                        onModelsChanged?.();
-                      }}
-                    />
-                  )}
+                  <RemoteSetup
+                    onReady={(_, id) => {
+                      if (id) onRemoteModelSaved?.(id);
+                      onModelsChanged?.();
+                    }}
+                  />
                 </>
               )}
             </Card>

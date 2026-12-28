@@ -473,16 +473,6 @@ export function runtimeSessionConfigurationKey(
   ]);
 }
 
-export interface CodexDeviceAuthState {
-  status: 'idle' | 'pending' | 'completed' | 'failed' | 'cancelled';
-  verificationUrl?: string;
-  userCode?: string;
-  startedAt?: string;
-  expiresAt?: string;
-  error?: string;
-  loginStatus?: CodexLoginStatus;
-}
-
 export interface CodexInstallationStatus {
   requiresLocalLogin: boolean;
   installOnFirstLogin: boolean;
@@ -494,7 +484,6 @@ export interface CodexInstallationStatus {
   cliAvailability: CodexCliAvailability;
   loginStatus: CodexLoginStatus;
   accountManageable: boolean;
-  deviceAuthSupported?: boolean;
   browserAuthSupported?: boolean;
   preferLocalAccount: boolean;
   localAccountKey?: string;

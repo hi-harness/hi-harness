@@ -90,7 +90,6 @@ const descriptions = {
 } as const;
 export type CodexCliStatus = {
   accountManageable?: boolean;
-  deviceAuthSupported?: boolean;
   browserAuthSupported?: boolean;
   preferLocalAccount?: boolean;
   localAccountKey?: string;
@@ -1363,7 +1362,7 @@ export function HarnessSettingsPanel({
                                   manualRestart={hasWindowsCodex && !codex.canApplyCodex}
                                 />
                               )}
-                            {codex?.deviceAuthSupported &&
+                            {codex?.browserAuthSupported &&
                               codex.cliAvailability === 'available' &&
                               !(
                                 codexBridge &&

@@ -235,4 +235,4 @@ export NO_PROXY=api.example.com
 
 也支持小写变量，代理地址优先取大写。只设置一个地址时，HTTP 和 HTTPS 共用该地址。也可用 `HH_OUTBOUND_PROXY` 指定默认代理，设为 `off` 或 `none` 可关闭代理。启动脚本合并大小写两份绕过列表，始终让健康检查和登录回调直连回环地址。配置代理后，Runtime 的 fetch 会启用 Node 环境变量代理。修改后请重建容器。工具能读取这些变量，请勿在共享配置中写入凭据。
 
-从 `GET /v1/status` 读取 `runtimeMode` 和 `capabilities`。当 `codexDeviceAuth` 可用时，向 `/v1/harness-installations/codex/device-auth` 发送 POST 请求，在同一路径用 GET 轮询状态，向其 `/cancel` 子路径发送 POST 可取消登录。CLI 在服务端完成登录。设备会话和 Direct 连接均无主机管理权限。
+从 `GET /v1/status` 读取 `codexBrowserAuth` 能力。管理员向 `POST /v1/harness-installations/codex/oauth` 提交 `start`，在浏览器授权后用同一 flowId 和授权码或完整回调地址提交 `complete`，或用 `cancel` 取消。设备会话和 Direct 连接不能管理主机。

@@ -19,7 +19,7 @@ import {
 import { runPluginCommandFromChat } from '../plugins/install-command.js';
 import { createWorkBuddySetupManager } from '../install/workbuddy-setup.js';
 import { createDshSetupManager } from '../install/dsh-setup.js';
-import { createCodexDeviceAuthManager } from '../install/codex-device-auth.js';
+import { createCodexRemoteLogin } from '../install/codex-remote-login.js';
 import { createGeminiSetupManager } from '../install/gemini-setup.js';
 import { createKimiSetupManager } from '../install/kimi-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
@@ -2962,10 +2962,10 @@ async function startWithProvider(
         },
       });
     const keySetups = { gemini: googleSetup('gemini'), antigravity: googleSetup('antigravity') };
-    const codexDeviceAuth = localRuntimeMode
+    const remoteLogin = localRuntimeMode
       ? undefined
       : installs &&
-        createCodexDeviceAuthManager({
+        createCodexRemoteLogin({
           discover: () => installs.discover('codex'),
           codexHome: () => installs.codexHome(),
           invalidate: async () => {
@@ -2986,17 +2986,13 @@ async function startWithProvider(
               : status;
           return {
             ...resolved,
-            deviceAuthSupported: Boolean(codexDeviceAuth),
-            browserAuthSupported: Boolean(codexDeviceAuth),
+            browserAuthSupported: Boolean(remoteLogin),
           };
         },
-        ...(codexDeviceAuth
+        ...(remoteLogin
           ? {
-              codexOAuth: codexDeviceAuth.oauth,
-              codexDeviceAuthStatus: () => codexDeviceAuth.status(),
-              startCodexDeviceAuth: () => codexDeviceAuth.start(),
-              cancelCodexDeviceAuth: () => codexDeviceAuth.cancel(),
-              logoutCodex: () => codexDeviceAuth.logout(),
+              codexOAuth: remoteLogin.oauth,
+              logoutCodex: () => remoteLogin.logout(),
             }
           : {}),
         async configureCodex(action, value, pickerToken) {
@@ -3451,7 +3447,7 @@ async function startWithProvider(
             : 'unconfigured',
         runtimeMode: localRuntimeMode ? 'local' : 'remote',
         capabilities: {
-          codexDeviceAuth: Boolean(codexDeviceAuth),
+          codexBrowserAuth: Boolean(remoteLogin),
           modelProviders: true,
         },
       },
@@ -3663,7 +3659,7 @@ async function startWithProvider(
             ['kimi_setup', () => kimiSetup?.dispose()],
             ['antigravity_login', () => keySetups.antigravity?.login.dispose()],
             ['dsh_setup', () => dshSetup?.dispose()],
-            ['codex_device_auth', () => codexDeviceAuth?.dispose()],
+            ['codex_remote_login', () => remoteLogin?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
             ['hub_access', () => remoteAccessManager?.close() ?? Promise.resolve()],
             ['direct_access', () => directAccessManager?.close() ?? Promise.resolve()],

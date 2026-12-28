@@ -30,7 +30,7 @@ function createRes() {
   };
 }
 
-test('Codex device-auth and logout routes enforce canManage and dispatch correctly', async () => {
+test('Codex OAuth and logout routes enforce canManage and dispatch correctly', async () => {
   let allowManage = false;
   let calls = [];
   const services = {
@@ -41,22 +41,6 @@ test('Codex device-auth and logout routes enforce canManage and dispatch correct
       configureCodex: async () => {},
       install: async () => ({ version: '0.180.0' }),
       connect: async () => ({ profileId: 'openclaw' }),
-      codexDeviceAuthStatus: async () => {
-        calls.push('status');
-        return { status: 'idle', loginStatus: 'signedOut' };
-      },
-      startCodexDeviceAuth: async () => {
-        calls.push('start');
-        return {
-          status: 'pending',
-          verificationUrl: 'https://auth.openai.com/codex/device',
-          userCode: 'ABCD-12345',
-        };
-      },
-      cancelCodexDeviceAuth: async () => {
-        calls.push('cancel');
-        return { status: 'cancelled' };
-      },
       logoutCodex: async () => {
         calls.push('logout');
         return { ok: true, loginStatus: 'signedOut' };
@@ -69,9 +53,6 @@ test('Codex device-auth and logout routes enforce canManage and dispatch correct
   };
 
   for (const [method, path] of [
-    ['GET', '/v1/harness-installations/codex/device-auth'],
-    ['POST', '/v1/harness-installations/codex/device-auth'],
-    ['POST', '/v1/harness-installations/codex/device-auth/cancel'],
     ['POST', '/v1/harness-installations/codex/oauth'],
     ['POST', '/v1/harness-installations/codex/logout'],
   ]) {
@@ -93,9 +74,6 @@ test('Codex device-auth and logout routes enforce canManage and dispatch correct
 
   allowManage = true;
   for (const [method, path, expectedKey, expectedValue] of [
-    ['GET', '/v1/harness-installations/codex/device-auth', 'status', 'idle'],
-    ['POST', '/v1/harness-installations/codex/device-auth', 'userCode', 'ABCD-12345'],
-    ['POST', '/v1/harness-installations/codex/device-auth/cancel', 'status', 'cancelled'],
     ['POST', '/v1/harness-installations/codex/logout', 'loginStatus', 'signedOut'],
   ]) {
     const res = createRes();
@@ -111,7 +89,15 @@ test('Codex device-auth and logout routes enforce canManage and dispatch correct
     assert.equal(res.statusCode, 200);
     assert.equal(JSON.parse(res.body)[expectedKey], expectedValue);
   }
-  assert.deepEqual(calls, ['status', 'start', 'cancel', 'logout']);
+  assert.deepEqual(calls, ['logout']);
+  for (const [verb, suffix] of [
+    ['GET', ''],
+    ['POST', ''],
+    ['POST', '/cancel'],
+  ]) {
+    const removed = '/v1/harness-installations/codex/device-auth' + suffix;
+    assert.notEqual(featureRouteTemplate(verb, removed), removed);
+  }
 });
 
 test('model probe checks host administrator authority before reading a secret or making a request', async () => {

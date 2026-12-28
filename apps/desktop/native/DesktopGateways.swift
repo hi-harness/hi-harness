@@ -132,7 +132,6 @@ enum DesktopGateways {
         }
         if let caps = raw["capabilities"] as? [String: Any] {
             var safeCaps: [String: Any] = [:]
-            if let codex = caps["codexDeviceAuth"] as? Bool { safeCaps["codexDeviceAuth"] = codex }
             if let providers = caps["modelProviders"] as? Bool { safeCaps["modelProviders"] = providers }
             result["capabilities"] = safeCaps
         }
