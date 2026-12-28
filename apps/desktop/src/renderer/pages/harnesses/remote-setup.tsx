@@ -8,14 +8,22 @@ import { CodexRemoteAccount } from './codex-remote-account.js';
 import { Button } from '@heroui/react/button';
 
 export function RemoteSetup({
+  selecting,
+  codexProfileId,
   onReady,
 }: {
+  selecting?: boolean;
+  codexProfileId?: string | undefined;
   onReady(kind: 'codex' | 'antigravity', configurationId?: string): void;
 }) {
   const [adding, setAdding] = useState(false);
   const [access, setAccess] = useState<'checking' | 'restricted' | 'failed' | 'admin'>('checking');
   const [revision, reload] = useState(0);
-  const [codex, setCodex] = useState<CodexInstallationStatus | null>();
+  const [codexResult, setCodex] = useState<{
+    profileId: string | undefined;
+    status: CodexInstallationStatus | null;
+  }>();
+  const codex = codexResult?.profileId === codexProfileId ? codexResult?.status : undefined;
   const [agy, setAgy] = useState<NativeCliSetupStatus | null>();
   const [configured, setConfigured] = useState<boolean>();
   useEffect(() => {
@@ -28,9 +36,9 @@ export function RemoteSetup({
           return;
         }
         setAccess('admin');
-        void client.codexInstallation(true).then(
-          (value) => active && setCodex(value),
-          () => active && setCodex(null),
+        void client.codexInstallation(true, codexProfileId).then(
+          (value) => active && setCodex({ profileId: codexProfileId, status: value }),
+          () => active && setCodex({ profileId: codexProfileId, status: null }),
         );
         void client.harnessSetupStatus('antigravity').then(
           (value) => active && setAgy(value),
@@ -46,7 +54,7 @@ export function RemoteSetup({
     return () => {
       active = false;
     };
-  }, [revision]);
+  }, [revision, codexProfileId]);
   function refresh(kind: 'codex' | 'antigravity', configurationId?: string) {
     reload((n) => n + 1);
     onReady(kind, configurationId);
@@ -80,8 +88,10 @@ export function RemoteSetup({
                   : 'settings.remote.empty',
             )}
           </p>
-          {codex?.browserAuthSupported ? (
+          {selecting ? null : codex?.browserAuthSupported ? (
             <CodexRemoteAccount
+              key={codexProfileId}
+              profileId={codexProfileId}
               status={codex}
               busy={false}
               checking={false}

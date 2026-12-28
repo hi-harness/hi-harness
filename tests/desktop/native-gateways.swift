@@ -24,6 +24,8 @@ extension RuntimeConnection {
             "url": CommandLine.arguments[2], "token": UUID().uuidString
         ], in: directory, transport: transport)
         precondition(result["error"] as? String == "invalid_protocol")
+        let example = try normalizeGatewayURL("http://192.168.1.10:8080")
+        precondition(example == "http://192.168.1.10:8080" && isAllowedPlaintextGatewayHost("192.168.1.10"))
         let endpoint = "http://127.0.0.2:8080"
         let first = try DesktopGateways.save(input: [
             "url": endpoint, "token": UUID().uuidString, "agentId": "agent-a"

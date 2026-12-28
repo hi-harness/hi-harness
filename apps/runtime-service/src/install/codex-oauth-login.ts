@@ -87,7 +87,7 @@ export function createBrowserLogin(options: {
   ttl: number;
 }) {
   let current: ReturnType<typeof begin> | undefined;
-  function begin(owner: string, home: string | undefined) {
+  function begin(owner: string, home: string | undefined, profileId?: string) {
     const flowId = randomUUID();
     let result: Result | undefined,
       child: ChildProcess | undefined,
@@ -195,6 +195,8 @@ export function createBrowserLogin(options: {
     return {
       flowId,
       owner,
+      home,
+      profileId,
       started,
       complete,
       cancel() {
@@ -207,15 +209,18 @@ export function createBrowserLogin(options: {
     input: CodexOAuthRequest,
     owner: string,
     home: string | undefined,
+    profileId?: string,
   ): Promise<Result> {
     if (input.action === 'start') {
       if (current) return failed('busy');
-      current = begin(owner, home);
+      current = begin(owner, home, profileId);
       return current.started;
     }
     if (!current || current.owner !== owner || current.flowId !== input.flowId)
       return failed('expired');
-    return input.action === 'cancel' ? current.cancel() : current.complete(input.answer);
+    if (input.action === 'cancel') return current.cancel();
+    if (current.home !== home || current.profileId !== profileId) return failed('expired');
+    return current.complete(input.answer);
   }
   return { run, active: () => !!current, dispose: () => current?.cancel() };
 }

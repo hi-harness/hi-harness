@@ -2962,11 +2962,16 @@ async function startWithProvider(
         },
       });
     const keySetups = { gemini: googleSetup('gemini'), antigravity: googleSetup('antigravity') };
-    const codexTarget = async (context: RequestContext) =>
-      (await nativeRuntime?.codexTarget(context)) ?? {
-        profileId: 'codex',
-        home: installs?.codexHome(),
-      };
+    const codexTarget = async (context: RequestContext, profileId?: string) => {
+      if (profileId && !nativeRuntime)
+        throw new ApplicationError('forbidden', 'No visible Codex profile');
+      return (
+        (await nativeRuntime?.codexTarget(context, profileId)) ?? {
+          profileId: 'codex',
+          home: installs?.codexHome(),
+        }
+      );
+    };
     const remoteLogin = localRuntimeMode
       ? undefined
       : installs &&
@@ -2981,10 +2986,10 @@ async function startWithProvider(
         canManage: canManageInstallations,
         progress: installs.progress,
         cancelInstall: installs.cancelInstall,
-        async codexStatus(context, selectedOnly) {
+        async codexStatus(context, selectedOnly, profileId) {
           const status = await installs.codexStatus(
             selectedOnly,
-            localRuntimeMode ? undefined : (await codexTarget(context)).home,
+            localRuntimeMode ? undefined : (await codexTarget(context, profileId)).home,
           );
           const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
           const resolved =
@@ -3002,16 +3007,15 @@ async function startWithProvider(
                 input: import('@hi-harness/contracts').CodexOAuthRequest,
                 owner: string,
                 context: RequestContext,
+                profileId?: string,
               ) {
-                const target = await codexTarget(context);
-                return remoteLogin.oauth(
-                  input,
-                  JSON.stringify([owner, target.profileId, target.home]),
-                  target.home,
-                );
+                // Cancellation releases an existing process; never resolve a newly selected home.
+                if (input.action === 'cancel') return remoteLogin.oauth(input, owner);
+                const target = await codexTarget(context, profileId);
+                return remoteLogin.oauth(input, owner, target.home, target.profileId);
               },
-              async logoutCodex(context: RequestContext) {
-                return remoteLogin.logout((await codexTarget(context)).home);
+              async logoutCodex(context: RequestContext, profileId?: string) {
+                return remoteLogin.logout((await codexTarget(context, profileId)).home);
               },
             }
           : {}),

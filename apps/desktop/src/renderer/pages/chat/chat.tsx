@@ -3623,7 +3623,15 @@ export function ChatView({
         }}
       >
         {openingMessage}
-        {setupRemote && <RemoteSetup onReady={openConfiguredRuntime} />}
+        {setupRemote && (
+          <RemoteSetup
+            selecting={switching || activeOptimistic !== null}
+            codexProfileId={
+              (selectedProfile?.kind ?? chat?.kind) === 'codex' ? profileId || undefined : undefined
+            }
+            onReady={openConfiguredRuntime}
+          />
+        )}
         {showWelcome && !runsOpen && !setupRemote && (
           <div className="message-group assistant chat-greeting">
             <div className="bubble assistant">

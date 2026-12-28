@@ -58,14 +58,19 @@ export interface GatewayServices {
     codexStatus(
       context: RequestContext,
       selectedOnly?: boolean,
+      profileId?: string,
     ): Promise<import('@hi-harness/contracts').CodexInstallationStatus>;
     configureCodex(action: 'select' | 'update', value: string, pickerToken?: string): Promise<void>;
     codexOAuth?(
       input: import('@hi-harness/contracts').CodexOAuthRequest,
       owner: string,
       context: RequestContext,
+      profileId?: string,
     ): Promise<import('@hi-harness/contracts').CodexOAuthResult>;
-    logoutCodex?(context: RequestContext): Promise<{
+    logoutCodex?(
+      context: RequestContext,
+      profileId?: string,
+    ): Promise<{
       ok: true;
       loginStatus: import('@hi-harness/contracts').CodexLoginStatus;
     }>;

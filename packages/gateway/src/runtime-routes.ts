@@ -218,8 +218,22 @@ export async function routeRuntime(
       send(await service.setupStatus(kind, true));
       return true;
     }
+    const codexProfile =
+      kind === 'codex' ? (url.searchParams.get('profileId') ?? undefined) : undefined;
+    if (
+      codexProfile !== undefined &&
+      (!/^[a-zA-Z0-9_-]{1,100}$/.test(codexProfile) ||
+        url.searchParams.getAll('profileId').length !== 1)
+    )
+      throw new ChannelError('invalid_input');
     if (parts.length === 3 && kind === 'codex' && request.method === 'GET') {
-      send(await service.codexStatus(context, url.searchParams.get('view') === 'selected'));
+      send(
+        await service.codexStatus(
+          context,
+          url.searchParams.get('view') === 'selected',
+          codexProfile,
+        ),
+      );
       return true;
     }
     if (parts.length === 5 && request.method === 'POST' && parts[4] === 'cancel') {
@@ -276,17 +290,19 @@ export async function routeRuntime(
           .digest('hex');
         const count = Object.keys(value).length;
         if (action === 'start' && count === 1)
-          send(await service.codexOAuth({ action }, owner, context));
+          send(await service.codexOAuth({ action }, owner, context, codexProfile));
         else if (typeof flowId === 'string' && /^[a-f0-9-]{36}$/.test(flowId)) {
           if (action === 'cancel' && count === 2)
-            send(await service.codexOAuth({ action, flowId }, owner, context));
+            send(await service.codexOAuth({ action, flowId }, owner, context, codexProfile));
           else if (
             action === 'complete' &&
             count === 3 &&
             typeof answer === 'string' &&
             answer.length <= 16384
           )
-            send(await service.codexOAuth({ action, flowId, answer }, owner, context));
+            send(
+              await service.codexOAuth({ action, flowId, answer }, owner, context, codexProfile),
+            );
           else throw new ChannelError('invalid_input');
         } else throw new ChannelError('invalid_input');
         return true;
@@ -340,7 +356,7 @@ export async function routeRuntime(
         return true;
       }
       if (kind === 'codex' && parts[3] === 'logout' && service.logoutCodex) {
-        send(await service.logoutCodex(context));
+        send(await service.logoutCodex(context, codexProfile));
         return true;
       }
       if (kind === 'codex' && (parts[3] === 'select' || parts[3] === 'update')) {

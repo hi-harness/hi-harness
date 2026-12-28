@@ -55,9 +55,10 @@ export function createCodexRemoteLogin(options: {
     input: CodexOAuthRequest,
     owner: string,
     home = resolveHome(),
+    profileId?: string,
   ): Promise<CodexOAuthResult> {
     if (disposed || loggingOut) return { phase: 'failed', error: 'busy' };
-    return browser.run(input, owner, home);
+    return browser.run(input, owner, home, profileId);
   }
   let disposed = false;
   function resolveHome(): string | undefined {

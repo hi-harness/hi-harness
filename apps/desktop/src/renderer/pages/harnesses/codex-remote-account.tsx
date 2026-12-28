@@ -18,11 +18,13 @@ import type { CodexCliStatus } from './harness-settings.js';
 import './codex-account.css';
 
 export function CodexRemoteAccount({
+  profileId,
   status,
   busy,
   checking,
   refresh,
 }: {
+  profileId?: string | undefined;
   status: CodexCliStatus;
   busy: boolean;
   checking: boolean;
@@ -52,9 +54,11 @@ export function CodexRemoteAccount({
     () => () => {
       sequence.current++;
       if (live.current)
-        void client.codexOAuth({ action: 'cancel', flowId: live.current }).catch(() => {});
+        void client
+          .codexOAuth({ action: 'cancel', flowId: live.current }, profileId)
+          .catch(() => {});
     },
-    [],
+    [profileId],
   );
   async function authorize(input: CodexOAuthRequest) {
     if (input.action === 'complete' && flow) {
@@ -71,15 +75,19 @@ export function CodexRemoteAccount({
     setError(null);
     setCopied(false);
     try {
-      const next = await client.codexOAuth(input);
+      const next = await client.codexOAuth(input, profileId);
       if (request !== sequence.current) {
         if (next.phase === 'waiting')
-          void client.codexOAuth({ action: 'cancel', flowId: next.flowId }).catch(() => {});
+          void client
+            .codexOAuth({ action: 'cancel', flowId: next.flowId }, profileId)
+            .catch(() => {});
         return;
       }
       if (next.phase === 'waiting') {
         if (!codexAuthorization(next.url)) {
-          void client.codexOAuth({ action: 'cancel', flowId: next.flowId }).catch(() => {});
+          void client
+            .codexOAuth({ action: 'cancel', flowId: next.flowId }, profileId)
+            .catch(() => {});
           setError(t('settings.oauth.start'));
           return;
         }
@@ -92,6 +100,11 @@ export function CodexRemoteAccount({
       if (next.phase === 'invalid') {
         setError(t(`settings.oauth.${next.reason}`));
         return;
+      }
+      if (next.phase === 'failed' && next.error === 'expired' && input.action === 'complete') {
+        void client
+          .codexOAuth({ action: 'cancel', flowId: input.flowId }, profileId)
+          .catch(() => {});
       }
       live.current = undefined;
       returnFocus.current = next.phase === 'cancelled';
@@ -122,7 +135,8 @@ export function CodexRemoteAccount({
     setError(null);
     try {
       const result = (await gatewayRequest(
-        '/v1/harness-installations/codex/logout',
+        '/v1/harness-installations/codex/logout' +
+          (profileId ? '?profileId=' + encodeURIComponent(profileId) : ''),
         'POST',
         {},
       )) as { loginStatus?: string };

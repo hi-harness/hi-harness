@@ -1383,14 +1383,16 @@ export async function assembleRuntime(
   const hostFiles = new Set(profiles.filter(usesHostHistory).map(({ profileId }) => profileId));
   const codexProfiles = config.profiles.filter((profile) => profile.kind === 'codex');
   return {
-    async codexTarget(request: RequestContext) {
-      if (!codexProfiles.length) return undefined;
+    async codexTarget(request: RequestContext, requested?: string) {
+      if (!codexProfiles.length && !requested) return undefined;
       const visible = runtimes.list(request).filter((p) => p.kind === 'codex');
-      if (!visible.length) throw new ApplicationError('forbidden', 'No visible Codex profile');
+      if (!visible.length || (requested && !visible.some((p) => p.profileId === requested)))
+        throw new ApplicationError('forbidden', 'No visible Codex profile');
       const selected =
-        visible.length > 1
+        requested ??
+        (visible.length > 1
           ? (await bundle.conversations.main(request)).runtimeProfileId
-          : undefined;
+          : undefined);
       const target =
         visible.find((p) => p.profileId === selected) ??
         visible.find((p) => p.profileId === 'codex') ??

@@ -99,6 +99,15 @@ test('host lock, ownership, retry, fixed callback and CLI exit verification', as
   const cancel = { action: 'cancel', flowId };
   assert.equal((await m.oauth(cancel, 'b')).error, 'expired');
   assert.equal((await m.oauth(cancel, 'a')).phase, 'cancelled');
+  const waiting = await m.oauth({ action: 'start' }, 'a', home, 'A');
+  assert.equal(waiting.phase, 'waiting');
+  const stop = { action: 'cancel', flowId: waiting.flowId };
+  const finish = { action: 'complete', flowId: waiting.flowId, answer: 'fixture' };
+  const nextHome = join(home, 'B');
+  assert.equal((await m.oauth(stop, 'b', nextHome, 'B')).error, 'expired');
+  assert.equal((await m.oauth(finish, 'a', home, 'B')).error, 'expired');
+  assert.equal((await m.oauth(finish, 'a', nextHome, 'A')).error, 'expired');
+  assert.equal((await m.oauth(stop, 'a', nextHome, 'B')).phase, 'cancelled');
   const second = await start();
   assert.equal(second.phase, 'waiting');
   const complete = (answer) => m.oauth({ action: 'complete', flowId: second.flowId, answer }, 'a');

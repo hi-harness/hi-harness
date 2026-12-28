@@ -14,11 +14,15 @@ test('remote sign-in and Responses probes keep answers and keys in POST bodies',
   await client.harnessSetupStatus('antigravity');
   await client.antigravityLogin(answer);
   await client.codexOAuth(answer);
+  await client.codexInstallation(true, 'B');
+  await client.codexOAuth(answer, 'B');
   await client.testResponses(probe);
   assert.deepEqual(requests, [
     ['/v1/harness-installations/antigravity/setup', 'GET', undefined],
     ['/v1/harness-installations/antigravity/configure', 'POST', answer],
     ['/v1/harness-installations/codex/oauth', 'POST', answer],
+    ['/v1/harness-installations/codex?view=selected&profileId=B', 'GET', undefined],
+    ['/v1/harness-installations/codex/oauth?profileId=B', 'POST', answer],
     ['/v1/model-providers/test', 'POST', probe],
   ]);
 });

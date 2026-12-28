@@ -37,17 +37,25 @@ test('Codex OAuth and logout routes enforce canManage and dispatch correctly', a
     harnessInstallations: {
       canManage: async () => allowManage,
       status: async () => ({}),
-      codexStatus: async () => ({}),
+      codexStatus: async (request, selected, profileId) => {
+        assert.equal(request, context);
+        assert.equal(selected, true);
+        assert.equal(profileId, 'B');
+        calls.push('status');
+        return { loginStatus: 'signedOut' };
+      },
       configureCodex: async () => {},
       install: async () => ({ version: '0.180.0' }),
       connect: async () => ({ profileId: 'openclaw' }),
-      codexOAuth: async (input, owner, request) => {
+      codexOAuth: async (input, owner, request, profileId) => {
+        assert.equal(profileId, 'B');
         assert.equal(request, context);
         assert.equal(input.action, 'start');
         calls.push('start');
         return { phase: 'failed', error: 'busy' };
       },
-      logoutCodex: async (request) => {
+      logoutCodex: async (request, profileId) => {
+        assert.equal(profileId, 'B');
         assert.equal(request, context);
         calls.push('logout');
         return { ok: true, loginStatus: 'signedOut' };
@@ -81,8 +89,14 @@ test('Codex OAuth and logout routes enforce canManage and dispatch correctly', a
 
   allowManage = true;
   for (const [method, path, expectedKey, expectedValue] of [
-    ['POST', '/v1/harness-installations/codex/oauth', 'error', 'busy'],
-    ['POST', '/v1/harness-installations/codex/logout', 'loginStatus', 'signedOut'],
+    [
+      'GET',
+      '/v1/harness-installations/codex?view=selected&profileId=B',
+      'loginStatus',
+      'signedOut',
+    ],
+    ['POST', '/v1/harness-installations/codex/oauth?profileId=B', 'error', 'busy'],
+    ['POST', '/v1/harness-installations/codex/logout?profileId=B', 'loginStatus', 'signedOut'],
   ]) {
     const res = createRes();
     const handled = await routeRuntime(
@@ -97,7 +111,7 @@ test('Codex OAuth and logout routes enforce canManage and dispatch correctly', a
     assert.equal(res.statusCode, 200);
     assert.equal(JSON.parse(res.body)[expectedKey], expectedValue);
   }
-  assert.deepEqual(calls, ['start', 'logout']);
+  assert.deepEqual(calls, ['status', 'start', 'logout']);
   for (const [verb, suffix] of [
     ['GET', ''],
     ['POST', ''],
