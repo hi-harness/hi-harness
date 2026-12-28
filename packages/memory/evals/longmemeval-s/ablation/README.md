@@ -1,101 +1,74 @@
-# LongMemEval-S paired retrieval ablation
+# Product memory ablation on 20 paired questions
 
-See [results](RESULTS.md) for all counts and costs, [frozen question IDs](ids.json) for the sample and [observations](observations.jsonl) for the per-question record. Run `node summarize.mjs --check` here to verify the published numbers offline. It only needs Node.js 22. The measurements are for a small conditional sample, with one model draw per distinct request.
+[Results and per-question changes](RESULTS.md) · [Frozen measurements](observations.jsonl) · [Question IDs](ids.json)
 
-## What changed the answer?
+## What the measurements support
 
-**Start with raw hybrid search for a low-cost baseline.** It answered 17 of 20 questions correctly without a generation model at ingest. Adding a compact graph built from raw text covered two more sets of reference sessions in the first five excerpts. One translated into a correct answer. Generated notes helped one question and hurt one. Adding both features helped two and hurt two.
+**Keep raw hybrid search as the baseline.** A answered 14/20 correctly with no model calls for ingestion. B covered one additional complete set of sources but traded one correct answer for another. C changed 17 ordered recall inputs and lost one answer net. Graphing notes in D changed nine inputs relative to B without changing any verdict.
 
-| Storage choice                       | All sources at five | Answers correct | LLM input / output to build all stores | Mean rank input / output per query | Median recall |
-| ------------------------------------ | ------------------- | --------------- | -------------------------------------- | ---------------------------------- | ------------- |
-| R · raw                              | 17/20               | 17/20           | 0 / 0                                  | 18,159 / 11                        | 4.19 s        |
-| M · raw + notes                      | 16/20               | 17/20           | 4,947,890 / 568,272                    | 19,129 / 13                        | 4.78 s        |
-| G · raw + independent graph          | 19/20               | 18/20           | 3,858,719 / 73,824                     | 18,059 / 12                        | 4.38 s        |
-| MG · raw + notes + independent graph | 17/20               | 17/20           | 8,806,609 / 642,096                    | 18,179 / 12                        | 4.48 s        |
+E scored 15/20 at the highest build cost, 6.29 million input tokens. Against A it gained two answers and lost one. Both scored 9/13 when neither fell back. Against B, both wins coincided with a difference in fallback status. These small, selected comparisons do not establish a reliable graph advantage. D used about one tenth of E's build input with a one-answer gap.
 
-Build counts reuse historical data for R and M. G and MG include one identical new graph each. R still pays local embedding and indexing costs. The independent graph costs about 193k input and 3.7k output tokens per store on average. How often those stores are queried determines the amortized cost. For a given model, multiply uncached input, cached input and output by their respective rates, then divide build cost by queries per store and add per-query cost. Provider billing records and historical model prices were unavailable.
+**The dominant measured query cost was relevance assessment.** Warm search medians ranged from 8 to 13 ms. Median search plus injection took 4.62–4.84 seconds. Of 57 unique assessment requests, 15 fell back at about five seconds. A fresh connection per request contributed setup time. This warrants checking persistent-host behavior before drawing a product latency conclusion.
 
-**Keep the existing fusion as the routing baseline.** On the separate experiment using graphs over generated notes, C achieved 19/20, compared with 17/20 without graphs, 16/20 with a separate graph pool, and 18/20 with the same separate pool plus hints. C and MG have different graphs and routing policies. Their difference cannot be attributed to a single change.
+## What varies
 
-Three examples illustrate why candidate coverage and answers are measured separately.
+Every arm searches the same complete sessions with product hybrid retrieval. A graph contributes evidence to the product fusion and packing step. It does not append all related facts to the prompt.
 
-- In question `06f04340`, an excerpt about homegrown ingredients ranked 19th in the regular pool. It reached the fused pool at position 23 but missed the split pools entirely. Only C answered correctly among A–E. The character budget often bound before the count limit.
-- In `ba358f49`, both independent graph arms supplied the second session needed to calculate an age. Both readers succeeded. Neither non-graph arm had that session after ranking.
-- In `9d25d4e0`, G returned all three reference sessions for a counting question. All nine answers were judged wrong. Session coverage alone cannot guarantee sufficient evidence or correct reasoning.
+| Arm | Documents available to search | Graph input | Comparison                                                   |
+| --- | ----------------------------- | ----------- | ------------------------------------------------------------ |
+| A   | Raw                           | Off         | Local search baseline                                        |
+| B   | Raw and notes                 | Off         | B versus A tests generating and searching notes              |
+| C   | Raw                           | Raw         | C versus A tests the graph alone                             |
+| D   | Raw and notes                 | Notes       | D versus B tests the incremental value of graphing notes     |
+| E   | Raw and notes                 | Raw         | E versus B tests the same raw graph as C, with notes present |
 
-This pilot is directional. A one-question change is five percentage points. The four storage arms include only three multi-session questions. Joint and split grading changed five of 180 verdicts. In particular B and M had byte-identical rank and reader prompts for every question but differed by one correct answer under separate grading. The main table uses a single joint grade per distinct answer per question. The [sensitivity table](RESULTS.md#judge-sensitivity) shows both outcomes. These results do not establish a general winner.
+E versus C isolates adding notes with the raw graph held fixed. E versus D switches graph source. A versus E measures the joint change. This experiment does not isolate the contributions of individual graph algorithms.
 
-## Questions and controls
+Product code is pinned to [6c46a55e](https://github.com/hi-harness/hi-harness/commit/6c46a55e). No pending graph PRs are layered on top. The [earlier exploratory run](https://github.com/hi-harness/hi-harness/tree/c359905b/packages/memory/evals/longmemeval-s/ablation) used another extractor, ranker and corpus. Its numbers cannot establish product lift.
 
-The historical 60-question probe had 22 stores with facts. Keep all three multi-session and five preference questions, and six of seven each for single-session user and assistant questions. Within stratum take the smallest SHA-256 values of `hh20:` plus question ID. The selection uses availability and type only. It excludes 38 empty graphs and has no time-reasoning, knowledge-update or abstention questions. The same 20 questions appear in both experiments.
+## Why coverage and correctness diverged
 
-Each question has an isolated SQLite store. The local embedding is multilingual-e5-small q8 (384 dimensions). Use the same query vector, disable age weighting and bound the reranker input at 40 candidates and 24,000 content characters per query. Metadata and JSON overhead are additional. Count all labeled sessions represented by the returned source IDs. A projected note can carry only its first source. This metric can undercount multi-source notes and overcount weak excerpts. Check reader accuracy separately.
+- In `a40e080f`, A and C both ranked the labeled session first. A injected two excerpts from it and contained both requested company names. C injected one excerpt containing only one name. A was graded correct and C incorrect. Neither used fallback. A session-level hit can still omit the answer.
+- In `9d25d4e0`, the source ranks were `[0,4,1]` in A and `[4,0,1]` in C. The graph changed which of three sessions was missing. Separately, one malformed JSON response in D failed both note indexing jobs. The notes remained searchable.
+- In `46a3abf7`, E correctly counted three tanks despite only two of three source IDs surviving. A and B both fell back, E did not. The grader accepted the count. That verdict alone does not show which evidence was necessary.
+- In `ba358f49`, A and C retrieved both target sessions. A retained one after assessment. C hit the five-second timeout and retained both through fallback. That extra coverage cannot be attributed to graph ranking alone.
 
-### Routing experiment
+## Sampling and controls
 
-All five arms can search both raw chunks and generated notes. A searches chunk vectors alone. B uses the standard non-graph hybrid (keyword and vector plus time when applicable). C uses standard hybrid with the stored graph over **generated notes**. All use the same graph seed ranking and expansion code where applicable. D and E give the stored graph its own admission step before the shared ranker.
+The prior [60-question probe](probe60.json) had 22 historical stores with facts. The frozen subset keeps all three multi-session and five preference cases, plus six of seven each for user and assistant single-session questions, ordered within strata by SHA-256 of `hh20:` plus ID. This selection favors cases that previously produced graphs. It excludes temporal reasoning, knowledge updates and abstentions.
 
-D and E take up to ten graph paths within 6,000 characters, reserve 30 places and 18,000 characters for B, then backfill unused space from B and finally the graph. Duplicate source sets are removed by memory ID and excerpt content. A bundle and a single excerpt can overlap. Both arms debit hint length to keep identical pools. Only E shows the fact statements and link types. D versus E measures this hint package, including single-fact hints. It cannot isolate edge type alone. Budgets cap admissions and need not fill all 40 places.
+Keep every labeled source and the two shortest remaining sessions by role-prefixed JavaScript string length, breaking ties by original index. Keep original session and turn order. Pass neutral session identifiers and original dates, with no answer labels or question supplied to generation. Labels therefore affect corpus selection and scoring. This deliberately easy, low-interference test cannot predict full-history accuracy. Keep every zero-note, empty-graph and failed job in the denominator.
 
-### Construction experiment
+- **Write path.** Use one fresh SQLite scope per question and snapshot. Store role-prefixed sessions as text with the benchmark source kind `lme_session`. The app normally excludes documents marked `original` from foreground search. Exposing raw sessions is an explicit benchmark choice. Generate once per question with the generation service, its LLM model and projection. Reuse the resulting active documents. Use the same product graph extractor and queue for either source, with two hops at search. Wait for indexing jobs to drain. This is a snapshot at queue drain. Closing the service can interrupt automatic entity resolution or causal maintenance. No separate sweep is requested.
+- **Isolation.** A and C share a database. B and D share a second database. Clone C for E and add the same notes without graphing them. Require B to give the same ordered non-graph payload on E's database. Compare stored chunk content, spans, embedding profiles and vectors across copies, ignoring random chunk IDs. Verify matching C/E graph rows, including fact vectors, entity links and causal links. A separate graph-free build measures local indexing time. It does not serve queries.
+- **Read path.** Use multilingual E5-small q8, 384 dimensions, and the product keyword and temporal channels. Mirror an empty foreground chat with the question date, hybrid mode, top five, 4,000 characters and store rerank off. Apply the product conversation filter against the original generation state for a new chat and assert that there is no resident profile. Pass results to the runtime's `compileMemoryInjection` and `createChatMemoryAssessor` with local RRF fallback and the product timeout. Profile discovery is pinned to a single Codex Luna profile. Model calls use real tool-free native inference with gpt-6-luna through a fresh isolated connection. This exercises the product components outside a running desktop or persistent host. Fresh connections can increase timeout rates.
+- **Scoring.** Track whether every target conversation ID appears before and after injection. A projected note counts for the conversation ID on its source. Even a partial excerpt can count, so this measures provenance, not answer sufficiency. The evaluation reader sees the actual injection, question and date, with no further retrieval. The same model grades distinct answers together in hash order against the reference, blind to arm. This is a single model judgment, with shared model bias and no official or human grade.
+- **Cost.** Measure one warm-up and the median of three timed local searches per arm, checking repeatability. Time injection separately, including model startup. Reuse identical assessment inputs within a question and identical reader prompts across arms. Charge each arm the original request for standalone comparisons and count unique requests once for the overall totals. Construction model counts come from saved completions, including malformed responses. Timings are summed service durations under local load. Cached input is part of input. Missing timeout usage cannot be priced as zero. No invoice, dollar estimate or production latency forecast is implied.
 
-| Arm | Searchable corpus                               | Graph                           |
-| --- | ----------------------------------------------- | ------------------------------- |
-| R   | Raw sessions, keyword and vector                | None                            |
-| M   | R plus historical generated notes               | None                            |
-| G   | Raw sessions, keyword and vector                | Independent raw graph           |
-| MG  | Raw sessions plus the same generated notes as M | Same independent raw graph as G |
+## Reproduction
 
-The legacy graph was built from generated notes. Reusing it in G would leak the memory generation step. Instead, graph.mjs reads only raw chunks and sends batches of up to 145,000 content characters without questions, gold IDs, answers or generated notes. Luna returns at most 30 facts per batch. Keep supported predicate labels, check the named entity occurs in the cited chunk, and attach that chunk as evidence. This is a compact experimental extractor. It does not verify each paraphrase, resolve identities like the production extractor, or annotate directed causal edges. It links normalized topic strings and uses HH semantic and temporal connections. G and MG share this graph, with one multi-chunk path moved up to slot three when available so long chunks do not exhaust the graph budget before expansion. They send original excerpts without hints and charge only excerpt characters. Compare these arms within this experiment. They do not estimate the impact of deploying the production extractor on raw data.
+From this directory, run `node summarize.mjs --check` on Node 22 to verify pairing and regenerate the tables in memory offline. Each JSONL row holds session indices, a corpus digest, graph and build counts, and per-arm ranks (one-based, zero if absent), request digests, timing, usage, blinded answer position and verdict. The private caches are needed to regrade or inspect source text.
 
-The arm4 and gen snapshots must contain identical raw documents and source IDs. The input check also compares raw chunk text and tests whether replacing answer/noans markers in historical FTS titles changes the first 150 lexical results. The reranker and reader get no session IDs, titles, gold annotations or model scores. Historical generation could have seen annotation-bearing source IDs. Regenerating anonymized notes is needed to rule out that residual confound.
-
-## Reading, scoring and cost
-
-The host's isolated native inference connection runs gpt-6-luna with no tools. A listwise evaluation prompt selects up to ten IDs after a stable hash shuffle. This is an experimental ranker, distinct from production binary filtering. Pack complete groups up to ten excerpts, three per document, 12,000 characters total. A separate reader receives the first five packed excerpts with dates. It cannot retrieve more text. The same model judges distinct answers in hash order, blinded to the arms, against the reference. The judge can make mistakes and shares a model family with the reader. No human or official benchmark grade is claimed. The first-five prefix can cut a group at the boundary.
-
-Reported input includes cached input and the native harness overhead. Output includes reasoning where reported. Ranking cost excludes reading and grading. A cached identical request is attributed its original time and token counts in each arm for standalone comparisons. Distinct-key totals count it once. Build times combine historical ingestion and new graph model and embedding service times. They exclude orchestration and persistence overhead for the new graph. The historical raw and generated snapshots came from separate runs, with unknown cache conditions and no itemized invoice. Time and tokens are resource measures, not currency or a production latency forecast.
-
-Each JSONL row contains one question. In each run, `ranks` contains one rank per labeled source (zero means absent), `pool` indicates full coverage before selection, and `correct` records the blinded judgement at `position`. The rank, read, grading and graph batch tuples are request digest, call count, input, cached input, output and elapsed ms. Build arrays are defined in [pack.mjs](pack.mjs). The offline summary recomputes aggregates, without rejudging answers.
-
-## Live reproduction
-
-Use a clean checkout with full Git history, pnpm dependencies, Node.js 22, the local E5 artifacts, and the CLI logged in with access to the specified model. Run from the repository root. Keep all working data outside the checkout. Live steps send benchmark content to the model and consume quota. Use a new private OUT directory for each change of inputs, model or code. Never publish caches, answers, source excerpts or databases.
+For a live run, start at the checkout root with the [cleaned LongMemEval-S dataset](https://github.com/xiaowu0162/LongMemEval), local Xenova multilingual-e5-small q8 files and an authenticated CLI with Luna access. These commands send benchmark content to the model and consume quota. Use a new private output directory for each run. Keep databases, excerpts, model responses and logs out of Git. Model output, random tie breaks, hardware and timeouts can vary.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm check
-git fetch origin pull/952/head pull/953/head
+pnpm exec tsc -b packages/memory apps/runtime-service plugins/storage/sqlite
 export EVAL=packages/memory/evals/longmemeval-s/ablation
 export OUT="$(mktemp -d)"
-export DATA=/path/to/probe60_data.json
-export RAW_STORES=/path/to/raw/stores
-export STORES=/path/to/generated/stores
+export DATA=/path/to/longmemeval_s_cleaned.json
 export MODEL_DIR=/path/to/multilingual-e5-small
-node "$EVAL/check-inputs.mjs"
-node "$EVAL/pool.mjs"
-node "$EVAL/rank.mjs"
-node "$EVAL/answer.mjs"
-node "$EVAL/graph.mjs"
-node "$EVAL/pool.mjs" --factor
-node "$EVAL/rank.mjs" --factor
-node "$EVAL/answer.mjs" --factor
-node "$EVAL/answer.mjs" --joint
-node "$EVAL/pack.mjs"
-node "$EVAL/summarize.mjs"
-```
-
-The pinned candidate ranking revisions are in [prepare.mjs](prepare.mjs). It combines their trees locally in a disposable module directory. Neither branch is changed. Model responses are cached by prompt and model digest. Set `REPLAY_ONLY=1` to fail on a cache miss. Exact source snapshots and responses are external inputs. The frozen JSONL supports exact offline metric reproduction, while fresh model calls can produce different results.
-
-The published run used historical local snapshots. To reconstruct the input probe with a fresh copy of the official cleaned dataset, set DATA to that full file and run the following from the repository root. These commands prepare new data outside the checkout and incur model usage. The historical eligibility audit can be skipped for a fresh sample with different graph availability.
-
-```sh
 node "$EVAL/subset.mjs"
 export DATA="$OUT/probe60_data.json"
-node "$EVAL/../run.mjs" --data "$DATA" --out "$OUT/fresh" --model-dir "$MODEL_DIR" \
-  --embedding local --arms arm4_raw_hybrid,arm5_gen_nograph,arm6_gen_graph --repeats 0
-export RAW_STORES="$OUT/fresh/stores"
-export STORES="$RAW_STORES"
+node "$EVAL/generate.mjs"
+WORKERS=3 node "$EVAL/build.mjs"
+WORKERS=1 node "$EVAL/build.mjs" --generated
+WORKERS=1 node "$EVAL/build.mjs" --base
+node "$EVAL/recall.mjs"
+node "$EVAL/answer.mjs"
+node "$EVAL/pack.mjs"
+node "$EVAL/summarize.mjs"
+node "$EVAL/summarize.mjs" --check
 ```
 
-For more on building new stores, see the [parent harness](../README.md) and run its arm4, arm5 and arm6 with the selected data, local embeddings, a separate output directory and zero reader repeats. The parent harness requires an OpenAI API key. RAW_STORES and STORES can both point to that directory's stores subdirectory. A fresh build can have a different graph coverage distribution. The eligibility audit is specific to the original 60 stores. Use the committed IDs for replication on a fresh build.
+Independent build stages overlapped in the recorded run. Finish all builds before serial recall. The last two writers replace the tracked measurements and results. `REPLAY_ONLY=1` rejects cache misses for model requests. Never reuse a partially built store after changing inputs or code.

@@ -1,73 +1,146 @@
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { existsSync, globSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { writeFileSync } from 'node:fs';
-import { OUT, STORES, read, ids, hash } from './common.mjs';
-const rows = [];
-const cost = (u) => {
-  const { key, ms, input, cached, output, calls } = u;
-  assert.ok(key && ms > 0 && input > 0 && output > 0 && calls > 0 && cached <= input);
-  return [key, calls, input, cached, output, ms];
-};
-for (const id of ids) {
-  const meta = read(join(STORES, id + '_gen.meta.json'));
-  const raw = read(join(process.env.RAW_STORES, id + '_arm4.meta.json'));
-  const graph = read(join(OUT, id + '-build.json'));
-  const old = read(join(STORES, id + '_graph.meta.json'));
-  const build = {
-    raw: [raw.ingest_ms, raw.embedTokens, raw.embedCalls, raw.jobs.failed],
-    memory: [
-      meta.gen_ms,
-      meta.embedTokens,
-      meta.codexCalls,
-      meta.codexIn,
-      meta.codexCached,
-      meta.codexOut,
-      meta.genDocs,
-      meta.genRes.failedGroups,
-    ],
-    graph: [graph.chunks, graph.facts, graph.embedMs],
-    batches: graph.costs.map(cost),
-    legacy: [old.graphCalls, old.graphInputTokensEst, old.readyDocuments, old.failedJobs],
-  };
-  const joint = read(join(OUT, id + '-joint-grades.json'));
-  const runs = {},
-    grading = { joint: cost(joint.judge) };
-  for (const phase of ['route', 'factor']) {
-    const { grades, judge } = read(join(OUT, id + '-' + phase + '-grades.json'));
-    const { pools } = read(join(OUT, id + '-' + phase + '.json'));
-    grading[phase] = cost(judge);
-    for (const [arm, pool] of Object.entries(pools)) {
-      const r = read(join(OUT, id + '-' + arm + '.json'));
-      assert.equal(r.poolHash, hash(JSON.stringify(pool)));
-      assert.equal(r.model, process.env.MODEL || 'gpt-6-luna');
-      const g = joint.grades[arm];
-      assert.equal(g.reader.key, grades[arm].reader.key);
-      assert.equal(g.rankKey, r.usage.key);
-      const chars = pool.reduce(
-        (n, c) =>
-          n +
-          c.parts.reduce((m, p) => m + p.content.length, 0) +
-          (arm === 'E' && c.hint ? c.hint.length : 0),
-        0,
-      );
-      assert.ok(chars <= 24000 && pool.length <= 40);
-      runs[arm] = {
-        pool: r.poolAll,
-        n: r.n,
-        chars,
-        groups: r.groups,
-        ranks: r.ranks,
-        correct: g.correct,
-        phaseCorrect: grades[arm].correct,
-        position: g.position,
-        retrievalMs: r.recallMs,
-        rank: cost(r.usage),
-        read: cost(g.reader),
-      };
+import { cases, hash, read } from './common.mjs';
+import { select, pathFor } from './fixture.mjs';
+
+const digest = (rows) => hash(JSON.stringify(rows));
+function inspect(q, source) {
+  const files = globSync(join(pathFor(q, source), '**/pa-memory.sqlite'));
+  assert.equal(files.length, 1);
+  const db = new DatabaseSync(files[0], { readOnly: true });
+  try {
+    const rows = db
+      .prepare(
+        `SELECT memory_id,value,segment_id,vector,profile FROM memory_chunks
+ LEFT JOIN memory_vectors USING(memory_id,chunk_id,revision)`,
+      )
+      .all();
+    const facts = db.prepare('SELECT * FROM memory_graph ORDER BY memory_id,fact_id').all();
+    const docs = db
+      .prepare("SELECT id,graph_state FROM memory_documents WHERE status='active'")
+      .all();
+    for (const doc of docs) {
+      const expected =
+        source === 'generated'
+          ? doc.id.startsWith('generated:')
+          : source !== 'base' && doc.id.startsWith('s');
+      assert.equal(doc.graph_state !== 'disabled', expected);
     }
+    assert(
+      facts.every((row) => row.memory_id.startsWith(source === 'generated' ? 'generated:' : 's')),
+    );
+    // Ignore only per-write UUIDs. Compare chunk text, offsets, segment index, profile and vector bytes.
+    function content(prefix) {
+      const values = rows
+        .filter((r) => r.memory_id.startsWith(prefix))
+        .map((r) => {
+          assert(r.vector);
+          const { chunkId, ...chunk } = JSON.parse(r.value);
+          assert(r.segment_id.startsWith(chunkId + ':'));
+          return digest([
+            r.memory_id,
+            chunk,
+            r.segment_id.slice(chunkId.length),
+            r.profile,
+            r.vector,
+          ]);
+        });
+      return digest(values.sort());
+    }
+    return {
+      raw: content('s'),
+      notes: content('generated:'),
+      chunks: db.prepare('SELECT count(*) n FROM memory_chunks').get().n,
+      facts: facts.length,
+      graph: digest([
+        facts,
+        db.prepare('SELECT * FROM memory_entity_links ORDER BY profile,left_key,right_key').all(),
+        db.prepare('SELECT * FROM memory_fact_links ORDER BY profile,effect_fact,cause_fact').all(),
+      ]),
+    };
+  } finally {
+    db.close();
   }
-  rows.push({ id, type: read(join(OUT, id + '-R.json')).type, build, runs, grading });
 }
+
+function usage(dir) {
+  const total = { calls: 0, input: 0, cached: 0, output: 0, ms: 0 };
+  if (existsSync(dir))
+    for (const name of readdirSync(dir).filter((s) => s.endsWith('.json'))) {
+      const { usage, ms } = read(join(dir, name));
+      total.calls++;
+      total.input += usage.inputTokens;
+      total.cached += usage.cachedInputTokens ?? 0;
+      total.output += usage.outputTokens;
+      total.ms += ms;
+    }
+  return total;
+}
+function pack(q) {
+  const get = (s) => read(pathFor(q, s + '.json'));
+  const sessions = select(q);
+  const notes = get('notes');
+  const raw = inspect(q, 'raw'),
+    generated = inspect(q, 'generated'),
+    combined = inspect(q, 'combined'),
+    base = inspect(q, 'base');
+  for (const snapshot of [generated, combined, base]) assert.equal(snapshot.raw, raw.raw);
+  assert.equal(generated.notes, combined.notes);
+  assert.equal(raw.graph, combined.graph);
+  assert.equal(notes.created, notes.docs.length);
+  const build = { baseMs: get('base-done').ms, notes: usage(pathFor(q, 'notes-cache')) };
+  for (const [name, snapshot] of Object.entries({ raw, generated })) {
+    const {
+      state: { graph },
+    } = get(name + '-done');
+    build[name] = {
+      ...usage(pathFor(q, name + '-cache')),
+      facts: snapshot.facts,
+      ready: graph.readyDocuments,
+      failed: graph.failedJobs,
+      skipped: graph.skippedJobs,
+      errors: graph.failures?.map(({ reason, count }) => ({ reason, count })) ?? [],
+    };
+  }
+  const { grades, judge } = get('grades');
+  const arms = {};
+  for (const arm of 'ABCDE') {
+    const { arm: label, key, ...run } = get(arm);
+    const { rankKey, ...grade } = grades[arm];
+    assert.equal(label, arm);
+    assert.equal(key, rankKey);
+    const { usage, called, fallback, elapsed } = get(key + '-injection');
+    arms[arm] = {
+      ...run,
+      ...grade,
+      assessment: {
+        key,
+        called,
+        fallback,
+        ms: elapsed,
+        input: usage?.inputTokens ?? null,
+        cached: usage?.cachedInputTokens ?? null,
+        output: usage?.outputTokens ?? null,
+      },
+    };
+  }
+  return {
+    id: q.question_id,
+    type: q.question_type,
+    corpus: digest(sessions.map((s) => [s.id, s.time, s.text])),
+    sessions: sessions.map((s) => s.i),
+    targets: sessions.filter((s) => s.isTarget).length,
+    messages: sessions.reduce((n, s) => n + s.turns.length, 0),
+    chunks: raw.chunks,
+    notes: notes.docs.length,
+    build,
+    arms,
+    judge,
+  };
+}
+const rows = cases().map(pack);
 writeFileSync(
   new URL('observations.jsonl', import.meta.url),
   rows.map((r) => JSON.stringify(r)).join('\n') + '\n',

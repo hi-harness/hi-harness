@@ -2,9 +2,10 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync } from '
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+export const model = 'gpt-6-luna';
 export const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
 export const ids = read(new URL('ids.json', import.meta.url));
-export const { STORES, DATA, OUT, MODEL_DIR } = process.env;
+export const { DATA, OUT, MODEL_DIR } = process.env;
 if (OUT) mkdirSync(OUT, { recursive: true, mode: 0o700 });
 export const hash = (s) => createHash('sha256').update(s).digest('hex');
 export function save(file, data) {
@@ -24,7 +25,6 @@ export function cases() {
   });
 }
 export async function request(prompt, validate) {
-  const model = process.env.MODEL || 'gpt-6-luna';
   const key = hash(model + '\n' + prompt);
   mkdirSync(join(OUT, 'cache'), { recursive: true, mode: 0o700 });
   const path = join(OUT, 'cache', key + '.json');

@@ -3,7 +3,7 @@ import { runHarnessInference } from '../../../../execution/dist/index.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-export async function infer(prompt, model = 'gpt-6-luna') {
+export async function infer(prompt, model = 'gpt-6-luna', signal) {
   const cwd = mkdtempSync(join(tmpdir(), 'recall-eval-'));
   const harness = createCodexInferenceConnection({
     cwd,
@@ -15,7 +15,7 @@ export async function infer(prompt, model = 'gpt-6-luna') {
   try {
     const res = await runHarnessInference(
       harness,
-      { prompt, model, provider: 'openai', signal: AbortSignal.timeout(120000) },
+      { prompt, model, provider: 'openai', signal: signal ?? AbortSignal.timeout(120000) },
       (u) => (usage = u),
     );
     if (res.status !== 'completed') throw Error(res.failureReason || res.status);
