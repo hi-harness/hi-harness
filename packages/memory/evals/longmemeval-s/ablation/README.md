@@ -1,4 +1,62 @@
-# Product memory ablation on 20 paired questions
+# Product memory ablation on LongMemEval-S
+
+## Calibrated 60-question probe
+
+Use the [paired scorecard](PROBE.md) and [per-question votes, coverage and costs](scores.jsonl) for the current comparison. The historical 20-question tables below used a different grader.
+
+The [fixed list](probe60.json) contains the original [20 selected cases](ids.json) and their 40-question complement. Only the complement is new. The pilot favored cases with graphs and the additional questions include all nine abstentions. Some IDs share a base ID with an abstention variant. Treat these as paired comparisons on a small, heterogeneous sample. There is no random population sample or independent validation set. Each arm sees the same complete sessions for that question, including all labeled sessions and two short distractors. This tests a small corpus with privileged source selection. It cannot estimate accuracy on the entire history.
+
+Z uses the evidence reader with an empty evidence string. N asks naturally without historical context. Both receive the date. A through E follow the [arm definitions below](#what-varies). The reader never sees reference answers or arm labels. The two no-history controls use a separate reader cache, as in the pilot. Within the retrieval arms identical reader prompts share one response.
+
+### What changed in the 60 cases
+
+Raw search scored 40/60. Adding notes gave 42, graphing raw text gave 40, adding notes and graphing them gave 43, and adding notes alongside the raw graph gave 41. Every arm including both no-history controls passed all nine abstentions. On the 31 new answerable questions, B and D tied at 19. D's one-point overall lead over B came from a pilot preference question. After excluding four answerable cases with additional retrieval votes, A through D tied at 30/47 and E scored 31/47. This sample supports using retrieval. It does not establish a stable winner among retrieval strategies.
+
+Building the raw graph took 25.29 million model input tokens including cached tokens. It changed 55 of 60 ordered candidate inputs relative to A and 32 reader prompts, gaining four answers and losing four. Notes took 1.43 million input tokens and added two net successes. Graphing notes cost another 0.88 million. One raw document and eight note indexing jobs failed across the two cohorts. These costs exclude the interruption overhead below.
+
+On the 12 answerable multi-session questions, C and E each answered five correctly versus three for A. Neither raw-graph arm returned a two-hop group spanning conversations on any of those 12 questions. The two C gains over A were `46a3abf7` and `dd2973ad`. Neither C injection contained every labeled session. On `dd2973ad`, A and C both injected the bedtime but omitted the appointment that identified the relevant day. A qualified its answer. C gave the reference time and received credit. E injected both source sessions. The judge scores the final answer without seeing the evidence, so an accepted answer alone cannot demonstrate a successful join. Track source survival and answer quality separately.
+
+### What is held fixed
+
+- The 20 pilot cases retain their original completed assessments, reader responses and calibrated votes. Scores were reconstructed from the frozen responses and checked against all 140 archived answer and judge prompt hashes. The extension runs the same Luna assessor outside the five-second foreground timer on all distinct candidate payloads. Both use the native 120-second request guard. No product defaults change.
+- New cases use identical UUIDs for corresponding chunks across replicas to prevent tied candidates changing order solely because of random IDs. In private copies only, reuse raw chunk IDs from C on the graph-disabled raw documents in D and note IDs from D on graph-disabled notes in E. Require equal chunk content and spans before substitution. Verify vector bytes, graph rows, links and the exact ordered non-graph payload across B and E. The pilot passed the same payload comparison without substitution. Include empty generations and failed graph jobs.
+- Use the [upstream prompt function](https://github.com/xiaowu0162/LongMemEval/blob/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/evaluate_qa.py) with the official abstention flag. The evaluator verifies the Git blob before loading that function. A tool-free Luna session judges one question and answer at a time. Identical answers to one question share votes. Take three votes and add two on disagreement, then use a strict majority. One pilot judgment also received two diagnostic votes after three negatives, retaining the negative verdict. This uses the official prompt with a different judge and voting protocol. The native interface does not pin temperature or generation length. These scores are not leaderboard results or human labels.
+- Following a disk interruption, unfinished databases were isolated and rebuilt. Excluded overhead from 46 saved but unusable graph calls was 683,486 input and 3,284 output tokens. Aborted calls without usage are unknown. Token counts measure workload, not billing.
+
+### Reproduce the extension
+
+Run `node scorecard.mjs --check` here on Node 22 for offline verification. Per-arm scores are derived from votes. The check verifies the frozen IDs and arm coverage, answer and assessment sharing, ranks, vote shapes and published tables. Private caches are required to inspect text or call the judge again.
+
+For live reproduction follow the setup under [Reproduction](#reproduction) through exporting the subset as DATA, using an empty private OUT. From this directory run the following commands with the same exported environment, Python 3.9+ and Luna access. The model calls consume substantial quota. Multiple commands can resume from the private cache. Use separate output directories for separate experiments.
+
+```sh
+umask 077
+export LME_HOLDOUT=1
+export WORKERS=1
+curl -fsSL https://raw.githubusercontent.com/xiaowu0162/LongMemEval/9e0b455f4ef0e2ab8f2e582289761153549043fc/src/evaluation/evaluate_qa.py -o "$OUT/evaluate_qa.py"
+node generate.mjs
+node build.mjs
+node build.mjs --generated
+node build.mjs --base
+REPLAY_ONLY=1 node recall.mjs --freeze
+REPLAY_ONLY=1 node recall.mjs --freeze --verify
+node aligned.mjs --fresh
+node respond.mjs
+python3 prompts.py
+node vote.mjs
+node export-scores.mjs
+head -n 20 scores.jsonl > "$OUT/pilot.jsonl"
+cat "$OUT/pilot.jsonl" "$OUT/scores.jsonl" > scores.jsonl
+node scorecard.mjs
+pnpm exec prettier --write PROBE.md
+node scorecard.mjs --check
+```
+
+On memory-constrained machines, use ONLY with a comma-separated subset of the relevant question IDs for the generation, build, recall, assessment and response commands. Run those steps for every batch, then unset ONLY before preparing prompts, voting and exporting. The recorded extension resumed the note graph build after the Node heap limit was reached with four cases outstanding. Integrity checks passed and the interrupted case resumed pending embedding and graph jobs.
+
+To run the pilot afresh, repeat the live steps in another empty OUT with LME_HOLDOUT=0 and use that export as the first 20 lines. Fresh inference, indexing and latency can vary. Keep all raw text, databases, prompts, completions and logs outside Git.
+
+## Historical 20-question pilot
 
 [Results and per-question changes](RESULTS.md) · [Frozen measurements](observations.jsonl) · [Question IDs](ids.json)
 

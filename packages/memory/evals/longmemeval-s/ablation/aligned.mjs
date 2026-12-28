@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { createChatMemoryAssessor } from '../../../../../apps/runtime-service/dist/bootstrap/memory/memory-recall-decision.js';
 import { compileMemoryInjection } from '../../../../../apps/runtime-service/dist/bootstrap/memory/memory-context.js';
-import { cases, model, read, save, hash } from './common.mjs';
-import { context, pathFor, select } from './fixture.mjs';
+import { workers, model, read, save, hash } from './common.mjs';
+import { context, pathFor, select, selected } from './fixture.mjs';
 import { infer } from './inference.mjs';
 
 // Ask the production compiler for its exact candidate payload. Run inference outside
@@ -63,7 +63,8 @@ async function complete(q, { query, now, items, partial }) {
     elapsed: Math.round(performance.now() - start),
   };
 }
-const inputs = cases().flatMap((q) =>
+const fresh = process.argv.includes('--fresh');
+const inputs = selected().map((q) =>
   [...'ABCDE'].map((arm) => {
     const row = read(pathFor(q, arm + '.json'));
     const payload = read(pathFor(q, 'replay-' + arm + '.json'));
@@ -72,33 +73,38 @@ const inputs = cases().flatMap((q) =>
     return { q, row, payload };
   }),
 );
-console.log('verified', inputs.length, new Set(inputs.map((x) => x.row.key)).size);
-for (const { q, row, payload } of inputs) {
-  const old = read(pathFor(q, row.key + '-injection.json'));
-  const path = pathFor(q, 'aligned-' + row.key + '-injection.json');
-  if (!existsSync(path)) {
-    if (old.fallback) assert(process.env.REPLAY_ONLY !== '1');
-    const next = old.fallback ? await complete(q, payload) : old;
-    assert(next.called && next.usage && !next.fallback);
-    save(path, next);
-    console.log(old.fallback ? 'completed' : 'retained', q.question_id, next.elapsed);
-  }
-  const data = read(path);
-  const notes = read(pathFor(q, 'notes.json')).docs;
-  const sources = new Map(notes.map((d) => [d.memoryId, d.source.conversationId]));
-  const after = select(q)
-    .filter((s) => s.isTarget)
-    .map(
-      (t) =>
-        data.selected.findIndex((k) => {
-          const id = k.slice('local/'.length);
-          return (sources.get(id) ?? id) === t.id;
-        }) + 1,
-    );
-  if (!old.fallback) assert.deepEqual(after, row.after);
-  save(pathFor(q, 'aligned-' + row.arm + '.json'), {
-    ...row,
-    after,
-    selected: data.selected.length,
-  });
-}
+await workers(
+  inputs.map((group) => async () => {
+    for (const { q, row, payload } of group) {
+      const old = fresh ? null : read(pathFor(q, row.key + '-injection.json'));
+      const path = pathFor(q, 'aligned-' + row.key + '-injection.json');
+      if (!existsSync(path)) {
+        if (!old || old.fallback) assert(process.env.REPLAY_ONLY !== '1');
+        const next = !old || old.fallback ? await complete(q, payload) : old;
+        assert(next.called && next.usage && !next.fallback);
+        save(path, next);
+        console.log(!old || old.fallback ? 'completed' : 'retained', q.question_id, next.elapsed);
+      }
+      const data = read(path);
+      assert(data.called && data.usage && !data.fallback);
+      const notes = read(pathFor(q, 'notes.json')).docs;
+      const sources = new Map(notes.map((d) => [d.memoryId, d.source.conversationId]));
+      const after = select(q)
+        .filter((s) => s.isTarget)
+        .map(
+          (t) =>
+            data.selected.findIndex((k) => {
+              const id = k.slice('local/'.length);
+              return (sources.get(id) ?? id) === t.id;
+            }) + 1,
+        );
+      if (old && !old.fallback) assert.deepEqual(after, row.after);
+      save(pathFor(q, 'aligned-' + row.arm + '.json'), {
+        ...row,
+        after,
+        selected: data.selected.length,
+      });
+    }
+  }),
+  Number(process.env.WORKERS || 1),
+);

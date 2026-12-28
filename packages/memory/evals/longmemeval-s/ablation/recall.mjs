@@ -1,3 +1,4 @@
+import { pairedStore, pairChunks } from './pair-chunks.mjs';
 import { cpSync, existsSync } from 'node:fs';
 import { createMemoryGenerationProjection } from '../../../dist/generation.js';
 import assert from 'node:assert/strict';
@@ -7,6 +8,18 @@ import { createChatMemoryAssessor } from '../../../../../apps/runtime-service/di
 import { compileMemoryInjection } from '../../../../../apps/runtime-service/dist/bootstrap/memory/memory-context.js';
 import { infer } from './inference.mjs';
 
+function paths(res) {
+  const source = new Map(
+    res.originalItems.map((item) => [item.memoryId, item.source.conversationId]),
+  );
+  const hops = res.evidenceGroups.filter((g) => g.hops === 2);
+  const cross = hops.filter((g) => {
+    const sessions = g.evidence.map((e) => source.get(e.memoryId));
+    assert(sessions.every(Boolean));
+    return new Set(sessions).size > 1;
+  });
+  return { twoHop: hops.length, crossSession: cross.length };
+}
 // Mirror the foreground local request for an empty chat with no resident profile.
 async function recall(db, projection, q, arm, control = false) {
   const query = Array.from(q.question.trim()).slice(0, 4096).join(''),
@@ -26,7 +39,7 @@ async function recall(db, projection, q, arm, control = false) {
     const visible = await projection.filterForConversation(db.ctx, result.items, {
       conversationId: 'evaluation-query',
     });
-    return { ...result, items: visible.slice(0, 5) };
+    return { ...result, originalItems: result.items, items: visible.slice(0, 5) };
   };
   const res = await search();
   const timings = [];
@@ -53,8 +66,33 @@ async function recall(db, projection, q, arm, control = false) {
     occurredAt: (r.source.factOccurredAt ?? r.source.occurredAt)?.slice(0, 10),
   }));
   const key = hash(JSON.stringify([model, query, now, items, res.partial]));
+  if (control === 'verify') {
+    const old = read(pathFor(q, arm + '.json'));
+    assert.equal(key, old.key);
+    if (paired)
+      assert.deepEqual(paths(res), { twoHop: old.twoHop, crossSession: old.crossSession });
+    return key;
+  }
   if (control) return key;
   save(pathFor(q, 'replay-' + arm + '.json'), { items, partial: res.partial, query, now, key });
+  const targets = select(q)
+    .filter((s) => s.isTarget)
+    .map((s) => s.id);
+  const ranks = targets.map((t) => res.items.findIndex((r) => r.source.conversationId === t) + 1);
+  const stats = {
+    arm,
+    ms,
+    key,
+    ranks,
+    count: items.length,
+    graphCandidates: res.channels.graph.candidateCount ?? 0,
+  };
+  if (process.argv.includes('--freeze')) {
+    const { twoHop, crossSession } = paths(res);
+    save(pathFor(q, arm + '.json'), { ...stats, twoHop, crossSession });
+    console.log('frozen', q.question_id, arm);
+    return;
+  }
   const path = pathFor(q, key + '-injection.json');
   if (!existsSync(path)) {
     assert(process.env.REPLAY_ONLY !== '1', 'Missing cached injection');
@@ -95,25 +133,16 @@ async function recall(db, projection, q, arm, control = false) {
     if (pending) await pending.catch(() => {});
   }
   const injected = read(path);
-  const targets = select(q)
-    .filter((s) => s.isTarget)
-    .map((s) => s.id);
-  const hit = (target, r) => r.source.conversationId === target;
-  const ranks = targets.map((t) => res.items.findIndex((r) => hit(t, r)) + 1);
   const sources = new Map(res.items.map((r) => ['local/' + r.memoryId, r.source.conversationId]));
   const after = targets.map((t) => injected.selected.findIndex((k) => sources.get(k) === t) + 1);
   save(pathFor(q, arm + '.json'), {
-    arm,
-    ms,
-    key,
-    ranks,
+    ...stats,
     after,
-    count: items.length,
     selected: injected.selected.length,
-    graphCandidates: res.channels.graph.candidateCount ?? 0,
   });
   console.log('recall', q.question_id, arm, ranks, after, injected.fallback);
 }
+const paired = process.argv.includes('--freeze');
 const verify = process.argv.includes('--verify');
 for (const q of selected()) {
   let baseline;
@@ -130,11 +159,20 @@ for (const q of selected()) {
       if (!verify && arms.every((a) => existsSync(pathFor(q, a + '.json')))) continue;
       if (source === 'combined' && !existsSync(pathFor(q, source)))
         cpSync(pathFor(q, 'raw'), pathFor(q, source), { recursive: true });
-      const db = await open(q, source);
-      try {
-        if (source === 'combined')
+      if (!verify && paired && source === 'generated') pairedStore(q);
+      if (!verify && source === 'combined') {
+        const seed = await open(q, source);
+        try {
           for (const doc of read(pathFor(q, 'notes.json')).docs)
-            await db.upsert({ ...doc, buildGraph: false });
+            await seed.upsert({ ...doc, buildGraph: false });
+          await seed.drain();
+        } finally {
+          await seed.close();
+        }
+        if (paired) pairChunks(q, 'generated', 'combined', 'generated:');
+      }
+      const db = await open(q, paired && source === 'generated' ? 'paired' : source);
+      try {
         const state = await db.drain();
         assert.equal(state.embedding.state, 'ready');
         const graph = read(pathFor(q, (source === 'combined' ? 'raw' : source) + '-done.json'))
@@ -149,6 +187,7 @@ for (const q of selected()) {
             'Non-graph baseline mismatch for ' + q.question_id,
           );
         if (verify) {
+          for (const arm of arms) await recall(db, projection, q, arm, 'verify');
           console.log('checked', q.question_id, source);
           continue;
         }

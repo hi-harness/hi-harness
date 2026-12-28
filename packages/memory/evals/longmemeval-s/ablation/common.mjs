@@ -18,16 +18,20 @@ export function date(raw) {
 }
 export function cases() {
   const all = read(DATA);
-  return ids.map((id) => {
+  const sample =
+    process.env.LME_HOLDOUT === '1'
+      ? read(new URL('probe60.json', import.meta.url)).filter((id) => !ids.includes(id))
+      : ids;
+  return sample.map((id) => {
     const q = all.find((v) => v.question_id === id);
     if (!q?.answer_session_ids.length) throw Error('Missing question ' + id);
     return q;
   });
 }
-export async function request(prompt, validate) {
+export async function request(prompt, validate, root = OUT) {
   const key = hash(model + '\n' + prompt);
-  mkdirSync(join(OUT, 'cache'), { recursive: true, mode: 0o700 });
-  const path = join(OUT, 'cache', key + '.json');
+  mkdirSync(join(root, 'cache'), { recursive: true, mode: 0o700 });
+  const path = join(root, 'cache', key + '.json');
   const attempts = existsSync(path) ? read(path) : [];
   for (let i = 0; i < 3; i++) {
     if (!attempts[i]) {
