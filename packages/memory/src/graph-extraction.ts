@@ -199,6 +199,10 @@ export function createGraphExtractor(
       : operation();
   };
   const noiseFilter = options.noiseFilter !== false;
+  // The model produces candidates. Only the validated fact format and explicit admission
+  // mode determine whether stored facts can be read together.
+  const profile = 'fact-graph-lines-v3:' + (noiseFilter ? 'filtered' : 'unfiltered');
+  // Match the exact configuration of pre-upgrade indexes during their first refresh.
   const settings =
     config.provider === 'openai-compatible'
       ? {
@@ -215,7 +219,7 @@ export function createGraphExtractor(
           accountProviderId: config.accountProviderId,
           maxOutputTokens: config.maxOutputTokens,
         };
-  const profile = createHash('sha256')
+  const legacyProfile = createHash('sha256')
     .update(
       JSON.stringify({
         ...settings,
@@ -265,6 +269,7 @@ export function createGraphExtractor(
   }
   return {
     profile,
+    legacyProfile,
     request(context, prompt, signal) {
       checkOpen();
       return invoke(context, prompt, signal);

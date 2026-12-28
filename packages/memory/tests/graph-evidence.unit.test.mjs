@@ -248,3 +248,20 @@ test('graph normalizes entity type casing, fine-grained predicate aliases, and l
   assert.equal(results[0].object.type, 'CONCEPT');
   assert.equal(results[1].predicate, 'part_of');
 });
+
+test('changing graph generation settings preserves the fact profile', async (t) => {
+  const settings = {
+    provider: 'model-settings',
+    configurationId: 'one',
+    timeoutMs: 2000,
+    maxOutputTokens: 500,
+  };
+  const extractors = [
+    configuration('https://first.example.test'),
+    { ...configuration('https://second.example.test'), model: 'other', thinking: 'enabled' },
+    settings,
+    { ...settings, configurationId: 'two', model: 'alternate', maxOutputTokens: 2000 },
+  ].map((config) => createGraphExtractor(config));
+  t.after(() => Promise.all(extractors.map((e) => e.close())));
+  assert.equal(new Set(extractors.map((e) => e.profile)).size, 1);
+});
