@@ -818,8 +818,13 @@ test(
         entry,
         `
         if (process.argv[2] === 'shim') {
-          require('node:child_process').spawn(process.execPath, [__filename], {stdio:'ignore'}).unref();
+          // unref alone lets libuv kill the listener when this shim exits on Windows.
+          // detached skips that extra job, not the enclosing supervisor's job.
+          require('node:child_process').spawn(process.execPath, [__filename], {
+            detached: true, windowsHide: true, stdio: 'ignore',
+          }).unref();
         } else {
+          setTimeout(() => process.exit(1), 15_000).unref(); // Safety net if job cleanup regresses.
           const server = require('node:http').createServer((req, res) => {
             if (req.url === '/ready') return res.end('ready');
             res.end('ok', () => process.exit(0));
