@@ -23,10 +23,12 @@ import {
 } from '@hi-harness/contracts';
 import type { StorageService, StorageTransaction, StoredRecord } from '@hi-harness/storage';
 import { createScopedSecretStore, type SecretStore } from '@hi-harness/credentials';
+import { createLogger } from '@hi-harness/observability';
 import type { AccountModelProvider } from '@hi-harness/plugin-sdk';
 import { observeModelCall } from './model-call-receipt.js';
 import type { RuntimeModelRegistry } from './api.js';
 
+const log = createLogger('runtime-models');
 const collection = 'runtime-model-configurations';
 const titleCollection = 'sidechat-title-settings';
 export const managedModelProviderPrefix = 'hh-user-';
@@ -689,7 +691,17 @@ export function createRuntimeModelSettings(options: {
           target.protocols.includes(item),
         );
         if (!protocol) continue;
-        for (const model of await source.models(context, protocol)) {
+        let models: readonly RuntimeModel[];
+        try {
+          models = await source.models(context, protocol);
+        } catch (error) {
+          log.warn('account_provider_unavailable', {
+            providerId: source.id,
+            reason: error instanceof ApplicationError ? error.code : 'provider_error',
+          });
+          continue;
+        }
+        for (const model of models) {
           accounts.push({
             ...model,
             ...accountReference(context, source.id, model.id),

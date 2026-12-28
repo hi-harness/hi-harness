@@ -1,6 +1,6 @@
 # 运行时支持
 
-hi harness v1.3.0 随包提供八种 Harness 驱动。OpenCode 1.x 和 2.x 共用一个驱动。配置好其中任意一种，就能开始主聊。
+hi harness v1.3.0 随包提供八种 Harness 驱动。`main` 分支的开发版还包含 Qwen Code（`qwen`）。OpenCode 1.x 和 2.x 共用一个驱动。配置好其中任意一种，就能开始主聊。
 
 ![小嗨和可用于主聊的 Harness。](../../assets/readme/hero-zh.webp)
 
@@ -24,8 +24,27 @@ hi harness v1.3.0 随包提供八种 Harness 驱动。OpenCode 1.x 和 2.x 共�
 | Google Antigravity CLI | `agy` 和已有的 CLI 登录或 Gemini API 密钥。                              | `packages/harness-driver-antigravity` |
 | DeepSeek Harness       | 已安装的 `dsh` CLI，以及已配置的模型提供方和凭据。                       | `packages/harness-driver-dsh`         |
 | Gemini CLI             | `gemini` 和已有的 CLI 登录或 Gemini API 密钥。                           | `packages/harness-driver-gemini`      |
+| Qwen Code              | 已配置服务商或已登录的 `qwen` CLI。                                      | `packages/harness-driver-qwen-code`   |
 
 见 [v1.3.0 发行版驱动清单](https://github.com/hi-harness/hi-harness/blob/v1.3.0/distributions/public/harness.build.json)。自行构建时，请核对所用版本的 `distributions/public/harness.build.json`。
+
+## 模型能力
+
+每个随包提供的驱动都会声明可运行的模型来源。原生模型来自 Harness CLI。自定义端点保存在**设置 → 模型设置**中，并且需要受支持的协议。账号模型提供方由发行版提供，必须声明对应的 Harness 和协议组合。
+
+| 驱动                   | 原生模型 | 自定义端点 | 账号模型提供方 | 协议                            |
+| ---------------------- | -------- | ---------- | -------------- | ------------------------------- |
+| Codex                  | 是       | 是         | 是             | `responses`                     |
+| Claude Code            | 是       | 否         | 否             | 无                              |
+| OpenCode               | 是       | 是         | 是             | `responses`, `chat-completions` |
+| OpenClaw               | 是       | 是         | 是             | `responses`, `chat-completions` |
+| Pi                     | 是       | 是         | 是             | `responses`, `chat-completions` |
+| Google Antigravity CLI | 是       | 否         | 否             | 无                              |
+| DeepSeek Harness       | 是       | 否         | 否             | 无                              |
+| Gemini CLI             | 是       | 否         | 否             | 无                              |
+| Qwen Code              | 是       | 否         | 否             | 无                              |
+
+Antigravity CLI 通过 `agy acp` 提供已登录账号可用的模型。使用 Gemini API 密钥时，它还可以通过 `customModelsConfig` 添加 Gemini 兼容端点，条目格式为 `gemini-api://<base_url>/models/<model>`。它不接受小嗨自定义模型使用的 Responses 或 Chat Completions 协议，因此 Antigravity 驱动不声明自定义协议，并隐藏自定义模型和账号模型。见 [Antigravity 设置](https://antigravity.google/docs/settings/#custommodelsconfig-and-gcp)和 [Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/#models-thinking-level-and-modes)。
 
 ## Antigravity 和 Gemini CLI 凭证
 
