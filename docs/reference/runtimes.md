@@ -62,7 +62,9 @@ Alternatively, run the displayed `agy acp --login` command as the Runtime user o
 
 ## Sign in to Codex on a remote Gateway
 
-Connect to the Gateway as an administrator. In a new chat or **Settings → Gateways**, choose one of these options.
+On Mac, add the remote URL and access token in **Settings → Environments**. Testing does not switch environments. With multiple environments, use the menu above the chat list to switch the entire app without restarting. Chats, files and model settings stay in their original environment. Switch back to access them. If the connection fails, your previous environment and draft remain available.
+
+Connect to the Gateway as an administrator. In a new chat or **Settings → Environments**, choose one of these options.
 
 - **Browser**. Open or copy the OpenAI link. Paste the full callback URL or the authorization code into the desktop. If the browser cannot reach localhost, copy the address anyway. Only the remote Runtime contacts its own CLI at `127.0.0.1:1455`. Keep this port private.
 - **Device code**. Enter the displayed code on the OpenAI page. If access is denied, try browser sign-in or an API key. Wait before retrying a rate-limited request.
