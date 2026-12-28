@@ -2,7 +2,21 @@
 
 [Results and per-question changes](RESULTS.md) · [Frozen measurements](observations.jsonl) · [Question IDs](ids.json)
 
-## What the measurements support
+## Completed Luna assessments
+
+[Completed decisions and paired results](ALIGNED.md) · [Per-question observations](aligned.jsonl)
+
+With every assessment completed, A/B/C/D/E scored **14/15/15/14/15 out of 20**, respectively. All five injected every labeled session on 17 questions. C and E each answered one of the three multi-session questions correctly. The other arms answered none. Adding notes to C did not change a single verdict. B matched E at a much lower construction cost, with one gain and one loss between them.
+
+**Only one of the 21 arm-question pairs affected by fallback changed correctness under joint grading.** On `46a3abf7`, C counted three tanks instead of two after assessment. The original reader mentioned all three but excluded the older tank. This change does not establish that graph expansion found missing evidence.
+
+**Judge sensitivity matters at this scale.** The original B and C answers to the evening preference question `195a1a1b` moved from incorrect to correct under joint grading despite identical reader outputs. Keeping their original grades would leave A/B/C/D/E at 14/14/14/14/15. Compare the two policies within the same grading pass. No default timeout change is recommended on this sample.
+
+To isolate the effect of fallback, freeze the ordered inputs before foreground assessment. Match all 100 hashes against the original run. Retain 42 successful decisions and call the same tool-free Luna model for the 15 distinct inputs that previously fell back. The evaluation captures the product compiler's candidate payload, discards the capture pass, waits for the normal assessor outside the five-second timer and feeds its decisions to the compiler only if the payload still matches. The native 120-second request guard remains. A missing decision fails the comparison. Product defaults are unchanged.
+
+For each question, pool both policies' distinct answers in hash order for a single blinded judgment. Reuse cached answers for identical injections. The completed comparison includes 20 questions per arm, even when no notes were generated. Fresh requests can vary in duration and output. Delayed results cannot reveal what a cancelled request would have returned.
+
+## Original five-second run
 
 **Keep raw hybrid search as the baseline.** A answered 14/20 correctly with no model calls for ingestion. B covered one additional complete set of sources but traded one correct answer for another. C changed 17 ordered recall inputs and lost one answer net. Graphing notes in D changed nine inputs relative to B without changing any verdict.
 
@@ -47,7 +61,7 @@ Keep every labeled source and the two shortest remaining sessions by role-prefix
 
 ## Reproduction
 
-From this directory, run `node summarize.mjs --check` on Node 22 to verify pairing and regenerate the tables in memory offline. Each JSONL row holds session indices, a corpus digest, graph and build counts, and per-arm ranks (one-based, zero if absent), request digests, timing, usage, blinded answer position and verdict. The private caches are needed to regrade or inspect source text.
+From this directory, run `node summarize.mjs --check` and `node aligned-results.mjs --check` on Node 22 to verify pairing and regenerate the tables in memory offline. Each JSONL row holds session indices, a corpus digest, graph and build counts, and per-arm ranks (one-based, zero if absent), request digests, timing, usage, blinded answer position and verdict. The private caches are needed to regrade or inspect source text.
 
 For a live run, start at the checkout root with the [cleaned LongMemEval-S dataset](https://github.com/xiaowu0162/LongMemEval), local Xenova multilingual-e5-small q8 files and an authenticated CLI with Luna access. These commands send benchmark content to the model and consume quota. Use a new private output directory for each run. Keep databases, excerpts, model responses and logs out of Git. Model output, random tie breaks, hardware and timeouts can vary.
 
@@ -69,6 +83,10 @@ node "$EVAL/answer.mjs"
 node "$EVAL/pack.mjs"
 node "$EVAL/summarize.mjs"
 node "$EVAL/summarize.mjs" --check
+node "$EVAL/aligned.mjs"
+node "$EVAL/answer.mjs" --aligned
+node "$EVAL/aligned-results.mjs" --pack
+node "$EVAL/aligned-results.mjs" --check
 ```
 
-Independent build stages overlapped in the recorded run. Finish all builds before serial recall. The last two writers replace the tracked measurements and results. `REPLAY_ONLY=1` rejects cache misses for model requests. Never reuse a partially built store after changing inputs or code.
+Independent build stages overlapped in the recorded run. Finish all builds before serial recall. The packing and reporting commands replace the tracked measurements and results. `REPLAY_ONLY=1` rejects cache misses for model requests. Never reuse a partially built store after changing inputs or code.

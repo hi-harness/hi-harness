@@ -54,6 +54,7 @@ async function recall(db, projection, q, arm, control = false) {
   }));
   const key = hash(JSON.stringify([model, query, now, items, res.partial]));
   if (control) return key;
+  save(pathFor(q, 'replay-' + arm + '.json'), { items, partial: res.partial, query, now, key });
   const path = pathFor(q, key + '-injection.json');
   if (!existsSync(path)) {
     assert(process.env.REPLAY_ONLY !== '1', 'Missing cached injection');
