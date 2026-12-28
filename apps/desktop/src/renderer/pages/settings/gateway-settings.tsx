@@ -8,7 +8,7 @@ import { Card } from '@heroui/react/card';
 import type { GatewayStatus } from '@hi-harness/contracts';
 import { RemoteSetup } from '../harnesses/remote-setup.js';
 import { desktopBridge } from '../../host/desktop-bridge.js';
-import { desktopLanguage, t } from '../../i18n/locale.js';
+import { t, useDesktopLanguage } from '../../i18n/locale.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { ModelSettingsPanel } from '../models/model-settings.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
@@ -565,7 +565,7 @@ export function GatewayRecovery() {
 export function DisconnectedDesktop() {
   const [settings, setSettings] = useState(false);
   const [add, setAdd] = useState(false);
-  const zh = desktopLanguage() === 'zh-CN';
+  useDesktopLanguage();
   const label = t('settings.nav.gateways');
   return (
     <main className="gateway-home">
@@ -588,12 +588,8 @@ export function DisconnectedDesktop() {
         </div>
       ) : (
         <div className="gateway-welcome">
-          <h1>{zh ? '欢迎使用 hi harness' : 'Welcome to hi harness'}</h1>
-          <p>
-            {zh
-              ? '连接远端环境后，即可开始对话和运行任务。'
-              : 'This client is offline. Connect a server to start conversations and run tasks.'}
-          </p>
+          <h1>{t('settings.gateways.welcome')}</h1>
+          <p>{t('settings.gateways.offlineHint')}</p>
           <Button
             onPress={() => {
               setAdd(true);
@@ -606,7 +602,7 @@ export function DisconnectedDesktop() {
             variant="ghost"
             onPress={() => void desktopBridge()?.postMessage({ method: 'chooseConnectionFile' })}
           >
-            {zh ? '选择连接文件…' : 'Choose connection file…'}
+            {t('settings.gateways.chooseFile')}
           </Button>
         </div>
       )}
