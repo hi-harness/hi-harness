@@ -810,36 +810,51 @@ test(
     const { spawnWindowsLogin, stopWindowsLogin } = await import(
       '../../apps/runtime-service/dist/install/antigravity-windows.js'
     );
-    const fixture = `
-      const server = require('node:http').createServer((req, res) => {
-        res.end('ok', () => process.exit(0));
-      });
-      server.listen(0, '127.0.0.1', () => console.log(server.address().port));
-    `;
+    // Do not depend on a grandchild inheriting PowerShell's stdout after the shim exits.
     async function listener(limit, shim = false) {
-      const script = shim
-        ? `require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(fixture)}],{stdio:['ignore','inherit','inherit']}).unref();`
-        : fixture;
-      const child = spawnWindowsLogin(
-        process.execPath,
-        ['-e', script],
-        tmpdir(),
-        process.env,
-        limit,
+      const dir = await mkdtemp(join(tmpdir(), 'hh-login-job-'));
+      const entry = join(dir, 'listener.cjs');
+      await writeFile(
+        entry,
+        `
+        if (process.argv[2] === 'shim') {
+          require('node:child_process').spawn(process.execPath, [__filename], {stdio:'ignore'}).unref();
+        } else {
+          const server = require('node:http').createServer((req, res) => {
+            if (req.url === '/ready') return res.end('ready');
+            res.end('ok', () => process.exit(0));
+          });
+          server.listen(0, '127.0.0.1', () => {
+            require('node:fs').writeFileSync('port', String(server.address().port));
+          });
+        }
+      `,
       );
-      t.after(() => {
-        stopWindowsLogin(child);
-      });
+      const kind = shim ? 'shim' : 'direct';
+      const child = spawnWindowsLogin(process.execPath, [entry, kind], dir, process.env, limit);
       const closed = once(child, 'close');
-      const lines = createInterface({ input: child.stdout });
-      const [port] = await Promise.race([
-        once(lines, 'line'),
-        closed.then(() => {
-          throw new Error('fixture exited before listening');
-        }),
-      ]);
-      assert.match(port, /^\d+$/);
-      return { url: 'http://127.0.0.1:' + port, closed };
+      t.after(async () => {
+        stopWindowsLogin(child);
+        await closed;
+        await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+      });
+      let diagnostics = '';
+      child.stderr.on('data', (chunk) => {
+        diagnostics = (diagnostics + chunk).slice(-512);
+      });
+      while (child.exitCode === null && child.signalCode === null) {
+        const port = await readFile(join(dir, 'port'), 'utf8').catch((error) => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        if (port) {
+          assert.match(port, /^\d+$/);
+          const url = 'http://127.0.0.1:' + port;
+          assert.equal(await (await fetch(url + '/ready')).text(), 'ready');
+          return { url, closed };
+        }
+        await delay(50);
+      }
+      assert.fail(`${kind} exited before listening: ${child.exitCode} ${diagnostics}`);
     }
     const delayed = await listener(10_000);
     await delay(3_500);
