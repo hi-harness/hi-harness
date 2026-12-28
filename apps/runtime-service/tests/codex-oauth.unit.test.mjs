@@ -87,7 +87,9 @@ test('host lock, ownership, retry, fixed callback and CLI exit verification', as
   const pending = start();
   assert.equal((await start()).error, 'busy');
   await assert.rejects(m.logout(), /codex_oauth_busy/);
-  const { flowId } = await pending;
+  const first = await pending;
+  assert.equal(first.phase, 'waiting', first.error);
+  const { flowId } = first;
   const other = createCodexRemoteLogin({
     discover: async () => undefined,
     codexHome: () => home,
