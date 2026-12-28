@@ -231,6 +231,13 @@
   box-shadow: none;
   border-radius: 24px;
 }
+/* Keep the pin action reachable without covering the environment switcher. */
+.desktop-app:has(.gateway-pill) .session-pin-menu {
+  top: 100%;
+}
+.desktop-app:has(.gateway-pill) .session-pin-menu::before {
+  top: -100%;
+}
 .gateway-health {
   display: inline-flex;
   align-items: center;
