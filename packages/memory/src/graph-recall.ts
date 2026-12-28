@@ -8,7 +8,7 @@ import {
   type MemoryQueryAnalysis,
 } from '@hi-harness/contracts';
 import type { StoredMemoryFact, StoredMemoryFactHit } from './memory-api.js';
-import { tokenizeMemoryText } from './chunking.js';
+import { tokenizeMemoryText, visitMemoryTokens } from './chunking.js';
 import { entityAliases, groundedPersonNames, normalizeEntityName } from './links.js';
 import { contains, distanceDays, localDate, overlaps } from './time.js';
 import { readStoredDocument } from './validation.js';
@@ -147,29 +147,19 @@ function path(
   };
 }
 
-/**
- * Seeds come from three ranked signals fused by RRF: entity names or identifiers written in the
- * query, lexical overlap with the statement, and statement-vector similarity. One bounded hop then
- * follows causal, shared-entity, temporal and semantic links (Hindsight-style spreading).
- */
-export function rankFacts(input: {
-  query: string;
-  analysis: MemoryQueryAnalysis;
-  facts: readonly StoredMemoryFactHit[];
-  queryVectors?: readonly (readonly number[])[];
-  minVectorScore: number;
-  minKeywordCoverage: number;
-  maxHops: 1 | 2;
-}): { paths: FactPath[]; temporal: FactPath[] } {
-  const { analysis } = input;
-  const facts = input.facts.filter(
-    (hit) =>
-      !(analysis.current && (hit.fact.status === 'superseded' || hit.fact.status === 'cancelled')),
-  );
-  const text = normalizeEntityName(input.query);
-  const terms = new Set(tokenizeMemoryText(input.query));
-  const lexical: { hit: StoredMemoryFactHit; score: number }[] = [];
-  const vector: { hit: StoredMemoryFactHit; score: number }[] = [];
+type ScoredFact = { hit: StoredMemoryFactHit; score: number };
+
+/** BM25 over the eligible facts for this query. Only query terms need frequency counters. */
+function lexicalFacts(
+  facts: readonly StoredMemoryFactHit[],
+  query: string,
+  minCoverage: number,
+): ScoredFact[] {
+  const text = normalizeEntityName(query);
+  const terms = new Set(tokenizeMemoryText(query));
+  const documentFrequency = new Map<string, number>();
+  const matches: (ScoredFact & { length: number; frequencies: Map<string, number> })[] = [];
+  let totalLength = 0;
   for (const hit of facts) {
     const { fact } = hit;
     let score = 0;
@@ -187,16 +177,54 @@ export function rankFacts(input: {
       )
         score += 3;
     }
-    const tokens = new Set(
-      tokenizeMemoryText(
-        [fact.statement, fact.subject.name, fact.object?.name, fact.value].join(' '),
-      ),
+    const frequencies = new Map<string, number>();
+    let length = 0;
+    visitMemoryTokens(
+      [fact.statement, fact.subject.name, fact.object?.name, fact.value].join(' '),
+      (term) => {
+        length++;
+        if (terms.has(term)) frequencies.set(term, (frequencies.get(term) ?? 0) + 1);
+      },
     );
-    let matched = 0;
-    for (const term of terms) if (tokens.has(term)) matched++;
-    // An explicit entity match or sufficient lexical coverage can seed the graph.
-    if (score > 0 || (matched > 0 && matched / terms.size >= input.minKeywordCoverage))
-      lexical.push({ hit, score: score + matched });
+    totalLength += length;
+    for (const term of frequencies.keys())
+      documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
+    if (score > 0 || (frequencies.size > 0 && frequencies.size / terms.size >= minCoverage))
+      matches.push({ hit, score, length, frequencies });
+  }
+  const k1 = 1.2;
+  const b = 0.75;
+  const averageLength = totalLength / Math.max(1, facts.length) || 1;
+  for (const match of matches) {
+    const norm = k1 * (1 - b + (b * match.length) / averageLength);
+    for (const [term, tf] of match.frequencies) {
+      const df = documentFrequency.get(term)!;
+      const idf = Math.log1p((facts.length - df + 0.5) / (df + 0.5));
+      match.score += (idf * (tf * (k1 + 1))) / (tf + norm);
+    }
+  }
+  return matches;
+}
+
+/** Fuse entity-boosted BM25 and vector ranks before bounded graph expansion. */
+export function rankFacts(input: {
+  query: string;
+  analysis: MemoryQueryAnalysis;
+  facts: readonly StoredMemoryFactHit[];
+  queryVectors?: readonly (readonly number[])[];
+  minVectorScore: number;
+  minKeywordCoverage: number;
+  maxHops: 1 | 2;
+}): { paths: FactPath[]; temporal: FactPath[] } {
+  const { analysis } = input;
+  const facts = input.facts.filter(
+    (hit) =>
+      !(analysis.current && (hit.fact.status === 'superseded' || hit.fact.status === 'cancelled')),
+  );
+  const lexical = lexicalFacts(facts, input.query, input.minKeywordCoverage);
+  const vector: ScoredFact[] = [];
+  for (const hit of facts) {
+    const { fact } = hit;
     if (input.queryVectors && fact.vector) {
       const similarity = bestQuerySimilarity(input.queryVectors, fact.vector);
       if (similarity > input.minVectorScore) vector.push({ hit, score: similarity });
@@ -205,8 +233,9 @@ export function rankFacts(input: {
   const relevance = new Map<string, number>();
   for (const list of [lexical, vector]) {
     list.sort((a, b) => b.score - a.score || a.hit.fact.factId.localeCompare(b.hit.fact.factId));
+    // A first-place result contributes 1, a second-place result 1/2, and so on.
     list.forEach(({ hit }, rank) =>
-      relevance.set(hit.fact.factId, (relevance.get(hit.fact.factId) ?? 0) + 1 / (61 + rank)),
+      relevance.set(hit.fact.factId, (relevance.get(hit.fact.factId) ?? 0) + 1 / (1 + rank)),
     );
   }
   const weight = (fact: StoredMemoryFact) =>

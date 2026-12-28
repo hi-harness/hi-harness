@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ApplicationError } from '@hi-harness/contracts';
 import { parseMemoryConfiguration } from '../dist/config.js';
+import { rankFacts } from '../dist/graph-recall.js';
 import { recallMemory } from '../dist/retrieval.js';
 
 const context = {
@@ -265,4 +266,62 @@ test('recallMemory skips age decay when a model reranker is configured and appli
     w >= 0.85 && w < 0.86,
     `without reranker, ageWeight should stay bounded near 0.85, got ${w}`,
   );
+});
+
+function rankedFacts(query, entries, options = {}) {
+  return rankFacts({
+    query,
+    analysis: {},
+    minKeywordCoverage: 0,
+    minVectorScore: 0,
+    maxHops: 1,
+    ...options,
+    facts: entries.map(([statement, vector], i) => ({
+      ...fact,
+      fact: {
+        ...fact.fact,
+        subject: entity('strong:ACTOR:lin', 'Lin', 'ACTOR', 'person'),
+        object: entity('strong:CONCEPT:atlas', 'Atlas', 'CONCEPT', 'project'),
+        factId: String(i),
+        statement,
+        vector,
+        quotes: [{ start: 0, end: statement.length, text: statement }],
+      },
+      document: { ...document, content: statement },
+      chunk: { ...chunk, content: statement, sourceSpan: { start: 0, end: statement.length } },
+    })),
+  }).paths.map((path) => ({
+    statement: path.hits[0].fact.statement,
+    score: path.score,
+  }));
+}
+
+test('graph lexical ranking favors a rare term over several ubiquitous words', () => {
+  const entries = [['one for'], ['one for'], ['one for'], ['one for'], ['aquarium']];
+  assert.equal(rankedFacts('one for aquarium', entries)[0].statement, 'aquarium');
+  assert.deepEqual(rankedFacts('one for aquarium', entries, { minKeywordCoverage: 1 }), []);
+});
+
+test('graph lexical ranking counts occurrences and normalizes fact length', () => {
+  assert.equal(rankedFacts('coral', [['coral reef'], ['coral coral']])[0].statement, 'coral coral');
+  assert.equal(rankedFacts('coral', [['coral in the reef'], ['coral']])[0].statement, 'coral');
+});
+
+test('graph fusion keeps a first-place semantic match ahead of two lower ranks', () => {
+  const ranked = rankedFacts(
+    'aquarium',
+    [
+      ['aquarium', undefined],
+      ['fish tank', [1, 0]],
+      ['reef', [1, 1]],
+      ['aquarium supplies', [1, 2]],
+    ],
+    { queryVectors: [[1, 0]] },
+  );
+  assert.deepEqual(Object.fromEntries(ranked.map(({ statement, score }) => [statement, score])), {
+    aquarium: 1,
+    'fish tank': 1,
+    reef: 1 / 2,
+    'aquarium supplies': 1 / 2 + 1 / 3,
+  });
 });
