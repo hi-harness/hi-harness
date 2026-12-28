@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { rankFacts } from '../dist/graph-recall.js';
 import { ApplicationError } from '@hi-harness/contracts';
 import { parseMemoryConfiguration } from '../dist/config.js';
+import { rankFacts } from '../dist/graph-recall.js';
 import { recallMemory } from '../dist/retrieval.js';
 
 const context = {
