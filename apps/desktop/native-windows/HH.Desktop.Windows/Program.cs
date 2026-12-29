@@ -228,6 +228,7 @@ internal sealed class DesktopWindow : Window
     private readonly InstalledRuntime? runtime;
     private InstalledTransport? transport;
     private WebView2? web;
+    internal WindowsPreview? Preview { get; private set; }
     private readonly string profileFolder;
     private DesktopActions? actions;
     private WindowsNotifications? notifications;
@@ -473,6 +474,8 @@ internal sealed class DesktopWindow : Window
     }
     private void ClearHiddenDraft(bool disconnected)
     {
+        if (Dispatcher.CheckAccess()) Preview?.Close();
+        else Dispatcher.BeginInvoke(() => Preview?.Close());
         hiddenDraft = null; pendingLink = null; pendingPage = null;
         companionContext.ClearUnless(null);
     }
@@ -570,6 +573,7 @@ internal sealed class DesktopWindow : Window
     private void DisposeWebView()
     {
         actions?.OnNavigation();
+        Preview = null;
         actions = null;
         transport?.Dispose();
         transport = null;
@@ -585,12 +589,16 @@ internal sealed class DesktopWindow : Window
         var view = new WebView2 { CreationProperties = new CoreWebView2CreationProperties { UserDataFolder = profileFolder } };
         web = view;
         // Leave the WebView visible inside the cloaked window so it can render before reveal.
-        Content = view;
+        var panel = new System.Windows.Controls.Grid();
+        panel.Children.Add(view);
+        Content = panel;
         try
         {
             await view.EnsureCoreWebView2Async();
             if (closed || web != view) return;
             var core = view.CoreWebView2;
+            Preview = new WindowsPreview(panel, profileFolder + "-preview", core);
+            panel.SizeChanged += (_, _) => Preview?.Position();
             core.Settings.AreHostObjectsAllowed = false;
             var pageActions = actions = new DesktopActions(this, entry, runtime, notifications);
             if (runtime != null)

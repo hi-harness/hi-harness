@@ -61,9 +61,12 @@ async function main(
     return;
   }
   if (command === 'inspect-onboarding-harnesses') {
-    const { claudeCodeLoginCommand, createHarnessInstallations, harnessKinds } = await import(
-      '@hi-harness/runtime-service/harness-installations'
-    );
+    const {
+      claudeCodeLoginCommand,
+      createHarnessInstallations,
+      harnessKinds,
+      qwenCodeSignInCommand,
+    } = await import('@hi-harness/runtime-service/harness-installations');
     const installations = createHarnessInstallations(directory, resources);
     // Codex has its own parallel account scan. All other rows use the same
     // discovery and download estimates as the Runtime settings page.
@@ -76,6 +79,8 @@ async function main(
         if (entry?.unsupportedOpenCode) status.unsupportedOpenCode = entry.unsupportedOpenCode;
         if (kind === 'claude-code' && entry)
           status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
+        if (kind === 'qwen-code' && entry)
+          status.qwenCodeSignInCommand = qwenCodeSignInCommand(entry);
       }),
     );
     process.stdout.write(JSON.stringify(status));
