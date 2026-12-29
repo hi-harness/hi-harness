@@ -276,13 +276,14 @@ function rankedFacts(query, entries, options = {}) {
     minVectorScore: 0,
     maxHops: 1,
     ...options,
-    facts: entries.map(([statement, vector], i) => ({
+    facts: entries.map(([statement, vector, status = 'current'], i) => ({
       ...fact,
       fact: {
         ...fact.fact,
         subject: entity('strong:ACTOR:lin', 'Lin', 'ACTOR', 'person'),
         object: entity('strong:CONCEPT:atlas', 'Atlas', 'CONCEPT', 'project'),
         factId: String(i),
+        status,
         statement,
         vector,
         quotes: [{ start: 0, end: statement.length, text: statement }],
@@ -292,6 +293,7 @@ function rankedFacts(query, entries, options = {}) {
     })),
   }).paths.map((path) => ({
     statement: path.hits[0].fact.statement,
+    hops: path.hits.length,
     score: path.score,
   }));
 }
@@ -318,10 +320,65 @@ test('graph fusion keeps a first-place semantic match ahead of two lower ranks',
     ],
     { queryVectors: [[1, 0]] },
   );
+  assert.deepEqual(
+    ranked
+      .slice(0, 2)
+      .map((r) => r.statement)
+      .sort(),
+    ['aquarium', 'fish tank'],
+  );
   assert.deepEqual(Object.fromEntries(ranked.map(({ statement, score }) => [statement, score])), {
-    aquarium: 1,
-    'fish tank': 1,
-    reef: 1 / 2,
-    'aquarium supplies': 1 / 2 + 1 / 3,
+    aquarium: 1 / 11,
+    'fish tank': 1 / 11,
+    reef: 1 / 12,
+    'aquarium supplies': 1 / 12 + 1 / 13,
   });
+  assert.equal(ranked[2].statement, 'aquarium supplies');
+});
+
+test('both channel leaders survive eight dual matches and dense expansion', () => {
+  const entries = [
+    ['fish tank', [1, 0]],
+    ['aquarium'],
+    ...Array.from({ length: 8 }, (_, i) => ['aquarium supplies ' + i, [1, i + 1]]),
+  ];
+  for (const maxHops of [1, 2]) {
+    const ranked = rankedFacts('aquarium', entries, { queryVectors: [[1, 0]], maxHops });
+    assert.equal(ranked.length, maxHops === 1 ? 8 : 12);
+    assert.deepEqual(
+      ranked
+        .slice(0, 2)
+        .map((r) => r.statement)
+        .sort(),
+      ['aquarium', 'fish tank'],
+    );
+    assert.ok(ranked.slice(0, 2).every((r) => r.hops === 1));
+  }
+});
+
+test('smoothed ranking keeps current runners-up ahead of discounted or indirect matches', () => {
+  const options = { queryVectors: [[1, 0]] };
+  for (const status of ['superseded', 'cancelled']) {
+    const entries = [
+      ['old', [1, 0], status],
+      ['new', [1, 1]],
+    ];
+    assert.equal(rankedFacts('change', entries, options)[0].statement, 'new');
+    assert.equal(
+      rankedFacts('change', entries, { ...options, analysis: { history: true } })[0].statement,
+      'old',
+    );
+  }
+  const paths = rankedFacts(
+    'change',
+    [
+      ['first', [1, 0]],
+      ['second', [1, 1]],
+    ],
+    { ...options, maxHops: 2 },
+  );
+  assert.deepEqual(
+    paths.map((r) => r.hops),
+    [1, 1, 2],
+  );
 });

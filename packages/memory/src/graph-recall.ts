@@ -19,6 +19,7 @@ export interface FactPath {
   group: MemoryEvidenceGroup;
 }
 
+const RRF_K = 10;
 const SEEDS = 8;
 const NEIGHBORS_PER_SEED = 5;
 const MAX_PATHS = 12;
@@ -231,19 +232,31 @@ export function rankFacts(input: {
     }
   }
   const relevance = new Map<string, number>();
-  for (const list of [lexical, vector]) {
-    list.sort((a, b) => b.score - a.score || a.hit.fact.factId.localeCompare(b.hit.fact.factId));
-    // A first-place result contributes 1, a second-place result 1/2, and so on.
-    list.forEach(({ hit }, rank) =>
-      relevance.set(hit.fact.factId, (relevance.get(hit.fact.factId) ?? 0) + 1 / (1 + rank)),
-    );
-  }
   const weight = (fact: StoredMemoryFact) =>
     (fact.status === 'superseded' || fact.status === 'cancelled') && !analysis.history ? 0.5 : 1;
+  // Protect each channel's best direct match at both cutoffs. Keep this priority
+  // out of the score so neighbours cannot inherit it or bypass status discounts.
+  const leaders = new Set<string>();
+  for (const list of [lexical, vector]) {
+    list.sort((a, b) => b.score - a.score || a.hit.fact.factId.localeCompare(b.hit.fact.factId));
+    const first = list[0]?.hit.fact;
+    if (first && weight(first) === 1) leaders.add(first.factId);
+    list.forEach(({ hit }, rank) =>
+      relevance.set(
+        hit.fact.factId,
+        (relevance.get(hit.fact.factId) ?? 0) + 1 / (RRF_K + rank + 1),
+      ),
+    );
+  }
   const byId = new Map(facts.map((hit) => [hit.fact.factId, hit]));
   const seeds = [...relevance]
     .map(([id, score]) => ({ hit: byId.get(id)!, score: score * weight(byId.get(id)!.fact) }))
-    .sort((a, b) => b.score - a.score || a.hit.fact.factId.localeCompare(b.hit.fact.factId))
+    .sort(
+      (a, b) =>
+        Number(leaders.has(b.hit.fact.factId)) - Number(leaders.has(a.hit.fact.factId)) ||
+        b.score - a.score ||
+        a.hit.fact.factId.localeCompare(b.hit.fact.factId),
+    )
     .slice(0, SEEDS);
 
   // A→B and B→A carry the same evidence; keep only the better-scored direction.
@@ -331,9 +344,16 @@ export function rankFacts(input: {
         ),
       );
   }
+  const directLeader = (p: FactPath) =>
+    Number(p.hits.length === 1 && leaders.has(p.hits[0]!.fact.factId));
   return {
     paths: [...paths.values()]
-      .sort((a, b) => b.score - a.score || a.group.groupId.localeCompare(b.group.groupId))
+      .sort(
+        (a, b) =>
+          directLeader(b) - directLeader(a) ||
+          b.score - a.score ||
+          a.group.groupId.localeCompare(b.group.groupId),
+      )
       .slice(0, MAX_PATHS),
     temporal,
   };
