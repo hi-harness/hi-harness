@@ -68,7 +68,7 @@ test('main chat assesses local lexical and semantic evidence together before inj
       Response.json({
         data: input.map((text, index) => ({
           index,
-          embedding: text === keyword.content ? [-1, 0] : [1, 0],
+          embedding: text.includes(keyword.content) ? [-1, 0] : [1, 0],
         })),
       }),
     );
@@ -126,10 +126,21 @@ test('main chat assesses local lexical and semantic evidence together before inj
           },
         );
         const assessments = [];
+        let storage, requestContext;
+        const direct = graphEnabled ? { ...keyword, memoryId: 'generated:exact-match' } : keyword;
+        const original = 'I put Rita in charge of RX42 yesterday.';
         const service = await startRuntimeService(config, {
-          context: debugContext,
+          context: {
+            compile(context, input) {
+              requestContext = context;
+              return debugContext.compile(context, input);
+            },
+          },
           agentDefineProviders: [localAgentDefinePlugin],
-          createExecution: ({ storage }) => createDebugExecution(storage, 0),
+          createExecution: (deps) => {
+            storage = deps.storage;
+            return createDebugExecution(storage, 0);
+          },
           memoryReranker: {
             profile: 'fixture',
             async close() {},
@@ -149,7 +160,48 @@ test('main chat assesses local lexical and semantic evidence together before inj
         const memory = createMemoryClient({
           request: (path, method = 'GET', body) => client.request(method, path, body),
         });
-        for (const { memoryId, content } of [keyword, vector]) {
+        const chat = await client.main();
+        let source;
+        if (graphEnabled) {
+          await client.send(chat.conversationId, 'Earlier: ' + original, 'source-message');
+          source = await t.waitFor(async () => {
+            const snapshot = await client.snapshot();
+            assert.equal(snapshot.turns[0]?.state, 'succeeded');
+            return snapshot.messages.find((m) => m.role === 'user');
+          });
+          const sourceId = 'message:' + source.messageId;
+          await storage.transaction(requestContext, async (tx) => {
+            await tx.put('memory-documents', {
+              id: keyword.memoryId,
+              expectedRevision: null,
+              value: {
+                ...keyword,
+                title: 'Assignment',
+                type: 'observation',
+                origin: 'memory-compress',
+                applicability: 'user',
+                createdAt: source.createdAt,
+                evidence: [{ sourceId, quote: original }],
+                sources: [
+                  {
+                    sourceId,
+                    conversationId: chat.conversationId,
+                    sourceTime: source.createdAt,
+                    origin: 'session',
+                    role: 'user',
+                    text: source.text,
+                  },
+                ],
+              },
+            });
+            await tx.put('memory-recall-pending', {
+              id: keyword.memoryId,
+              expectedRevision: null,
+              value: true,
+            });
+          });
+        }
+        for (const { memoryId, content } of graphEnabled ? [vector] : [keyword, vector]) {
           await memory.upsert({
             memoryId,
             operationId: memoryId,
@@ -157,12 +209,12 @@ test('main chat assesses local lexical and semantic evidence together before inj
             content,
             format: 'text',
             source: { kind: 'document', id: memoryId },
-            ...(graphEnabled ? { buildGraph: memoryId === keyword.memoryId } : {}),
+            buildGraph: false,
           });
         }
         const recallIds = async (mode) =>
           (await memory.recall({ query, mode })).items.map(({ memoryId }) => memoryId);
-        assert.deepEqual(await recallIds('keyword'), [keyword.memoryId]);
+        assert.deepEqual(await recallIds('keyword'), [direct.memoryId]);
         if (embeddingEnabled) {
           await t.waitFor(async () =>
             assert.deepEqual(await recallIds('vector'), [vector.memoryId]),
@@ -192,27 +244,30 @@ test('main chat assesses local lexical and semantic evidence together before inj
             });
             assert.ok(result.items.some((item) => item.matchedBy.includes('graph')));
             assert.equal(
-              result.items.find((i) => i.memoryId === keyword.memoryId).content,
+              result.items.find((i) => i.memoryId === direct.memoryId).content,
               keyword.content,
             );
           });
         assessments.length = 0;
-        const chat = await client.main();
         await client.send(chat.conversationId, query, 'ask-for-memory');
         const snapshot = await t.waitFor(async () => {
           const snapshot = await client.snapshot();
-          assert.equal(snapshot.turns[0]?.state, 'succeeded');
+          assert.equal(snapshot.turns.length, graphEnabled ? 2 : 1);
+          assert.ok(snapshot.turns.every((t) => t.state === 'succeeded'));
           return snapshot;
         });
-        const selected = embeddingEnabled ? [keyword, vector] : [keyword];
+        const selected = embeddingEnabled ? [direct, vector] : [direct];
         assert.deepEqual(assessments, [
           { query, paths: selected.map(({ memoryId }) => `local/${memoryId}`).sort() },
         ]);
-        const reply = snapshot.messages.find(({ role }) => role === 'assistant').text;
+        const reply = snapshot.messages.findLast(({ role }) => role === 'assistant').text;
         for (const { content } of selected) assert.ok(reply.includes(content), content);
         if (graphEnabled) {
           assert.ok(reply.includes(statement), reply);
-          assert.ok(reply.includes('local/exact-match'));
+          assert.ok(reply.includes('local/generated:exact-match'));
+          assert.ok(reply.includes('"originalMessages"'), reply);
+          assert.ok(reply.includes(original));
+          assert.ok(reply.includes(source.messageId));
           assert.ok(reply.includes('"quotes"'));
         }
         if (!embeddingEnabled) assert.ok(!reply.includes(vector.content));

@@ -263,7 +263,10 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
         import('@hi-harness/contracts').ConversationView,
         'conversationId' | 'goalId'
       >,
-      options?: { excludeResidentUserProfile?: boolean },
+      options?: {
+        excludeResidentUserProfile?: boolean;
+        onVisibleDocument?: (id: string, document: MemoryDocument) => void;
+      },
     ) {
       return storage.transaction(context, async (tx) => {
         const state = (await tx.get<GenerationState>('memory-state', 'current'))?.value;
@@ -312,6 +315,12 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
           ) {
             visible.push({ ...item, content: situationalReminder + item.content });
           } else visible.push(item);
+          if (
+            item.source.kind === generatedMemorySourceKind &&
+            entry.memoryId === id &&
+            entry.origin === 'memory-compress'
+          )
+            options?.onVisibleDocument?.(item.memoryId, entry);
         }
         return visible;
       });

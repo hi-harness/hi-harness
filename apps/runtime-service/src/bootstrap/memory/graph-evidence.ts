@@ -1,3 +1,5 @@
+import type { MemoryDocument } from '@hi-harness/memory/generation';
+import type { ConversationSnapshot } from '@hi-harness/contracts';
 import type { MemoryFact, MemoryRecallItem, PromptMemoryRecall } from '@hi-harness/contracts';
 import type { GraphEvidenceCandidates } from '@hi-harness/memory';
 
@@ -6,6 +8,15 @@ export const graphEvidence = Symbol('graphEvidence');
 export interface CitedFacts {
   facts: ReturnType<typeof citation>[];
   relation?: string | undefined;
+  originalMessages?: {
+    path: string;
+    conversationId: string;
+    messageId: string;
+    role: string;
+    text: string;
+    start: number;
+    end: number;
+  }[];
 }
 type LocalItem = PromptMemoryRecall['items'][number] &
   Partial<Pick<MemoryRecallItem, 'revision' | 'sourceSpan' | 'headingPath'>> & {
@@ -14,6 +25,12 @@ type LocalItem = PromptMemoryRecall['items'][number] &
 
 export interface LocalRecall extends PromptMemoryRecall {
   items: readonly LocalItem[];
+  targetConversationId?: string;
+  documents?: ReadonlyMap<string, MemoryDocument>;
+  readMessage?: (
+    conversationId: string,
+    messageId: string,
+  ) => Promise<Pick<ConversationSnapshot, 'messages' | 'conversations'>>;
   graph?: GraphEvidenceCandidates & { maxContentChars: number };
 }
 
@@ -58,7 +75,13 @@ export function selectLocalRecall(
   const raw = local.items
     .filter((item) => !item.memoryId || !excluded.has(item.memoryId))
     .slice(0, topK);
-  const { graph, ...recall } = local;
+  const {
+    graph,
+    targetConversationId: _target,
+    documents: _docs,
+    readMessage: _read,
+    ...recall
+  } = local;
   if (!graph) return { ...recall, items: raw };
   const { sources, maxChunksPerMemory } = graph;
   const paths = graph.groups.filter(
@@ -126,4 +149,95 @@ export function selectLocalRecall(
     take(bundle(facts, group.links[0]?.type), [...new Set(facts.map((f) => f.memoryId))], facts);
   }
   return { ...recall, items };
+}
+
+// Bound foreground work even for memories merged from a long history.
+const maxSourceCandidates = 32;
+
+// A generation quote supports the indexed document. It need not entail every
+// fact extracted from it, so attach it by path outside the fact's own quotes.
+export async function selectChatRecall(
+  local: LocalRecall,
+  excluded: ReadonlySet<string>,
+  topK: number,
+): Promise<PromptMemoryRecall> {
+  const selected = selectLocalRecall(local, excluded, topK);
+  const { graph, documents, readMessage } = local;
+  if (!graph || !documents?.size || !readMessage) return selected;
+  const items: LocalItem[] = [...selected.items];
+  let remaining = graph.maxContentChars - items.reduce((sum, i) => sum + i.content.length, 0);
+  const reads = new Map<string, Awaited<ReturnType<typeof readMessage>>>();
+  for (const [index, item] of items.entries()) {
+    let evidence = item[graphEvidence];
+    if (!evidence) continue;
+    for (const path of new Set(evidence.facts.map((f) => f.path))) {
+      const doc = documents.get(path.slice('local/'.length));
+      if (!doc || doc.origin !== 'memory-compress') continue;
+      const sources = new Map(
+        doc.sources.slice(0, maxSourceCandidates).map((s) => [s.sourceId, s]),
+      );
+      for (const { sourceId, quote } of doc.evidence.slice(0, maxSourceCandidates)) {
+        if (!sourceId.startsWith('message:') || !quote.trim() || quote.length > remaining) continue;
+        const messageId = sourceId.slice('message:'.length);
+        const source = sources.get(sourceId);
+        if (
+          !messageId ||
+          !source?.conversationId ||
+          (doc.applicability !== 'user' && source.conversationId !== local.targetConversationId) ||
+          source.goalId ||
+          (source.origin && source.origin !== 'session') ||
+          (source.role !== 'user' && source.role !== 'assistant') ||
+          !source.text.includes(quote)
+        )
+          continue;
+        const { conversationId, role } = source;
+        const key = JSON.stringify([conversationId, messageId]);
+        let snapshot = reads.get(key);
+        if (!snapshot) {
+          if (reads.size >= topK) continue;
+          snapshot = await readMessage(conversationId, messageId);
+          reads.set(key, snapshot);
+        }
+        const view = snapshot.conversations.find((c) => c.conversationId === conversationId);
+        if (!view || view.goalId || view.purpose === 'goal') continue;
+        const live = snapshot.messages.find(
+          (m) => m.messageId === messageId && m.conversationId === conversationId,
+        );
+        if (
+          !live ||
+          (live.origin && live.origin !== 'session') ||
+          live.transcriptOnly ||
+          live.cardResponse ||
+          live.userInputReply ||
+          (live.displayText !== undefined && !live.displayText.includes(quote)) ||
+          live.role !== role ||
+          live.createdAt !== source.sourceTime
+        )
+          continue;
+        const start = live.text.indexOf(quote);
+        if (start < 0) continue;
+        const original = {
+          path,
+          conversationId,
+          messageId,
+          role,
+          text: quote,
+          start,
+          end: start + quote.length,
+        };
+        const next: CitedFacts = {
+          ...evidence,
+          originalMessages: [...(evidence.originalMessages ?? []), original],
+        };
+        const content = JSON.stringify(next);
+        const delta = content.length - items[index]!.content.length;
+        if (delta > remaining) continue;
+        remaining -= delta;
+        evidence = next;
+        items[index] = { ...item, content, [graphEvidence]: next };
+        break;
+      }
+    }
+  }
+  return { ...selected, items };
 }

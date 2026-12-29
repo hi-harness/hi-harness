@@ -981,3 +981,121 @@ test('compact graph evidence preserves unmatched text and never displaces a late
   const tight = graphRecall([entry], [raw, other], raw.content.length + other.content.length);
   assert.deepEqual(selectLocalRecall(tight, new Set(), 5).items, [raw, other]);
 });
+
+test('chat links a generated fact to an exact live message, without leaking adjacent text', async () => {
+  const { selectChatRecall } = await import('../dist/bootstrap/memory/graph-evidence.js');
+  const id = 'generated:hours';
+  const entry = citedSource(id, 'Weekly hours are 40');
+  const local = graphRecall([entry]);
+  const quote = '每周工作四十小时';
+  const text = '🕐' + quote + '。private';
+  const source = {
+    sourceId: 'message:m1',
+    conversationId: 'prior',
+    sourceTime: 't',
+    role: 'user',
+    text,
+  };
+  const doc = {
+    origin: 'memory-compress',
+    applicability: 'user',
+    sources: [source],
+    evidence: [{ sourceId: source.sourceId, quote }],
+  };
+  const message = { conversationId: 'prior', messageId: 'm1', role: 'user', createdAt: 't', text };
+  let reads = 0;
+  const view = { conversationId: 'prior' };
+  let live = message;
+  local.documents = new Map([[id, doc]]);
+  local.readMessage = async (cid, mid) => {
+    reads++;
+    assert.deepEqual([cid, mid], ['prior', 'm1']);
+    return { conversations: [view], messages: live ? [live] : [] };
+  };
+  const run = async () => await selectChatRecall(local, new Set(), 5);
+  assert.deepEqual((await selectChatRecall(local, new Set([id]), 5)).items, []);
+  local.targetConversationId = 'main';
+  doc.sources.push({ ...source, conversationId: 'main', sourceId: 'message:different' });
+  for (const scope of ['workspace', 'session']) {
+    doc.applicability = scope;
+    assert.equal(JSON.parse((await run()).items[0].content).originalMessages, undefined);
+  }
+  doc.applicability = 'user';
+  assert.equal(reads, 0);
+  const selected = await run();
+  const original = [
+    {
+      path: 'local/' + id,
+      conversationId: 'prior',
+      messageId: 'm1',
+      role: 'user',
+      text: quote,
+      start: 2,
+      end: 2 + quote.length,
+    },
+  ];
+  assert.deepEqual(JSON.parse(selected.items[0].content).originalMessages, original);
+  const result = await compileMemoryInjection(context, {
+    query: 'hours',
+    recalls: [selected],
+    assessor: {
+      async assess(_, { candidates }) {
+        assert.deepEqual(JSON.parse(candidates[0].snippets[0].content).originalMessages, original);
+        return [{ id: candidates[0].id, relevant: true }];
+      },
+    },
+  });
+  assert.deepEqual(parse(result.text).items[0].evidence.originalMessages, original);
+  assert.ok(!result.text.includes('private'));
+  for (live of [
+    undefined,
+    { ...message, text: 'changed' },
+    { ...message, role: 'assistant' },
+    { ...message, conversationId: 'other' },
+  ]) {
+    assert.equal(JSON.parse((await run()).items[0].content).originalMessages, undefined);
+  }
+  live = message;
+  view.goalId = 'private';
+  assert.equal(JSON.parse((await run()).items[0].content).originalMessages, undefined);
+  delete view.goalId;
+  local.graph.maxContentChars = selected.items[0].content.length - 1;
+  assert.equal(JSON.parse((await run()).items[0].content).originalMessages, undefined);
+
+  const escaped = '<'.repeat(3100);
+  local.graph.maxContentChars = 4000;
+  local.items = [entry.source, { memoryId: 'other', content: 'Another hit' }];
+  doc.evidence[0].quote = escaped;
+  source.text = escaped;
+  live = { ...message, text: escaped };
+  const large = await run();
+  assert.ok(JSON.parse(large.items[0].content).originalMessages);
+  const packed = await compileMemoryInjection(context, {
+    query: 'hours',
+    recalls: [large],
+    assessor: {
+      async assess(_, { candidates }) {
+        return candidates.map(({ id }) => ({ id, relevant: true }));
+      },
+    },
+  });
+  const final = parse(packed.text).items;
+  assert.equal(final.length, 2);
+  assert.equal(final[0].evidence.originalMessages, undefined);
+  assert.equal(final[0].content, entry.fact.statement);
+  assert.equal(final[1].content, 'Another hit');
+
+  reads = 0;
+  doc.sources = Array.from({ length: 10000 }, (_, i) => ({
+    ...source,
+    sourceId: 'message:' + i,
+    text: 'unavailable',
+  }));
+  doc.evidence = doc.sources.map((s) => ({ sourceId: s.sourceId, quote: s.text }));
+  local.readMessage = async () => {
+    reads++;
+    return { conversations: [], messages: [] };
+  };
+  assert.equal(JSON.parse((await run()).items[0].content).originalMessages, undefined);
+  assert.equal(reads, 5);
+});

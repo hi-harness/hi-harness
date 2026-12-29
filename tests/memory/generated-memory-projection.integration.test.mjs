@@ -432,13 +432,23 @@ test('resident USER.md memories are reported and excluded when deduplicating con
   assert.equal(allVisible.length, 2);
 
   // Conversation automatic recall deduplicates resident USER.md memories while keeping non-resident ones.
+  const documents = new Map();
   const deduped = await projection.filterForConversation(
     context,
     recalled.items,
     { conversationId: 'main', goalId: null },
-    { excludeResidentUserProfile: true },
+    { excludeResidentUserProfile: true, onVisibleDocument: (id, doc) => documents.set(id, doc) },
   );
   assert.equal(deduped.length, 1);
+  assert.deepEqual([...documents.keys()], [deduped[0].memoryId]);
+  assert.ok(documents.get(deduped[0].memoryId).evidence.length);
+  const stale = await projection.filterForConversation(
+    context,
+    [{ ...deduped[0], source: { ...deduped[0].source, version: 'stale' } }],
+    { conversationId: 'main' },
+    { onVisibleDocument: () => assert.fail('stale evidence') },
+  );
+  assert.deepEqual(stale, []);
   assert.notEqual(deduped[0].memoryId, resident[0]);
   assert.match(deduped[0].content, /灰度集群/);
 

@@ -14,7 +14,7 @@ import {
   memoryInjectionTopK,
   type MemoryContextAssessor,
 } from '../memory/memory-context.js';
-import { selectLocalRecall, type LocalRecall } from '../memory/graph-evidence.js';
+import { selectChatRecall, type LocalRecall } from '../memory/graph-evidence.js';
 import type { RecalledMemoryTags } from '../memory/recalled-tags.js';
 import { createPromptService } from '@hi-harness/prompts';
 
@@ -102,7 +102,7 @@ export async function transformConversationPrompt(
       for (const id of resident.ids) excludeMemoryIds.add(id);
     }
     const dedupedLocal = local
-      ? selectLocalRecall(local, excludeMemoryIds, memoryInjectionTopK)
+      ? await selectChatRecall(local, excludeMemoryIds, memoryInjectionTopK)
       : undefined;
     const effectiveQuery = memory.followup?.query ?? recallQuery;
     if (memory.recalledTags) {

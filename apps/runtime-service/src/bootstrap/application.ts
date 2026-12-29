@@ -111,6 +111,7 @@ import {
   memorySourceTimeInZone,
   parseMemoryGenerationOutput,
   type MemoryModel,
+  type MemoryDocument,
   type MemoryGenerationModelRef,
   type MemoryGenerationProfileModel,
 } from '@hi-harness/memory/generation';
@@ -2679,9 +2680,12 @@ async function startWithProvider(
         const items = projection
           ? await projection.filterForConversation(context, result.items, input.conversation)
           : result.items;
+        const documents = new Map<string, MemoryDocument>();
         const sources =
           graph && projection
-            ? await projection.filterForConversation(context, graph.sources, input.conversation)
+            ? await projection.filterForConversation(context, graph.sources, input.conversation, {
+                onVisibleDocument: (id, doc) => documents.set(id, doc),
+              })
             : graph?.sources;
         const reason =
           mode === 'hybrid'
@@ -2696,6 +2700,27 @@ async function startWithProvider(
             partial: result.partial,
             ...(reason ? { reason } : {}),
             ...(graph && sources?.length ? { graph: { ...graph, sources, maxContentChars } } : {}),
+            ...(documents.size &&
+            (input.conversation.purpose ?? 'main') === 'main' &&
+            !input.conversation.goalId
+              ? {
+                  documents,
+                  targetConversationId: input.conversation.conversationId,
+                  readMessage: async (conversationId: string, messageId: string) => {
+                    try {
+                      return await conversations.snapshot(context, conversationId, {
+                        messageId,
+                        includeRunDetails: false,
+                      });
+                    } catch (error) {
+                      log.error('memory_recall.source_unavailable', {
+                        code: error instanceof ApplicationError ? error.code : 'unavailable',
+                      });
+                      return { messages: [], conversations: [] };
+                    }
+                  },
+                }
+              : {}),
             items: items.map((item) => {
               const occurredAt = item.source.factOccurredAt ?? item.source.occurredAt;
               return {

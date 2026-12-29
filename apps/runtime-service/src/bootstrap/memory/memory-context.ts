@@ -471,7 +471,14 @@ export async function compileMemoryInjection(
     });
     // Preserve short memories whole; long memories keep a bounded excerpt plus their read reference.
     const packed: typeof compact = [];
+    const originals = new Map<number, CitedFacts>();
     for (const [index, item] of compact.entries()) {
+      // Reserve every selected passage before spending spare tokens on message provenance.
+      const complete = item.evidence;
+      if (complete?.originalMessages) {
+        const { originalMessages: _messages, ...base } = complete;
+        item.evidence = base;
+      }
       let content = item.content;
       // A fact, its exact quotes and any second hop are one indivisible record.
       const atomic = selected[index]![graphEvidence];
@@ -504,6 +511,7 @@ export async function compileMemoryInjection(
       }
       const candidate = { ...item, content };
       if (withinBudget(encode([...packed, candidate]))) {
+        if (complete?.originalMessages) originals.set(packed.length, complete);
         packed.push(candidate);
         const raw = selected[index]!;
         emitted.push(raw.hash);
@@ -520,6 +528,12 @@ export async function compileMemoryInjection(
           excerpt: memoryExcerpt(candidate.content),
         });
       }
+    }
+    for (const [index, complete] of originals) {
+      const item = packed[index]!;
+      const base = item.evidence!;
+      item.evidence = complete;
+      if (!withinBudget(encode(packed))) item.evidence = base;
     }
     const text = encode(packed);
     if (!withinBudget(text)) {
