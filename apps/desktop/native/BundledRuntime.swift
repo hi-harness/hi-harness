@@ -1,4 +1,3 @@
-import CryptoKit
 import Darwin
 import AppKit
 import Foundation
@@ -174,46 +173,91 @@ enum InstalledError: LocalizedError {
         }
     }
     private var organizationBusy = false
-    func manageOrganization(_ action: String) async throws -> Any {
-        guard !organizationBusy, ["status", "install", "rollback", "enable", "personal", "uninstall"].contains(action) else { throw BridgeError(code: "invalid_request") }
+    private var organizationStatus: Task<[String: Any], Error>?
+    private func readOrganizationStatus() async throws -> [String: Any] {
+        if let organizationStatus { return try await organizationStatus.value }
+        let pending = Task { @MainActor [self] in try await organizationCommand(["action": "status"]) }
+        organizationStatus = pending
+        defer { if organizationStatus == pending { organizationStatus = nil } }
+        return try await pending.value
+    }
+    func manageOrganization(_ input: [String: Any], stillCurrent: () -> Bool) async throws -> Any {
+        guard input["method"] as? String == "organization", let action = input["action"] as? String,
+              input.count == (action == "install" ? 4 : 2) else { throw BridgeError(code: "invalid_request") }
+        if action == "status" { return try await readOrganizationStatus() }
+        guard !organizationBusy else { throw BridgeError(code: "invalid_request") }
         organizationBusy = true
         defer { organizationBusy = false }
-        func confirm(_ text: String) -> Bool {
-            let alert = NSAlert()
-            alert.messageText = DesktopLanguage.text("组织插件", "Organization plugin")
-            alert.informativeText = text
-            alert.addButton(withTitle: DesktopLanguage.text("取消", "Cancel"))
-            alert.addButton(withTitle: DesktopLanguage.text("继续", "Continue"))
-            return alert.runModal() == .alertSecondButtonReturn
-        }
-        let state = try await organizationCommand(["action": "status"])
-        if action == "status" { return state }
-        guard let generation = state["generation"] as? String else { throw BridgeError(code: "invalid_response") }
-        var command: [String: Any] = ["action": action, "generation": generation]
-        var prompt = DesktopLanguage.text("重启后执行以下操作，保留工作区数据。", "Apply this action on restart and keep workspace data.") + "\n" + action
-        if action == "install" {
-            let base = organizationProfile ? directory.deletingLastPathComponent() : directory
-            let trust = base.appendingPathComponent("organization.pub")
-            if !FileManager.default.fileExists(atPath: trust.path) {
-                let picker = NSOpenPanel()
-                picker.message = DesktopLanguage.text("请选择管理员单独提供的发布公钥 (.pub)", "Select the publisher key (.pub) provided separately by your administrator.")
-                guard picker.runModal() == .OK, let url = picker.url, url.pathExtension == "pub" else { return NSNull() }
-                let bytes = try Data(contentsOf: url)
-                guard bytes.count <= 8192, String(decoding: bytes, as: UTF8.self).hasPrefix("-----BEGIN PUBLIC KEY-----") else { throw BridgeError(code: "invalid_key") }
-                let fingerprint = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-                guard confirm(DesktopLanguage.text("请与管理员核对公钥文件 SHA-256。信任后该发布者可在本机运行代码。", "Verify the public key file SHA-256 with your administrator. This publisher can run code on your device.") + "\n" + fingerprint) else { return NSNull() }
-                try bytes.write(to: trust, options: .withoutOverwriting)
+        if action == "check" { return try await organizationCommand(["action": "check"]) }
+
+        // A read started before the mutation must not be reused after it completes.
+        defer { organizationStatus = nil }
+        let command: [String: Any]
+        let title: String
+        let prompt: String
+        if action == "install" || action == "update" {
+            var preview: [String: Any] = ["action": "previewNpm"]
+            if action == "install" {
+                guard let registry = input["registry"] as? String, (1...2048).contains(registry.utf16.count),
+                      let packageName = input["packageName"] as? String, (1...214).contains(packageName.utf16.count) else {
+                    throw BridgeError(code: "invalid_request")
+                }
+                preview["registry"] = registry
+                preview["packageName"] = packageName
             }
-            let panel = NSOpenPanel()
-            panel.message = DesktopLanguage.text("选择组织插件包 (.hhpack)", "Choose an organization package (.hhpack)")
-            guard panel.runModal() == .OK, let archive = panel.url, archive.pathExtension == "hhpack" else { return NSNull() }
-            let info = try await organizationCommand(["action":"inspect", "archive":archive.path])
-            guard let revision = info["revision"] as? String, let name = info["name"] as? String, let version = info["version"] as? String, let permissions = info["permissions"] as? [String] else { throw BridgeError(code: "invalid_package") }
-            command["revision"] = revision
-            command["archive"] = archive.path
-            prompt = "\(name) \(version)\n\(permissions.joined(separator: ", "))\n\(revision)\n" + DesktopLanguage.text("插件以当前用户权限执行代码。安装后请退出并重启。", "The plugin runs code with your user privileges. Quit and restart after installation.")
+            let info = try await organizationCommand(preview)
+            guard let source = info["source"] as? [String: String],
+                  let registry = source["registry"], let packageName = source["packageName"],
+                  let name = info["name"] as? String, name.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil,
+                  let version = info["version"] as? String, let permissions = info["permissions"] as? [String],
+                  let revision = info["revision"] as? String, let generation = info["generation"] as? String else {
+                throw BridgeError(code: "invalid_package")
+            }
+            // The renderer cannot provide a digest, generation or replacement source for an update.
+            command = ["action": "installNpm", "source": ["registry": registry, "packageName": packageName],
+                       "revision": revision, "generation": generation]
+            title = action == "install" ? DesktopLanguage.text("安装团队插件包？", "Install team plugin pack?") :
+                DesktopLanguage.text("更新团队插件包？", "Update team plugin pack?")
+            var review = [
+                DesktopLanguage.text("团队插件包能以你的权限读取和修改本机文件、访问网络。请核对来源，仅安装信任的包。", "This team plugin pack can read and change your files and access the network with your privileges. Verify the source before continuing."),
+                DesktopLanguage.text("npm 源", "npm registry") + "  " + registry,
+                DesktopLanguage.text("包名", "Package") + "  " + packageName,
+                DesktopLanguage.text("版本", "Version") + "  " + version + "  (" + name + ")",
+                DesktopLanguage.text("声明的权限", "Declared permissions") + "  " + permissions.joined(separator: ", "),
+                DesktopLanguage.text("清单 SHA-256", "Manifest SHA-256") + "  " + revision,
+                DesktopLanguage.text("安装后请退出并重新打开应用。", "Quit and reopen the app after installation.")
+            ]
+            if let application = info["workspaceApplication"] {
+                guard let app = application as? String, app.range(of: #"\A[A-Za-z][A-Za-z0-9_-]{0,62}\z"#, options: .regularExpression) != nil else {
+                    throw BridgeError(code: "invalid_package")
+                }
+                review.insert(DesktopLanguage.text(
+                    "如果已有兼容的本机数据，将共用 \(app) 独立客户端的本机历史记录。请先退出另一客户端，两端无法同时使用这份数据。",
+                    "This team plugin pack will share any compatible local history with the standalone \(app) desktop. Quit the other app first. Only one app can use this data at a time."
+                ), at: 0)
+            }
+            prompt = review.joined(separator: "\n\n")
+        } else {
+            switch action {
+            case "rollback": title = DesktopLanguage.text("回退到团队插件包的上一个版本？", "Roll back to the previous version of this team plugin pack?")
+            case "enable": title = DesktopLanguage.text("进入组织空间？", "Use organization workspace?")
+            case "personal": title = DesktopLanguage.text("切换到个人空间？", "Use personal workspace?")
+            case "uninstall": title = DesktopLanguage.text("卸载团队插件包？", "Uninstall team plugin pack?")
+            default: throw BridgeError(code: "invalid_request")
+            }
+            let state = try await organizationCommand(["action": "status"])
+            guard let generation = state["generation"] as? String else { throw BridgeError(code: "invalid_response") }
+            command = ["action": action, "generation": generation]
+            prompt = DesktopLanguage.text("重启后生效，工作区数据将保留。", "Changes take effect on restart. Workspace data will be kept.")
         }
-        guard confirm(prompt) else { return NSNull() }
+        guard stillCurrent() else { return NSNull() }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = prompt
+        alert.addButton(withTitle: DesktopLanguage.text("取消", "Cancel"))
+        alert.addButton(withTitle: DesktopLanguage.text("继续", "Continue"))
+        guard alert.runModal() == .alertSecondButtonReturn, stillCurrent() else { return NSNull() }
         return try await organizationCommand(command)
     }
     func decisionProviders() throws -> Any {

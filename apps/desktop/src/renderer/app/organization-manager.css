@@ -1,0 +1,98 @@
+.organization-tool {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 8px 14px;
+  border: var(--hh-card-border-width) solid var(--border);
+  border-radius: var(--hh-control-radius);
+  background: var(--hh-settings-surface);
+  color: var(--ink-selected);
+  font-size: var(--hh-font-size-base);
+  font-weight: 500;
+}
+.organization-tool .hh-icon {
+  width: 18px;
+  height: 18px;
+}
+.organization-tool:hover {
+  background: var(--hover);
+}
+.organization-settings {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.organization-settings .settings-inline-actions {
+  flex-wrap: wrap;
+}
+.organization-settings .settings-row-action {
+  white-space: normal;
+}
+.organization-restart {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--hh-font-size-sm);
+}
+.organization-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.organization-name small,
+.organization-plugins small {
+  display: block;
+  font-size: var(--hh-font-size-sm);
+  font-weight: 400;
+  color: var(--muted);
+}
+.organization-plugins {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 12px 20px;
+  margin: 12px 0 6px;
+  padding: 0;
+  list-style: none;
+}
+.organization-plugins li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--hh-font-size-base);
+  line-height: 1.5;
+}
+.organization-plugins .hh-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--muted);
+}
+.organization-install {
+  display: grid;
+  padding: 16px;
+  gap: 16px;
+  font-size: var(--hh-font-size-base);
+}
+.organization-install label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 500;
+}
+.organization-install .settings-input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--hh-control-height);
+  padding: 6px 10px;
+  border-radius: var(--hh-control-radius);
+  font-weight: 400;
+}
+.organization-install p {
+  margin: 4px 0 0;
+}
+.organization-install [role='alert'] {
+  color: var(--danger);
+}

@@ -180,4 +180,4 @@ export async function validatePluginFiles(
     warnings: [...warnings],
   };
 }
-export { createOrganizationArchive } from './organization.js';
+export { createOrganizationArchive, createNpmOrganizationArchive } from './organization.js';

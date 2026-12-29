@@ -166,9 +166,15 @@ private struct InstalledSetupSave: Decodable {
             } catch { replyHandler(nil, "restart_failed") }
             return
         }
-        if body["method"] as? String == "organization", let action = body["action"] as? String {
+        if body["method"] as? String == "organization" {
             Task {
-                do { replyHandler(try await runtime.manageOrganization(action), nil) }
+                do {
+                    let result = try await runtime.manageOrganization(body) { [weak self] in
+                        guard let self else { return false }
+                        return !self.transferredWindow && self.window.isVisible && self.location.allows(self.web.url)
+                    }
+                    replyHandler(result, nil)
+                }
                 catch { replyHandler(nil, "organization_failed") }
             }
             return
@@ -705,7 +711,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         window.onSettings = { [weak self] in Task { await self?.openSettings() } }
         window.storageDirectory = runtime.directory
         window.organizationScript = runtime.organizationScript
-        window.onOrganization = { [runtime] action in try await runtime.manageOrganization(action) }
+        window.onOrganization = { [runtime] input, current in try await runtime.manageOrganization(input, stillCurrent: current) }
         window.onStorageInstances = { [runtime] command, current in
             try await runtime.storageInstances(command, stillCurrent: current)
         }
@@ -746,6 +752,15 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             runtime.onboardingScan = nil
             let reveal = window.onLaunchContentReady
             window.onLaunchContentReady = { visible in source.close(); reveal?(visible) }
+            // All sign-in paths paint the desktop, even when they skip the setup guide.
+            window.onFirstDesktopPaint = { [window = source.window] in
+                window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+                window.contentMinSize = NSSize(width: 580, height: 540)
+                window.styleMask.insert(.resizable)
+                window.collectionBehavior.remove(.fullScreenNone)
+                window.collectionBehavior.insert(.fullScreenPrimary)
+                window.standardWindowButton(.zoomButton)?.isEnabled = true
+            }
             source.transferredWindow = true
             window.show(reusing: source.window)
             self.setup = nil

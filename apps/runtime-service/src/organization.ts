@@ -13,7 +13,7 @@ import { join, dirname } from 'node:path';
 import { importOrganizationEntry } from '@hi-harness/plugin-sdk';
 import { installedPlugins } from './installed-plugins.js';
 
-// A signed installation can contribute product integrations, never the server or its authentication.
+// A verified installation can contribute product integrations, never the server or its authentication.
 const ports = [
   'accountLoginProviders',
   'accountModelProviders',

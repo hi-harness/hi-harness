@@ -57,8 +57,9 @@ import { useLaunchContent } from '../../app/launch-content.js';
 import { onboardingKey, readOnboarding } from './onboarding-state.js';
 import { useSetupScrollFade } from './setup-scroll-fade.js';
 import './onboarding.css';
-import { FirstLogin, FirstConnectors } from '../../app/desktop-presentation.js';
+import { FirstLogin } from '../../app/desktop-presentation.js';
 
+import { FirstConnectors } from './first-connectors.js';
 import { SetupAfterHarness } from './setup-after-harness.js';
 
 const setupSteps = { welcome: 1, agent: 2, access: 3, models: 4 } as const;
@@ -244,6 +245,7 @@ export function OnboardingGate({
       );
     return (
       <FirstConnectors
+        session={session}
         name={name}
         back={() => setReviewLogin(true)}
         enter={() => {

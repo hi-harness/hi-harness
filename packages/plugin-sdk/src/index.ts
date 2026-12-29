@@ -52,11 +52,14 @@ export { openTranscription } from './speech-protocol.js';
 export type { SpeechConnection, TranscriptionStream } from './speech-protocol.js';
 export {
   changeOrganization,
+  checkOrganizationUpdate,
   finishOrganizationStartup,
   inspectOrganization,
   openOrganization,
   organizationBase,
   organizationState,
+  organizationStatus,
+  previewNpmOrganization,
   type OrganizationBundle,
   type OrganizationAction,
 } from './organization.js';

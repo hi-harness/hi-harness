@@ -1,6 +1,6 @@
 # @hi-harness/plugin-sdk
 
-For a trusted installation that needs a login provider and its own profile, see [Signed organization packages](ORGANIZATION.md).
+For a trusted installation that needs a login provider and its own profile, see [Team plugin packs from npm](ORGANIZATION.md).
 
 ## Publishing the plugin author SDK
 

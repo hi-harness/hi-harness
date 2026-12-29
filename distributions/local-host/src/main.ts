@@ -114,7 +114,7 @@ async function main(
     delete process.env['HH_DESKTOP_START_STARTED_AT'];
     const base = organizationBase(directory);
     const generation = base !== directory ? (await organizationState(base)).generation : undefined;
-    let exitCode: number;
+    let exitCode: number | undefined;
     try {
       exitCode = await superviseRuntime({
         directory,
@@ -141,7 +141,9 @@ async function main(
         publishStartup: (state) => publishLocalStartup(directory, nonce, state),
       });
     } finally {
-      if (generation) await finishOrganizationStartup(directory, generation, false);
+      // An existing workspace owner is transient. Retry the same installation next launch.
+      if (generation && exitCode !== databaseBusyExitCode)
+        await finishOrganizationStartup(directory, generation, false);
     }
     if (exitCode === storageStartupTimeoutExitCode) {
       await new Promise<void>((resolve) => process.stderr.write('', () => resolve()));

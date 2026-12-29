@@ -93,7 +93,8 @@ export async function accountRequest(
     try {
       const flow = await browserAccountRequest('externalStart', input);
       if (popup) popup.location.href = flow.authorizationUrl;
-      else await windowsRequest('openAccountAuthorization', flow.authorizationUrl);
+      else if (!installedWindows() || flow.authorizationOpened !== true)
+        await windowsRequest('openAccountAuthorization', flow.authorizationUrl);
       for (let i = 0; i < 150; i++) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
         const result = await browserAccountRequest('externalComplete', {});

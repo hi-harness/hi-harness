@@ -1,4 +1,3 @@
-import { OrganizationManager } from '../../app/organization-manager.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { Checkbox } from '@heroui/react/checkbox';
 import { Label } from '@heroui/react/label';
@@ -240,7 +239,6 @@ export function PluginsPanel({
           </button>
         </div>
       </SettingsPageActions>
-      <OrganizationManager />
       {stale && (
         <div>
           <button

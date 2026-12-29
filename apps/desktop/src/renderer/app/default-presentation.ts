@@ -18,7 +18,7 @@ declare global {
   }
 }
 
-// The installed host verifies the signed module before injecting it into its main document.
+// The installed host verifies the module against the package manifest before injection.
 export const presentation: DesktopPresentation | undefined =
   typeof window === 'undefined'
     ? undefined

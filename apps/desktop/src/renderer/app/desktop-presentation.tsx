@@ -59,8 +59,3 @@ export function FirstRunFrame(
 ) {
   return presentation ? <presentation.Frame {...props} host={setupHost()} /> : null;
 }
-export function FirstConnectors(
-  props: Omit<React.ComponentProps<DesktopPresentation['Connectors']>, 'host'>,
-) {
-  return presentation ? <presentation.Connectors {...props} host={setupHost()} /> : null;
-}

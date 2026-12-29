@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { AccountSessionView } from '@hi-harness/contracts';
+import type {
+  AccountSessionView,
+  ChannelConnectionView,
+  PluginUiView,
+} from '@hi-harness/contracts';
 import { runtimeDisplayOrder, runtimeSearch } from '../harnesses/runtime-labels.js';
-import { onboardingApplications, onboardingKey, readOnboarding } from './onboarding-state.js';
+import {
+  needsConnectionSetup,
+  onboardingApplications,
+  onboardingKey,
+  readOnboarding,
+} from './onboarding-state.js';
 
 test('setup offers Windows notifications before the first connection only when both host and catalog support it', () => {
   const windows = { pluginId: 'windows-notifications' };
@@ -12,6 +21,66 @@ test('setup offers Windows notifications before the first connection only when b
   assert.deepEqual(onboardingApplications(catalog, windows.pluginId), [windows, feishu, dingtalk]);
   assert.deepEqual(onboardingApplications(catalog), [feishu, dingtalk]);
   assert.deepEqual(onboardingApplications([feishu], windows.pluginId), [feishu]);
+});
+
+test('team setup opens connector configuration before authorization and preserves direct flows', () => {
+  const plugins: { ready: boolean; items: PluginUiView[] } = {
+    ready: true,
+    items: [
+      {
+        pluginId: 'settings-extension',
+        activationId: 'active',
+        version: '1',
+        definition: {
+          contractVersion: 1,
+          entry: 'index.js',
+          files: [],
+          contributions: ['detail.bot', 'manage.dingtalk', 'detail.primary', 'detail.device'].map(
+            (target) => ({
+              id: target,
+              label: 'Configure',
+              kind: 'slot',
+              mode: 'append',
+              target: 'connections.' + target,
+            }),
+          ),
+        },
+      },
+    ],
+  };
+  const needsSetup = (
+    pluginId: string,
+    options: Partial<ChannelConnectionView['presentation']> = {},
+  ) =>
+    needsConnectionSetup(
+      {
+        connectionId: 'instance-' + pluginId,
+        pluginId,
+        state: 'disconnected',
+        presentation: {
+          name: pluginId,
+          description: '',
+          summary: '',
+          logo: '',
+          permissions: [],
+          abilities: [],
+          sources: [],
+          ...options,
+        },
+      },
+      'primary',
+      plugins,
+    );
+  assert.equal(needsSetup('bot'), true);
+  assert.equal(needsSetup('dingtalk'), true);
+  assert.equal(needsSetup('custom', { setupBeforeConnect: true }), true);
+  assert.equal(needsSetup('plain'), false);
+  assert.equal(needsSetup('primary'), false);
+  assert.equal(needsSetup('device', { deviceCapability: 'system-notifications' }), false);
+  plugins.ready = false;
+  plugins.items = [];
+  assert.equal(needsSetup('bot'), true);
+  assert.equal(needsSetup('primary'), false);
 });
 
 test('runtime search matches aliases by prefix and searches each name, profile and model separately', () => {

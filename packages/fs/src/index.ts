@@ -96,7 +96,7 @@ export {
   syncDirectoryCopies,
   removeDirectory,
 } from './local.js';
-export { readNpmArchive } from './npm-archive.js';
+export { readNpmArchive, readOrganizationNpmArchive } from './npm-archive.js';
 export { readPackageAsset } from './package-asset.js';
 export {
   copyInstallPayload,

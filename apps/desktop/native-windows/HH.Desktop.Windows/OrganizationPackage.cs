@@ -1,20 +1,21 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Security.Cryptography;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
-using Microsoft.Win32;
 
 namespace HH.Desktop.Windows;
 
 internal static class OrganizationPackage
 {
     private static bool IsProfile(string name) => Regex.IsMatch(name, @"\Aorg-[a-f0-9]{32}\z");
+    internal static bool IsTeamRuntime(InstalledRuntime runtime) =>
+        runtime.OwnsLocalRuntime && IsProfile(Path.GetFileName(runtime.Data));
     public static string BaseDirectory(string data) =>
         IsProfile(Path.GetFileName(data)) ? Path.GetDirectoryName(data)! : data;
     public static string SelectDirectory(string data)
@@ -61,49 +62,90 @@ internal static class OrganizationPackage
     {
         if (runtime == null || !runtime.OwnsLocalRuntime) return "";
         var script = "window.__hhOrganizationManager=true;\n";
-        if (!IsProfile(Path.GetFileName(runtime.Data))) return script;
+        if (!IsTeamRuntime(runtime)) return script;
         var presentation = await Command(runtime, new { action = "desktop" });
         return script + presentation.GetProperty("script").GetString();
     }
 
-    internal static async Task<string?> Manage(Window owner, InstalledRuntime runtime, string action, Func<bool> current)
+    private static string ReadText(JsonElement input, string key)
     {
-        if (action is not ("status" or "install" or "enable" or "personal" or "rollback" or "uninstall")) throw new InvalidDataException();
-        var state = await Command(runtime, new { action = "status" });
-        if (action == "status") return state.GetRawText();
-        var generation = state.GetProperty("generation").GetString();
+        if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty(key, out var field) ||
+            field.ValueKind != JsonValueKind.String || field.GetString() is not { Length: > 0 } value ||
+            Regex.IsMatch(value, @"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]")) throw new InvalidDataException();
+        return value;
+    }
+
+    private static object PreviewRequest(string value)
+    {
+        if (value == "update") return new { action = "previewNpm" };
+        if (value.Length > 16 * 1024) throw new InvalidDataException();
+        using var document = JsonDocument.Parse(value, new JsonDocumentOptions { MaxDepth = 2 });
+        var input = document.RootElement;
+        if (ReadText(input, "action") != "install" || input.EnumerateObject().Count() != 3)
+            throw new InvalidDataException();
+        var registry = ReadText(input, "registry");
+        var packageName = ReadText(input, "packageName");
+        if (registry.Length > 2048 || packageName.Length > 214) throw new InvalidDataException();
+        return new { action = "previewNpm", registry, packageName };
+    }
+
+    internal static async Task<string?> Manage(Window owner, InstalledRuntime runtime, string value, Func<bool> current)
+    {
+        if (value is "status" or "check") return (await Command(runtime, new { action = value })).GetRawText();
         var en = runtime.Language == "en";
-        bool Confirm(string text) => current() && MessageBox.Show(owner, text, en ? "Organization plugin" : "组织插件",
-            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
-        object request = new { action, generation };
-        var prompt = (en ? "Apply on restart and retain workspace data." : "重启后执行以下操作，保留工作区数据。") + "\n" + action;
-        if (action == "install")
+        object request;
+        string title;
+        string prompt;
+        if (value == "update" || value.StartsWith('{'))
         {
-            var trust = Path.Combine(BaseDirectory(runtime.Data), "organization.pub");
-            if (!File.Exists(trust))
+            var info = await Command(runtime, PreviewRequest(value));
+            if (!info.TryGetProperty("source", out var source) || !info.TryGetProperty("permissions", out var permissions))
+                throw new InvalidDataException();
+            var registry = ReadText(source, "registry");
+            var packageName = ReadText(source, "packageName");
+            var revision = ReadText(info, "revision");
+            var generation = ReadText(info, "generation");
+            var name = ReadText(info, "name");
+            var version = ReadText(info, "version");
+            var access = string.Join(", ", permissions.EnumerateArray().Select(item => item.GetString()));
+            // Bind the confirmation to the host preview, including the stored source for an update.
+            request = new { action = "installNpm", source = new { registry, packageName }, revision, generation };
+            title = value == "update"
+                ? (en ? "Update team plugin pack?" : "更新团队插件包？")
+                : (en ? "Install team plugin pack?" : "安装团队插件包？");
+            prompt = string.Join("\n\n",
+                en ? "This team plugin pack can read and change your files and access the network with your privileges. Verify the source before continuing." :
+                     "团队插件包能以你的权限读取和修改本机文件、访问网络。请核对来源，仅安装信任的包。",
+                (en ? "npm registry" : "npm 源") + "  " + registry,
+                (en ? "Package" : "包名") + "  " + packageName,
+                (en ? "Version" : "版本") + "  " + version + "  (" + name + ")",
+                (en ? "Declared permissions" : "声明的权限") + "  " + access,
+                (en ? "Manifest SHA-256" : "清单 SHA-256") + "  " + revision,
+                en ? "Quit and reopen the app after installation." : "安装后请退出并重新打开应用。");
+            if (info.TryGetProperty("workspaceApplication", out _))
             {
-                var picker = new OpenFileDialog { Filter = "Public key (*.pub)|*.pub",
-                    Title = en ? "Select the publisher key provided separately by your administrator" : "选择管理员单独提供的发布公钥" };
-                if (!current() || picker.ShowDialog(owner) != true) return null;
-                if (new FileInfo(picker.FileName).Length > 8192) throw new InvalidDataException();
-                var key = File.ReadAllBytes(picker.FileName);
-                if (!Encoding.UTF8.GetString(key).StartsWith("-----BEGIN PUBLIC KEY-----", StringComparison.Ordinal)) throw new InvalidDataException();
-                if (!Confirm((en ? "Verify this key file SHA-256. The publisher can run code on your device." :
-                    "请向管理员核对公钥文件 SHA-256。信任后该发布者可在本机运行代码。") + "\n" + Convert.ToHexString(SHA256.HashData(key)))) return null;
-                using var output = new FileStream(trust, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                output.Write(key);
+                var app = ReadText(info, "workspaceApplication");
+                if (!Regex.IsMatch(app, @"\A[A-Za-z][A-Za-z0-9_-]{0,62}\z")) throw new InvalidDataException();
+                prompt = (en
+                    ? $"This team plugin pack will share any compatible local history with the standalone {app} desktop. Quit the other app first. Only one app can use this data at a time."
+                    : $"如果已有兼容的本机数据，将共用 {app} 独立客户端的本机历史记录。请先退出另一客户端，两端无法同时使用这份数据。") + "\n\n" + prompt;
             }
-            var file = new OpenFileDialog { Filter = "HH (*.hhpack)|*.hhpack" };
-            if (!current() || file.ShowDialog(owner) != true) return null;
-            var archive = file.FileName;
-            var info = await Command(runtime, new { action = "inspect", archive });
-            var revision = info.GetProperty("revision").GetString();
-            request = new { action, archive, generation, revision };
-            prompt = info.GetProperty("name").GetString() + " " + info.GetProperty("version").GetString() + "\n" +
-                info.GetProperty("permissions").GetRawText() + "\n" + revision + "\n" +
-                (en ? "Runs code with your user privileges. Quit and restart after installation." : "以当前用户权限执行代码。安装后请退出并重启。");
         }
-        if (!Confirm(prompt) || !current()) return null;
+        else
+        {
+            title = value switch {
+                "enable" => en ? "Use organization workspace?" : "进入组织空间？",
+                "personal" => en ? "Use personal workspace?" : "切换到个人空间？",
+                "rollback" => en ? "Roll back to the previous version of this team plugin pack?" : "回退到团队插件包的上一个版本？",
+                "uninstall" => en ? "Uninstall team plugin pack?" : "卸载团队插件包？",
+                _ => throw new InvalidDataException()
+            };
+            var state = await Command(runtime, new { action = "status" });
+            request = new { action = value, generation = ReadText(state, "generation") };
+            prompt = en ? "Changes take effect on restart. Workspace data will be kept." : "重启后生效，工作区数据将保留。";
+        }
+        if (!current() || MessageBox.Show(owner, prompt, title, MessageBoxButton.YesNo,
+            MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes || !current()) return null;
         return (await Command(runtime, request)).GetRawText();
     }
 }

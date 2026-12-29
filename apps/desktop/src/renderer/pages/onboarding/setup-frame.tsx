@@ -179,7 +179,7 @@ export function WelcomeStory({
           {t('settings.onboarding.workWithYourAgentTo')}
         </p>
       </div>
-      {intro && <OrganizationManager />}
+      {intro && <OrganizationManager welcome />}
     </aside>
   );
 }

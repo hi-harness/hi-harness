@@ -1,19 +1,37 @@
+import { sharesDesktopHistory } from './desktop-workspace.js';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { readPrivateBytesFile } from '@hi-harness/fs';
-import { finishOrganizationStartup, openOrganization } from '@hi-harness/plugin-sdk';
 import { z } from 'zod';
 import {
   changeOrganization,
+  checkOrganizationUpdate,
+  finishOrganizationStartup,
   inspectOrganization,
+  openOrganization,
   organizationBase,
   organizationState,
+  organizationStatus,
+  previewNpmOrganization,
 } from '@hi-harness/plugin-sdk';
 import { installedPlugins } from '@hi-harness/runtime-service/launch-control';
 
+const source = z.strictObject({ registry: z.string().min(1), packageName: z.string().min(1) });
 const request = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('desktop') }),
   z.strictObject({ action: z.literal('status') }),
+  z.strictObject({ action: z.literal('check') }),
+  z.strictObject({
+    action: z.literal('previewNpm'),
+    registry: z.string().optional(),
+    packageName: z.string().optional(),
+  }),
+  z.strictObject({
+    action: z.literal('installNpm'),
+    source,
+    revision: z.string(),
+    generation: z.string(),
+  }),
   z.strictObject({ action: z.literal('inspect'), archive: z.string().min(1) }),
   z.strictObject({
     action: z.literal('install'),
@@ -31,8 +49,27 @@ const request = z.discriminatedUnion('action', [
 export async function organizationCommand(directory: string, value: unknown) {
   const command = request.parse(value);
   const base = organizationBase(directory);
+  if (command.action === 'status') {
+    const status = await organizationStatus(base);
+    if (
+      status.active?.source &&
+      !status.personal &&
+      directory === join(base, status.active.profile) &&
+      (await sharesDesktopHistory(directory))
+    )
+      return { ...status, sharedHistory: true };
+    return status;
+  }
+  if (command.action === 'check') return checkOrganizationUpdate(base);
+  if (command.action === 'previewNpm') {
+    const { registry, packageName } = command;
+    const supplied =
+      registry === undefined && packageName === undefined
+        ? undefined
+        : source.parse({ registry, packageName });
+    return previewNpmOrganization(base, supplied);
+  }
   const state = await organizationState(base);
-  if (command.action === 'status') return state;
   if (command.action === 'desktop') {
     try {
       const bundle = await openOrganization(directory);
@@ -76,7 +113,7 @@ export async function organizationCommand(directory: string, value: unknown) {
     base,
     command.action,
     command.generation,
-    command.action === 'install' ? command : undefined,
+    command.action === 'install' || command.action === 'installNpm' ? command : undefined,
     async (bundle) => {
       await installedPlugins(undefined, { loadPets: false, organization: bundle });
     },
