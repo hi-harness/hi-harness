@@ -499,7 +499,8 @@ test('only the inner organization archive can exceed the ordinary npm file limit
   const cwd = await testDirectory('org-limit-');
   const directory = join(cwd, 'package');
   await mkdir(directory);
-  const data = Buffer.alloc(8 * 1024 * 1024 + 1);
+  // All-zero input can hit tar's decompression ratio guard before the file size check.
+  const data = Buffer.alloc(8 * 1024 * 1024 + 1, '0123456789abcdef');
   await writeFile(join(directory, 'organization.hhpack'), data);
   const pack = async () => {
     await promisify(execFile)('tar', ['-czf', 'large.tgz', 'package'], {
