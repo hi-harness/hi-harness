@@ -96,7 +96,7 @@ export {
   syncDirectoryCopies,
   removeDirectory,
 } from './local.js';
-export { readNpmArchive } from './npm-archive.js';
+export { readNpmArchive, readOrganizationNpmArchive } from './npm-archive.js';
 export { readPackageAsset } from './package-asset.js';
 export {
   copyInstallPayload,
@@ -130,3 +130,9 @@ export {
   type VerifyAndCleanupPrivateFileOptions,
   type PrivateDirectoryCleanupResult,
 } from './private-cleanup.js';
+export {
+  checkPackagePaths,
+  publishPackageTree,
+  verifyPackageTree,
+  type PackageFile,
+} from './package-tree.js';

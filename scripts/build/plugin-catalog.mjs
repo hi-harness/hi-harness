@@ -6,7 +6,8 @@ import { pathToFileURL } from 'node:url';
 import { distributionRoot } from '../dev/distribution.mjs';
 import { prepareDefaultPet, readEditionAssetPlugin } from './desktop-assets.mjs';
 
-const runtimeOnly = process.argv[2] === '--runtime';
+const organization = process.argv[2] === '--organization';
+const runtimeOnly = process.argv[2] === '--runtime' || organization;
 
 function resolveSafeRelative(baseDir, relPath, label) {
   if (typeof relPath !== 'string' || !relPath || isAbsolute(relPath)) {
@@ -22,14 +23,19 @@ function resolveSafeRelative(baseDir, relPath, label) {
 
 const app = distributionRoot;
 const output = runtimeOnly ? process.argv[3] : join(app, 'dist/plugin-catalog.json');
-const composition = JSON.parse(await readFile(join(app, 'plugin-packages.json'), 'utf8'));
+const composition = JSON.parse(
+  await readFile(
+    join(app, organization ? 'organization-packages.json' : 'plugin-packages.json'),
+    'utf8',
+  ),
+);
 const appPkg = JSON.parse(await readFile(join(app, 'package.json'), 'utf8'));
 if (appPkg.hhPrepareAssets) await import(pathToFileURL(join(app, appPkg.hhPrepareAssets)).href);
 
 const packages = [...composition.packages];
 const listedModules = new Set(packages.map((entry) => entry.module));
 // Discover any storage plugins declared in distribution dependencies that were not listed explicitly.
-for (const depName of Object.keys(appPkg.dependencies ?? {})) {
+for (const depName of organization ? [] : Object.keys(appPkg.dependencies ?? {})) {
   if (listedModules.has(depName)) continue;
   const depPkgPath = join(app, 'node_modules', depName, 'package.json');
   let depPkg;

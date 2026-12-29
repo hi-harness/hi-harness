@@ -7,6 +7,7 @@ import { SettingsDialog } from '../src/renderer/pages/settings/settings.js';
 import { SettingsDetailContext } from '../src/renderer/ui/components.js';
 import { DesktopToastLayer } from '../src/renderer/ui/result-toast.js';
 import { verifyLocalTrial } from './local-plugin-trial-acceptance.jsx';
+import { verifyOrganization } from './organization-acceptance.jsx';
 
 const noop = () => {};
 const activeForm = () => document.querySelector('.settings-form-dialog[open]');
@@ -666,5 +667,7 @@ for (const language of ['zh-CN', 'en']) {
   await verifyManagement(false);
   await verify(language, true);
   await verifyManagement(true);
+  await verifyOrganization(language, false);
+  await verifyOrganization(language, true);
 }
 document.documentElement.dataset.verification = 'passed';

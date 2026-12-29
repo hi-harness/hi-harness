@@ -17,6 +17,16 @@ import {
 import { Icon, IconButton, SettingsDetailContext, type IconName } from '../../ui/components.js';
 import { PluginIcon, type PluginUiItem } from '../plugins/plugin-ui.js';
 
+const organizationPages =
+  typeof window !== 'undefined' && window.__hhOrganizationManager
+    ? ([['organization', 'organization.title', 'graph']] as const)
+    : [];
+
+export const accountSettingsNavigation = [
+  ['about', 'settings.title', 'sliders'],
+  ...organizationPages,
+] as const;
+
 export const settingsNavigation = [
   ['about', 'settings.nav.general', 'gear'],
   ['appearance', 'settings.nav.appearance', 'moon'],
@@ -30,6 +40,7 @@ export const settingsNavigation = [
   ['skills', 'settings.nav.skills', 'wrench'],
   ['pets', 'settings.nav.pets', 'robot-companion'],
   ['plugins', 'settings.nav.plugins', 'puzzle'],
+  ...organizationPages,
   ['activity', 'settings.nav.activity', 'history'],
   ['storage-space', 'settings.nav.storage', 'storage'],
 ] as const satisfies readonly (readonly [string, MessageKey, IconName])[];
@@ -120,6 +131,12 @@ export function SettingsDialog({
   }
   const category = isModelUsagePage(page) ? 'model-usage' : page;
   const pageLabel = settingsNavigation.find(([id]) => id === category)?.[1];
+  useLayoutEffect(() => {
+    // A direct link can select a category below the fold or off the narrow horizontal menu.
+    dialog.current
+      ?.querySelector('.settings-sidebar [aria-current="page"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [category]);
   return (
     <dialog
       ref={dialog}

@@ -25,6 +25,7 @@ import {
 import { client } from '../../host/chat-client.js';
 import { Drawer, Icon, IconButton } from '../../ui/components.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
+import { accountSettingsNavigation } from '../settings/settings.js';
 import { AccountAvatar, accountDisplayName, prepareAccountAvatar } from './account-avatar.js';
 import { PetAvatar as Avatar } from '../pets/pet-avatar.js';
 
@@ -814,7 +815,7 @@ export function AccountMenu({
   onConfigure,
 }: {
   account: AccountView;
-  onConfigure(): void;
+  onConfigure(page: (typeof accountSettingsNavigation)[number][0]): void;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -917,19 +918,22 @@ export function AccountMenu({
                   buttons[next]?.focus();
                 }}
               >
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={busy}
-                  onClick={() => {
-                    trigger.current?.focus({ preventScroll: true });
-                    setOpen(false);
-                    onConfigure();
-                  }}
-                >
-                  <Icon name="sliders" />
-                  {t('settings.title')}
-                </button>
+                {accountSettingsNavigation.map(([page, title, icon]) => (
+                  <button
+                    key={page}
+                    type="button"
+                    role="menuitem"
+                    disabled={busy}
+                    onClick={() => {
+                      trigger.current?.focus({ preventScroll: true });
+                      setOpen(false);
+                      onConfigure(page);
+                    }}
+                  >
+                    <Icon name={icon} />
+                    {t(title)}
+                  </button>
+                ))}
                 <button
                   type="button"
                   role="menuitem"

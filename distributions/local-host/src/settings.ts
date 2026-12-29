@@ -1,3 +1,4 @@
+import { desktopWorkspace } from './desktop-workspace.js';
 import { resolveDecisionPreset } from '@hi-harness/plugin-sdk';
 import { selectedHarnesses } from '@hi-harness/harness-adapter';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -12,7 +13,11 @@ import {
 } from '@hi-harness/fs';
 import { readLocalCodexLogin, type SecretStore } from '@hi-harness/credentials';
 import type { HhConfigFile } from '@hi-harness/runtime-service';
-import { installedPlugins } from '@hi-harness/runtime-service/launch-control';
+import { openOrganization } from '@hi-harness/plugin-sdk';
+import {
+  installedPlugins,
+  initializeOrganization,
+} from '@hi-harness/runtime-service/launch-control';
 import { desktopDecisionSchema, decisionProviderSettings, readDesktopDefaults } from './bundle.js';
 
 const text = z
@@ -62,14 +67,32 @@ export async function prepareDesktop(
   directory: string,
   resources: string,
 ): Promise<DesktopSettings> {
+  return (await prepareInstallation(directory, resources)).settings;
+}
+
+async function prepareInstallation(directory: string, resources: string) {
   if (!isAbsolute(directory)) throw new Error('desktop_absolute_directory_required');
-  const { decision: defaults, channels } = await readDesktopDefaults(resources);
+  const baseDefaults = await readDesktopDefaults(resources);
+  const organization = await openOrganization(directory);
+  const desktop = organization?.manifest.desktop;
+  const defaults = desktop ? desktopDecisionSchema.parse(desktop.decision) : baseDefaults.decision;
+  const channels = [...baseDefaults.channels, ...(desktop?.channels ?? [])];
   await prepareAgentWorkspace(directory);
   for (const child of ['collector', 'runtime-workspace', 'workspaces'])
     await prepareAgentWorkspace(join(directory, child));
   const configFile = join(directory, 'hh.json');
   const config = (await readJson(configFile)) as HhConfigFile | undefined;
-  const installed = await installedPlugins(undefined, { loadPets: false });
+  const installed = await installedPlugins(undefined, { loadPets: false, organization });
+  let workspace;
+  if (organization) {
+    workspace = await desktopWorkspace(directory, organization);
+    await initializeOrganization(organization);
+    if (defaults.enabled) await decisionProviderSettings(defaults, installed);
+    await writeJson(join(directory, 'organization-desktop.json'), {
+      ...desktop,
+      decisionProviders: installed.desktopDecisions(),
+    });
+  }
   const providers = installed.desktopDecisions();
   if (config === undefined) {
     const initialConfig: HhConfigFile = {
@@ -120,7 +143,9 @@ export async function prepareDesktop(
     if (ingestion[channel.id] === undefined && !channels.includes(channel.id)) continue;
     const configured = await channel.desktop.prepare(ingestion[channel.id], {
       directory,
-      resources,
+      resources: organization?.ids.has(channel.pluginId ?? channel.id)
+        ? organization.root
+        : resources,
     });
     if (configured !== undefined) ingestion[channel.id] = configured;
   }
@@ -169,7 +194,7 @@ export async function prepareDesktop(
       settings.reuseLocalCodexLogin ??= false;
       await writeJson(join(directory, 'desktop-settings.json'), settings);
     }
-    return settings;
+    return { settings, workspace };
   }
   await prepareAgentWorkspace(join(directory, 'codex-home'));
   const initialSettings: DesktopSettings = {
@@ -181,7 +206,7 @@ export async function prepareDesktop(
     decision: defaults,
   };
   await writeJson(join(directory, 'desktop-settings.json'), initialSettings);
-  return structuredClone(initialSettings);
+  return { settings: structuredClone(initialSettings), workspace };
 }
 
 export async function saveDesktopSettings(
@@ -199,7 +224,9 @@ export async function saveDesktopSettings(
   if (!parsed.success) throw new Error('desktop_settings_invalid');
   const { settings, token } = parsed.data;
   const { enabled, tokenEnv } = settings.decision;
-  const installed = await installedPlugins(undefined, { loadPets: false });
+  const organization = await openOrganization(directory);
+  const installed = await installedPlugins(undefined, { loadPets: false, organization });
+  if (organization) await initializeOrganization(organization);
   const contribution = installed
     .desktopDecisions()
     .find((item) => item.providerId === settings.decision.provider);
@@ -303,7 +330,8 @@ export async function writeLaunchConfiguration(
   resources: string,
   setup = false,
 ) {
-  const settings = await prepareDesktop(directory, resources);
+  const { settings, workspace } = await prepareInstallation(directory, resources);
+  const cwd = join(workspace?.root ?? directory, 'runtime-workspace');
   if (!setup) await applyCodexAccountChange(directory, settings);
   const reuseLocalCodexLogin = settings.isolatedCodexHome && settings.reuseLocalCodexLogin === true;
   let runtimeConfigured = false;
@@ -329,7 +357,7 @@ export async function writeLaunchConfiguration(
               profileId: 'codex',
               requireConnection: true,
               kind: 'codex',
-              cwd: join(directory, 'runtime-workspace'),
+              cwd,
               sandbox: 'workspace-write',
               approvalPolicy: 'on-request',
               ...(settings.isolatedCodexHome
@@ -353,7 +381,7 @@ export async function writeLaunchConfiguration(
             {
               profileId: 'pi',
               kind: 'pi',
-              cwd: join(directory, 'runtime-workspace'),
+              cwd,
             },
           ]
         : []),
@@ -367,7 +395,7 @@ export async function writeLaunchConfiguration(
             {
               profileId: 'antigravity',
               kind: 'antigravity',
-              cwd: join(directory, 'runtime-workspace'),
+              cwd,
             },
           ]
         : []),
@@ -381,7 +409,7 @@ export async function writeLaunchConfiguration(
             {
               profileId: 'claude-code',
               kind: 'claude-code',
-              cwd: join(directory, 'runtime-workspace'),
+              cwd,
             },
           ]
         : []),
@@ -394,7 +422,7 @@ export async function writeLaunchConfiguration(
             {
               profileId: 'gemini',
               kind: 'gemini',
-              cwd: join(directory, 'runtime-workspace'),
+              cwd,
             },
           ]
         : []),
@@ -407,7 +435,7 @@ export async function writeLaunchConfiguration(
             {
               profileId: 'qwen-code',
               kind: 'qwen-code',
-              cwd: join(directory, 'runtime-workspace'),
+              cwd,
             },
           ]
         : []),
@@ -419,7 +447,7 @@ export async function writeLaunchConfiguration(
             {
               profileId: 'trae',
               kind: 'trae',
-              cwd: join(directory, 'runtime-workspace'),
+              cwd,
             },
           ]
         : []),
@@ -431,7 +459,7 @@ export async function writeLaunchConfiguration(
             {
               profileId: 'kimi',
               kind: 'kimi',
-              cwd: join(directory, 'runtime-workspace'),
+              cwd,
             },
           ]
         : []),
@@ -444,7 +472,7 @@ export async function writeLaunchConfiguration(
                 p.profileId === kind || (kind === 'workbuddy' && 'kind' in p && p.kind === kind),
             ),
         )
-        .map((kind) => ({ profileId: kind, kind, cwd: join(directory, 'runtime-workspace') })),
+        .map((kind) => ({ profileId: kind, kind, cwd })),
       ...additional,
     ];
     runtimeConfigured = profiles.some(
@@ -457,6 +485,7 @@ export async function writeLaunchConfiguration(
   const { isolatedCodexHome, reuseLocalCodexLogin: reuseLogin, localCodexAccountKey } = settings;
   return {
     ingestion,
+    workspace,
     runtimeConfigured,
     codexLogin: { isolatedCodexHome, reuseLocalCodexLogin: reuseLogin, localCodexAccountKey },
   };

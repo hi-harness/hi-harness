@@ -241,7 +241,11 @@ struct Receipt: Decodable { let eventId: String; let status: String }
                 NSLog("Missing HHDataDirectoryName in installed desktop bundle")
                 exit(1)
             }
-            let directory = override.map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(name)")
+            let baseDirectory = override.map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(name)")
+            guard let directory = try? BundledRuntime.organizationDirectory(baseDirectory) else {
+                NSLog("Invalid organization workspace")
+                exit(1)
+            }
             app.setActivationPolicy(.regular)
             DeviceEnvironmentSnapshot.publish(to: directory.appendingPathComponent(".runtime/desktop-environment.json"))
             let controller = InstalledApplication(resources: resources, directory: directory); installed = controller

@@ -274,11 +274,36 @@ async function readUiAsset(
   return { bytes, contentType };
 }
 
+/** The organization entry has one fixed location inside the authenticated package tree. */
+export function importOrganizationEntry(bundle: import('./organization.js').OrganizationBundle) {
+  return import(pathToFileURL(resolve(bundle.root, 'runtime/entry.mjs')).href);
+}
+
+export function organizationEntries(value: unknown) {
+  const catalog = schema.parse(value);
+  if (catalog.desktop || !catalog.plugins.length) throw new Error('invalid_organization_catalog');
+  return catalog.plugins.map((item) => {
+    if (
+      !('module' in item) ||
+      !['decision', 'extension', 'channel'].includes(item.manifest.kind) ||
+      item.manifest.contractVersion !== 1 ||
+      item.manifest.implementation === 'scaffold' ||
+      !/^runtime\/[a-zA-Z0-9_-]+\.mjs$/.test(item.module) ||
+      (item.assets !== undefined && !/^ui\/[a-zA-Z0-9_-]+$/.test(item.assets))
+    )
+      throw new Error('invalid_organization_plugin');
+    return item;
+  });
+}
+
 /** Local installation authority. Neither the catalog path nor module specifiers come from HTTP. */
 export async function loadInstalledPlugins(
   filename: string,
   resolvePackage: (specifier: string) => string,
-  options?: { loadPets?: boolean | undefined },
+  options?: {
+    loadPets?: boolean | undefined;
+    organization?: { root: string; catalog: unknown } | undefined;
+  },
 ): Promise<InstalledPlugins> {
   const loadPets = options?.loadPets ?? true;
   const text = await readLocalConfigText(filename);
@@ -292,6 +317,11 @@ export async function loadInstalledPlugins(
   if (!parsed.success) throw new Error('Invalid installed plugin catalog');
   // JSON input cannot contain explicit undefined properties; Zod optional fields are wider.
   const all = parsed.data.plugins;
+  if (options?.organization) {
+    const { root, catalog } = options.organization;
+    const extra = organizationEntries(catalog);
+    for (const item of extra) all.push({ ...item, module: resolve(root, item.module) });
+  }
   if (new Set(all.map((entry) => entry.manifest.id)).size !== all.length)
     throw new Error('Duplicate installed plugin ID');
   const themes = prepareInstalledThemes(

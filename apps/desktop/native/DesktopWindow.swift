@@ -103,6 +103,8 @@ private final class DesktopTitlebarDragView: NSView {
     var onLaunchContentReady: ((NSWindow) -> Void)?
     var ownsManagementTarget: ((CollectorConfig) -> Bool)?
     var onSettings: (() -> Void)?
+    var organizationScript: String?
+    var onOrganization: (([String: Any], @escaping () -> Bool) async throws -> Any)?
     var storageDirectory: URL?
     var onStorageInstances: (([String: Any], @escaping () -> Bool) async throws -> [String: Any])?
     private let speechCapture = DesktopSpeechCapture()
@@ -309,6 +311,9 @@ private final class DesktopTitlebarDragView: NSView {
         let settings = WKWebViewConfiguration()
         settings.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
         DesktopLanguage.install(in: settings)
+        if let script = organizationScript {
+            settings.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         if PetAppLinkSource.registeredScheme != nil {
             settings.userContentController.addUserScript(WKUserScript(
                 source: "window.__hhChatPetImport = true;",
@@ -1147,11 +1152,6 @@ private final class DesktopTitlebarDragView: NSView {
         }
         if method == "finishOnboarding" {
             try await onFinishOnboarding?()
-            window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-            window.contentMinSize = NSSize(width: 580, height: 540)
-            window.styleMask.insert(.resizable)
-            window.collectionBehavior.remove(.fullScreenNone)
-            window.standardWindowButton(.zoomButton)?.isEnabled = true
             return NSNull()
         }
         if method == "launchContentReady" {
@@ -1183,6 +1183,16 @@ private final class DesktopTitlebarDragView: NSView {
             updatePetButtonLabel()
             if let webView { DesktopLanguage.install(in: webView.configuration) }
             return NSNull()
+        }
+        if method == "organization" {
+            guard let onOrganization, ownsManagementTarget?(config) == true else { throw BridgeError(code: "unavailable") }
+            let page = companionNavigation.page
+            let revision = identity.revision
+            return try await onOrganization(input) { [weak self] in
+                guard let self else { return false }
+                return self.companionNavigation.page == page && self.identity.revision == revision &&
+                    self.ownsManagementTarget?(self.config) == true
+            }
         }
         if method == "account" { return try await account(input) }
         if ["chatSyncClose", "chatSyncPing"].contains(method) == false {

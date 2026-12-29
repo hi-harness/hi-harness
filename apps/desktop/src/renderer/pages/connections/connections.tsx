@@ -462,11 +462,13 @@ export function ConnectionsPanel({
   authorization,
   connectorCli,
   onboarding = false,
+  detailOnly,
   session,
   plugins,
   navigate,
 }: {
   onboarding?: boolean;
+  detailOnly?: { connectionId: string; onClose(): void };
   cache: ConnectionStatusCache;
   authorization: ReturnType<typeof useChannelAuthorization>;
   connectorCli: ReturnType<typeof useConnectorCliStatus>;
@@ -489,7 +491,7 @@ export function ConnectionsPanel({
   const [suggestionsFailed, setSuggestionsFailed] = useState(false);
   const [device, setDevice] = useState(cache.device);
   const deviceState = device?.state ?? 'unknown';
-  const [selectedId, setSelectedId] = useState('');
+  const [selectedId, setSelectedId] = useState(detailOnly?.connectionId ?? '');
   const [directory, setDirectory] = useState<'events' | 'tools'>();
   const [pluginPage, setPluginPage] = useState('');
   const [subscriptionRevision, setSubscriptionRevision] = useState(0);
@@ -807,6 +809,7 @@ export function ConnectionsPanel({
     authorization.clearError();
     setError('');
     setConfirmDisconnect(false);
+    detailOnly?.onClose();
   };
   const logo = (item: ChannelConnectionView) => (
     <span className="channel-logo">
@@ -1178,9 +1181,16 @@ export function ConnectionsPanel({
           ? 'warning'
           : 'default';
   const connectedApp = selected?.state === 'connected' && !selected.presentation.deviceCapability;
+  const pluginDetailTabs = detailTabs.items.filter(
+    (item) => item.plugin && item.id !== 'core.connection',
+  );
+  const directTabs =
+    connectedApp &&
+    presentation?.tabbedConnectionDetails?.includes(selected.pluginId) &&
+    pluginDetailTabs.length > 0;
   const contributions = [
     ...(management ? [management] : []),
-    ...detailTabs.items.filter((item) => item.plugin && item.id !== 'core.connection'),
+    ...(directTabs ? [] : pluginDetailTabs),
   ];
   const currentPanel = contributions.find((item) => item.id === pluginPage);
   const connectedCount = visibleItems?.filter(connected).length ?? 0;
@@ -1221,8 +1231,23 @@ export function ConnectionsPanel({
       </button>
     );
   }
+  if (detailOnly && !selected)
+    return (
+      <Drawer title={t('settings.nav.connections')} onClose={close}>
+        <ConnectionState
+          compact
+          icon="link"
+          tone={items || catalogError ? 'error' : 'busy'}
+          title={t(
+            items || catalogError
+              ? 'settings.connections.couldNotLoadConnectionStatus'
+              : 'settings.connections.loadingConnectionStatus',
+          )}
+        />
+      </Drawer>
+    );
   return (
-    <section className="page channel-page grouped-settings">
+    <section className={detailOnly ? undefined : 'page channel-page grouped-settings'}>
       {!selected && error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {removal && removing && (
         <SettingsFormDialog
@@ -1250,7 +1275,7 @@ export function ConnectionsPanel({
         </header>
       ) : null}
       <OverlayPresence>
-        {(onboarding ? marketOpen : !!items) && (
+        {(onboarding ? marketOpen : !detailOnly && !!items) && (
           <ApplicationPicker
             directory={
               onboarding
@@ -1308,7 +1333,7 @@ export function ConnectionsPanel({
           />
         )}
       </OverlayPresence>
-      {catalogError ? (
+      {catalogError && !detailOnly ? (
         <ConnectionState compact icon="link" tone="error" title={catalogError}>
           <button
             className="pill"
@@ -1512,7 +1537,9 @@ export function ConnectionsPanel({
                       }
                       {...(connectedApp
                         ? {
-                            items: detailTabs.items.filter((item) => item.id === 'core.connection'),
+                            items: directTabs
+                              ? pluginDetailTabs
+                              : detailTabs.items.filter((item) => item.id === 'core.connection'),
                           }
                         : {})}
                       session={session}

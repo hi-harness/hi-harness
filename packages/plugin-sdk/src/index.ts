@@ -25,7 +25,7 @@ export type { ChannelWorker, ChannelWorkerContext } from './channel-worker.js';
 export { createDecisionProviderCatalog, decisionHttpFields } from './decision-config.js';
 export { createPluginRegistry } from './registry.js';
 export type { PluginRegistry, PluginCatalogEntry } from './registry.js';
-export { loadInstalledPlugins, prepareExtension } from './loader.js';
+export { importOrganizationEntry, loadInstalledPlugins, prepareExtension } from './loader.js';
 export {
   checkPluginRuntimeApi,
   pluginRuntimeApiVersion,
@@ -50,3 +50,16 @@ export type { MediaModelSettingsOptions } from './media-model-settings.js';
 export type { SpeechInputAdapters, SpeechOutputAdapters } from './speech-http.js';
 export { openTranscription } from './speech-protocol.js';
 export type { SpeechConnection, TranscriptionStream } from './speech-protocol.js';
+export {
+  changeOrganization,
+  checkOrganizationUpdate,
+  finishOrganizationStartup,
+  inspectOrganization,
+  openOrganization,
+  organizationBase,
+  organizationState,
+  organizationStatus,
+  previewNpmOrganization,
+  type OrganizationBundle,
+  type OrganizationAction,
+} from './organization.js';

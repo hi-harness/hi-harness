@@ -70,3 +70,4 @@ export const storageStartupTimeoutExitCode = 79;
 export const storageDesktopRestartExitCode = 80;
 
 export { installedPlugins } from '../installed-plugins.js';
+export { initializeOrganization } from '../organization.js';

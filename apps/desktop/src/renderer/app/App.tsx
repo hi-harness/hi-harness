@@ -1,5 +1,6 @@
 import { FeedbackToast } from '../ui/result-toast.js';
 import { hasSetup, presentation } from './desktop-presentation.js';
+import { OrganizationSettings } from './organization-manager.js';
 import {
   desktopBridge,
   installedWindows,
@@ -1287,7 +1288,7 @@ function GeneralSettingsAccount(
   );
 }
 
-function GeneralSettingsFeedback() {
+function GeneralSettingsFeedback({ agentName }: { agentName: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -1296,7 +1297,7 @@ function GeneralSettingsFeedback() {
         <Icon name="chevron" />
       </button>
       <OverlayPresence>
-        {open && <DiagnosticsDialog onClose={() => setOpen(false)} />}
+        {open && <DiagnosticsDialog agentName={agentName} onClose={() => setOpen(false)} />}
       </OverlayPresence>
     </>
   );
@@ -1475,14 +1476,10 @@ function PersonalAgentApp({
     gates.plugins = startupPluginsReady ? (gates.plugins ?? now) : undefined;
   }, [railAvatarReady, chatStartupReady, startupPluginsReady]);
   useEffect(() => {
-    const native = desktopBridge();
-    if (!native) return;
-    const frame = requestAnimationFrame(() => {
-      void native
-        .postMessage({ method: 'desktopFirstPaint', identity: desktopIdentity() })
-        .catch(() => {});
-    });
-    return () => cancelAnimationFrame(frame);
+    // WebKit can suspend animation frames during the handoff from the setup window.
+    void desktopBridge()
+      ?.postMessage({ method: 'desktopFirstPaint', identity: desktopIdentity() })
+      .catch(() => {});
   }, []);
   useEffect(() => {
     if (!startupReady) return;
@@ -2756,7 +2753,7 @@ function PersonalAgentApp({
           <SettingsFormGroup className="settings-general-group settings-preferences">
             <LanguageSettings />
             <AssistantStyleSettings key={connectionScope} />
-            <GeneralSettingsFeedback />
+            <GeneralSettingsFeedback agentName={agentName} />
             <AutoDownloadUpdateSetting />
             <BuildInfo />
           </SettingsFormGroup>
@@ -2823,6 +2820,7 @@ function PersonalAgentApp({
           onConnections={() => navigate('connections')}
         />
       )}
+      {settingsPage === 'organization' && <OrganizationSettings />}
     </>
   );
   const settingsPlugin = pages.items.find((item) => item.id === settingsPage && item.plugin);
@@ -2933,7 +2931,7 @@ function PersonalAgentApp({
         </nav>
         <div className="rail-actions">
           <DesktopUpdateButton />
-          <AccountMenu account={account} onConfigure={() => navigate('about')} />
+          <AccountMenu account={account} onConfigure={navigate} />
         </div>
       </aside>
       <SessionColumn

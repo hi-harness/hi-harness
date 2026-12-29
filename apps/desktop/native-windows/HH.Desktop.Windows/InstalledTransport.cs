@@ -183,6 +183,20 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
                 "/hh-api/v1/connections/windows-local/disconnect" or "/hh-api/v1/connections/windows-local/revoke")
                 owner.NotificationConnectionChanged(disconnected: !path.EndsWith("/start", StringComparison.Ordinal));
             var body = await response.Content.ReadAsByteArrayAsync(lifetime.Token);
+            // Team providers are supplied by the verified local package, not the edition allowlist.
+            // Open the service's response directly and never accept this URL from the renderer.
+            if (response.IsSuccessStatusCode && request.Method == HttpMethod.Post &&
+                path == "/hh-account/externalStart" && url.Query.Length == 0 && OrganizationPackage.IsTeamRuntime(runtime))
+            {
+                using var reply = JsonDocument.Parse(body);
+                if (!Uri.TryCreate(reply.RootElement.GetProperty("authorizationUrl").GetString(), UriKind.Absolute, out var login) ||
+                    login.Scheme != "https" || !login.IsDefaultPort || login.UserInfo.Length != 0 || login.Fragment.Length != 0 ||
+                    !DesktopActions.IsApplicationPage(core.Source, InstalledRuntime.Origin))
+                    throw new InvalidDataException();
+                lifetime.Token.ThrowIfCancellationRequested();
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(login.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+                body = "{\"authorizationOpened\":true}"u8.ToArray();
+            }
             // Open only an authorization URL issued by the authenticated local service.
             if (response.IsSuccessStatusCode && request.Method == HttpMethod.Post &&
                 Regex.IsMatch(path, @"^/hh-api/v1/connections/[a-zA-Z0-9_-]+/start$")) {

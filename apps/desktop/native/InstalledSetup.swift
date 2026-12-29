@@ -61,6 +61,7 @@ private struct InstalledSetupSave: Decodable {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
         DesktopLanguage.install(in: configuration)
+        configuration.userContentController.addUserScript(WKUserScript(source: runtime.organizationScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         configuration.setURLSchemeHandler(self, forURLScheme: "hh")
         web = SystemAppearanceWebView(frame: .zero, configuration: configuration); web.navigationDelegate = self
         window.contentView = web
@@ -163,6 +164,19 @@ private struct InstalledSetupSave: Decodable {
                 replyHandler(NSNull(), nil)
                 Task { await installed.restartForLanguage() }
             } catch { replyHandler(nil, "restart_failed") }
+            return
+        }
+        if body["method"] as? String == "organization" {
+            Task {
+                do {
+                    let result = try await runtime.manageOrganization(body) { [weak self] in
+                        guard let self else { return false }
+                        return !self.transferredWindow && self.window.isVisible && self.location.allows(self.web.url)
+                    }
+                    replyHandler(result, nil)
+                }
+                catch { replyHandler(nil, "organization_failed") }
+            }
             return
         }
         guard body["method"] as? String == "installedSetup", let action = body["action"] as? String else {
@@ -370,6 +384,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         Task { [weak self] in
             guard let self else { return }
             do {
+                try await runtime.loadOrganization()
                 let settings = try runtime.launchSettings()
                 if settings == nil || settings?.firstRunSetupPending == true {
                     updateStartupStatus(DesktopLanguage.startupPreparingSetup, progress: .indeterminate)
@@ -695,6 +710,8 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         window.onDiagnosticSessionChanged = { [runtime] credential in runtime.updateDiagnosticSession(url: config.url, credential: credential) }
         window.onSettings = { [weak self] in Task { await self?.openSettings() } }
         window.storageDirectory = runtime.directory
+        window.organizationScript = runtime.organizationScript
+        window.onOrganization = { [runtime] input, current in try await runtime.manageOrganization(input, stillCurrent: current) }
         window.onStorageInstances = { [runtime] command, current in
             try await runtime.storageInstances(command, stillCurrent: current)
         }
@@ -735,6 +752,15 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             runtime.onboardingScan = nil
             let reveal = window.onLaunchContentReady
             window.onLaunchContentReady = { visible in source.close(); reveal?(visible) }
+            // All sign-in paths paint the desktop, even when they skip the setup guide.
+            window.onFirstDesktopPaint = { [window = source.window] in
+                window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+                window.contentMinSize = NSSize(width: 580, height: 540)
+                window.styleMask.insert(.resizable)
+                window.collectionBehavior.remove(.fullScreenNone)
+                window.collectionBehavior.insert(.fullScreenPrimary)
+                window.standardWindowButton(.zoomButton)?.isEnabled = true
+            }
             source.transferredWindow = true
             window.show(reusing: source.window)
             self.setup = nil

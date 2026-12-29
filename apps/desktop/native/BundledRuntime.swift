@@ -131,8 +131,176 @@ enum InstalledError: LocalizedError {
                 reason: "desktop_temp_dir_unavailable")
         }
     }
+    static func organizationDirectory(_ supplied: URL) throws -> URL {
+        func isProfile(_ name: String) -> Bool {
+            name.range(of: #"^org-[a-f0-9]{32}$"#, options: .regularExpression) != nil
+        }
+        let base = isProfile(supplied.lastPathComponent) ? supplied.deletingLastPathComponent() : supplied
+        let file = base.appendingPathComponent("organization-state.json")
+        if !FileManager.default.fileExists(atPath: file.path) { return base }
+        guard let state = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any],
+              let personal = state["personal"] as? Bool else { throw BridgeError(code: "invalid_state") }
+        if personal { return base }
+        guard let profile = (state["active"] as? [String: Any])?["profile"] as? String, isProfile(profile) else {
+            throw BridgeError(code: "invalid_profile")
+        }
+        let target = base.appendingPathComponent(profile)
+        // On first launch the directory does not exist. Resolve it without following links.
+        guard mkdir(target.path, 0o700) == 0 || errno == EEXIST else { throw BridgeError(code: "profile_create_failed") }
+        var info = stat()
+        guard lstat(target.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR,
+              info.st_uid == getuid(), (info.st_mode & 0o077) == 0 else {
+            throw BridgeError(code: "invalid_profile")
+        }
+        return target
+    }
+    private var organizationProfile: Bool {
+        directory.lastPathComponent.range(of: #"^org-[a-f0-9]{32}$"#, options: .regularExpression) != nil
+    }
+    private var defaultsFile: URL {
+        organizationProfile ? directory.appendingPathComponent("organization-desktop.json") : resources.appendingPathComponent("desktop-defaults.json")
+    }
+    private(set) var organizationScript = "window.__hhOrganizationManager=true;\n"
+    private func organizationCommand(_ request: [String: Any]) async throws -> [String: Any] {
+        let data = try await host("organization", input: JSONSerialization.data(withJSONObject: request), timeoutSeconds: 120)
+        guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw BridgeError(code: "invalid_response") }
+        return value
+    }
+    func loadOrganization() async throws {
+        if organizationProfile {
+            guard let script = try await organizationCommand(["action": "desktop"])["script"] as? String, !script.isEmpty else { throw BridgeError(code: "invalid_presentation") }
+            organizationScript += script
+        }
+    }
+    private var organizationBusy = false
+    private var organizationStatus: Task<[String: Any], Error>?
+    private func readOrganizationStatus() async throws -> [String: Any] {
+        if let organizationStatus { return try await organizationStatus.value }
+        let pending = Task { @MainActor [self] in try await organizationCommand(["action": "status"]) }
+        organizationStatus = pending
+        defer { if organizationStatus == pending { organizationStatus = nil } }
+        return try await pending.value
+    }
+    private struct NpmSource: Equatable {
+        let registry: String
+        let packageName: String
+        init(_ value: Any?) throws {
+            guard let fields = value as? [String: Any],
+                  let registry = fields["registry"] as? String, (1...2048).contains(registry.utf16.count),
+                  let packageName = fields["packageName"] as? String, (1...214).contains(packageName.utf16.count),
+                  [registry, packageName].allSatisfy({ $0.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil }) else {
+                throw BridgeError(code: "invalid_request")
+            }
+            self.registry = registry
+            self.packageName = packageName
+        }
+        var fields: [String: String] { ["registry": registry, "packageName": packageName] }
+        func changeFrom(_ old: NpmSource) -> String {
+            [
+                DesktopLanguage.text("当前来源", "Current source") + "  " + old.packageName + "\n" + old.registry,
+                DesktopLanguage.text("切换至", "Switch to") + "  " + packageName + "\n" + registry,
+                DesktopLanguage.text("此来源的插件包可访问现有团队数据和已共享的历史记录。后续更新将使用此来源。",
+                                     "Packs from this source can access existing team data and any shared history. Future updates will use this source.")
+            ].joined(separator: "\n\n")
+        }
+    }
+    func manageOrganization(_ input: [String: Any], stillCurrent: () -> Bool) async throws -> Any {
+        guard input["method"] as? String == "organization", let action = input["action"] as? String else {
+            throw BridgeError(code: "invalid_request")
+        }
+        let changingSource = action == "changeSource"
+        let supplied = action == "install" || changingSource
+        guard input.count == (supplied ? 4 : 2) else { throw BridgeError(code: "invalid_request") }
+        if action == "status" { return try await readOrganizationStatus() }
+        guard !organizationBusy else { throw BridgeError(code: "invalid_request") }
+        organizationBusy = true
+        defer { organizationBusy = false }
+        if action == "check" { return try await organizationCommand(["action": "check"]) }
+
+        // A read started before the mutation must not be reused after it completes.
+        defer { organizationStatus = nil }
+        let command: [String: Any]
+        let title: String
+        let prompt: String
+        if supplied || action == "update" {
+            var preview = supplied ? try NpmSource(input).fields : [:]
+            preview["action"] = changingSource ? "previewSource" : "previewNpm"
+            let info = try await organizationCommand(preview)
+            let source = try NpmSource(info["source"])
+            guard let name = info["name"] as? String, name.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil,
+                  let version = info["version"] as? String, let permissions = info["permissions"] as? [String],
+                  let revision = info["revision"] as? String, let generation = info["generation"] as? String else {
+                throw BridgeError(code: "invalid_package")
+            }
+            // The renderer cannot provide a digest, generation or replacement source for an update.
+            command = ["action": changingSource ? "changeSource" : "installNpm", "source": source.fields,
+                       "revision": revision, "generation": generation]
+            let sourceReview: String
+            if changingSource {
+                let previous = try NpmSource(info["previousSource"])
+                guard previous != source else { throw BridgeError(code: "invalid_package") }
+                title = DesktopLanguage.text("修改团队插件包来源？", "Change team plugin pack source?")
+                sourceReview = source.changeFrom(previous)
+            } else {
+                title = action == "install" ? DesktopLanguage.text("安装团队插件包？", "Install team plugin pack?") :
+                    DesktopLanguage.text("更新团队插件包？", "Update team plugin pack?")
+                sourceReview = DesktopLanguage.text("npm 源", "npm registry") + "  " + source.registry + "\n\n" +
+                    DesktopLanguage.text("包名", "Package") + "  " + source.packageName
+            }
+            var review = [
+                DesktopLanguage.text("团队插件包能以你的权限读取和修改本机文件、访问网络。请核对来源，仅安装信任的包。", "This team plugin pack can read and change your files and access the network with your privileges. Verify the source before continuing."),
+                sourceReview,
+                DesktopLanguage.text("版本", "Version") + "  " + version + "  (" + name + ")",
+                DesktopLanguage.text("声明的权限", "Declared permissions") + "  " + permissions.joined(separator: ", "),
+                DesktopLanguage.text("清单 SHA-256", "Manifest SHA-256") + "  " + revision,
+                DesktopLanguage.text("安装后请退出并重新打开应用。", "Quit and reopen the app after installation.")
+            ]
+            if let application = info["workspaceApplication"] {
+                guard let app = application as? String, app.range(of: #"\A[A-Za-z][A-Za-z0-9_-]{0,62}\z"#, options: .regularExpression) != nil else {
+                    throw BridgeError(code: "invalid_package")
+                }
+                review.insert(DesktopLanguage.text(
+                    "如果已有兼容的本机数据，将共用 \(app) 独立客户端的本机历史记录。请先退出另一客户端，两端无法同时使用这份数据。",
+                    "This team plugin pack will share any compatible local history with the standalone \(app) desktop. Quit the other app first. Only one app can use this data at a time."
+                ), at: 0)
+            }
+            prompt = review.joined(separator: "\n\n")
+        } else {
+            switch action {
+            case "rollback": title = DesktopLanguage.text("恢复之前安装的团队插件包？", "Restore the previous team plugin pack?")
+            case "enable": title = DesktopLanguage.text("进入组织空间？", "Use organization workspace?")
+            case "personal": title = DesktopLanguage.text("切换到个人空间？", "Use personal workspace?")
+            case "uninstall": title = DesktopLanguage.text("卸载团队插件包？", "Uninstall team plugin pack?")
+            default: throw BridgeError(code: "invalid_request")
+            }
+            let state = try await organizationCommand(["action": "status"])
+            guard let generation = state["generation"] as? String else { throw BridgeError(code: "invalid_response") }
+            command = ["action": action, "generation": generation]
+            let restart = DesktopLanguage.text("重启后生效，工作区数据将保留。", "Changes take effect on restart. Workspace data will be kept.")
+            if action == "rollback", let active = state["active"] as? [String: Any], let current = active["source"] {
+                guard let previous = state["previous"] as? [String: Any], let version = previous["version"] as? String else {
+                    throw BridgeError(code: "invalid_response")
+                }
+                let from = try NpmSource(current)
+                let to = try NpmSource(previous["source"])
+                let target = DesktopLanguage.text("回退至版本", "Restore version") + "  " + version
+                prompt = [target, to == from ? nil : to.changeFrom(from), restart].compactMap { $0 }.joined(separator: "\n\n")
+            } else {
+                prompt = restart
+            }
+        }
+        guard stillCurrent() else { return NSNull() }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = prompt
+        alert.addButton(withTitle: DesktopLanguage.text("取消", "Cancel"))
+        alert.addButton(withTitle: DesktopLanguage.text("继续", "Continue"))
+        guard alert.runModal() == .alertSecondButtonReturn, stillCurrent() else { return NSNull() }
+        return try await organizationCommand(command)
+    }
     func decisionProviders() throws -> Any {
-        let data = try Data(contentsOf: resources.appendingPathComponent("desktop-defaults.json"))
+        let data = try Data(contentsOf: defaultsFile)
         guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any], let providers = value["decisionProviders"] as? [[String: Any]] else {
             throw InstalledError.message(DesktopLanguage.text("安装包缺少判断服务目录，请重新安装。", "The installer is missing decision service files. Reinstall hi harness."))
         }
@@ -322,7 +490,7 @@ enum InstalledError: LocalizedError {
     }
 
     func decisionDefaults() throws -> InstalledSettings.Decision {
-        try JSONDecoder().decode(DesktopDefaults.self, from: Data(contentsOf: resources.appendingPathComponent("desktop-defaults.json"))).decision
+        try JSONDecoder().decode(DesktopDefaults.self, from: Data(contentsOf: defaultsFile)).decision
     }
     private func validatedCompileCachePath() -> String? {
         let runtimeDir = directory.appendingPathComponent(".runtime")

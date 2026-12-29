@@ -1,5 +1,7 @@
 # @hi-harness/plugin-sdk
 
+For a trusted installation that needs a login provider and its own profile, see [Team plugin packs from npm](ORGANIZATION.md).
+
 ## Publishing the plugin author SDK
 
 `hh plugin validate` checks author dependencies and built assets offline. The workspace host exposes `@hi-harness/plugin-sdk/validate` to the CLI. Only the root and `/browser` ship to npm. `pnpm check:workspace` limits bundled plugins to the SDK, contracts and their existing integration dependencies. `build:npm` checks the published JavaScript exports against the validator’s list.

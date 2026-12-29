@@ -18,6 +18,7 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
 {
     private long documentGeneration;
     private bool choosing;
+    private Task<string?>? organizationStatus;
     private readonly WindowsUpdate updates = new();
     private readonly WindowsEgoLite? egoLite = runtime == null ? null : new WindowsEgoLite(runtime.Data);
     private readonly WindowsStorage? storage = runtime == null ? null : new WindowsStorage(runtime.Data);
@@ -198,6 +199,26 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
                 catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.RequestEntityTooLarge) { error = "too_large"; }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or HttpRequestException or
                     JsonException or FormatException or Win32Exception) { error = "diagnostic_action_failed"; }
+                break;
+            case "organization" when runtime != null && runtime.OwnsLocalRuntime && value != null && (!choosing || value == "status"):
+                try
+                {
+                    if (value == "status")
+                    {
+                        var pending = organizationStatus ??= OrganizationPackage.Manage(owner, runtime, value, Current);
+                        try { result = await pending; }
+                        finally { if (organizationStatus == pending) organizationStatus = null; }
+                    }
+                    else
+                    {
+                        choosing = true;
+                        try { result = await OrganizationPackage.Manage(owner, runtime, value, Current); }
+                        finally { choosing = false; organizationStatus = null; }
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
+                    InvalidDataException or Win32Exception or JsonException or FormatException or OperationCanceledException)
+                { error = "organization_failed"; }
                 break;
             case "storageInstances":
                 if (runtime == null || !runtime.OwnsLocalRuntime)

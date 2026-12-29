@@ -13,7 +13,7 @@ declare global {
 export type DesktopLanguage = 'zh-CN' | 'en';
 const preferenceKey = 'hh.desktop.language';
 const overrides: Partial<Record<DesktopLanguage, Partial<Record<MessageKey, string>>>> =
-  editionMessages;
+  (typeof window !== 'undefined' && window.__hhOrganization?.messages) || editionMessages;
 const messages = { 'zh-CN': { ...zhCN, ...overrides['zh-CN'] }, en: { ...en, ...overrides.en } };
 let initialized = false;
 let activeLanguage: DesktopLanguage = 'zh-CN';

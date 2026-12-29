@@ -1,3 +1,5 @@
+import { openOrganization } from '@hi-harness/plugin-sdk';
+import { composeOrganizationRuntime } from './organization.js';
 import { once } from 'node:events';
 import { readLocalConfigText, writePrivateTextFile } from '@hi-harness/fs';
 import { dirname, resolve } from 'node:path';
@@ -132,6 +134,7 @@ async function main(
   let embedding: Awaited<ReturnType<typeof runtimeMemoryConfiguration>> | undefined;
   let harnesses: ReturnType<typeof createManagedHarnesses> | undefined;
   let monitoring: ReturnType<typeof startRuntimeMonitoring> | undefined;
+  let releaseOrganization: (() => Promise<void>) | undefined;
   let closing: Promise<void> | undefined;
   let restartPending = false;
   const shutdown = (code = 0) => {
@@ -154,6 +157,7 @@ async function main(
       } finally {
         harnesses?.close();
         await embedding?.close();
+        await releaseOrganization?.();
       }
       log.info('runtime_service.stopped');
       process.exitCode = code;
@@ -260,6 +264,18 @@ async function main(
   }
   try {
     // The same installation configuration selects providers regardless of who launched the CLI.
+    const organization = await openOrganization(directory);
+    if (organization) {
+      const selected = await composeOrganizationRuntime(
+        organization,
+        dependencies,
+        directory,
+        file.pluginCatalog,
+      );
+      dependencies = selected.dependencies;
+      accountEmbedding = selected.embedding;
+      releaseOrganization = selected.dispose;
+    }
     const memoryEnvironment = launch?.memoryEnvironment ?? env;
     if (file.startup?.manageEmbedding)
       embedding = await runtimeMemoryConfiguration(
@@ -426,6 +442,7 @@ async function main(
     harnesses?.close();
     await embedding?.close();
     await service?.stop();
+    await releaseOrganization?.();
     throw error;
   }
 }

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 
 test('Windows calls correlate out-of-order replies and discard replies after identity changes', async (t) => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  const calls: { id: string; action: string }[] = [];
+  const calls: { id: string; action: string; value?: string }[] = [];
   const host = Object.assign(new EventTarget(), {
     postMessage: (value: (typeof calls)[number]) => calls.push(value),
   });
@@ -134,4 +135,42 @@ test('Windows calls correlate out-of-order replies and discard replies after ide
     new MessageEvent('message', { data: { id: calls.at(-1)!.id, error: 'identity_changed' } }),
   );
   await assert.rejects(identityCall, /^Error: identity_changed$/);
+
+  await t.test(
+    'team sign-in opens once and standalone sign-in still uses the edition bridge',
+    async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const { accountRequest } = await import('./account-client.js');
+      const authorizationUrl = 'https://example.test/login';
+      const paths: string[] = [];
+      const starts = [{ authorizationOpened: true }, { authorizationUrl }];
+      t.mock.method(globalThis, 'fetch', async (path: string) => {
+        paths.push(path);
+        if (path === '/hh-account/externalStart') return Response.json(starts.shift());
+        assert.equal(path, '/hh-account/externalComplete');
+        return Response.json({ status: 'ready' });
+      });
+      for (const team of [true, false]) {
+        const before = calls.length;
+        const signIn = accountRequest('externalLogin', { providerId: 'example' });
+        await setImmediate();
+        assert.equal(calls.length, before + (team ? 0 : 1));
+        if (!team) {
+          const request = calls.at(-1)!;
+          assert.equal(request.action, 'openAccountAuthorization');
+          assert.equal(request.value, authorizationUrl);
+          host.dispatchEvent(
+            new MessageEvent('message', { data: { id: request.id, value: null } }),
+          );
+          await setImmediate();
+        }
+        t.mock.timers.tick(2000);
+        assert.deepEqual(await signIn, { ok: true });
+        assert.deepEqual(paths.splice(0), [
+          '/hh-account/externalStart',
+          '/hh-account/externalComplete',
+        ]);
+      }
+    },
+  );
 });

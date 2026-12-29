@@ -18,6 +18,82 @@
   margin-bottom: 0;
 }
 
+/* The welcome action uses the same surface and icon sizing as the connector step. */
+.setup-layout .welcome-story:has(> .organization-launch) .welcome-companion[data-visible='false'] {
+  max-block-size: clamp(0px, 100dvh - 570px, 128px);
+}
+
+.setup-layout .welcome-story:has(> .organization-launch) .welcome-story-content > p {
+  min-block-size: 0;
+}
+
+.setup-layout .settings-form-group.setup-suite.organization-launch {
+  display: grid;
+  grid-template-columns: var(--setup-icon-box) minmax(0, 1fr) 16px;
+  align-items: center;
+  column-gap: 12px;
+  flex: none;
+  inline-size: min(312px, 100% - var(--setup-pet-offset));
+  min-block-size: 72px;
+  margin-block: 28px 6px;
+  margin-inline-start: var(--setup-pet-offset);
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.organization-launch-copy {
+  display: grid;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.organization-launch-copy strong {
+  font-size: 15px;
+  color: var(--ink-selected);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.organization-launch > .hh-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-selected);
+  transform: rotate(90deg);
+}
+
+.organization-launch:focus-visible,
+.organization-tool:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+@media (min-width: 741px) and (max-width: 860px) {
+  .setup-layout .settings-form-group.setup-suite.organization-launch {
+    --setup-icon-box: 28px;
+    --setup-icon-size: 18px;
+    column-gap: 8px;
+    padding-inline: 10px;
+  }
+
+  .organization-launch-copy {
+    font-size: 12px;
+  }
+
+  .organization-launch-copy strong {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 740px) {
+  .setup-layout .settings-form-group.setup-suite.organization-launch {
+    inline-size: 100%;
+    margin-block: 0 16px;
+  }
+}
+
 .setup-layout .setup-followup-content .setup-step-body > .setup-models-scroll {
   /* 在滚动边缘保留阴影空间，维持模型卡片与原来的横向对齐。 */
   margin-inline: -10px;

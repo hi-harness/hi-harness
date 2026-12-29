@@ -1,3 +1,4 @@
+import { useDesktopHistory } from './desktop-workspace.js';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { createRuntimeSecretStore } from '@hi-harness/credentials';
@@ -37,7 +38,7 @@ export async function prepareLocalLaunch(
     ).catch(() => process.stderr.write('desktop.device_environment_unavailable\n'));
   }
   const secrets = createRuntimeSecretStore(join(directory, 'auth/model-tokens.json'));
-  const { ingestion, runtimeConfigured, codexLogin } = await writeLaunchConfiguration(
+  const { ingestion, runtimeConfigured, codexLogin, workspace } = await writeLaunchConfiguration(
     directory,
     resources,
     setup,
@@ -58,6 +59,7 @@ export async function prepareLocalLaunch(
   }
   const hh: HhConfigFile = JSON.parse((await readLocalConfigText(configFile))!);
   const selected = { ...hh };
+  if (workspace) useDesktopHistory(selected, workspace);
   const warnings: string[] = [];
   if (!runtimeConfigured) {
     selected.decision = { enabled: false };

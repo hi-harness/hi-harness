@@ -2,7 +2,29 @@ import {
   dataScopeKey,
   type AccountSessionView,
   type ChannelApplication,
+  type ChannelConnectionView,
+  type PluginUiView,
 } from '@hi-harness/contracts';
+import { composePluginUi } from '@hi-harness/plugin-sdk/browser';
+
+// Managed connectors and plugin configuration tabs must open before authorization.
+// Never start an unconfigured channel while the plugin catalog is still loading.
+export function needsConnectionSetup(
+  item: ChannelConnectionView,
+  primaryChannelId: string,
+  plugins: { ready: boolean; items: readonly PluginUiView[] },
+) {
+  if (item.pluginId === primaryChannelId || item.presentation.deviceCapability) return false;
+  return (
+    !plugins.ready ||
+    !!item.presentation.setupBeforeConnect ||
+    ['manage', 'detail'].some(
+      (type) =>
+        composePluginUi('connections.' + type + '.' + item.pluginId, 'slot', [], plugins.items)
+          .items.length > 0,
+    )
+  );
+}
 
 export function onboardingApplications<T extends Pick<ChannelApplication, 'pluginId'>>(
   applications: readonly T[],

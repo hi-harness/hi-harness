@@ -80,7 +80,7 @@ if (import.meta.env.DEV && location.hash === '#ui-workbench') {
     );
   });
 } else {
-  if (import.meta.env.PROD && window.top === window) startAnalytics();
+  if (import.meta.env.PROD && window.top === window && !window.__hhOrganization) startAnalytics();
   desktopRoot.render(
     <StrictMode>
       <PetProvider>

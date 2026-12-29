@@ -4,7 +4,13 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** Deployment owns the data catalog; importing this module executes no plugin code. */
-export function installedPlugins(filename?: string, options?: { loadPets?: boolean | undefined }) {
+export function installedPlugins(
+  filename?: string,
+  options?: {
+    loadPets?: boolean | undefined;
+    organization?: import('@hi-harness/plugin-sdk').OrganizationBundle | undefined;
+  },
+) {
   const catalog = filename ?? process.env['HH_PLUGIN_CATALOG'];
   if (!catalog)
     throw new Error(
