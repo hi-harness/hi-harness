@@ -6,7 +6,7 @@ import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
 import { SpeechInput } from './speech-input.js';
 import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import type { MessageKey } from '../../i18n/locale-messages.js';
-import { failureMessages } from '../../i18n/runtime-failures.js';
+import { failureMessages, workBuddyFailures } from '../../i18n/runtime-failures.js';
 import {
   appendDraftText,
   applyPrefill,
@@ -1076,6 +1076,7 @@ export function ChatView({
     kind: string;
     model?: RuntimeModelSelection | null;
   } | null>(null);
+  const [dismissedKimiAuthKey, setDismissedKimiAuthKey] = useState<string>();
   const queuedExecution = useRef<
     | {
         patch: ExecutionSelectionPatch;
@@ -3832,9 +3833,15 @@ export function ChatView({
             <div className="runtime-progress" role="status">
               <strong>
                 {chat.failureReason
-                  ? Object.hasOwn(failureMessages, chat.failureReason)
-                    ? t(failureMessages[chat.failureReason])
-                    : undefined
+                  ? chat.failureReason === 'model_authorization_failed' && chat.kind === 'kimi'
+                    ? t('desktop.chat.kimiAuthorization')
+                    : Object.hasOwn(failureMessages, chat.failureReason)
+                      ? t(
+                          (chat.kind === 'workbuddy'
+                            ? workBuddyFailures[chat.failureReason]
+                            : undefined) ?? failureMessages[chat.failureReason],
+                        )
+                      : undefined
                   : chat.status === 'failed'
                     ? t('desktop.chat.runFailedHint')
                     : t('desktop.chat.incompleteOutcome')}
@@ -3845,6 +3852,21 @@ export function ChatView({
                   {t('desktop.chat.viewRunDetails')}
                 </button>
               )}
+              {chat.status === 'failed' &&
+                chat.failureReason === 'model_authorization_failed' &&
+                chat.kind === 'kimi' &&
+                dismissedKimiAuthKey !== (chat.runId ?? chat.conversationId) && (
+                  <FeedbackToast
+                    blocking
+                    action={{
+                      children: t('desktop.chat.openRuntimeSettings'),
+                      onPress: () => onOpenSettings('runtime'),
+                    }}
+                    onDismiss={() => setDismissedKimiAuthKey(chat.runId ?? chat.conversationId)}
+                  >
+                    {t('desktop.chat.kimiAuthorization')}
+                  </FeedbackToast>
+                )}
             </div>
           )}
         {purpose !== 'main' && failedTools > 0 && chat?.runId && chat.status !== 'failed' && (
@@ -4080,9 +4102,16 @@ export function ChatView({
                 <Icon name="plus" />
               </button>
               {chat &&
-                (['codex', 'pi', 'claude-code', 'antigravity', 'gemini', 'qwen-code'].includes(
-                  chat.kind,
-                ) ||
+                ([
+                  'codex',
+                  'pi',
+                  'claude-code',
+                  'antigravity',
+                  'gemini',
+                  'qwen-code',
+                  'trae',
+                  'workbuddy',
+                ].includes(chat.kind) ||
                   (chat.kind === 'opencode' && !!chat.permission)) && (
                   <PermissionMenu
                     label={t('desktop.chat.permission', {
@@ -4101,7 +4130,7 @@ export function ChatView({
                     onOpen={() => setFullConfirm(false)}
                   >
                     {(close) =>
-                      (chat.kind === 'pi' || chat.kind === 'opencode'
+                      (chat.kind === 'pi' || chat.kind === 'opencode' || chat.kind === 'trae'
                         ? (['ask', 'full'] as const)
                         : (['ask', 'auto', 'full'] as const)
                       ).map((level) => (

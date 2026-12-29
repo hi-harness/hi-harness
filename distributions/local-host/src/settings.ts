@@ -439,8 +439,39 @@ export async function writeLaunchConfiguration(
             },
           ]
         : []),
+      ...(selected.includes('trae') &&
+      !additional.some(
+        (profile) => profile.profileId === 'trae' || ('kind' in profile && profile.kind === 'trae'),
+      )
+        ? [
+            {
+              profileId: 'trae',
+              kind: 'trae',
+              cwd,
+            },
+          ]
+        : []),
+      ...(selected.includes('kimi') &&
+      !additional.some(
+        (profile) => profile.profileId === 'kimi' || ('kind' in profile && profile.kind === 'kimi'),
+      )
+        ? [
+            {
+              profileId: 'kimi',
+              kind: 'kimi',
+              cwd,
+            },
+          ]
+        : []),
       ...selected
-        .filter((kind) => kind === 'dsh' && !additional.some((p) => p.profileId === kind))
+        .filter(
+          (kind) =>
+            (kind === 'dsh' || kind === 'workbuddy') &&
+            !additional.some(
+              (p) =>
+                p.profileId === kind || (kind === 'workbuddy' && 'kind' in p && p.kind === kind),
+            ),
+        )
         .map((kind) => ({ profileId: kind, kind, cwd })),
       ...additional,
     ];

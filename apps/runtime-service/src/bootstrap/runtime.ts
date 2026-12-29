@@ -112,6 +112,14 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        kind: z.literal('kimi'),
+        scope: scope.optional(),
+        cwd: filePath,
+        command: filePath.optional(),
+        commandArgs: z.array(z.string()).optional(),
+      }),
+      z.strictObject({
+        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('pi'),
         scope: scope.optional(),
         cwd: filePath,
@@ -127,7 +135,7 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
-        kind: z.literal('gemini'),
+        kind: z.enum(['gemini', 'workbuddy']),
         scope: scope.optional(),
         cwd: filePath,
         model: z.string().optional(),
@@ -137,6 +145,15 @@ const schema = z.strictObject({
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('qwen-code'),
+        scope: scope.optional(),
+        cwd: filePath,
+        model: z.string().optional(),
+        command: z.string().optional(),
+        commandArgs: z.array(z.string()).optional(),
+      }),
+      z.strictObject({
+        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        kind: z.literal('trae'),
         scope: scope.optional(),
         cwd: filePath,
         model: z.string().optional(),
@@ -246,6 +263,7 @@ export async function assembleRuntime(
     sharedProfiles?: boolean;
     harnessInstallations?: import('../api.js').RuntimeServiceDependencies['harnessInstallations'];
     geminiDataRoot?: string;
+    useHostCredentials?: (scope: RequestContext['scope']) => Promise<boolean>;
     backgroundSubagentRecovery?: boolean;
     shellEnvironment?: import('../api.js').RuntimeServiceDependencies['shellEnvironment'];
     localCodexTools?: import('../api.js').RuntimeServiceDependencies['localCodexTools'];
@@ -296,9 +314,12 @@ export async function assembleRuntime(
               kind === 'codex' ||
               kind === 'antigravity' ||
               kind === 'gemini' ||
+              kind === 'workbuddy' ||
               kind === 'claude-code' ||
               kind === 'dsh' ||
-              kind === 'qwen-code',
+              kind === 'qwen-code' ||
+              kind === 'trae' ||
+              kind === 'kimi',
           )
           .map((kind) => ({ profileId: kind, kind, cwd: dirname(resolve(configurationPath)) }));
       const configuredProfiles = raw.profiles as unknown[];
@@ -327,7 +348,7 @@ export async function assembleRuntime(
         if (profile.codexHistoryHome !== undefined)
           profile.codexHistoryHome = resolveConfigPath(profile.codexHistoryHome, base);
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
-      } else if (profile.kind === 'dsh') {
+      } else if (profile.kind === 'dsh' || profile.kind === 'kimi') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'pi') {
@@ -335,7 +356,9 @@ export async function assembleRuntime(
       } else if (
         profile.kind === 'antigravity' ||
         profile.kind === 'gemini' ||
-        profile.kind === 'qwen-code'
+        profile.kind === 'workbuddy' ||
+        profile.kind === 'qwen-code' ||
+        profile.kind === 'trae'
       ) {
         profile.cwd = resolveConfigPath(profile.cwd, base);
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
@@ -395,10 +418,13 @@ export async function assembleRuntime(
         profile.kind === 'codex' ||
         profile.kind === 'pi' ||
         profile.kind === 'dsh' ||
+        profile.kind === 'kimi' ||
         profile.kind === 'antigravity' ||
         profile.kind === 'gemini' ||
+        profile.kind === 'workbuddy' ||
         profile.kind === 'claude-code' ||
         profile.kind === 'qwen-code' ||
+        profile.kind === 'trae' ||
         profile.kind === 'opencode' ||
         profile.kind === 'openclaw',
       nativeHistory: profile.kind === 'codex' || profile.kind === 'pi' || profile.kind === 'dsh',
@@ -465,6 +491,18 @@ export async function assembleRuntime(
           },
         },
       });
+    else if (profile.kind === 'kimi')
+      profiles.push({
+        ...common,
+        driver: {
+          kind: profile.kind,
+          options: {
+            cwd: profile.cwd,
+            ...(profile.command ? { command: profile.command } : {}),
+            ...(profile.commandArgs ? { commandArgs: profile.commandArgs } : {}),
+          },
+        },
+      });
     else if (profile.kind === 'pi')
       profiles.push({
         ...common,
@@ -477,7 +515,9 @@ export async function assembleRuntime(
     else if (
       profile.kind === 'antigravity' ||
       profile.kind === 'gemini' ||
-      profile.kind === 'qwen-code'
+      profile.kind === 'workbuddy' ||
+      profile.kind === 'qwen-code' ||
+      profile.kind === 'trae'
     )
       profiles.push({
         ...common,
@@ -888,6 +928,7 @@ export async function assembleRuntime(
     ...(integration?.harnessInstallations
       ? { harnessInstallations: integration.harnessInstallations }
       : {}),
+    ...(integration?.useHostCredentials && { useHostCredentials: integration.useHostCredentials }),
     ...(integration?.geminiDataRoot ? { geminiDataRoot: integration.geminiDataRoot } : {}),
     bindRuntime: createHarnessRuntime,
     completeInference: runHarnessInference,
@@ -1169,9 +1210,12 @@ export async function assembleRuntime(
           profile?.driver.kind === 'pi' ||
           profile?.driver.kind === 'antigravity' ||
           profile?.driver.kind === 'gemini' ||
+          profile?.driver.kind === 'workbuddy' ||
           profile?.driver.kind === 'claude-code' ||
           profile?.driver.kind === 'dsh' ||
-          profile?.driver.kind === 'qwen-code'
+          profile?.driver.kind === 'qwen-code' ||
+          profile?.driver.kind === 'trae' ||
+          profile?.driver.kind === 'kimi'
             ? profile.driver.options.cwd
             : profile?.driver.kind === 'opencode'
               ? profile.driver.options.directory

@@ -6,15 +6,21 @@ import { homedir } from 'node:os';
 import {
   acpEntryIdentity,
   claudeCodeLoginCommand,
+  kimiLoginCommand,
   openCodeTransport,
   qwenCodeSignInCommand,
+  traeLoginStatus,
+  traeModelStatus,
+  traeSignInCommand,
   harnessKinds,
   installPluginPackage,
   latestPluginRelease,
 } from '../install/harness-tools.js';
 import { runPluginCommandFromChat } from '../plugins/install-command.js';
+import { createWorkBuddySetupManager } from '../install/workbuddy-setup.js';
 import { createDshSetupManager } from '../install/dsh-setup.js';
 import { createGeminiSetupManager } from '../install/gemini-setup.js';
+import { createKimiSetupManager } from '../install/kimi-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
 import { createRuntimeVoiceCalls } from './conversations/voice-calls.js';
@@ -679,6 +685,20 @@ async function startWithProvider(
   const privateGatewayLocal =
     !config.gateway.publicUrl &&
     ['localhost', '127.0.0.1', '::1'].includes(config.gateway.host ?? '127.0.0.1');
+  // Direct and Hub are separate listeners. Only a private, single-owner base Gateway
+  // can authorize use of the service host's files.
+  const hostOwner =
+    privateGatewayLocal &&
+    !dependencies.authenticate &&
+    config.accounts.length === 1 &&
+    config.accounts[0]?.manageHarnesses === true
+      ? config.accounts[0]
+      : undefined;
+  // Keep use of host credentials and history restricted to the configured local identity.
+  async function canUseHostHistory(scope: DataScope) {
+    if (!hostOwner || hostOwner.tenantId !== scope.tenantId) return false;
+    return (await activeLocalAccount(hostOwner)).accountId === scope.accountId;
+  }
   const canManageHost = async (credential: string): Promise<boolean> => {
     if (dependencies.authenticate) return false;
     return config.accounts.some(
@@ -1326,6 +1346,7 @@ async function startWithProvider(
             ? { harnessInstallations: dependencies.harnessInstallations }
             : {}),
           geminiDataRoot: config.storage.dataRoot,
+          useHostCredentials: canUseHostHistory,
           backgroundSubagentRecovery:
             dependencies.backgroundSubagentRecovery === true ||
             dependencies.deferBackgroundStartup === true,
@@ -2829,20 +2850,6 @@ async function startWithProvider(
       },
     });
     let stopping: Promise<void> | undefined;
-    // Direct and Hub are separate listeners. Only a private, single-owner base Gateway
-    // can authorize use of the service host's files.
-    const hostOwner =
-      privateGatewayLocal &&
-      !dependencies.authenticate &&
-      config.accounts.length === 1 &&
-      config.accounts[0]?.manageHarnesses === true
-        ? config.accounts[0]
-        : undefined;
-    // Keep use of OpenCode credentials restricted to the configured local identity.
-    async function canUseHostHistory(scope: DataScope) {
-      if (!hostOwner || hostOwner.tenantId !== scope.tenantId) return false;
-      return (await activeLocalAccount(hostOwner)).accountId === scope.accountId;
-    }
     async function canReferenceHostFiles(request: RequestContext) {
       const { scope, principalId } = request;
       if (!hostOwner || principalId !== scope.accountId || request.delegationRef) return false;
@@ -2891,6 +2898,24 @@ async function startWithProvider(
       config.gateway.host === '127.0.0.1' ||
       config.gateway.host === 'localhost' ||
       config.gateway.host === '::1';
+    const workBuddySetup =
+      installs &&
+      createWorkBuddySetupManager({
+        discover: () => installs.discover('workbuddy'),
+        localRuntime: !!hostOwner,
+        invalidate: async () => {
+          await nativeRuntime?.runtimes.invalidateManagedCredentials('workbuddy');
+        },
+      });
+    const kimiSetup =
+      installs &&
+      createKimiSetupManager({
+        discover: () => installs.discover('kimi'),
+        localRuntime: !!hostOwner,
+        invalidate: async () => {
+          await nativeRuntime?.runtimes.invalidateManagedCredentials('kimi');
+        },
+      });
     const dshSetup =
       installs &&
       createDshSetupManager({
@@ -2937,12 +2962,24 @@ async function startWithProvider(
             status.installPlans = installs.installPlans();
           await Promise.all(
             kinds.map(async (kind) => {
-              const entry = await installs.discover(kind, true);
+              let entry;
+              try {
+                entry = await installs.discover(kind, true);
+              } catch (error) {
+                if (!requestedKind && kind === 'workbuddy' && error instanceof ApplicationError) {
+                  status[kind] = false;
+                  return;
+                }
+                throw error;
+              }
               if (
                 kind === 'dsh' ||
                 kind === 'claude-code' ||
                 kind === 'opencode' ||
-                kind === 'qwen-code'
+                kind === 'qwen-code' ||
+                kind === 'trae' ||
+                kind === 'workbuddy' ||
+                kind === 'kimi'
               )
                 await nativeRuntime?.runtimes.invalidateManagedEntry(
                   kind,
@@ -2955,6 +2992,14 @@ async function startWithProvider(
                 status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
               if (kind === 'qwen-code' && entry && canManage)
                 status.qwenCodeSignInCommand = qwenCodeSignInCommand(entry);
+              if (kind === 'trae' && entry && canManage) {
+                status.traeSignInCommand = traeSignInCommand(entry);
+                status.traeLoginStatus = await traeLoginStatus(entry);
+                status.traeModelStatus =
+                  status.traeLoginStatus === 'signed_in' ? await traeModelStatus(entry) : 'unknown';
+              }
+              if (kind === 'kimi' && entry && canManage)
+                status.kimiLoginCommand = kimiLoginCommand(entry);
               if (kind === 'opencode' && entry?.version && !entry.unsupportedOpenCode) {
                 status.openCodeVersion = entry.version;
                 if (openCodeTransport(entry.version) === 'acp')
@@ -2969,10 +3014,15 @@ async function startWithProvider(
         async install(kind) {
           const before = kind === 'codex' ? await installs.discover(kind) : undefined;
           const entry = await installs.install(kind);
-          if (kind === 'claude-code')
+          if (kind === 'claude-code' || kind === 'workbuddy' || kind === 'kimi')
             await nativeRuntime?.runtimes.invalidateManagedEntry(
               kind,
-              await acpEntryIdentity(entry),
+              await acpEntryIdentity(entry, { kind }),
+            );
+          else if (kind === 'trae')
+            await nativeRuntime?.runtimes.invalidateManagedEntry(
+              kind,
+              await acpEntryIdentity(entry, { kind }),
             );
           else if (
             kind === 'antigravity' ||
@@ -3010,11 +3060,25 @@ async function startWithProvider(
           },
         }),
         setupStatus: (kind, canManage) =>
-          kind === 'dsh'
-            ? dshSetup!.status(kind, canManage)
-            : keySetups[kind]!.status(kind, canManage),
-        startConfigure: () => dshSetup!.startDshConfigure(true),
-        cancelConfigure: () => dshSetup!.cancelDshConfigure(true),
+          kind === 'workbuddy'
+            ? workBuddySetup!.status()
+            : kind === 'kimi'
+              ? kimiSetup!.status(canManage)
+              : kind === 'dsh'
+                ? dshSetup!.status(kind, canManage)
+                : keySetups[kind]!.status(kind, canManage),
+        startConfigure: (kind, configureOptions) =>
+          kind === 'workbuddy'
+            ? workBuddySetup!.start()
+            : kind === 'kimi'
+              ? kimiSetup!.start(true, configureOptions?.region)
+              : dshSetup!.startDshConfigure(true),
+        cancelConfigure: (kind) =>
+          kind === 'workbuddy'
+            ? workBuddySetup!.cancel()
+            : kind === 'kimi'
+              ? kimiSetup!.cancel(true)
+              : dshSetup!.cancelDshConfigure(true),
         configureGemini: (input, kind) => keySetups[kind]!.configure(input, true),
       };
     const { sidechatTitleSettings, outputReviewModels } =
@@ -3515,6 +3579,8 @@ async function startWithProvider(
           for (const [stage, close] of [
             ['mobile_reminders', () => reminders.close()],
             ['external_login', () => externalLogin?.close()],
+            ['workbuddy_setup', () => workBuddySetup?.dispose()],
+            ['kimi_setup', () => kimiSetup?.dispose()],
             ['dsh_setup', () => dshSetup?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
             ['hub_access', () => remoteAccessManager?.close() ?? Promise.resolve()],
