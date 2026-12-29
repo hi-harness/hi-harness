@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { selectLocalRecall } from '../dist/bootstrap/memory/graph-evidence.js';
 import { DecisionProviderError } from '@hi-harness/contracts';
 import { compileMemoryInjection } from '../dist/bootstrap/memory/memory-context.js';
 import { transformConversationPrompt } from '../dist/bootstrap/conversations/conversation-prompts.js';
@@ -866,4 +867,117 @@ test('transformConversationPrompt deduplicates resident USER.md IDs only when US
       name,
     );
   }
+});
+
+function citedSource(id, text, start = 10) {
+  const chunkId = 'chunk-' + id;
+  const quote = { text, start, end: start + text.length };
+  const source = {
+    memoryId: id,
+    revision: 3,
+    chunkId,
+    headingPath: [],
+    source: { kind: 'generated' },
+    content: text + ' padding'.repeat(100),
+    sourceSpan: { start, end: quote.end + 800 },
+  };
+  const fact = {
+    memoryId: id,
+    revision: 3,
+    chunkId,
+    factId: 'fact-' + id,
+    statement: 'Statement ' + id,
+    polarity: 'affirmed',
+    status: 'current',
+    quotes: [quote],
+  };
+  return { source, fact };
+}
+
+function graphRecall(entries, items = [], maxContentChars = 4000) {
+  return {
+    ...recall(items),
+    graph: {
+      sources: entries.map((e) => e.source),
+      maxContentChars,
+      maxChunksPerMemory: 3,
+      groups: [
+        {
+          hops: entries.length,
+          evidence: entries.map((e) => e.fact),
+          links: entries.length === 2 ? [{ type: 'entity' }] : [],
+        },
+      ],
+    },
+  };
+}
+
+test('a graph fact carries its exact UTF-16 quote through assessment, preview and injection', async () => {
+  const entry = citedSource('age', '年龄 🧭'.repeat(160));
+  const local = selectLocalRecall(graphRecall([entry], [entry.source]), new Set(), 5);
+  assert.equal(local.items.length, 1);
+  let seen;
+  const result = await compileMemoryInjection(context, {
+    query: 'age',
+    recalls: [local],
+    assessor: {
+      async assess(_, { candidates }) {
+        seen = JSON.parse(candidates[0].snippets[0].content);
+        return [{ id: candidates[0].id, relevant: true }];
+      },
+    },
+  });
+  const [item] = parse(result.text).items;
+  assert.equal(item.content, entry.fact.statement);
+  assert.deepEqual(item.evidence, seen);
+  assert.deepEqual(item.evidence.facts[0].quotes, entry.fact.quotes);
+  assert.equal(item.evidence.facts[0].path, 'local/age');
+  assert.equal(item.evidence.facts[0].revision, 3);
+  assert.ok(!result.text.includes('padding'));
+});
+
+test('a two-hop citation is atomic and cannot bypass projection, profile exclusions or budgets', async () => {
+  const left = citedSource('a', '40 hours');
+  const right = citedSource('b', '10 extra hours');
+  const local = graphRecall([left, right]);
+  const select = (value, excluded = []) => selectLocalRecall(value, new Set(excluded), 5);
+  const packed = select(local);
+  const result = await compileMemoryInjection(context, {
+    query: 'hours',
+    recalls: [packed],
+    useLocalRrfFallback: true,
+  });
+  const [item] = parse(result.text).items;
+  assert.equal(item.evidence.relation, 'entity');
+  assert.deepEqual(
+    item.evidence.facts.map((f) => [f.path, f.quotes[0].text]),
+    [
+      ['local/a', '40 hours'],
+      ['local/b', '10 extra hours'],
+    ],
+  );
+  assert.deepEqual(select(local, ['b']).items, []);
+  assert.deepEqual(
+    select(graphRecall([left, right], [], packed.items[0].content.length - 1)).items,
+    [],
+  );
+  for (const sources of [
+    [left.source],
+    [left.source, { ...right.source, revision: 4 }],
+    [left.source, { ...right.source, content: 'changed' }],
+    [left.source, { ...right.source, source: { kind: 'original' } }],
+  ]) {
+    assert.deepEqual(select({ ...local, graph: { ...local.graph, sources } }).items, []);
+  }
+});
+
+test('compact graph evidence preserves unmatched text and never displaces a later raw hit', () => {
+  const entry = citedSource('a', 'regular hours');
+  const other = { memoryId: 'b', content: 'unrelated source' };
+  const selected = selectLocalRecall(graphRecall([entry], [entry.source, other]), new Set(), 5);
+  assert.equal(selected.items.length, 2);
+  assert.equal(selected.items[1].content, other.content);
+  const raw = { ...entry.source, content: 'regular hours', sourceSpan: { start: 10, end: 23 } };
+  const tight = graphRecall([entry], [raw, other], raw.content.length + other.content.length);
+  assert.deepEqual(selectLocalRecall(tight, new Set(), 5).items, [raw, other]);
 });

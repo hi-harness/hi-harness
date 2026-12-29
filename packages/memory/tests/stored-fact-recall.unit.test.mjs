@@ -266,3 +266,37 @@ test('recallMemory skips age decay when a model reranker is configured and appli
     `without reranker, ageWeight should stay bounded near 0.85, got ${w}`,
   );
 });
+
+test('conversation recall exposes verified graph evidence before the full chunk budget cutoff', async () => {
+  const long = quote + ' ' + 'notes '.repeat(120);
+  const hit = {
+    ...fact,
+    document: { ...document, content: long },
+    chunk: { ...chunk, content: long, sourceSpan: { start: 0, end: long.length } },
+    fact: { ...fact.fact, quotes: [{ text: quote, start: 0, end: quote.length }] },
+  };
+  let evidence;
+  const result = await recallMemory(
+    {
+      config,
+      storage: { ...storage(), graphCandidates: async () => [hit] },
+      graphProfile: 'graph-v1',
+      onGraphEvidence(value) {
+        evidence = value;
+      },
+    },
+    context,
+    {
+      query: 'Who owns Atlas?',
+      mode: 'hybrid',
+      includeGraph: 'stored',
+      rerank: false,
+      maxContentChars: 256,
+    },
+  );
+  assert.deepEqual(result.items, []);
+  assert.deepEqual(result.evidenceGroups, []);
+  assert.equal(evidence.groups[0].evidence[0].statement, hit.fact.statement);
+  assert.deepEqual(evidence.groups[0].evidence[0].quotes, hit.fact.quotes);
+  assert.equal(evidence.sources[0].content, long);
+});

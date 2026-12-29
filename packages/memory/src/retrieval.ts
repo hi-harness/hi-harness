@@ -48,6 +48,7 @@ interface RankedHit {
   contributions: Partial<Record<Channel, number>>;
 }
 export interface RetrievalOptions {
+  onGraphEvidence?: (candidates: import('./api.js').GraphEvidenceCandidates) => void;
   storage: MemoryStore;
   config: MemoryConfiguration;
   embedding?: EmbeddingProvider;
@@ -647,6 +648,28 @@ export async function recallMemory(
       perMemory.set(hit.memoryId, (perMemory.get(hit.memoryId) ?? 0) + 1);
     }
     evidenceGroups.push(path.group);
+  }
+
+  // Preserve graph order before full chunks compete for the excerpt budget. Never
+  // resurrect a source removed by filtering, authorization or a revision check.
+  if (options.onGraphEvidence && paths.length && !rerankExpected && !input.rerank) {
+    const sources = new Map<string, MemoryRecallItem>();
+    const groups: MemoryEvidenceGroup[] = [];
+    for (const path of paths) {
+      if (!path.hits.every((hit) => ranked.has(hitKey(hit)))) continue;
+      groups.push(path.group);
+      for (const hit of path.hits) {
+        const key = hitKey(hit);
+        if (!sources.has(key))
+          sources.set(key, item(hit, ranked.get(key)!, hit.chunk.content.length, false)!);
+      }
+    }
+    if (groups.length)
+      options.onGraphEvidence({
+        groups,
+        sources: [...sources.values()],
+        maxChunksPerMemory: options.config.retrieval.maxChunksPerMemory,
+      });
   }
 
   // Ordinary results and atomic graph groups compete in one RRF-ordered packing queue.

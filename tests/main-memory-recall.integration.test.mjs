@@ -37,8 +37,31 @@ const vector = { memoryId: 'semantic-match', content: 'Marina confirmed the acco
 
 test('main chat assesses local lexical and semantic evidence together before injection', async (t) => {
   const endpoint = 'http://embedding.fixture.invalid/v1/embeddings';
+  const graphEndpoint = 'https://graph.example.test/v1/chat/completions';
+  const statement = 'Rita is responsible for RX42.';
   const fetch = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (url === graphEndpoint) {
+      const output = {
+        entities: [{ id: 'e1', name: 'Rita', type: 'ACTOR', subtype: 'person' }],
+        facts: [
+          {
+            statement,
+            subject: 'e1',
+            predicate: 'responsible_for',
+            value: 'RX42',
+            polarity: 'affirmed',
+            status: 'current',
+            evidenceRanges: [[1, 1]],
+          },
+        ],
+      };
+      return Promise.resolve(
+        Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(output) } }],
+        }),
+      );
+    }
     if (url !== endpoint) return fetch(url, options);
     const { input } = JSON.parse(options.body);
     return Promise.resolve(
@@ -51,9 +74,17 @@ test('main chat assesses local lexical and semantic evidence together before inj
     );
   });
 
-  for (const embeddingEnabled of [true, false]) {
+  for (const [embeddingEnabled, graphEnabled] of [
+    [true, false],
+    [false, false],
+    [true, true],
+  ]) {
     await t.test(
-      embeddingEnabled ? 'keyword and vector channels' : 'keyword without embeddings',
+      graphEnabled
+        ? 'graph facts with source quotes'
+        : embeddingEnabled
+          ? 'keyword and vector channels'
+          : 'keyword without embeddings',
       async (t) => {
         const dataRoot = await testDirectory('hh-main-memory-recall-');
         const token = 'memory-test-account-token-'.repeat(2);
@@ -70,7 +101,16 @@ test('main chat assesses local lexical and semantic evidence together before inj
             agent: { config: { workspaceRoot: join(dataRoot, 'agents') } },
             memory: {
               enabled: true,
-              graph: { enabled: false },
+              graph: graphEnabled
+                ? {
+                    enabled: true,
+                    llm: {
+                      provider: 'openai-compatible',
+                      endpoint: graphEndpoint,
+                      model: 'fixture',
+                    },
+                  }
+                : { enabled: false },
               ...(embeddingEnabled
                 ? {
                     embedding: {
@@ -117,6 +157,7 @@ test('main chat assesses local lexical and semantic evidence together before inj
             content,
             format: 'text',
             source: { kind: 'document', id: memoryId },
+            ...(graphEnabled ? { buildGraph: memoryId === keyword.memoryId } : {}),
           });
         }
         const recallIds = async (mode) =>
@@ -142,6 +183,19 @@ test('main chat assesses local lexical and semantic evidence together before inj
             assert.ok((await recallIds('vector')).includes('original-vector')),
           );
         }
+        if (graphEnabled)
+          await t.waitFor(async () => {
+            const result = await memory.recall({
+              query,
+              mode: 'hybrid',
+              includeGraph: 'stored',
+            });
+            assert.ok(result.items.some((item) => item.matchedBy.includes('graph')));
+            assert.equal(
+              result.items.find((i) => i.memoryId === keyword.memoryId).content,
+              keyword.content,
+            );
+          });
         assessments.length = 0;
         const chat = await client.main();
         await client.send(chat.conversationId, query, 'ask-for-memory');
@@ -156,6 +210,11 @@ test('main chat assesses local lexical and semantic evidence together before inj
         ]);
         const reply = snapshot.messages.find(({ role }) => role === 'assistant').text;
         for (const { content } of selected) assert.ok(reply.includes(content), content);
+        if (graphEnabled) {
+          assert.ok(reply.includes(statement), reply);
+          assert.ok(reply.includes('local/exact-match'));
+          assert.ok(reply.includes('"quotes"'));
+        }
         if (!embeddingEnabled) assert.ok(!reply.includes(vector.content));
       },
     );

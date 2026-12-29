@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { graphEvidence, type CitedFacts } from './graph-evidence.js';
 import {
   DecisionProviderError,
   type MemoryContextWindow,
@@ -114,6 +115,7 @@ interface InjectionRecall extends PromptMemoryRecall {
 }
 
 type Candidate = PromptMemoryRecall['items'][number] & {
+  [graphEvidence]?: CitedFacts;
   local?: NonNullable<MemoryContextWindowEntry['local']>;
   source: string;
   hash: string;
@@ -455,6 +457,7 @@ export async function compileMemoryInjection(
         .replaceAll('>', '\\u003e')}\n</memory>\n</system-reminder>`;
     const compact = selected.map((item) => {
       const tag = item.readPath ? pathTags.get(item.readPath) : undefined;
+      const evidence = item[graphEvidence];
       return {
         ...(tag ? { tag } : {}),
         source: item.source,
@@ -462,18 +465,25 @@ export async function compileMemoryInjection(
         confidence: item.confidence,
         ...(useRrf ? { relevance: 'rrf_fallback' } : {}),
         ...(dated && item.occurredAt ? { when: memoryAge(item.occurredAt, input.now!) } : {}),
-        content: item.content,
+        content: evidence ? evidence.facts.map((f) => f.statement).join('\n') : item.content,
+        ...(evidence ? { evidence } : {}),
       };
     });
     // Preserve short memories whole; long memories keep a bounded excerpt plus their read reference.
     const packed: typeof compact = [];
     for (const [index, item] of compact.entries()) {
       let content = item.content;
-      if (item.path && Buffer.byteLength(content, 'utf8') > memoryInjectionPreviewBytes) {
+      // A fact, its exact quotes and any second hop are one indivisible record.
+      const atomic = selected[index]![graphEvidence];
+      if (
+        !atomic &&
+        item.path &&
+        Buffer.byteLength(content, 'utf8') > memoryInjectionPreviewBytes
+      ) {
         content = centerExcerpt(content, input.query, memoryInjectionPreviewBytes);
       }
       if (!withinBudget(encode([...packed, { ...item, content }]))) {
-        if (!item.path) continue;
+        if (!item.path || atomic) continue;
         const chars = Array.from(content);
         let lo = 0,
           hi = chars.length;
