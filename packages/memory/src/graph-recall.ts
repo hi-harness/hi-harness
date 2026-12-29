@@ -20,11 +20,12 @@ export interface FactPath {
 }
 
 const RRF_K = 10;
-const SEEDS = 8;
+const SEEDS_PER_CHANNEL = 8;
 const NEIGHBORS_PER_SEED = 5;
 const MAX_PATHS = 12;
 const MAX_TEMPORAL = 20;
 const HOP_DECAY = 0.7;
+const reciprocalRank = (index: number) => 1 / (RRF_K + index + 1);
 const SEMANTIC_LINK = 0.8;
 const TEMPORAL_LINK_DAYS = 3;
 /** Generic concepts connect unrelated facts; they never bridge, as in the server evidence graph. */
@@ -207,7 +208,7 @@ function lexicalFacts(
   return matches;
 }
 
-/** Fuse entity-boosted BM25 and vector ranks before bounded graph expansion. */
+/** Expand the union of BM25 and vector candidates before truncating fused paths. */
 export function rankFacts(input: {
   query: string;
   analysis: MemoryQueryAnalysis;
@@ -234,30 +235,21 @@ export function rankFacts(input: {
   const relevance = new Map<string, number>();
   const weight = (fact: StoredMemoryFact) =>
     (fact.status === 'superseded' || fact.status === 'cancelled') && !analysis.history ? 0.5 : 1;
-  // Protect each channel's best direct match at both cutoffs. Keep this priority
-  // out of the score so neighbours cannot inherit it or bypass status discounts.
-  const leaders = new Set<string>();
+  // Time-window ranking still considers all eligible facts. Only a channel's
+  // own top hits vote for direct paths and contribute expansion origins.
+  const origins = new Map<string, ScoredFact>();
   for (const list of [lexical, vector]) {
     list.sort((a, b) => b.score - a.score || a.hit.fact.factId.localeCompare(b.hit.fact.factId));
-    const first = list[0]?.hit.fact;
-    if (first && weight(first) === 1) leaders.add(first.factId);
-    list.forEach(({ hit }, rank) =>
-      relevance.set(
-        hit.fact.factId,
-        (relevance.get(hit.fact.factId) ?? 0) + 1 / (RRF_K + rank + 1),
-      ),
-    );
+    list.forEach(({ hit }, index) => {
+      const id = hit.fact.factId;
+      const vote = reciprocalRank(index);
+      if (analysis.timeWindow) relevance.set(id, (relevance.get(id) ?? 0) + vote);
+      if (index >= SEEDS_PER_CHANNEL) return;
+      origins.set(id, { hit, score: (origins.get(id)?.score ?? 0) + vote });
+    });
   }
-  const byId = new Map(facts.map((hit) => [hit.fact.factId, hit]));
-  const seeds = [...relevance]
-    .map(([id, score]) => ({ hit: byId.get(id)!, score: score * weight(byId.get(id)!.fact) }))
-    .sort(
-      (a, b) =>
-        Number(leaders.has(b.hit.fact.factId)) - Number(leaders.has(a.hit.fact.factId)) ||
-        b.score - a.score ||
-        a.hit.fact.factId.localeCompare(b.hit.fact.factId),
-    )
-    .slice(0, SEEDS);
+  const seeds = [...origins.values()];
+  const direct = seeds.map(({ hit, score }) => path([hit], score * weight(hit.fact), []));
 
   // A→B and B→A carry the same evidence; keep only the better-scored direction.
   const paths = new Map<string, FactPath>();
@@ -270,7 +262,6 @@ export function rankFacts(input: {
     if (!previous || previous.score < candidate.score) paths.set(key, candidate);
   };
   for (const seed of seeds) {
-    add(path([seed.hit], seed.score, []));
     if (input.maxHops === 1 || !canContinue(seed.hit.fact)) continue;
     const neighbours: { hit: StoredMemoryFactHit; weight: number; type: MemoryLinkType }[] = [];
     for (const hit of facts) {
@@ -304,9 +295,11 @@ export function rankFacts(input: {
       .slice(0, NEIGHBORS_PER_SEED)
       .forEach((neighbour) =>
         add(
-          path([seed.hit, neighbour.hit], seed.score * neighbour.weight * HOP_DECAY, [
-            { from: seed.hit.fact.factId, to: neighbour.hit.fact.factId, type: neighbour.type },
-          ]),
+          path(
+            [seed.hit, neighbour.hit],
+            seed.score * neighbour.weight * weight(neighbour.hit.fact),
+            [{ from: seed.hit.fact.factId, to: neighbour.hit.fact.factId, type: neighbour.type }],
+          ),
         ),
       );
   }
@@ -344,17 +337,16 @@ export function rankFacts(input: {
         ),
       );
   }
-  const directLeader = (p: FactPath) =>
-    Number(p.hits.length === 1 && leaders.has(p.hits[0]!.fact.factId));
+  // Rank complete two-hop evidence groups as a separate, discounted channel.
+  // A strong seed can improve an expansion's position but cannot cast two votes for it.
+  const compare = (a: FactPath, b: FactPath) =>
+    b.score - a.score || a.group.groupId.localeCompare(b.group.groupId);
+  const expanded = [...paths.values()]
+    .sort(compare)
+    .slice(0, SEEDS_PER_CHANNEL)
+    .map((candidate, index) => ({ ...candidate, score: HOP_DECAY * reciprocalRank(index) }));
   return {
-    paths: [...paths.values()]
-      .sort(
-        (a, b) =>
-          directLeader(b) - directLeader(a) ||
-          b.score - a.score ||
-          a.group.groupId.localeCompare(b.group.groupId),
-      )
-      .slice(0, MAX_PATHS),
+    paths: [...direct, ...expanded].sort(compare).slice(0, MAX_PATHS),
     temporal,
   };
 }

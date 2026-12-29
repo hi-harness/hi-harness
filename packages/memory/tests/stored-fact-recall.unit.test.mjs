@@ -276,13 +276,14 @@ function rankedFacts(query, entries, options = {}) {
     minVectorScore: 0,
     maxHops: 1,
     ...options,
-    facts: entries.map(([statement, vector, status = 'current'], i) => ({
+    facts: entries.map(([statement, vector, status = 'current', causes = []], i) => ({
       ...fact,
       fact: {
         ...fact.fact,
         subject: entity('strong:ACTOR:lin', 'Lin', 'ACTOR', 'person'),
         object: entity('strong:CONCEPT:atlas', 'Atlas', 'CONCEPT', 'project'),
         factId: String(i),
+        causes,
         status,
         statement,
         vector,
@@ -309,7 +310,7 @@ test('graph lexical ranking counts occurrences and normalizes fact length', () =
   assert.equal(rankedFacts('coral', [['coral in the reef'], ['coral']])[0].statement, 'coral');
 });
 
-test('graph fusion keeps a first-place semantic match ahead of two lower ranks', () => {
+test('graph fusion adds votes without pinning either channel leader', () => {
   const ranked = rankedFacts(
     'aquarium',
     [
@@ -320,40 +321,40 @@ test('graph fusion keeps a first-place semantic match ahead of two lower ranks',
     ],
     { queryVectors: [[1, 0]] },
   );
-  assert.deepEqual(
-    ranked
-      .slice(0, 2)
-      .map((r) => r.statement)
-      .sort(),
-    ['aquarium', 'fish tank'],
-  );
   assert.deepEqual(Object.fromEntries(ranked.map(({ statement, score }) => [statement, score])), {
     aquarium: 1 / 11,
     'fish tank': 1 / 11,
     reef: 1 / 12,
     'aquarium supplies': 1 / 12 + 1 / 13,
   });
-  assert.equal(ranked[2].statement, 'aquarium supplies');
+  assert.equal(ranked[0].statement, 'aquarium supplies');
 });
 
-test('both channel leaders survive eight dual matches and dense expansion', () => {
+test('graph expansion starts from the union of independently bounded rankings', () => {
   const entries = [
+    ...Array.from({ length: 9 }, (_, i) => ['aquarium ' + i]),
     ['fish tank', [1, 0]],
-    ['aquarium'],
-    ...Array.from({ length: 8 }, (_, i) => ['aquarium supplies ' + i, [1, i + 1]]),
+    ['reef', [1, 1], 'current', ['8']],
   ];
-  for (const maxHops of [1, 2]) {
-    const ranked = rankedFacts('aquarium', entries, { queryVectors: [[1, 0]], maxHops });
-    assert.equal(ranked.length, maxHops === 1 ? 8 : 12);
-    assert.deepEqual(
-      ranked
-        .slice(0, 2)
-        .map((r) => r.statement)
-        .sort(),
-      ['aquarium', 'fish tank'],
-    );
-    assert.ok(ranked.slice(0, 2).every((r) => r.hops === 1));
-  }
+  const options = { queryVectors: [[1, 0]] };
+  const direct = rankedFacts('aquarium', entries, options);
+  assert.equal(direct.length, 10);
+  assert.ok(!direct.some((r) => r.statement === 'aquarium 8'));
+  assert.ok(direct.some((r) => r.statement === 'reef'));
+  const paths = rankedFacts('aquarium', entries, { ...options, maxHops: 2 });
+  assert.equal(paths.length, 12);
+  assert.ok(paths.some((r) => r.statement === 'reef' && r.hops === 1));
+  assert.equal(paths.find((r) => r.hops === 2).statement, 'reef');
+});
+
+test('a hit outside one channel window only gets the other channel vote', () => {
+  const entries = [
+    ...Array.from({ length: 8 }, (_, i) => ['aquarium ' + i]),
+    ['aquarium 8', [1, 0]],
+  ];
+  const paths = rankedFacts('aquarium', entries, { queryVectors: [[1, 0]] });
+  assert.equal(paths.length, 9);
+  assert.equal(paths.find((r) => r.statement === 'aquarium 8').score, 1 / 11);
 });
 
 test('smoothed ranking keeps current runners-up ahead of discounted or indirect matches', () => {
