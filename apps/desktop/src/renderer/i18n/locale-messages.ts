@@ -2,9 +2,16 @@ export const zhCN = {
   'organization.title': '团队插件包',
   'organization.welcomeHint': '安装和管理团队工具',
   'organization.install': '安装团队插件包',
+  'organization.changeSource': '修改来源',
+  'organization.changeSourceHint':
+    '请使用同一团队提供且兼容当前工作区的包，版本需与当前版本相同或更高。确认后保留原有历史，后续更新将从新来源获取。',
+  'organization.reviewSource': '验证新来源',
+  'organization.changeSourceFailed':
+    '未能修改来源。请检查 npm 源、包名、访问权限、版本和工作区兼容性后重试。',
   'organization.personal': '切换到个人空间',
   'organization.enable': '进入组织空间',
   'organization.rollback': '回退到 {version}',
+  'organization.restoreSource': '恢复上个来源',
   'organization.uninstall': '卸载并保留数据',
   'organization.restart': '退出并重新打开应用后，更改才会生效。',
   'organization.empty': '从 npm 安装团队插件包',
@@ -4158,9 +4165,16 @@ export const en = {
   'organization.title': 'Team plugin pack',
   'organization.welcomeHint': 'Set up team tools',
   'organization.install': 'Install package',
+  'organization.changeSource': 'Change source',
+  'organization.changeSourceHint':
+    'Use the same or a newer version from your team that supports this workspace. Your history stays in place. Future updates will use the new source.',
+  'organization.reviewSource': 'Verify new source',
+  'organization.changeSourceFailed':
+    'Could not change the source. Check the registry, package name, access, version and workspace compatibility, then try again.',
   'organization.personal': 'Switch to personal',
   'organization.enable': 'Use organization',
   'organization.rollback': 'Roll back to {version}',
+  'organization.restoreSource': 'Restore previous source',
   'organization.uninstall': 'Uninstall and keep data',
   'organization.restart': 'Quit and reopen the app to apply changes.',
   'organization.empty': 'Install from npm',

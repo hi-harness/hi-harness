@@ -82,11 +82,15 @@ const reference = z.strictObject({
   revision: digest,
   publisher: digest,
   source: organizationSource.optional(),
+  // A confirmed move changes where releases come from, not the owner of the existing profile.
+  profileSource: organizationSource.optional(),
   profile: z.string().regex(/^org-[0-9a-f]{32}$/),
 });
 const stateSchema = z.strictObject({
   active: reference.optional(),
   previous: reference.optional(),
+  // Preserve the approved source-to-profile binding across "uninstall and keep data".
+  retained: z.array(reference).optional(),
   personal: z.boolean(),
   pending: z.boolean(),
   generation: z.string(),
@@ -124,7 +128,11 @@ function registryPublisher(source: OrganizationSource) {
   return sha(JSON.stringify([source.registry, source.packageName]));
 }
 
-function validateWorkspace(manifest: OrganizationBundle['manifest'], source?: OrganizationSource) {
+function validateWorkspace(
+  manifest: OrganizationBundle['manifest'],
+  source?: OrganizationSource,
+  profileSource?: OrganizationSource,
+) {
   const declaration = manifest.desktopWorkspace;
   if (!declaration) return;
   const { application, workspace, registry, packageName } = declaration;
@@ -135,14 +143,24 @@ function validateWorkspace(manifest: OrganizationBundle['manifest'], source?: Or
     workspace !== manifest.desktop.channelId ||
     packageName !==
       '@' + workspace + '/hh-organization-' + manifest.platform + '-' + manifest.arch ||
-    (source && (source.registry !== registry || source.packageName !== packageName))
+    // A renamed distribution can carry the same canonical workspace identity only after
+    // explicit approval from an existing profile. First installs have no profileSource.
+    (source &&
+      (source.registry !== registry ||
+        (source.packageName !== packageName && profileSource?.packageName !== packageName)))
   )
     throw new Error('organization_workspace_invalid');
 }
 
-async function authenticate(base: string, raw: Uint8Array, trust: Uint8Array | OrganizationSource) {
+async function authenticate(
+  base: string,
+  raw: Uint8Array,
+  trust: Uint8Array | OrganizationSource,
+  profileSource?: OrganizationSource,
+) {
   let publisher: string;
   if (trust instanceof Uint8Array) {
+    if (profileSource) throw new Error('organization_reference_invalid');
     // Existing format-1 installations retain their original publisher and profile.
     const pem = await readLocalConfigText(join(base, 'organization.pub'), { maxBytes: 8192 });
     const key = createPublicKey(pem!);
@@ -150,14 +168,14 @@ async function authenticate(base: string, raw: Uint8Array, trust: Uint8Array | O
       throw new Error('organization_signature_invalid');
     publisher = sha(key.export({ type: 'spki', format: 'der' }));
   } else {
-    publisher = registryPublisher(trust);
+    publisher = registryPublisher(profileSource ?? trust);
   }
   const manifest = manifestSchema.parse(decode(raw));
   if (manifest.format !== (trust instanceof Uint8Array ? 1 : 2))
     throw new Error('organization_format_invalid');
   if (manifest.platform !== process.platform || manifest.arch !== process.arch)
     throw new Error('organization_platform_mismatch');
-  validateWorkspace(manifest, trust instanceof Uint8Array ? undefined : trust);
+  validateWorkspace(manifest, trust instanceof Uint8Array ? undefined : trust, profileSource);
   checkPluginRuntimeApi(manifest.runtimeApi);
   const ref: Reference = {
     id: manifest.id,
@@ -165,6 +183,7 @@ async function authenticate(base: string, raw: Uint8Array, trust: Uint8Array | O
     revision: sha(raw),
     publisher,
     ...(trust instanceof Uint8Array ? {} : { source: trust }),
+    ...(profileSource && !isDeepStrictEqual(profileSource, trust) ? { profileSource } : {}),
     profile: 'org-' + sha(publisher + ':' + manifest.id).slice(0, 32),
   };
   const files = [
@@ -212,7 +231,12 @@ async function loadManifest(base: string, expected: Reference) {
     expected.source ?? (await readPrivateBytesFile(join(root, 'manifest.sig'), 64))?.bytes;
   if (!raw || !trust) throw new Error('organization_missing');
   if (sha(raw.bytes) !== expected.revision) throw new Error('organization_reference_invalid');
-  const { manifest, ref, files } = await authenticate(base, raw.bytes, trust);
+  const { manifest, ref, files } = await authenticate(
+    base,
+    raw.bytes,
+    trust,
+    expected.profileSource,
+  );
   if (
     expected.profile !== ref.profile ||
     expected.version !== ref.version ||
@@ -239,6 +263,7 @@ async function loadReference(base: string, expected: Reference): Promise<Organiz
 // Never import a plugin, expose credentials, or return private installation paths here.
 export async function organizationStatus(base: string) {
   const state = await organizationState(base);
+  delete state.retained;
   if (!state.active) return state;
   let bundle: OrganizationBundle;
   try {
@@ -302,7 +327,12 @@ export async function inspectOrganization(base: string, archive: string) {
   return inspectArchive(base, input.bytes);
 }
 
-async function inspectArchive(base: string, input: Uint8Array, source?: OrganizationSource) {
+async function inspectArchive(
+  base: string,
+  input: Uint8Array,
+  source?: OrganizationSource,
+  profileSource?: OrganizationSource,
+) {
   let bytes = 0;
   const names = new Set<string>();
   const data = unzipSync(input, {
@@ -326,7 +356,7 @@ async function inspectArchive(base: string, input: Uint8Array, source?: Organiza
   const trust = source ?? sig;
   if (!raw || !trust || (source && sig) || !catalog || catalog.length > maxManifest)
     throw new Error('invalid_organization_archive');
-  const { manifest, ref, files } = await authenticate(base, raw, trust);
+  const { manifest, ref, files } = await authenticate(base, raw, trust, profileSource);
   if (
     files.length !== Object.keys(data).length ||
     files.some((file) => !Object.hasOwn(data, file.path) || sha(data[file.path]!) !== file.sha256)
@@ -338,7 +368,11 @@ async function inspectArchive(base: string, input: Uint8Array, source?: Organiza
   return { manifest, ref, files, data, ids };
 }
 
-const preview = z.strictObject({ generation: z.string(), ref: reference });
+const preview = z.strictObject({
+  generation: z.string(),
+  ref: reference,
+  changeSource: z.literal(true).optional(),
+});
 
 // Workspace sharing is part of the initial approval, not a permission an update may add or remove.
 // Compare the pinned manifests, so recovery is still possible if a different file was damaged.
@@ -348,45 +382,90 @@ async function requireSameWorkspace(
   candidate: Reference,
   manifest?: OrganizationBundle['manifest'],
 ) {
-  if (active.profile !== candidate.profile) throw new Error('organization_publisher_changed');
+  if (
+    active.profile !== candidate.profile ||
+    active.publisher !== candidate.publisher ||
+    active.id !== candidate.id
+  )
+    throw new Error('organization_publisher_changed');
   if (!active.source && !candidate.source) return;
   const previous = (await loadManifest(base, active)).manifest;
   const next = manifest ?? (await loadManifest(base, candidate)).manifest;
-  if (!isDeepStrictEqual(previous.desktopWorkspace, next.desktopWorkspace))
+  // Each manifest has already been checked against its own exact registry and package name.
+  if (!isDeepStrictEqual(active.source, candidate.source)) {
+    if (
+      !active.source ||
+      !candidate.source ||
+      previous.desktop.providerId !== next.desktop.providerId ||
+      previous.desktop.channelId !== next.desktop.channelId ||
+      previous.desktop.workbenchPluginId !== next.desktop.workbenchPluginId ||
+      previous.desktopWorkspace?.application !== next.desktopWorkspace?.application ||
+      previous.desktopWorkspace?.workspace !== next.desktopWorkspace?.workspace
+    )
+      throw new Error('organization_workspace_changed');
+  } else if (!isDeepStrictEqual(previous.desktopWorkspace, next.desktopWorkspace))
     throw new Error('organization_workspace_changed');
 }
 
-function requireUpgrade(active: Reference, candidate: Reference) {
-  if (candidate.id !== active.id || candidate.publisher !== active.publisher)
+function checkSource(active: Reference, source: OrganizationSource, changeSource: boolean) {
+  const same = isDeepStrictEqual(active.source, source);
+  if (!active.source || (changeSource ? same : !same))
     throw new Error('organization_publisher_changed');
-  if (!isOrganizationUpgrade(active.version, candidate.version))
+}
+
+function checkVersion(installed: string, candidate: string, changeSource: boolean) {
+  if (changeSource && installed === candidate) return;
+  if (!isOrganizationUpgrade(installed, candidate))
     throw new Error('organization_upgrade_required');
 }
 
-/** Download into a verified cache. No code or install scripts run before confirmation. */
-export async function previewNpmOrganization(base: string, supplied?: OrganizationSource) {
-  const { active, generation } = await organizationState(base);
-  const source = organizationSource.parse(supplied ?? active?.source);
-  if (active && (!active.source || registryPublisher(source) !== active.publisher))
+function requireUpgrade(active: Reference, candidate: Reference, changeSource = false) {
+  if (candidate.id !== active.id || candidate.publisher !== active.publisher)
     throw new Error('organization_publisher_changed');
+  if (candidate.source) checkSource(active, candidate.source, changeSource);
+  checkVersion(active.version, candidate.version, changeSource);
+}
+
+/** Download into a verified cache. No code or install scripts run before confirmation. */
+export async function previewNpmOrganization(
+  base: string,
+  supplied?: OrganizationSource,
+  mode: 'installNpm' | 'changeSource' = 'installNpm',
+) {
+  const { active, generation, retained } = await organizationState(base);
+  const source = organizationSource.parse(supplied ?? active?.source);
+  const changeSource = mode === 'changeSource';
+  if (changeSource && !active?.source) throw new Error('organization_not_installed');
+  if (active) checkSource(active, source, changeSource);
   const release = await latestOrganizationRelease(source);
-  if (active && !isOrganizationUpgrade(active.version, release.version))
-    throw new Error('organization_upgrade_required');
+  if (active) checkVersion(active.version, release.version, changeSource);
   const payload = await downloadOrganizationArchive(source, release);
-  const { ref, files, data, ids, manifest } = await inspectArchive(base, payload, source);
+  const saved = retained?.find((entry) => isDeepStrictEqual(entry.source, source));
+  if (active && saved && saved.profile !== active.profile)
+    throw new Error('organization_workspace_changed');
+  const { ref, files, data, ids, manifest } = await inspectArchive(
+    base,
+    payload,
+    source,
+    active?.profileSource ?? active?.source ?? saved?.profileSource,
+  );
   if (ref.version !== release.version) throw new Error('organization_package_changed');
   if (active) {
-    requireUpgrade(active, ref);
+    requireUpgrade(active, ref, changeSource);
     await requireSameWorkspace(base, active, ref, manifest);
+  } else if (saved) {
+    await requireSameWorkspace(base, saved, ref, manifest);
   }
   await updatePrivateTextFile(previewFile(base), async () => {
     if ((await organizationState(base)).generation !== generation)
       throw new Error('organization_state_changed');
-    await publishPackageTree(bundleRoot(base, ref), files, data);
-    return JSON.stringify({ generation, ref });
+    if (active?.revision === ref.revision) await verifyPackageTree(bundleRoot(base, ref), files);
+    else await publishPackageTree(bundleRoot(base, ref), files, data);
+    return JSON.stringify({ generation, ref, ...(changeSource ? { changeSource: true } : {}) });
   });
   return {
     ...ref,
+    ...(changeSource ? { previousSource: active?.source } : {}),
     name: manifest.name,
     ...(manifest.desktopWorkspace
       ? { workspaceApplication: manifest.desktopWorkspace.application }
@@ -400,6 +479,7 @@ export async function previewNpmOrganization(base: string, supplied?: Organizati
 export type OrganizationAction =
   | 'install'
   | 'installNpm'
+  | 'changeSource'
   | 'rollback'
   | 'personal'
   | 'enable'
@@ -422,6 +502,7 @@ export async function changeOrganization(
     if (generation !== state.generation) throw new Error('organization_state_changed');
     const next: State = { ...state, generation: randomUUID() };
     if (action === 'uninstall') {
+      if (state.active?.profileSource) next.retained = [...(state.retained ?? []), state.active];
       delete next.active;
       delete next.previous;
       next.personal = true;
@@ -431,21 +512,32 @@ export async function changeOrganization(
       next.pending = false;
     } else {
       let selected = state.active;
-      if (action === 'installNpm') {
+      if (action === 'installNpm' || action === 'changeSource') {
         const receipt = await readLocalConfigText(previewFile(base), { optional: true });
         if (!receipt || !install || !('source' in install))
           throw new Error('organization_confirmation_changed');
-        const { ref, generation: reviewed } = preview.parse(JSON.parse(receipt));
+        const { ref, generation: reviewed, changeSource } = preview.parse(JSON.parse(receipt));
         const source = organizationSource.parse(install.source);
         if (
           !ref.source ||
+          Boolean(changeSource) !== (action === 'changeSource') ||
+          (changeSource && !state.active?.source) ||
           reviewed !== generation ||
           install.revision !== ref.revision ||
           source.registry !== ref.source.registry ||
           source.packageName !== ref.source.packageName
         )
           throw new Error('organization_confirmation_changed');
-        if (state.active) requireUpgrade(state.active, ref);
+        if (state.active) requireUpgrade(state.active, ref, changeSource);
+        else if (ref.profileSource) {
+          const saved = state.retained?.find((entry) => isDeepStrictEqual(entry.source, source));
+          if (!saved) throw new Error('organization_confirmation_changed');
+          await requireSameWorkspace(base, saved, ref);
+        }
+        if (next.retained) {
+          next.retained = next.retained.filter((entry) => entry.profile !== ref.profile);
+          if (!next.retained.length) delete next.retained;
+        }
         next.previous = state.active;
         selected = ref;
       } else if (action === 'install') {
@@ -463,12 +555,16 @@ export async function changeOrganization(
       } else if (action !== 'enable') throw new Error('organization_action_invalid');
       if (!selected) throw new Error('organization_not_installed');
       const bundle = await loadReference(base, selected);
-      if (state.active && (action === 'installNpm' || action === 'rollback'))
+      if (
+        state.active &&
+        (action === 'installNpm' || action === 'changeSource' || action === 'rollback')
+      )
         await requireSameWorkspace(base, state.active, selected, bundle.manifest);
       await validate?.(bundle);
       next.active = selected;
-      next.personal = false;
-      next.pending = true;
+      // Managing an installed npm pack from the personal workspace must not opt into it.
+      next.personal = state.personal && !!state.active?.source && action !== 'enable';
+      next.pending = !next.personal;
     }
     return JSON.stringify(next);
   });

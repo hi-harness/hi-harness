@@ -75,18 +75,34 @@ internal static class OrganizationPackage
         return value;
     }
 
-    private static object PreviewRequest(string value)
+    private static (string Registry, string PackageName) ReadSource(JsonElement input)
     {
-        if (value == "update") return new { action = "previewNpm" };
-        if (value.Length > 16 * 1024) throw new InvalidDataException();
-        using var document = JsonDocument.Parse(value, new JsonDocumentOptions { MaxDepth = 2 });
-        var input = document.RootElement;
-        if (ReadText(input, "action") != "install" || input.EnumerateObject().Count() != 3)
-            throw new InvalidDataException();
         var registry = ReadText(input, "registry");
         var packageName = ReadText(input, "packageName");
         if (registry.Length > 2048 || packageName.Length > 214) throw new InvalidDataException();
-        return new { action = "previewNpm", registry, packageName };
+        return (registry, packageName);
+    }
+
+    private static string ReviewSourceChange(bool en, (string Registry, string PackageName) previous,
+        (string Registry, string PackageName) next) =>
+        string.Join("\n\n",
+            (en ? "Current source" : "当前来源") + "  " + previous.PackageName + "\n" + previous.Registry,
+            (en ? "Switch to" : "切换至") + "  " + next.PackageName + "\n" + next.Registry,
+            en ? "Packs from this source can access existing team data and any shared history. Future updates will use this source."
+               : "此来源的插件包可访问现有团队数据和已共享的历史记录。后续更新将使用此来源。");
+
+    private static (object Request, bool ChangingSource) PreviewRequest(string value)
+    {
+        if (value == "update") return (new { action = "previewNpm" }, false);
+        if (value.Length > 16 * 1024) throw new InvalidDataException();
+        using var document = JsonDocument.Parse(value, new JsonDocumentOptions { MaxDepth = 2 });
+        var input = document.RootElement;
+        var action = ReadText(input, "action");
+        if (action is not ("install" or "changeSource") || input.EnumerateObject().Count() != 3)
+            throw new InvalidDataException();
+        var (registry, packageName) = ReadSource(input);
+        var changingSource = action == "changeSource";
+        return (new { action = changingSource ? "previewSource" : "previewNpm", registry, packageName }, changingSource);
     }
 
     internal static async Task<string?> Manage(Window owner, InstalledRuntime runtime, string value, Func<bool> current)
@@ -98,26 +114,39 @@ internal static class OrganizationPackage
         string prompt;
         if (value == "update" || value.StartsWith('{'))
         {
-            var info = await Command(runtime, PreviewRequest(value));
+            var (preview, changingSource) = PreviewRequest(value);
+            var info = await Command(runtime, preview);
             if (!info.TryGetProperty("source", out var source) || !info.TryGetProperty("permissions", out var permissions))
                 throw new InvalidDataException();
-            var registry = ReadText(source, "registry");
-            var packageName = ReadText(source, "packageName");
+            var (registry, packageName) = ReadSource(source);
             var revision = ReadText(info, "revision");
             var generation = ReadText(info, "generation");
             var name = ReadText(info, "name");
             var version = ReadText(info, "version");
             var access = string.Join(", ", permissions.EnumerateArray().Select(item => item.GetString()));
             // Bind the confirmation to the host preview, including the stored source for an update.
-            request = new { action = "installNpm", source = new { registry, packageName }, revision, generation };
-            title = value == "update"
-                ? (en ? "Update team plugin pack?" : "更新团队插件包？")
-                : (en ? "Install team plugin pack?" : "安装团队插件包？");
+            request = new { action = changingSource ? "changeSource" : "installNpm", source = new { registry, packageName }, revision, generation };
+            string sourceReview;
+            if (changingSource)
+            {
+                if (!info.TryGetProperty("previousSource", out var old)) throw new InvalidDataException();
+                var previous = ReadSource(old);
+                if (previous == (registry, packageName)) throw new InvalidDataException();
+                title = en ? "Change team plugin pack source?" : "修改团队插件包来源？";
+                sourceReview = ReviewSourceChange(en, previous, (registry, packageName));
+            }
+            else
+            {
+                title = value == "update"
+                    ? (en ? "Update team plugin pack?" : "更新团队插件包？")
+                    : (en ? "Install team plugin pack?" : "安装团队插件包？");
+                sourceReview = (en ? "npm registry" : "npm 源") + "  " + registry + "\n\n" +
+                    (en ? "Package" : "包名") + "  " + packageName;
+            }
             prompt = string.Join("\n\n",
                 en ? "This team plugin pack can read and change your files and access the network with your privileges. Verify the source before continuing." :
                      "团队插件包能以你的权限读取和修改本机文件、访问网络。请核对来源，仅安装信任的包。",
-                (en ? "npm registry" : "npm 源") + "  " + registry,
-                (en ? "Package" : "包名") + "  " + packageName,
+                sourceReview,
                 (en ? "Version" : "版本") + "  " + version + "  (" + name + ")",
                 (en ? "Declared permissions" : "声明的权限") + "  " + access,
                 (en ? "Manifest SHA-256" : "清单 SHA-256") + "  " + revision,
@@ -136,13 +165,22 @@ internal static class OrganizationPackage
             title = value switch {
                 "enable" => en ? "Use organization workspace?" : "进入组织空间？",
                 "personal" => en ? "Use personal workspace?" : "切换到个人空间？",
-                "rollback" => en ? "Roll back to the previous version of this team plugin pack?" : "回退到团队插件包的上一个版本？",
+                "rollback" => en ? "Restore the previous team plugin pack?" : "恢复之前安装的团队插件包？",
                 "uninstall" => en ? "Uninstall team plugin pack?" : "卸载团队插件包？",
                 _ => throw new InvalidDataException()
             };
             var state = await Command(runtime, new { action = "status" });
             request = new { action = value, generation = ReadText(state, "generation") };
             prompt = en ? "Changes take effect on restart. Workspace data will be kept." : "重启后生效，工作区数据将保留。";
+            if (value == "rollback" && state.TryGetProperty("active", out var active) && active.TryGetProperty("source", out var currentSource))
+            {
+                if (!state.TryGetProperty("previous", out var previous) || !previous.TryGetProperty("source", out var old))
+                    throw new InvalidDataException();
+                var fromSource = ReadSource(currentSource);
+                var toSource = ReadSource(old);
+                if (fromSource != toSource) prompt = ReviewSourceChange(en, fromSource, toSource) + "\n\n" + prompt;
+                prompt = (en ? "Restore version" : "回退至版本") + "  " + ReadText(previous, "version") + "\n\n" + prompt;
+            }
         }
         if (!current() || MessageBox.Show(owner, prompt, title, MessageBoxButton.YesNo,
             MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes || !current()) return null;

@@ -21,13 +21,14 @@ const request = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('desktop') }),
   z.strictObject({ action: z.literal('status') }),
   z.strictObject({ action: z.literal('check') }),
+  source.extend({ action: z.literal('previewSource') }),
   z.strictObject({
     action: z.literal('previewNpm'),
     registry: z.string().optional(),
     packageName: z.string().optional(),
   }),
   z.strictObject({
-    action: z.literal('installNpm'),
+    action: z.enum(['installNpm', 'changeSource']),
     source,
     revision: z.string(),
     generation: z.string(),
@@ -61,6 +62,10 @@ export async function organizationCommand(directory: string, value: unknown) {
     return status;
   }
   if (command.action === 'check') return checkOrganizationUpdate(base);
+  if (command.action === 'previewSource') {
+    const { registry, packageName } = command;
+    return previewNpmOrganization(base, { registry, packageName }, 'changeSource');
+  }
   if (command.action === 'previewNpm') {
     const { registry, packageName } = command;
     const supplied =
@@ -113,7 +118,7 @@ export async function organizationCommand(directory: string, value: unknown) {
     base,
     command.action,
     command.generation,
-    command.action === 'install' || command.action === 'installNpm' ? command : undefined,
+    'revision' in command ? command : undefined,
     async (bundle) => {
       await installedPlugins(undefined, { loadPets: false, organization: bundle });
     },

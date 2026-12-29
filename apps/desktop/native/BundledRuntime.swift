@@ -181,9 +181,36 @@ enum InstalledError: LocalizedError {
         defer { if organizationStatus == pending { organizationStatus = nil } }
         return try await pending.value
     }
+    private struct NpmSource: Equatable {
+        let registry: String
+        let packageName: String
+        init(_ value: Any?) throws {
+            guard let fields = value as? [String: Any],
+                  let registry = fields["registry"] as? String, (1...2048).contains(registry.utf16.count),
+                  let packageName = fields["packageName"] as? String, (1...214).contains(packageName.utf16.count),
+                  [registry, packageName].allSatisfy({ $0.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil }) else {
+                throw BridgeError(code: "invalid_request")
+            }
+            self.registry = registry
+            self.packageName = packageName
+        }
+        var fields: [String: String] { ["registry": registry, "packageName": packageName] }
+        func changeFrom(_ old: NpmSource) -> String {
+            [
+                DesktopLanguage.text("当前来源", "Current source") + "  " + old.packageName + "\n" + old.registry,
+                DesktopLanguage.text("切换至", "Switch to") + "  " + packageName + "\n" + registry,
+                DesktopLanguage.text("此来源的插件包可访问现有团队数据和已共享的历史记录。后续更新将使用此来源。",
+                                     "Packs from this source can access existing team data and any shared history. Future updates will use this source.")
+            ].joined(separator: "\n\n")
+        }
+    }
     func manageOrganization(_ input: [String: Any], stillCurrent: () -> Bool) async throws -> Any {
-        guard input["method"] as? String == "organization", let action = input["action"] as? String,
-              input.count == (action == "install" ? 4 : 2) else { throw BridgeError(code: "invalid_request") }
+        guard input["method"] as? String == "organization", let action = input["action"] as? String else {
+            throw BridgeError(code: "invalid_request")
+        }
+        let changingSource = action == "changeSource"
+        let supplied = action == "install" || changingSource
+        guard input.count == (supplied ? 4 : 2) else { throw BridgeError(code: "invalid_request") }
         if action == "status" { return try await readOrganizationStatus() }
         guard !organizationBusy else { throw BridgeError(code: "invalid_request") }
         organizationBusy = true
@@ -195,33 +222,34 @@ enum InstalledError: LocalizedError {
         let command: [String: Any]
         let title: String
         let prompt: String
-        if action == "install" || action == "update" {
-            var preview: [String: Any] = ["action": "previewNpm"]
-            if action == "install" {
-                guard let registry = input["registry"] as? String, (1...2048).contains(registry.utf16.count),
-                      let packageName = input["packageName"] as? String, (1...214).contains(packageName.utf16.count) else {
-                    throw BridgeError(code: "invalid_request")
-                }
-                preview["registry"] = registry
-                preview["packageName"] = packageName
-            }
+        if supplied || action == "update" {
+            var preview = supplied ? try NpmSource(input).fields : [:]
+            preview["action"] = changingSource ? "previewSource" : "previewNpm"
             let info = try await organizationCommand(preview)
-            guard let source = info["source"] as? [String: String],
-                  let registry = source["registry"], let packageName = source["packageName"],
-                  let name = info["name"] as? String, name.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil,
+            let source = try NpmSource(info["source"])
+            guard let name = info["name"] as? String, name.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil,
                   let version = info["version"] as? String, let permissions = info["permissions"] as? [String],
                   let revision = info["revision"] as? String, let generation = info["generation"] as? String else {
                 throw BridgeError(code: "invalid_package")
             }
             // The renderer cannot provide a digest, generation or replacement source for an update.
-            command = ["action": "installNpm", "source": ["registry": registry, "packageName": packageName],
+            command = ["action": changingSource ? "changeSource" : "installNpm", "source": source.fields,
                        "revision": revision, "generation": generation]
-            title = action == "install" ? DesktopLanguage.text("安装团队插件包？", "Install team plugin pack?") :
-                DesktopLanguage.text("更新团队插件包？", "Update team plugin pack?")
+            let sourceReview: String
+            if changingSource {
+                let previous = try NpmSource(info["previousSource"])
+                guard previous != source else { throw BridgeError(code: "invalid_package") }
+                title = DesktopLanguage.text("修改团队插件包来源？", "Change team plugin pack source?")
+                sourceReview = source.changeFrom(previous)
+            } else {
+                title = action == "install" ? DesktopLanguage.text("安装团队插件包？", "Install team plugin pack?") :
+                    DesktopLanguage.text("更新团队插件包？", "Update team plugin pack?")
+                sourceReview = DesktopLanguage.text("npm 源", "npm registry") + "  " + source.registry + "\n\n" +
+                    DesktopLanguage.text("包名", "Package") + "  " + source.packageName
+            }
             var review = [
                 DesktopLanguage.text("团队插件包能以你的权限读取和修改本机文件、访问网络。请核对来源，仅安装信任的包。", "This team plugin pack can read and change your files and access the network with your privileges. Verify the source before continuing."),
-                DesktopLanguage.text("npm 源", "npm registry") + "  " + registry,
-                DesktopLanguage.text("包名", "Package") + "  " + packageName,
+                sourceReview,
                 DesktopLanguage.text("版本", "Version") + "  " + version + "  (" + name + ")",
                 DesktopLanguage.text("声明的权限", "Declared permissions") + "  " + permissions.joined(separator: ", "),
                 DesktopLanguage.text("清单 SHA-256", "Manifest SHA-256") + "  " + revision,
@@ -239,7 +267,7 @@ enum InstalledError: LocalizedError {
             prompt = review.joined(separator: "\n\n")
         } else {
             switch action {
-            case "rollback": title = DesktopLanguage.text("回退到团队插件包的上一个版本？", "Roll back to the previous version of this team plugin pack?")
+            case "rollback": title = DesktopLanguage.text("恢复之前安装的团队插件包？", "Restore the previous team plugin pack?")
             case "enable": title = DesktopLanguage.text("进入组织空间？", "Use organization workspace?")
             case "personal": title = DesktopLanguage.text("切换到个人空间？", "Use personal workspace?")
             case "uninstall": title = DesktopLanguage.text("卸载团队插件包？", "Uninstall team plugin pack?")
@@ -248,7 +276,18 @@ enum InstalledError: LocalizedError {
             let state = try await organizationCommand(["action": "status"])
             guard let generation = state["generation"] as? String else { throw BridgeError(code: "invalid_response") }
             command = ["action": action, "generation": generation]
-            prompt = DesktopLanguage.text("重启后生效，工作区数据将保留。", "Changes take effect on restart. Workspace data will be kept.")
+            let restart = DesktopLanguage.text("重启后生效，工作区数据将保留。", "Changes take effect on restart. Workspace data will be kept.")
+            if action == "rollback", let active = state["active"] as? [String: Any], let current = active["source"] {
+                guard let previous = state["previous"] as? [String: Any], let version = previous["version"] as? String else {
+                    throw BridgeError(code: "invalid_response")
+                }
+                let from = try NpmSource(current)
+                let to = try NpmSource(previous["source"])
+                let target = DesktopLanguage.text("回退至版本", "Restore version") + "  " + version
+                prompt = [target, to == from ? nil : to.changeFrom(from), restart].compactMap { $0 }.joined(separator: "\n\n")
+            } else {
+                prompt = restart
+            }
         }
         guard stillCurrent() else { return NSNull() }
         let alert = NSAlert()

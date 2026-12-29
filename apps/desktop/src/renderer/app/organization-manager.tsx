@@ -7,6 +7,7 @@ import {
   readOrganizationStatus,
   type OrganizationChange,
   type OrganizationDetails,
+  type OrganizationSource,
   type OrganizationStatus,
   type OrganizationUpdate,
 } from '../host/organization.js';
@@ -67,25 +68,32 @@ function Contents({ details }: { details: OrganizationDetails }) {
   );
 }
 
-function InstallForm({
+function SourceForm({
   busy,
-  install,
+  current,
+  cancel,
+  submit,
 }: {
   busy: boolean;
-  install(input: { registry: string; packageName: string }): void;
+  current: OrganizationSource | undefined;
+  cancel(): void;
+  submit(input: OrganizationSource): void;
 }) {
-  const [registry, setRegistry] = useState('');
-  const [packageName, setPackageName] = useState('');
+  const [registry, setRegistry] = useState(current?.registry ?? '');
+  const [packageName, setPackageName] = useState(current?.packageName ?? '');
   const [invalid, setInvalid] = useState<'registry' | 'packageName'>();
+  const source = registry.trim();
+  const name = packageName.trim();
+  const url = URL.canParse(source) ? new URL(source) : undefined;
+  const unchanged =
+    current && current.packageName === name && url?.href.replace(/\/*$/, '/') === current.registry;
   return (
     <form
       className="organization-install settings-form-group"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        const source = registry.trim();
-        const name = packageName.trim();
-        const url = URL.canParse(source) ? new URL(source) : undefined;
+        if (busy || unchanged) return;
         const invalidField =
           !url ||
           !/^https:\/\//i.test(source) ||
@@ -103,12 +111,16 @@ function InstallForm({
             ?.focus();
           return;
         }
-        install({ registry: source, packageName: name });
+        submit({ registry: source, packageName: name });
       }}
     >
       <div>
-        <h3 className="settings-form-label">{t('organization.empty')}</h3>
-        <p className="settings-form-description">{t('organization.intro')}</p>
+        <h3 className="settings-form-label">
+          {t(current ? 'organization.changeSource' : 'organization.empty')}
+        </h3>
+        <p className="settings-form-description">
+          {t(current ? 'organization.changeSourceHint' : 'organization.intro')}
+        </p>
       </div>
       <label>
         {t('organization.registry')}
@@ -121,6 +133,7 @@ function InstallForm({
           autoCapitalize="none"
           spellCheck={false}
           autoComplete="off"
+          autoFocus={Boolean(current)}
           value={registry}
           required
           disabled={busy}
@@ -158,11 +171,16 @@ function InstallForm({
         </p>
       )}
       <div className="settings-inline-actions">
-        <button type="submit" className="pill primary" disabled={busy}>
+        {current && (
+          <button type="button" className="settings-row-action" disabled={busy} onClick={cancel}>
+            {t('desktop.action.cancel')}
+          </button>
+        )}
+        <button type="submit" className="pill primary" disabled={busy || unchanged}>
           {busy ? (
             <LoadingLabel>{t('organization.preparing')}</LoadingLabel>
           ) : (
-            t('organization.install')
+            t(current ? 'organization.reviewSource' : 'organization.install')
           )}
         </button>
       </div>
@@ -179,6 +197,7 @@ function updateDescription(result?: OrganizationUpdate) {
 
 export function OrganizationSettings() {
   const [state, setState] = useState<OrganizationStatus>();
+  const [editingSource, setEditingSource] = useState<OrganizationSource>();
   const [retry, setRetry] = useState(0);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState<OrganizationChange | 'check'>();
@@ -201,6 +220,7 @@ export function OrganizationSettings() {
   }, [retry]);
 
   function refresh() {
+    setEditingSource(undefined);
     setUpdate(undefined);
     setFailed(false);
     setState(undefined);
@@ -225,6 +245,8 @@ export function OrganizationSettings() {
       if (action === 'check') {
         setUpdate(undefined);
         showToast(t('organization.onlineFailed'));
+      } else if (typeof action === 'object' && action.action === 'changeSource') {
+        showToast(t('organization.changeSourceFailed'));
       } else {
         if (typeof action === 'string') refresh();
         showToast(
@@ -287,8 +309,18 @@ export function OrganizationSettings() {
               {t('organization.restart')}
             </p>
           )}
-          {!active ? (
-            <InstallForm busy={!!busy} install={(source) => void act(source)} />
+          {!active || editingSource ? (
+            <SourceForm
+              busy={!!busy}
+              current={editingSource}
+              cancel={() => {
+                dismissToast();
+                setEditingSource(undefined);
+              }}
+              submit={(input) =>
+                void act({ action: editingSource ? 'changeSource' : 'install', ...input })
+              }
+            />
           ) : (
             <>
               <SettingsFormGroup>
@@ -342,7 +374,23 @@ export function OrganizationSettings() {
                   />
                 )}
                 {source && (
-                  <SettingsFormRow label={source.packageName} description={source.registry} />
+                  <SettingsFormRow
+                    label={source.packageName}
+                    description={source.registry}
+                    action={
+                      <button
+                        type="button"
+                        className="settings-row-action"
+                        disabled={!!busy}
+                        onClick={() => {
+                          dismissToast();
+                          setEditingSource(source);
+                        }}
+                      >
+                        {t('organization.changeSource')}
+                      </button>
+                    }
+                  />
                 )}
               </SettingsFormGroup>
               {details && <Contents details={details} />}
@@ -354,7 +402,9 @@ export function OrganizationSettings() {
                       {previous &&
                         button(
                           'rollback',
-                          t('organization.rollback', { version: previous.version }),
+                          previous.version === active.version
+                            ? t('organization.restoreSource')
+                            : t('organization.rollback', { version: previous.version }),
                         )}
                       {button('uninstall', t('organization.uninstall'))}
                     </div>

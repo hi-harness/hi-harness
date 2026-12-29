@@ -26,11 +26,11 @@ export type OrganizationChange =
   | 'enable'
   | 'rollback'
   | 'uninstall'
-  | OrganizationSource;
+  | (OrganizationSource & { action: 'install' | 'changeSource' });
 export type OrganizationUpdate = { revision: string; version: string; available: boolean };
 
 async function request(action: 'status' | 'check' | OrganizationChange) {
-  const data = typeof action === 'string' ? { action } : { action: 'install', ...action };
+  const data = typeof action === 'string' ? { action } : action;
   const bridge = desktopBridge();
   if (bridge) return bridge.postMessage({ method: 'organization', ...data });
   return JSON.parse(

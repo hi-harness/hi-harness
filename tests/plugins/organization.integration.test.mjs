@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { join } from 'node:path';
-import { mkdir, readFile, writeFile, symlink, unlink } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, symlink, unlink, stat } from 'node:fs/promises';
 import { testDirectory } from '../support/test-directory.mjs';
 import { checkPackagePaths, readNpmArchive, readOrganizationNpmArchive } from '@hi-harness/fs';
 import { organizationCommand } from '../../distributions/local-host/dist/organization.js';
@@ -232,9 +232,12 @@ const source = {
   registry: 'https://registry.example.org/npm/',
   packageName: '@sample/hh-organization-' + process.platform + '-' + process.arch,
 };
-const metadataUrl = source.registry + source.packageName.replace('/', '%2f');
+const mirror = { ...source, registry: 'https://mirror.example.org/team/' };
 
-async function npmRelease(version, { manifest = {}, pkg = {}, extra = false } = {}) {
+async function npmRelease(
+  version,
+  { origin = source, manifest = {}, pkg = {}, extra = false } = {},
+) {
   const cwd = await testDirectory('org-npm-');
   const folder = join(cwd, 'package');
   await mkdir(folder);
@@ -247,7 +250,7 @@ async function npmRelease(version, { manifest = {}, pkg = {}, extra = false } = 
   await writeFile(
     join(folder, 'package.json'),
     JSON.stringify({
-      name: source.packageName,
+      name: origin.packageName,
       version,
       scripts: { preinstall: 'exit 1' },
       ...pkg,
@@ -260,22 +263,23 @@ async function npmRelease(version, { manifest = {}, pkg = {}, extra = false } = 
   });
   const bytes = await readFile(join(cwd, 'team.tgz'));
   const dist = {
-    tarball: source.registry + 'team/-/team-' + version + '.tgz',
+    tarball: origin.registry + 'team/-/team-' + version + '.tgz',
     integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64'),
   };
   const packument = {
-    name: source.packageName,
+    name: origin.packageName,
     'dist-tags': { latest: version },
-    versions: { [version]: { name: source.packageName, version, dist } },
+    versions: { [version]: { name: origin.packageName, version, dist } },
   };
-  return { bytes, dist, packument };
+  const metadataUrl = origin.registry + origin.packageName.replace('/', '%2f');
+  return { bytes, dist, packument, metadataUrl };
 }
 
 function registry(t, release) {
   const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
     // Some private registries only serve JSON packuments and use a custom media type for tarballs.
     const accept = new Headers(options.headers).get('accept');
-    if (String(url) === metadataUrl)
+    if (String(url) === release.metadataUrl)
       return accept.includes('application/json')
         ? Response.json(release.packument)
         : new Response(null, { status: 406 });
@@ -297,6 +301,10 @@ const preview = (root, supplied) =>
   organizationCommand(root, { action: 'previewNpm', ...supplied });
 const confirm = (root, { source, revision, generation }) =>
   organizationCommand(root, { action: 'installNpm', source, revision, generation });
+const previewSource = (root, origin) =>
+  organizationCommand(root, { action: 'previewSource', ...origin });
+const changeSource = (root, { source, revision, generation }) =>
+  organizationCommand(root, { action: 'changeSource', source, revision, generation });
 
 test('npm installation pins the reviewed release without a key file, update and rollback retain its profile', async (t) => {
   const root = await testDirectory('org-install-');
@@ -377,6 +385,194 @@ test('confirmation binds the approved source, generation and cached contents, an
   await writeFile(manifest, '{}');
   await assert.rejects(openOrganization(join(root, installed.active.profile)), /reference_invalid/);
   assert.equal((await organizationCommand(root, { action: 'status' })).details, undefined);
+});
+
+test('switching registries keeps shared history and follows the new source for future updates', async (t) => {
+  const root = await testDirectory('org-mirror-');
+  const release = (origin, version, application = 'ExampleDesktop') =>
+    npmRelease(version, {
+      origin,
+      manifest: {
+        desktop: { ...metadata.desktop, providerId: 'sample' },
+        desktopWorkspace: { application, workspace: 'sample', ...origin },
+      },
+    });
+  const { set } = registry(t, await release(source, '1.0.0'));
+  const first = await confirm(root, await preview(root, source));
+  const directory = join(root, first.active.profile);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const binding = join(directory, 'desktop-history.json');
+  const history = JSON.stringify({
+    application: 'ExampleDesktop',
+    workspace: 'sample',
+    tenantId: 'desktop-00000000-0000-4000-8000-000000000001',
+  });
+  await writeFile(binding, history);
+  await finishOrganizationStartup(directory, first.generation, true);
+  const before = await organizationState(root);
+
+  set(await release(mirror, '1.1.0', 'OtherDesktop'));
+  await assert.rejects(previewSource(directory, mirror));
+  set(
+    await npmRelease('1.1.0', {
+      origin: mirror,
+      manifest: { desktop: { ...metadata.desktop, providerId: 'sample' } },
+    }),
+  );
+  await assert.rejects(previewSource(directory, mirror));
+  set(await release(mirror, '1.0.0'));
+  const review = await previewSource(directory, mirror);
+  assert.deepEqual(review.previousSource, source);
+  assert.deepEqual(review.source, mirror);
+  assert.equal(review.workspaceApplication, 'ExampleDesktop');
+  assert.deepEqual(await organizationState(root), before);
+  const switched = await changeSource(directory, review);
+  assert.equal(switched.active.profile, first.active.profile);
+  assert.equal(switched.active.publisher, first.active.publisher);
+  assert.deepEqual(switched.active.source, mirror);
+  assert.deepEqual(switched.previous, first.active);
+  assert.equal(switched.pending, true);
+  await finishOrganizationStartup(directory, switched.generation, true);
+  assert.equal((await organizationCommand(directory, { action: 'status' })).sharedHistory, true);
+  assert.equal(
+    (await openOrganization(directory)).manifest.desktopWorkspace.registry,
+    mirror.registry,
+  );
+
+  const rolledBack = await organizationCommand(directory, {
+    action: 'rollback',
+    generation: (await organizationState(root)).generation,
+  });
+  assert.deepEqual(rolledBack.active, first.active);
+  await finishOrganizationStartup(directory, rolledBack.generation, true);
+  const retried = await changeSource(directory, await previewSource(directory, mirror));
+  await finishOrganizationStartup(directory, retried.generation, true);
+  set(await release(mirror, '1.1.0'));
+  const check = await organizationCommand(directory, { action: 'check' });
+  assert.equal(check.available, true);
+  const updated = await confirm(directory, await preview(directory));
+  assert.equal(updated.active.version, '1.1.0');
+  assert.deepEqual(updated.active.source, mirror);
+  assert.equal(updated.active.profile, first.active.profile);
+  assert.equal(updated.active.publisher, first.active.publisher);
+  assert.equal(await readFile(binding, 'utf8'), history);
+  await finishOrganizationStartup(directory, updated.generation, true);
+  const current = await organizationState(root);
+  await changeOrganization(root, 'uninstall', current.generation);
+  set(await release(mirror, '1.1.0', 'OtherDesktop'));
+  await assert.rejects(preview(root, mirror));
+  set(await release(mirror, '1.1.0'));
+  const reinstalled = await confirm(root, await preview(root, mirror));
+  assert.deepEqual(reinstalled.active, updated.active);
+  assert.equal((await organizationCommand(directory, { action: 'status' })).sharedHistory, true);
+  await finishOrganizationStartup(directory, reinstalled.generation, true);
+  // The outer npm package may be renamed. The inner standalone identity stays canonical.
+  const alias = { ...mirror, packageName: '@sample/renamed-desktop' };
+  set(
+    await npmRelease('1.1.0', {
+      origin: alias,
+      manifest: {
+        desktop: { ...metadata.desktop, providerId: 'sample' },
+        desktopWorkspace: { application: 'ExampleDesktop', workspace: 'sample', ...mirror },
+      },
+    }),
+  );
+  const empty = await testDirectory('org-no-binding-');
+  await assert.rejects(preview(empty, alias), /workspace_invalid/);
+  await assert.rejects(preview(root, alias), /publisher_changed/);
+  const renamed = await changeSource(directory, await previewSource(directory, alias));
+  assert.equal(renamed.active.profile, first.active.profile);
+  assert.deepEqual(renamed.active.source, alias);
+  assert.equal((await organizationCommand(directory, { action: 'status' })).sharedHistory, true);
+  assert.equal(
+    (await openOrganization(directory)).manifest.desktopWorkspace.packageName,
+    source.packageName,
+  );
+  assert.equal(await readFile(binding, 'utf8'), history);
+});
+
+test('renaming an npm package keeps the profile and a failed startup restores the former source', async (t) => {
+  const root = await testDirectory('org-rename-');
+  const { set } = registry(t, await npmRelease('1.0.0'));
+  const first = await confirm(root, await preview(root, source));
+  const directory = join(root, first.active.profile);
+  await finishOrganizationStartup(directory, first.generation, true);
+  const renamed = { ...source, packageName: '@sample/renamed' };
+  set(await npmRelease('1.0.0', { origin: renamed }));
+  const pinned = join(root, '.organizations', first.active.revision, 'manifest.json');
+  const before = await stat(pinned);
+  const review = await previewSource(directory, renamed);
+  assert.equal((await stat(pinned)).ino, before.ino);
+  const switched = await changeSource(directory, review);
+  assert.equal(switched.active.revision, first.active.revision);
+  assert.equal(switched.active.profile, first.active.profile);
+  assert.deepEqual(switched.active.source, renamed);
+  await finishOrganizationStartup(directory, switched.generation, true);
+
+  const next = { ...mirror, packageName: '@sample/rebranded' };
+  set(await npmRelease('2.0.0', { origin: next }));
+  const changed = await changeSource(directory, await previewSource(directory, next));
+  assert.deepEqual(changed.active.source, next);
+  assert.equal(changed.active.version, '2.0.0');
+  assert.equal(changed.active.profile, first.active.profile);
+  await finishOrganizationStartup(directory, changed.generation, false);
+  const restored = await organizationState(root);
+  assert.deepEqual(restored.active, switched.active);
+  assert.equal(restored.personal, false);
+  assert.deepEqual((await openOrganization(directory)).reference.source, renamed);
+});
+
+test('source changes require compatible releases and a separate, current confirmation', async (t) => {
+  const root = await testDirectory('org-source-review-');
+  const { set } = registry(t, await npmRelease('1.0.0'));
+  await assert.rejects(previewSource(root, source));
+  const first = await confirm(root, await preview(root, source));
+  const directory = join(root, first.active.profile);
+  await finishOrganizationStartup(directory, first.generation, true);
+  const before = await organizationState(root);
+  set(await npmRelease('0.9.0', { origin: mirror }));
+  await assert.rejects(previewSource(root, mirror));
+  for (const manifest of [
+    { id: 'other' },
+    { desktop: { ...metadata.desktop, providerId: 'another' } },
+    {
+      desktop: { ...metadata.desktop, providerId: 'sample' },
+      desktopWorkspace: { ...mirror, application: 'ExampleDesktop', workspace: 'sample' },
+    },
+  ]) {
+    set(await npmRelease('1.1.0', { origin: mirror, manifest }));
+    await assert.rejects(previewSource(root, mirror));
+  }
+  set(await npmRelease('1.1.0'));
+  await assert.rejects(changeSource(root, await preview(root)));
+  set(await npmRelease('1.1.0', { origin: mirror }));
+  await assert.rejects(preview(root, mirror));
+  const review = await previewSource(root, mirror);
+  await assert.rejects(confirm(root, review));
+  await assert.rejects(changeSource(root, { ...review, source }));
+  await assert.rejects(changeSource(root, { ...review, revision: '0'.repeat(64) }));
+  await writeFile(join(root, '.organizations', review.revision, 'presentation.js'), 'modified');
+  await assert.rejects(changeSource(root, review));
+  assert.deepEqual(await organizationState(root), before);
+  const fresh = await previewSource(root, mirror);
+  const personal = await changeOrganization(root, 'personal', before.generation);
+  await assert.rejects(changeSource(root, fresh));
+  assert.deepEqual(await organizationState(root), personal);
+  const changed = await changeSource(root, await previewSource(root, mirror));
+  assert.equal(changed.personal, true);
+  assert.equal(changed.pending, false);
+  assert.deepEqual(changed.active.source, mirror);
+  const restored = await changeOrganization(root, 'rollback', changed.generation);
+  assert.deepEqual(restored.active.source, source);
+  assert.equal(restored.personal, true);
+  assert.equal(restored.pending, false);
+  set(await npmRelease('1.1.0'));
+  const updated = await confirm(root, await preview(root));
+  assert.equal(updated.personal, true);
+  assert.equal(updated.pending, false);
+  const enabled = await changeOrganization(root, 'enable', updated.generation);
+  assert.equal(enabled.pending, true);
+  assert.equal(enabled.personal, false);
 });
 
 test('only an explicitly reviewed, source-bound npm package can use a desktop workspace', async (t) => {

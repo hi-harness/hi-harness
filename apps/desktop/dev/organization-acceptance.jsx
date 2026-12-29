@@ -20,8 +20,8 @@ function mockHost(windows, request) {
     if (action !== 'organization' || typeof value !== 'string')
       throw Error('Unexpected Windows request');
     const command = value.startsWith('{') ? JSON.parse(value) : { action: value };
-    if ((command.action === 'install') !== value.startsWith('{'))
-      throw Error('Only initial install accepts a JSON command');
+    if (['install', 'changeSource'].includes(command.action) !== value.startsWith('{'))
+      throw Error('Unexpected source command format');
     const reply = request(command);
     const data = { id, value: reply === null ? null : JSON.stringify(reply) };
     webview.dispatchEvent(new MessageEvent('message', { data }));
@@ -57,8 +57,10 @@ export async function verifyOrganization(language, windows) {
   const next = { ...first, version: '1.1.0', revision: 'b' };
   const empty = { personal: true, pending: false };
   const calls = [];
+  const changes = [];
   let status = empty;
   let approve = false;
+  let unavailable = false;
   const restore = mockHost(windows, ({ action, registry, packageName }) => {
     calls.push(action);
     if (action === 'status') return status;
@@ -67,6 +69,16 @@ export async function verifyOrganization(language, windows) {
         throw Error('Wrong npm source');
       if (!approve) return null;
       status = { active: first, details, pending: true, personal: false };
+    } else if (action === 'changeSource') {
+      changes.push({ registry, packageName });
+      if (unavailable) throw Error('Source unavailable');
+      if (!approve) return null;
+      status = {
+        ...status,
+        active: { ...status.active, source: { registry, packageName } },
+        previous: status.active,
+        pending: true,
+      };
     } else if (action === 'check') {
       return {
         revision: status.active.revision,
@@ -161,6 +173,56 @@ export async function verifyOrganization(language, windows) {
     if (button('settings.version.update')) throw Error('No update is available');
     await click('organization.rollback', first);
     expect(t('organization.version', first));
+    const registry = 'https://new.example.invalid/npm/';
+    const packageName = '@example/office-desktop';
+    await click('settings.version.check');
+    expect(t('settings.version.available', next));
+    await click('organization.changeSource');
+    expect(t('organization.changeSourceHint'));
+    if (
+      input('registry').value !== source.registry ||
+      input('packageName').value !== source.packageName ||
+      !button('organization.reviewSource').disabled
+    )
+      throw Error('Source editor must open with the installed values and reject a no-op');
+    await fill('registry', source.registry.slice(0, -1));
+    if (!button('organization.reviewSource').disabled)
+      throw Error('An equivalent registry is not a source change');
+    await fill('registry', registry);
+    await click('desktop.action.cancel');
+    expect(source.registry, source.packageName, t('settings.version.available', next));
+    if (changes.length) throw Error('Cancelling the form should not reach the host');
+
+    await click('organization.changeSource');
+    await fill('packageName', packageName + '@latest');
+    await click('organization.reviewSource');
+    expect(t('organization.invalidName'));
+    if (changes.length) throw Error('Invalid source reached the host');
+    await fill('packageName', packageName);
+    approve = false;
+    await click('organization.reviewSource');
+    if (
+      changes.at(-1)?.registry !== source.registry ||
+      changes.at(-1)?.packageName !== packageName ||
+      input('packageName').value !== packageName
+    )
+      throw Error('A cancelled rename must retain the draft');
+    await fill('registry', registry);
+    unavailable = true;
+    approve = true;
+    await click('organization.reviewSource');
+    if (changes.length !== 2 || status.active !== first || input('registry').value !== registry)
+      throw Error('Failed source verification must preserve installation and draft');
+    unavailable = false;
+    await click('organization.reviewSource');
+    expect(registry, packageName, t('organization.restart'), t('settings.version.unchecked'));
+    if (button('settings.version.update')) throw Error('Discard previous source update results');
+    await click('organization.changeSource');
+    await fill('registry', source.registry);
+    await click('organization.reviewSource');
+    expect(source.registry, packageName, t('organization.version', first));
+    await click('organization.restoreSource');
+    expect(registry, packageName);
     await click('organization.uninstall');
     expect(t('organization.empty'));
   } finally {
