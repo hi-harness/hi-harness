@@ -16,17 +16,17 @@
 }
 .mobile-reminder-note {
   margin: 0;
-  padding: 12px 14px;
+  padding: var(--hh-space-3) 14px;
 }
 .mobile-reminder-preferences {
   display: block;
 }
 .multi-device-actions .mobile-reminder-bell[aria-pressed='true'] {
-  color: var(--accent);
-  background-color: color-mix(in srgb, var(--desktop-preset-blue) 12%, transparent);
+  color: var(--accent-soft-foreground);
+  background-color: var(--accent-soft);
 }
 .multi-device-actions .mobile-reminder-bell[aria-pressed='true']:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--desktop-preset-blue) 20%, transparent);
+  background-color: color-mix(in srgb, var(--accent-soft-foreground) 20%, transparent);
 }
 
 .mobile-reminder-title {

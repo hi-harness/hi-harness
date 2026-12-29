@@ -5,7 +5,7 @@
   z-index: 2;
   max-height: min(50dvh, 400px);
   overflow-y: auto;
-  padding: 12px 14px;
+  padding: var(--hh-space-3) 14px;
   border: 0;
   border-radius: var(--hh-card-radius);
   background: var(--surface);
@@ -22,7 +22,7 @@
 .user-question-heading {
   justify-content: space-between;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--hh-font-size-xs);
 }
 .user-question-heading > span {
   gap: 6px;
@@ -39,7 +39,7 @@
 .user-question-heading .icon-button {
   width: 24px;
   height: 24px;
-  padding: 4px;
+  padding: var(--hh-space-1);
   border-radius: var(--hh-control-radius);
   background: var(--default);
   color: var(--muted);
@@ -49,7 +49,7 @@
 }
 .user-question h2 {
   margin: 7px 0 10px;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   font-weight: 550;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -68,7 +68,7 @@
   align-items: center;
   gap: 9px;
   width: 100%;
-  padding: 6px 8px;
+  padding: 6px var(--hh-space-2);
   border-radius: var(--hh-menu-item-radius);
   cursor: var(--cursor-interactive);
 }
@@ -92,7 +92,7 @@
   border-radius: var(--hh-radius-md);
   background: var(--default);
   color: var(--default-foreground);
-  font-size: 11px;
+  font-size: var(--hh-font-size-xs);
   font-variant-numeric: tabular-nums;
 }
 .user-question-copy {
@@ -100,14 +100,14 @@
   min-width: 0;
 }
 .user-question-copy strong {
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   font-weight: 450;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .user-question-copy small {
-  margin-left: 8px;
-  font-size: 11px;
+  margin-left: var(--hh-space-2);
+  font-size: var(--hh-font-size-xs);
   color: var(--muted);
   font-weight: 400;
 }
@@ -120,9 +120,9 @@
   visibility: visible;
 }
 .user-question-footer {
-  gap: 8px;
+  gap: var(--hh-space-2);
   margin-top: 10px;
-  padding-top: 8px;
+  padding-top: var(--hh-space-2);
   border-top: var(--hh-divider-width) solid var(--separator);
 }
 .user-question-input {
@@ -140,7 +140,7 @@
   box-shadow: var(--field-shadow);
   outline: none;
   font-size: var(--hh-font-size-base);
-  line-height: 18px;
+  line-height: max(18px, 1.25em);
   resize: none;
 }
 .user-question-input:focus {
@@ -202,7 +202,7 @@
     padding: 10px;
   }
   .user-question-footer {
-    gap: 4px;
+    gap: var(--hh-space-1);
   }
   .user-question-skip,
   .user-question-send {
@@ -216,8 +216,8 @@
 .question-reopen {
   border: 0;
   background: none;
-  color: var(--accent);
-  padding: 0 0 8px;
+  color: var(--accent-soft-foreground);
+  padding: 0 0 var(--hh-space-2);
   cursor: var(--cursor-interactive);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
 }

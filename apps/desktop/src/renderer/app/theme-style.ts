@@ -1,4 +1,10 @@
-import type { HhTheme } from '@hi-harness/design-tokens';
+import {
+  contrastForeground,
+  hhTheme,
+  opaqueHexColor,
+  themeColorKey,
+  type HhTheme,
+} from '@hi-harness/design-tokens';
 
 // 将可编辑的兼容键同步到官方基础变量；场景专用的 bubble/user/request 等仍独立。
 const officialBindings = {
@@ -6,7 +12,6 @@ const officialBindings = {
   ink: 'foreground',
   faint: 'field-placeholder',
   line: 'border',
-  blue: 'accent',
   subtle: 'surface-secondary',
   green: 'success',
   'green-soft': 'success-soft',
@@ -40,18 +45,19 @@ export function applyDesktopTheme(theme: HhTheme, target: Document = document) {
     root.style.removeProperty(`--${property}`);
   for (const property of Object.values(officialBindings))
     root.style.removeProperty(`--${property}`);
-  for (const group of [theme.colors, theme.metrics]) {
-    for (const [name, value] of Object.entries(group)) {
-      const property = themeProperty(name);
-      if (value.trim() === `var(--${property})`) root.style.removeProperty(`--${property}`);
-      else root.style.setProperty(`--${property}`, value);
-    }
+  const values = { ...theme.metrics, ...theme.colors };
+  for (const name of Object.keys(theme.colors) as (keyof HhTheme['colors'])[]) {
+    values[name] = theme.colors[themeColorKey(name, dark ? 'dark' : 'light')];
   }
-  const values: Record<string, string> = { ...theme.colors, ...theme.metrics };
+  for (const [name, value] of Object.entries(values)) {
+    const property = themeProperty(name);
+    if (value.trim() === `var(--${property})`) root.style.removeProperty(`--${property}`);
+    else root.style.setProperty(`--${property}`, value);
+  }
   for (const [name, property] of Object.entries(officialBindings)) {
-    const value = values[name];
+    const value = values[name as keyof typeof officialBindings];
     // 默认引用及高级表达式留在兼容层；只镜像编辑器产出的具体值，避免官方派生变量成环。
-    if (value && !/\bvar\s*\(/i.test(value)) {
+    if (value && ((name === 'field' && value === 'var(--default)') || !/\bvar\s*\(/i.test(value))) {
       // 官方字段将 shadow 与焦点环/自动填充层组合，不能把 none 放进 shadow 列表。
       root.style.setProperty(
         `--${property}`,
@@ -59,60 +65,46 @@ export function applyDesktopTheme(theme: HhTheme, target: Document = document) {
       );
     }
   }
-  // 深色模式切换产品底座与文字；反白 white 和状态语义色不随主体反转。
-  root.style.setProperty('--user-foreground', dark ? 'var(--white)' : 'var(--ink)');
-  if (dark) {
-    root.style.setProperty('--app', theme.colors['app-dark']);
-    root.style.setProperty('--background', theme.colors['app-dark']);
-    root.style.setProperty('--navigation', theme.colors['navigation-dark']);
-    root.style.setProperty('--bubble', theme.colors['bubble-dark']);
-    root.style.setProperty('--user', theme.colors['user-dark']);
-    root.style.setProperty('--ink', theme.colors['ink-dark']);
-    root.style.setProperty('--foreground', theme.colors['ink-dark']);
-    root.style.setProperty('--ink-selected', theme.colors['ink-selected-dark']);
-    root.style.setProperty('--hh-success-ink', theme.colors['hh-success-ink-dark']);
-    root.style.setProperty('--field-background', 'var(--default)');
-    root.style.setProperty('--field', 'var(--field-background)');
-  }
-  syncWindowTheme(target, dark);
+  const backdrop = opaqueHexColor(
+    values.app,
+    dark ? hhTheme.colors['app-dark'] : hhTheme.colors.app,
+  );
+  // Preserve the preferred text color when it is readable over the composited fill.
+  const text = (fill: string, preferred?: string) =>
+    contrastForeground(opaqueHexColor(fill, backdrop), preferred);
+  if (values.blue.startsWith('#')) root.style.setProperty('--accent-foreground', text(values.blue));
+  else root.style.removeProperty('--accent-foreground');
+  root.style.setProperty('--user-foreground', text(values.user, dark ? '#ffffff' : values.ink));
+  root.style.setProperty('--bubble-foreground', text(values.bubble, values.ink));
+  return backdrop;
 }
 
 let lastWindowTheme = '';
 
-function opaqueHexColor(color: string, backdrop: string) {
-  if (/^#[\da-f]{6}$/i.test(color)) return color;
-  if (!/^#[\da-f]{8}$/i.test(color)) return color;
-  const base = /^#[\da-f]{6}$/i.test(backdrop) ? backdrop : '#ffffff';
-  const alpha = parseInt(color.slice(7, 9), 16) / 255;
-  const channels = [1, 3, 5].map((offset) => {
-    const fg = parseInt(color.slice(offset, offset + 2), 16);
-    const bg = parseInt(base.slice(offset, offset + 2), 16);
-    return Math.round(fg * alpha + bg * (1 - alpha))
-      .toString(16)
-      .padStart(2, '0');
-  });
-  return '#' + channels.join('');
-}
-
 /** 原生标题栏使用解析后的导航色；iframe 预览不能改变宿主窗口外观。 */
-function syncWindowTheme(target: Document, dark: boolean) {
+export function syncWindowTheme(target: Document, dark: boolean, backdrop: string) {
   const owner = target.defaultView;
   if (target !== document || !target.body || !owner || owner.top !== owner) return;
   try {
     const styles = owner.getComputedStyle(target.documentElement);
-    const value = styles.getPropertyValue('--navigation').trim();
-    const appBase = resolvedColor(styles.getPropertyValue('--app').trim());
-    const background = opaqueHexColor(
-      resolvedColor(value),
-      /^#[\da-f]{6}$/i.test(appBase) ? appBase : dark ? '#18181b' : '#fefdfc',
-    );
+    const color = (name: string) => resolvedColor(styles.getPropertyValue(name).trim());
+    const background = opaqueHexColor(color('--navigation'), backdrop);
     if (!/^#[\da-f]{6}$/i.test(background)) return;
     target.querySelector('meta[name="theme-color"]')?.setAttribute('content', background);
     const bridge = owner.webkit?.messageHandlers?.hh;
-    const key = `${dark}:${background}`;
-    if (!bridge || key === lastWindowTheme) return;
+    if (!bridge) return;
+    const message = {
+      method: 'setWindowTheme',
+      background,
+      dark,
+      accent: color('--accent-soft-foreground'),
+      primary: opaqueHexColor(color('--hh-primary-background'), backdrop),
+      primaryForeground: color('--hh-primary-foreground'),
+    };
+    const key = JSON.stringify(message);
+    if (key === lastWindowTheme) return;
     lastWindowTheme = key;
-    void bridge.postMessage({ method: 'setWindowTheme', background, dark }).catch(() => {
+    void bridge.postMessage(message).catch(() => {
       // 旧原生壳在重启更新前可能尚不支持纯样式同步。
       if (lastWindowTheme === key) lastWindowTheme = '';
     });

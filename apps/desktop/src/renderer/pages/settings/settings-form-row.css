@@ -21,7 +21,7 @@
 
 .settings-form-label {
   margin: 0;
-  color: var(--ink);
+  color: var(--foreground);
   font-size: var(--hh-font-size-base);
   font-weight: 500;
   line-height: 1.5;
@@ -44,7 +44,7 @@
   align-content: center;
   min-width: 0;
   min-height: 52px;
-  padding: 8px 14px;
+  padding: var(--hh-space-2) 14px;
 }
 .settings-form-row:has(.settings-form-description) {
   padding-block: 14px;
@@ -53,7 +53,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
+  gap: 6px var(--hh-space-3);
 }
 .settings-form-row-heading > .settings-form-copy {
   flex: 1 1 min(100%, 12rem);
@@ -65,7 +65,7 @@
   overflow-wrap: anywhere;
 }
 .settings-form-row-content {
-  margin-block-start: 4px;
+  margin-block-start: var(--hh-space-1);
 }
 .settings-form-row-content:empty {
   display: none;
@@ -102,7 +102,7 @@
   width: 100%;
   min-height: 52px;
   height: auto;
-  padding: 12px 14px;
+  padding: var(--hh-space-3) 14px;
   border: 0;
   border-radius: inherit;
   background: transparent;

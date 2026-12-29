@@ -48,8 +48,8 @@
 .card-tab .card-tab-header p {
   flex-basis: 100%;
   margin: 0;
-  color: var(--ink);
-  font-size: 15px;
+  color: var(--foreground);
+  font-size: var(--hh-font-size-lg);
   line-height: 1.55;
 }
 

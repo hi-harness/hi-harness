@@ -3,7 +3,7 @@ dialog.settings-form-dialog {
   max-width: none;
   max-height: calc(100dvh - 40px);
   padding: 0;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 16px;
   color: var(--overlay-foreground);
   background: var(--overlay);
@@ -20,12 +20,12 @@ dialog.settings-form-dialog {
   display: flex;
   align-items: center;
   flex: none;
-  gap: 8px;
+  gap: var(--hh-space-2);
   padding: 18px 22px;
 }
 .settings-form-heading {
   justify-content: space-between;
-  padding-bottom: 12px;
+  padding-bottom: var(--hh-space-3);
 }
 .settings-form-heading h2 {
   margin: 0;
@@ -39,7 +39,7 @@ dialog.settings-form-dialog {
   align-content: start;
   gap: 14px;
   min-height: 0;
-  padding: 4px 22px 18px;
+  padding: var(--hh-space-1) 22px 18px;
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -48,7 +48,7 @@ dialog.settings-form-dialog {
 }
 .settings-form-body p {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   line-height: 1.55;
 }
 .settings-form-description {
@@ -58,7 +58,7 @@ dialog.settings-form-dialog {
   display: grid;
   gap: 6px;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   font-weight: 500;
 }
 .settings-form-body
@@ -83,9 +83,9 @@ dialog.settings-form-dialog {
   min-height: 36px;
   padding: 7px 10px;
   border: 1px solid var(--request-border);
-  border-radius: 8px;
+  border-radius: var(--hh-radius-lg);
   background: var(--field-background);
-  color: var(--ink);
+  color: var(--foreground);
   font: inherit;
   font-weight: 400;
 }
@@ -146,18 +146,17 @@ dialog.settings-form-dialog {
   align-items: baseline;
   gap: 9px;
 }
-.settings-form-dialog .settings-key-link {
-  font-size: 12px;
+.settings-key-link {
+  font-size: var(--hh-font-size-sm);
   font-weight: 500;
-  color: #277ac2;
+  color: var(--accent-soft-foreground);
   text-decoration: none;
 }
 .settings-key-link::after {
   content: '↗';
   margin-inline-start: 2px;
 }
-.settings-form-dialog .settings-key-link:hover,
-.settings-form-dialog .settings-key-link:focus-visible {
+.settings-key-link:is(:hover, :focus-visible) {
   text-decoration: underline;
 }
 
@@ -172,7 +171,7 @@ dialog.settings-form-dialog {
   place-content: center;
   width: 16px;
   height: 16px;
-  margin: 0 8px 0 0;
+  margin: 0 var(--hh-space-2) 0 0;
   border: 1.5px solid var(--request-border);
   border-radius: 50%;
   background: var(--white);
@@ -180,25 +179,25 @@ dialog.settings-form-dialog {
   cursor: pointer;
 }
 .settings-form-body input[type='checkbox'] {
-  border-radius: 4px;
+  border-radius: var(--hh-radius-sm);
 }
 .settings-form-body input:is([type='radio'], [type='checkbox']):checked {
-  border-color: var(--blue);
-  background: var(--blue);
+  border-color: var(--accent);
+  background: var(--accent);
 }
 .settings-form-body input[type='radio']:checked::after {
   content: '';
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: white;
+  background: var(--accent-foreground);
 }
 .settings-form-body input:is([type='radio'], [type='checkbox']):disabled {
   opacity: 0.45;
   cursor: default;
 }
 .settings-form-dialog input:is([type='radio'], [type='checkbox']):focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--blue) 35%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent);
   outline-offset: 3px;
 }
 .settings-form-body [role='radiogroup'] label {
@@ -209,7 +208,7 @@ dialog.settings-form-dialog {
 }
 .settings-form-body [role='radiogroup'] small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-weight: 400;
 }
 
@@ -283,14 +282,14 @@ dialog.settings-form-dialog.connector-market {
   border-radius: 0;
   color: var(--muted);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   white-space: nowrap;
   transition: color 120ms ease;
 }
 .media-model-settings .media-model-text-action:hover,
 .media-model-dialog .media-model-text-action:hover {
   background: transparent;
-  color: var(--blue);
+  color: var(--accent-soft-foreground);
 }
 .media-model-dialog .settings-key-link {
   border: 0;
@@ -301,7 +300,7 @@ dialog.settings-form-dialog.connector-market {
 .media-model-dialog .media-model-text-action:focus-visible,
 .media-model-dialog .settings-key-link:focus-visible {
   outline: none;
-  color: var(--blue);
+  color: var(--accent-soft-foreground);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -309,7 +308,7 @@ dialog.settings-form-dialog.connector-market {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  gap: 12px;
+  gap: var(--hh-space-3);
 }
 .media-model-voice-row .settings-form-field {
   min-width: 0;
@@ -318,7 +317,7 @@ dialog.settings-form-dialog.connector-market {
   display: flex;
   align-items: center;
   min-height: var(--hh-control-height, 36px);
-  padding-bottom: 4px;
+  padding-bottom: var(--hh-space-1);
 }
 .media-model-dialog .media-preview-status {
   position: absolute;
@@ -357,9 +356,9 @@ dialog.settings-form-dialog.connector-market {
 
 /* Keep media cards aligned with the image model settings row. */
 .media-model-settings .setup-model-card {
-  padding: 12px 14px;
-  border: var(--hh-card-border-width) solid var(--line);
-  border-radius: 12px;
+  padding: var(--hh-space-3) 14px;
+  border: var(--hh-card-border-width) solid var(--border);
+  border-radius: var(--hh-radius-xl);
   gap: 2px var(--hh-space-3);
 }
 .media-model-settings .setup-model-card > strong {

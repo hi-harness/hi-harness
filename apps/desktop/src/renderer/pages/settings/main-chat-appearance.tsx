@@ -1,3 +1,4 @@
+import { contrastForeground } from '@hi-harness/design-tokens';
 import { commitInput } from '../../ui/commit-input.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { Input } from '@heroui/react/input';
@@ -23,18 +24,13 @@ export function mainChatColorStyle(color: string): CSSProperties {
   if (normalized === defaultMainChatColor) {
     return {};
   }
-  const channels = [1, 3, 5].map((offset) => {
-    const channel = parseInt(normalized.slice(offset, offset + 2), 16) / 255;
-    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-  });
-  const luminance = channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722;
   const darkColor =
     presets.find((preset) => preset.color === normalized)?.darkColor ??
     `color-mix(in srgb, ${normalized} 19%, var(--navigation))`;
   return {
     '--main-chat-color-light': normalized,
     '--main-chat-color-dark': darkColor,
-    '--main-chat-ink-light': luminance > 0.179 ? '#000000' : '#ffffff',
+    '--main-chat-ink-light': contrastForeground(normalized),
     '--main-chat-ink-dark': 'var(--white)',
   } as CSSProperties;
 }

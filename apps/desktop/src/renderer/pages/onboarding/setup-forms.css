@@ -7,9 +7,9 @@
 .setup-layout .settings-form-group.setup-suite {
   min-width: 0;
   margin: 0 0 10px;
-  padding: 12px 14px;
+  padding: var(--hh-space-3) 14px;
   border: var(--hh-card-border-width) solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--hh-radius-xl);
   background: var(--hh-settings-surface);
   box-shadow: none;
 }
@@ -21,21 +21,21 @@
 .setup-layout .setup-followup-content .setup-step-body > .setup-models-scroll {
   /* 在滚动边缘保留阴影空间，维持模型卡片与原来的横向对齐。 */
   margin-inline: -10px;
-  padding: 12px;
+  padding: var(--hh-space-3);
   scroll-padding-block: 12px;
 }
 
 .setup-layout .setup-models-scroll > .setup-main-picker {
   border: var(--hh-card-border-width) solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--hh-radius-xl);
 }
 
 .setup-layout .settings-form-group.setup-suite > .settings-form-label {
   margin: 0 0 6px;
   color: var(--ink-selected);
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   font-weight: 600;
-  line-height: 20px;
+  line-height: max(20px, 1.4em);
 }
 
 .setup-layout .setup-suite > :is(h2, h3),
@@ -72,21 +72,21 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 8px;
+  gap: 2px var(--hh-space-2);
 }
 
 .setup-layout .setup-permission strong,
 .setup-layout .channel-account-list .settings-list-copy > .settings-form-label {
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   font-weight: 600;
-  line-height: 20px;
+  line-height: max(20px, 1.4em);
 }
 
 .setup-layout .setup-permission p,
 .setup-layout .channel-account-list .settings-form-description {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-weight: 400;
   line-height: 18px;
 }
@@ -100,7 +100,7 @@
   width: var(--setup-icon-box);
   height: var(--setup-icon-box);
   border: var(--hh-card-border-width) solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--hh-radius-lg);
   background: #fff;
   color: #111;
 }
@@ -124,12 +124,12 @@
 .setup-layout .setup-suite .channel-account-list .channel-logo img {
   min-width: 0;
   min-height: 0;
-  border-radius: 4px;
+  border-radius: var(--hh-radius-sm);
   object-fit: contain;
 }
 
 .setup-layout .channel-account-list :is(.settings-list-status, .settings-list-action-label) {
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-weight: 400;
   line-height: 18px;
 }
@@ -143,7 +143,7 @@
 .setup-layout .setup-permission > .pill {
   min-height: 32px;
   padding: 4px var(--hh-button-padding-x);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 20px;
 }
 
@@ -162,11 +162,11 @@
   flex: none;
   max-width: none;
   min-height: 32px;
-  padding: 4px 0;
+  padding: var(--hh-space-1) 0;
   border: 0;
   background: transparent;
   color: var(--ink-selected);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-weight: 400;
   line-height: 18px;
   white-space: nowrap;
@@ -193,7 +193,7 @@
 .setup-layout .setup-suite .channel-home-heading {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-weight: 400;
   line-height: 18px;
 }
@@ -282,7 +282,7 @@
 }
 
 .setup-layout .setup-step-body > .auth-title > h2 {
-  font-size: 20px;
+  font-size: var(--text-xl);
   font-weight: 600;
   line-height: 24px;
 }

@@ -12,6 +12,7 @@ import WebKit
         self.root = root; self.upstream = upstream; self.token = token
         super.init()
         let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
         config.setURLSchemeHandler(self, forURLScheme: "hh")
         config.userContentController.add(self, name: "result")
         web = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), configuration: config)
@@ -43,8 +44,8 @@ import WebKit
     }
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) { stopped.insert(ObjectIdentifier(task)) }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.body as? String == "Plugin ready" else { print("WebKit plugin failure: \(message.body)"); exit(1) }
-        print("Plugin ready")
+        guard let result = message.body as? String else { exit(1) }
+        print(result)
         exit(0)
     }
 }

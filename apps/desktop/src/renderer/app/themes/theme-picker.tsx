@@ -24,9 +24,14 @@ import {
   selected,
   useSelectedSkin,
 } from './desktop-theme.js';
-import { updateAppearance, useAppearance } from './preferences.js';
+import {
+  desktopAccent,
+  desktopAccentColor,
+  updateAppearance,
+  useAppearance,
+} from './preferences.js';
 import { localizePluginDisplay } from '@hi-harness/plugin-sdk/browser';
-import { chatWallpaper, singleMode, withWallpaper } from './theme.js';
+import { chatWallpaper, resolveTheme, singleMode, withWallpaper } from './theme.js';
 
 import { desktopIdentity } from '../../host/account-client.js';
 import { AppearanceSettings, AccentSettings } from '../../pages/settings/appearance-settings.js';
@@ -164,9 +169,11 @@ export function ThemePicker({
       )}
       <div className="skin-grid">
         {items.map((item) => {
-          const entry = item.manifest;
+          const entry = item.manifest.id === theme.id ? theme : item.manifest;
           const variant = singleMode(entry) ?? mode;
           const preview = item.previewUrl;
+          const palette = resolveTheme(entry, variant).colors;
+          const accent = desktopAccent(entry.appearance?.accent);
           return (
             <div className="skin-entry" key={entry.id}>
               <button
@@ -189,21 +196,13 @@ export function ThemePicker({
                 <span
                   className="skin-thumb"
                   style={{
-                    backgroundColor:
-                      entry[variant]?.colors?.background ??
-                      (variant === 'dark' ? '#23252a' : '#f2f2f2'),
+                    backgroundColor: variant === 'dark' ? palette['app-dark'] : palette.app,
                   }}
                 >
                   {preview ? (
                     <img src={preview} alt="" loading="lazy" />
                   ) : (
-                    <i
-                      style={{
-                        background:
-                          entry[variant]?.colors?.accent ??
-                          (variant === 'dark' ? '#8ab8ff' : '#3778e8'),
-                      }}
-                    />
+                    <i style={{ background: desktopAccentColor(accent, palette.blue) }} />
                   )}
                 </span>
                 <span>{localizePluginDisplay(entry, desktopLanguage()).name}</span>

@@ -6,17 +6,17 @@
 }
 .workspace-schedule .schedule-detail-heading h3,
 .workspace-schedule .schedule-editor-state h3 {
-  font-size: 20px;
+  font-size: var(--text-xl);
   font-weight: 600;
   margin: 0;
 }
 
 .workspace-schedule .schedule-timing {
   flex-direction: column;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   line-height: 1.6;
   gap: 6px;
-  margin-bottom: 20px;
+  margin-bottom: var(--hh-space-5);
 }
 .workspace-schedule .schedule-timing .workspace-timing {
   align-items: center;
@@ -48,14 +48,14 @@
   padding: 0;
 }
 .workspace-schedule .schedule-next time {
-  color: var(--ink);
+  color: var(--foreground);
 }
 .workspace-schedule .schedule-next .schedule-timing-label {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
 }
 .workspace-schedule .schedule-detail-section > h4 {
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   padding-top: 18px;
   font-weight: 550;
 }
@@ -75,13 +75,13 @@
   overflow: hidden;
 }
 .workspace-schedule .schedule-detail-heading button {
-  color: var(--accent);
-  font-size: 13px;
-  padding: 4px 0 0;
+  color: var(--accent-soft-foreground);
+  font-size: var(--hh-font-size-compact);
+  padding: var(--hh-space-1) 0 0;
 }
 .workspace-schedule .schedule-runs > p {
-  margin-top: 12px;
-  font-size: 13px;
+  margin-top: var(--hh-space-3);
+  font-size: var(--hh-font-size-compact);
   color: var(--muted);
 }
 .calendar-form {
@@ -92,7 +92,7 @@
   min-width: 0;
   flex-direction: column;
   gap: 0;
-  --control-edge: color-mix(in srgb, var(--ink) 14%, transparent);
+  --control-edge: color-mix(in srgb, var(--foreground) 14%, transparent);
 }
 .calendar-form .schedule-editor-state {
   flex: none;
@@ -118,7 +118,7 @@
 .calendar-form .calendar-instruction {
   display: block;
   margin: 0 0 17px;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   font-weight: 550;
   line-height: 1.5;
 }
@@ -128,11 +128,11 @@
   margin: 7px 0 0;
   border: 1px solid var(--control-edge);
   border-radius: 10px;
-  padding: 10px 12px;
+  padding: 10px var(--hh-space-3);
   line-height: 1.6;
   width: 100%;
   font-weight: 400;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   resize: vertical;
   min-height: 70px;
   max-height: 160px;
@@ -141,19 +141,19 @@
   display: grid;
   align-items: start;
   grid-template-columns: 90px minmax(0, 1fr);
-  margin: 12px 0;
-  font-size: 14px;
+  margin: var(--hh-space-3) 0;
+  font-size: var(--hh-font-size-base);
   line-height: 1.5;
   gap: 10px;
 }
 .calendar-row > span {
   line-height: 34px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
 }
 .calendar-form input[type='number'] {
   border: 1px solid var(--control-edge);
-  color: var(--ink);
+  color: var(--foreground);
   font: inherit;
   border-radius: 9px;
   height: 34px;
@@ -173,13 +173,13 @@
   cursor: pointer;
 }
 .calendar-form :is(select, input, textarea, button):focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 .calendar-times {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--hh-space-2);
   align-items: center;
 }
 .calendar-times :is(input[type='number'], .ui-select) {
@@ -199,14 +199,14 @@
   align-items: center;
   justify-content: center;
   padding: 0 6px;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   gap: 3px;
   min-height: 28px;
   color: var(--muted);
-  border-radius: 6px;
+  border-radius: var(--hh-radius-md);
 }
 .calendar-form .next-time {
-  color: var(--blue);
+  color: var(--accent-soft-foreground);
 }
 .calendar-times svg {
   width: 14px;
@@ -215,7 +215,7 @@
 .calendar-form .time-choice > button:hover,
 .calendar-form .next-time:hover {
   background: var(--hover);
-  color: var(--ink);
+  color: var(--foreground);
 }
 .week-picker {
   display: grid;
@@ -224,20 +224,20 @@
   width: min(100%, 310px);
 }
 .week-picker button {
-  border-radius: 8px;
+  border-radius: var(--hh-radius-lg);
   min-height: 33px;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   background: var(--subtle);
-  color: var(--ink);
+  color: var(--foreground);
 }
 .week-picker button[aria-pressed='true'] {
-  color: var(--blue);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 40%, transparent);
-  background: color-mix(in srgb, var(--blue) 8%, transparent);
+  color: var(--accent-soft-foreground);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .calendar-extra {
-  margin: 8px 0 12px 100px;
-  font-size: 13px;
+  margin: var(--hh-space-2) 0 var(--hh-space-3) 100px;
+  font-size: var(--hh-font-size-compact);
 }
 .calendar-extra label {
   display: grid;
@@ -251,25 +251,25 @@
 .calendar-form small {
   margin-top: 6px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   display: block;
 }
 .calendar-preview {
   flex: none;
   max-height: 30%;
   overflow: auto;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
   margin: 0;
-  padding: 12px 0 4px;
-  font-size: 13px;
+  padding: var(--hh-space-3) 0 var(--hh-space-1);
+  font-size: var(--hh-font-size-compact);
   line-height: 1.65;
   color: var(--muted);
 }
 .calendar-preview strong {
   display: block;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   font-weight: 550;
-  color: var(--ink);
+  color: var(--foreground);
   overflow-wrap: anywhere;
 }
 .calendar-preview > div {
@@ -295,13 +295,13 @@
   border-top: 0;
   padding: 10px 0;
   display: flex;
-  gap: 8px;
+  gap: var(--hh-space-2);
   justify-content: flex-end;
 }
 @container (width < 445px) {
   .calendar-row {
     grid-template-columns: 1fr;
-    gap: 4px;
+    gap: var(--hh-space-1);
   }
   .calendar-row > span {
     line-height: 1.4;
@@ -314,19 +314,19 @@
 .calendar-form .switch__content {
   display: flex;
   flex-direction: row-reverse;
-  gap: 8px;
+  gap: var(--hh-space-2);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
 }
 .calendar-extra textarea {
-  padding: 8px 10px;
+  padding: var(--hh-space-2) 10px;
   border: 1px solid var(--control-edge);
   border-radius: 9px;
   resize: vertical;
 }
 .calendar-preview button {
-  color: var(--blue);
-  margin-left: 8px;
+  color: var(--accent-soft-foreground);
+  margin-left: var(--hh-space-2);
 }
 .calendar-form .hh-date-input {
   max-width: 100%;

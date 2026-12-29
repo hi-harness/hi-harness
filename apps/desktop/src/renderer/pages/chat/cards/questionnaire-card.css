@@ -2,7 +2,7 @@
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  padding: 18px 20px;
+  padding: 18px var(--hh-space-5);
   background: var(--surface);
   border: 0;
   border-radius: var(--hh-card-radius);
@@ -11,12 +11,12 @@
 }
 .questionnaire-card h3 {
   margin: 0 0 10px;
-  font-size: 16px;
+  font-size: var(--text-base);
 }
 .questionnaire-card fieldset {
   border: 0;
   padding: 0;
-  margin: 0 0 20px;
+  margin: 0 0 var(--hh-space-5);
   min-width: 0;
 }
 .questionnaire-card legend {
@@ -26,8 +26,8 @@
 }
 .questionnaire-card p {
   color: var(--muted);
-  font-size: 13px;
-  margin: 0 0 8px;
+  font-size: var(--hh-font-size-compact);
+  margin: 0 0 var(--hh-space-2);
   line-height: 1.5;
 }
 .questionnaire-card > p {
@@ -37,15 +37,15 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 4px 0;
-  font-size: 14px;
+  padding: var(--hh-space-1) 0;
+  font-size: var(--hh-font-size-base);
 }
 .card-choices {
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
-  gap: 7px 8px;
+  gap: 7px var(--hh-space-2);
 }
 .card-choices > :is(.checkbox, .radio) {
   min-width: 0;
@@ -132,7 +132,7 @@
   inset-inline-end: 14px;
   bottom: 6px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--hh-font-size-xs);
   pointer-events: none;
 }
 .card-long-answer textarea {
@@ -215,7 +215,7 @@
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: var(--hh-space-2);
 }
 .questionnaire-card button[type='submit'] {
   min-height: var(--hh-button-height);

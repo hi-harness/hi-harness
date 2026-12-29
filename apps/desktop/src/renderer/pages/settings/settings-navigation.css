@@ -15,7 +15,7 @@
 .settings-subpage-nav {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--hh-space-3);
   padding: 16px clamp(16px, 2vw, 28px);
 }
 .settings-subpage-nav h2 {
@@ -59,7 +59,7 @@
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  margin: 4px auto 24px;
+  margin: var(--hh-space-1) auto var(--hh-space-6);
   text-align: center;
 }
 .settings-subpage .channel-detail-identity .channel-logo {
@@ -70,7 +70,7 @@
 .settings-subpage .channel-detail-identity h2 {
   margin: 0 0 3px;
   font-weight: 600;
-  font-size: 20px;
+  font-size: var(--text-xl);
 }
 .settings-subpage .settings-document > .detail-panel {
   display: flex;
@@ -96,7 +96,7 @@
   min-height: 0;
 }
 .settings-run-detail .run-modal-head {
-  padding: 0 0 16px;
+  padding: 0 0 var(--hh-space-4);
 }
 .settings-run-detail .run-modal-body {
   grid-template-columns: minmax(110px, 36%) minmax(0, 1fr);

@@ -38,7 +38,7 @@
   position: absolute;
   inset: 0 14px auto;
   block-size: var(--hh-divider-width);
-  background: repeating-linear-gradient(to right, var(--line) 0 3px, transparent 3px 6px);
+  background: repeating-linear-gradient(to right, var(--border) 0 3px, transparent 3px 6px);
   pointer-events: none;
 }
 
@@ -46,7 +46,7 @@
 .archive-detail-nav {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--hh-space-2);
 }
 
 .archive-heading,
@@ -58,18 +58,18 @@
 .archive-heading h3,
 .archive-detail-nav h2 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   overflow-wrap: anywhere;
 }
 
 .archive-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--hh-space-2);
   width: 100%;
   min-width: 0;
   min-height: 52px;
-  padding: 8px 14px;
+  padding: var(--hh-space-2) 14px;
   border-radius: 0;
   text-align: start;
 }
@@ -95,9 +95,9 @@ button.archive-row:focus-visible {
   top: -4px;
   z-index: 2;
   padding: 2px 0 10px;
-  margin-bottom: 12px;
+  margin-bottom: var(--hh-space-3);
   background: var(--surface);
-  border-bottom: var(--hh-divider-width) solid var(--line);
+  border-bottom: var(--hh-divider-width) solid var(--border);
 }
 
 .archive-name-row > .settings-form-label {
@@ -123,7 +123,7 @@ button.archive-row:focus-visible {
   white-space: nowrap;
 }
 .archive-field-value > small {
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
 }
 .archive-name-row input {
   min-height: var(--hh-button-height-sm);
@@ -133,7 +133,7 @@ button.archive-row:focus-visible {
   padding: 7px 10px;
   text-overflow: ellipsis;
   text-align: end;
-  color: var(--ink);
+  color: var(--foreground);
   border: var(--hh-card-border-width) solid var(--field-border);
   border-radius: var(--hh-control-radius);
   background: var(--hh-settings-field-surface);
@@ -143,7 +143,7 @@ button.archive-row:focus-visible {
   box-shadow: none;
 }
 .archive-name-error {
-  margin: 0 14px 8px;
+  margin: 0 14px var(--hh-space-2);
 }
 dialog.archive-editor-dialog {
   width: min(680px, calc(100vw - 32px));
@@ -151,8 +151,8 @@ dialog.archive-editor-dialog {
 .archive-editor-dialog .settings-form-body textarea.archive-edit-text {
   height: clamp(160px, 38dvh, 340px);
   min-height: 0;
-  padding: 12px 14px;
-  font-size: 14px;
+  padding: var(--hh-space-3) 14px;
+  font-size: var(--hh-font-size-base);
   line-height: 1.65;
   resize: none;
 }
@@ -167,20 +167,20 @@ dialog.archive-editor-dialog {
 
 .archive-row-copy {
   display: grid;
-  gap: 4px;
+  gap: var(--hh-space-1);
   min-width: 0;
 }
 
 .archive-row-copy small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .archive-reading {
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   overflow-wrap: anywhere;
 }
 
@@ -188,13 +188,13 @@ dialog.archive-editor-dialog {
   padding: 14px;
 }
 .archive-appearance .archive-heading {
-  margin-bottom: 12px;
+  margin-bottom: var(--hh-space-3);
 }
 .archive-appearance .archive-heading > div {
   min-width: 0;
 }
 .archive-appearance .archive-heading span {
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 1.6;
   color: var(--muted);
 }
@@ -204,10 +204,10 @@ dialog.archive-editor-dialog {
   flex: none;
   gap: 3px;
   min-height: 30px;
-  padding: 4px 8px;
+  padding: var(--hh-space-1) var(--hh-space-2);
   border-radius: 7px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
 }
 .archive-change-appearance svg {
   width: 13px;
@@ -216,7 +216,7 @@ dialog.archive-editor-dialog {
 }
 .archive-appearance .pet-preview-stage {
   --pet-preview-height: clamp(120px, 22dvh, 172px);
-  margin: 0 0 12px;
+  margin: 0 0 var(--hh-space-3);
 }
 .archive-preview-action,
 .archive-appearance .pet-look {
@@ -227,7 +227,7 @@ dialog.archive-editor-dialog {
   padding: 6px 0;
 }
 .archive-appearance .pet-look {
-  border-top: var(--hh-divider-width) solid var(--line);
+  border-top: var(--hh-divider-width) solid var(--border);
 }
 .archive-appearance :is(.archive-preview-action, .pet-look) .ui-select-field {
   display: flex;
@@ -236,14 +236,14 @@ dialog.archive-editor-dialog {
   justify-content: space-between;
   gap: 6px;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   color: var(--muted);
 }
 .archive-appearance :is(.archive-preview-action, .pet-look) .ui-select-field-trigger {
   width: auto;
   min-width: 0;
   min-height: var(--hh-button-height-sm);
-  padding: 4px 10px;
+  padding: var(--hh-space-1) 10px;
   --field-background: var(--hh-settings-field-surface);
   --field-hover: var(--hh-settings-field-surface);
   --field-focus: var(--hh-settings-field-surface);
@@ -263,8 +263,8 @@ dialog.archive-editor-dialog {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 10px 12px;
+  gap: var(--hh-space-2) var(--hh-space-3);
+  padding: 10px var(--hh-space-3);
   border-radius: var(--hh-control-radius);
   background: var(--hh-settings-field-surface);
 }

@@ -64,7 +64,7 @@
   align-self: center;
   min-width: 0;
   max-block-size: 100%;
-  padding: 0 20px;
+  padding: 0 var(--hh-space-5);
   overflow-y: auto;
 }
 
@@ -184,8 +184,8 @@
 .setup-layout .welcome-story-content > p {
   min-block-size: 7.6em;
   margin: 18px 0 0;
-  color: var(--auth-muted);
-  font-size: 14px;
+  color: var(--muted);
+  font-size: var(--hh-font-size-base);
   line-height: 1.9;
 }
 
@@ -221,7 +221,7 @@
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
-  margin-bottom: 20px;
+  margin-bottom: var(--hh-space-5);
 }
 
 .setup-layout .setup-progress-track {
@@ -327,7 +327,7 @@
 
 .setup-layout .setup-name-field {
   display: grid;
-  gap: 4px;
+  gap: var(--hh-space-1);
   width: calc(100% - (40px - var(--setup-panel-padding)) * 2);
   min-width: 0;
   justify-self: center;
@@ -338,7 +338,7 @@
   justify-self: center;
   min-height: 28px;
   height: auto;
-  padding: 4px 0;
+  padding: var(--hh-space-1) 0;
 }
 
 .setup-layout .setup-name-form > .auth-submit.pill {
@@ -518,11 +518,11 @@
 }
 
 .setup-layout .harness-pick-recheck {
-  color: var(--accent);
+  color: var(--accent-soft-foreground);
 }
 
 .setup-layout .harness-pick-recheck {
-  margin-inline-start: 8px;
+  margin-inline-start: var(--hh-space-2);
   padding: 0;
   font: inherit;
 }
@@ -548,7 +548,7 @@ html:is(.dark, [data-theme='dark']) .setup-layout {
   }
 
   .setup-layout .welcome-story-content > p {
-    font-size: 12px;
+    font-size: var(--hh-font-size-sm);
   }
 }
 
@@ -578,7 +578,7 @@ html:is(.dark, [data-theme='dark']) .setup-layout {
 
 @media (max-height: 700px) {
   .setup-layout .welcome-copy {
-    gap: 24px;
+    gap: var(--hh-space-6);
   }
 
   .setup-layout .welcome-story-content > p {

@@ -13,7 +13,7 @@
 .speech-recording {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--hh-space-2);
   width: 100%;
   min-height: 44px;
 }
@@ -34,7 +34,7 @@
 }
 .speech-status {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
 }
 .speech-send {
   background: var(--hh-primary-background);
@@ -95,14 +95,14 @@
   align-items: center;
   gap: 5px;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: var(--hh-font-size-xs);
 }
 .speech-recording-dot {
   width: 6px;
   height: 6px;
   flex-shrink: 0;
   border-radius: 50%;
-  background: var(--danger, #dc3545);
+  background: var(--danger);
   animation: speech-recording-pulse 1s ease-in-out infinite;
 }
 @keyframes speech-recording-pulse {

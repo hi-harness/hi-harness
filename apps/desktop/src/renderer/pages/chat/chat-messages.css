@@ -1,15 +1,15 @@
 .event-reference {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--hh-space-2);
   max-width: 100%;
-  margin-top: 12px;
-  padding: 8px 10px;
+  margin-top: var(--hh-space-3);
+  padding: var(--hh-space-2) 10px;
   border: 0.5px solid var(--request-border);
-  border-radius: 6px;
+  border-radius: var(--hh-radius-md);
   background: var(--request-surface);
   color: var(--request-text);
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   text-align: left;
   white-space: normal;
   cursor: pointer;
@@ -58,7 +58,7 @@
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--hh-space-1);
   box-sizing: border-box;
   height: var(--hh-button-height-sm);
   padding: 0 10px;
@@ -88,7 +88,7 @@
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--hh-space-3);
 }
 .chat-messages-viewport > .messages::-webkit-scrollbar,
 .chat-turn-nav::-webkit-scrollbar {
@@ -127,7 +127,7 @@
   height: calc(10px + (4 - var(--hover-distance)) * 0.25px);
   display: flex;
   align-items: center;
-  padding: 0 8px;
+  padding: 0 var(--hh-space-2);
   background: transparent;
   transition:
     height 80ms ease-out,
@@ -167,10 +167,10 @@
   border: 0;
   border-radius: var(--hh-overlay-radius);
   background: var(--overlay);
-  color: var(--ink);
+  color: var(--foreground);
   box-shadow: var(--hh-overlay-shadow);
   overflow-wrap: anywhere;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 1.5;
   animation: chat-turn-preview-in 60ms ease-out;
 }
@@ -221,14 +221,14 @@
 }
 @media (max-width: 900px) {
   .chat-messages-layout.has-turns {
-    padding-left: 16px;
+    padding-left: var(--hh-space-4);
   }
   .chat-turn-rail {
     left: 0;
   }
 }
 .chat-messages-layout.is-navigation-inset {
-  padding-left: 24px;
+  padding-left: var(--hh-space-6);
 }
 .chat-messages-layout.is-navigation-inset .chat-turn-rail {
   left: 0;
@@ -236,7 +236,7 @@
 }
 .chat-messages-layout.is-navigation-inset .chat-turn-nav button {
   width: 32px;
-  padding-inline: 4px;
+  padding-inline: var(--hh-space-1);
 }
 .chat-messages-layout.is-navigation-inset .chat-turn-preview {
   left: 32px;

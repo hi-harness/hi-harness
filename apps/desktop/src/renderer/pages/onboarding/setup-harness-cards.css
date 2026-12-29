@@ -2,7 +2,7 @@
 .setup-layout .harness-pick-list {
   --harness-list-fade-top: 0px;
   --harness-list-fade-bottom: 0px;
-  padding: 16px;
+  padding: var(--hh-space-4);
   margin: -16px;
   scroll-padding-block: 24px;
 }

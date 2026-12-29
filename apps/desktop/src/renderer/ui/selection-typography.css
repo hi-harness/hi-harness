@@ -27,7 +27,7 @@
   [role='option'],
   [role='menuitemradio']
 ):not(.primary, .danger, .button--primary, .button--danger, .button--danger-soft) {
-  --hh-selection-ink: var(--ink);
+  --hh-selection-ink: var(--foreground);
   --hh-selection-weight: 400;
   color: var(--hh-selection-ink);
   font-weight: var(--hh-selection-weight);
@@ -62,22 +62,9 @@
   font-weight: var(--hh-selection-weight);
 }
 
-.rail
-  .nav-button.active:is(
-    [data-page='goals'],
-    [data-page='updates'],
-    [data-page='todo'],
-    [data-page='ideas']
-  ) {
-  --hh-primary-background: var(--blue);
-}
 .rail .nav-button.active {
   --hh-selection-weight: 500;
-  --hh-selection-ink: var(--hh-primary-background);
-}
-
-html:is(.dark, [data-theme='dark']) .rail .nav-button.active {
-  --hh-selection-ink: color-mix(in srgb, var(--hh-primary-background) 55%, var(--ink-selected));
+  --hh-selection-ink: var(--accent-soft-foreground);
 }
 
 /* 这些是控件的主标签；原 strong 不能让未选中行保持默认粗体。 */
@@ -86,7 +73,7 @@ html:is(.dark, [data-theme='dark']) .rail .nav-button.active {
 .ui-select-option .ui-select-option-text > span,
 .pa-option > strong,
 .pet-card .pet-card-copy > strong {
-  color: var(--hh-selection-ink, var(--ink));
+  color: var(--hh-selection-ink, var(--foreground));
   font-weight: var(--hh-selection-weight, 400);
 }
 .permission-list button strong {
@@ -99,7 +86,7 @@ html:is(.dark, [data-theme='dark']) .rail .nav-button.active {
   --hh-selection-weight: 500;
 }
 .memory-category-filter button:hover:not([data-selected='true']) {
-  color: var(--ink);
+  color: var(--foreground);
   font-weight: 400;
 }
 :where(

@@ -29,7 +29,7 @@
   padding: 0;
 }
 .setup-followup-content .auth-title {
-  margin-bottom: 16px;
+  margin-bottom: var(--hh-space-4);
 }
 .setup-suite .settings-list-entry {
   min-height: 52px;
@@ -40,9 +40,9 @@
 .setup-permission {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--hh-space-3);
   padding: 10px 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 .setup-permission > div {
   flex: 1;
@@ -81,19 +81,19 @@
   mask-image: var(--setup-access-fade);
 }
 .setup-suite {
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 18px;
   background: var(--surface);
-  padding: 16px 20px;
-  margin-bottom: 12px;
+  padding: var(--hh-space-4) var(--hh-space-5);
+  margin-bottom: var(--hh-space-3);
 }
 .setup-suite h2 {
-  margin: 0 0 8px;
-  font-size: 18px;
+  margin: 0 0 var(--hh-space-2);
+  font-size: var(--text-lg);
 }
 .setup-suite p,
 .setup-suite label {
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   line-height: 1.55;
 }
 .setup-suite .channel-page {
@@ -184,7 +184,7 @@ html:has(.onboarding .setup-progress)::after {
 }
 .onboarding .onboarding-panel:has(> .setup-progress) {
   align-self: stretch;
-  padding-block: 12px;
+  padding-block: var(--hh-space-3);
   display: flex;
   flex-direction: column;
   justify-content: safe center;
@@ -205,8 +205,8 @@ html:has(.onboarding .setup-progress)::after {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 44%) minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
-  padding: 12px 0 0;
+  gap: var(--hh-space-2);
+  padding: var(--hh-space-3) 0 0;
   flex: none;
 }
 .onboarding .setup-nav-actions > :first-child,
@@ -232,15 +232,7 @@ html:has(.onboarding .setup-progress)::after {
 .onboarding .setup-followup-content > .setup-step-body > footer .primary,
 .onboarding .login-form .auth-submit {
   min-height: 42px;
-  color: white;
-  background: var(--blue);
   border-radius: 24px;
-}
-.onboarding .setup-nav-actions .primary:disabled,
-.onboarding .setup-followup-content > .setup-step-body > footer .primary:disabled,
-.onboarding .login-form .auth-submit:disabled {
-  background: var(--hover);
-  color: var(--muted);
 }
 .setup-permission {
   gap: 10px;
@@ -251,9 +243,9 @@ html:has(.onboarding .setup-progress)::after {
   display: grid;
   place-items: center;
   flex: none;
-  color: var(--blue);
-  border-radius: 8px;
-  background: var(--blue-soft);
+  color: var(--accent-soft-foreground);
+  border-radius: var(--hh-radius-lg);
+  background: var(--accent-soft);
 }
 .permission-icon svg {
   width: 17px;
@@ -261,7 +253,7 @@ html:has(.onboarding .setup-progress)::after {
 }
 .setup-permission .pill {
   flex: none;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   background: var(--subtle);
   padding: 6px 10px;
 }
@@ -280,24 +272,24 @@ html:has(.onboarding .setup-progress)::after {
 .setup-suite .channel-account-list .channel-logo {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--hh-radius-lg);
 }
 .setup-suite .channel-account-list .channel-logo img {
   width: 24px;
   height: 24px;
 }
 .setup-market .detail-head > span {
-  font-size: 20px;
+  font-size: var(--text-xl);
   font-weight: 650;
 }
 .setup-market-logo {
   width: 28px;
   height: 28px;
-  border-radius: 6px;
+  border-radius: var(--hh-radius-md);
 }
 .setup-market .market-heading {
   justify-content: flex-start;
-  gap: 12px;
+  gap: var(--hh-space-3);
 }
 .setup-market .market-search {
   flex: 1;
@@ -331,7 +323,7 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
   margin: 0;
 }
 .setup-followup .setup-suite .model-settings-header h2 {
-  font-size: 15px;
+  font-size: var(--hh-font-size-lg);
 }
 
 /* Steps two through four share the same header and footer positions. */
@@ -346,7 +338,7 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
   padding-block: 0;
 }
 .onboarding-agent-select .setup-progress {
-  margin-bottom: 16px;
+  margin-bottom: var(--hh-space-4);
 }
 .onboarding-agent-select .setup-form,
 .onboarding.setup-followup .setup-followup-scroll {
@@ -359,13 +351,13 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
   margin-bottom: 0;
 }
 .setup-followup .setup-suite {
-  padding: 12px 16px;
+  padding: var(--hh-space-3) var(--hh-space-4);
 }
 .setup-model-choice {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
+  gap: var(--hh-space-1) var(--hh-space-3);
 }
 .setup-model-choice p {
   margin: 0;
@@ -386,17 +378,17 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
   width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 5px 12px;
+  gap: 5px var(--hh-space-3);
   text-align: start;
   font: inherit;
-  color: var(--ink);
+  color: var(--foreground);
   cursor: var(--cursor-interactive);
 }
 .setup-model-card strong {
-  font-size: 15px;
+  font-size: var(--hh-font-size-lg);
 }
 .setup-model-caption {
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -406,13 +398,14 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #b53636;
-  color: white;
-  font-size: 13px;
+  background: var(--danger);
+  color: var(--danger-foreground);
+  font-size: var(--hh-font-size-compact);
   font-weight: 700;
 }
 .setup-model-check[data-ready='true'] {
-  background: #187547;
+  background: var(--success);
+  color: var(--success-foreground);
 }
 .setup-model-check svg {
   width: 13px;
@@ -432,11 +425,11 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 15px;
+  font-size: var(--hh-font-size-lg);
 }
 .setup-models-scroll > .setup-main-picker > header {
   flex-wrap: wrap;
-  row-gap: 4px;
+  row-gap: var(--hh-space-1);
 }
 .setup-main-picker > .account-link {
   justify-self: start;
@@ -452,7 +445,7 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
 }
 .setup-model-description {
   grid-column: 1 / -1;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   line-height: 1.5;
   color: var(--muted);
 }
@@ -463,21 +456,21 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
 .setup-main-picker header > .account-link,
 .setup-card-actions > span:first-child {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-weight: 500;
 }
 .setup-main-picker header > .account-link {
-  color: #277ac2;
+  color: var(--accent-soft-foreground);
   padding: 2px 0;
-  margin-inline-end: 12px;
+  margin-inline-end: var(--hh-space-3);
 }
 .setup-card-actions {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--hh-space-3);
 }
 .setup-model-card .setup-model-caption {
-  color: var(--ink);
+  color: var(--foreground);
   font-weight: 500;
 }
 
@@ -491,7 +484,7 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
 @media (max-width: 740px) {
   .onboarding.onboarding-agent-select:not(.setup-layout):has(.setup-progress) {
     grid-template-columns: minmax(0, 1fr);
-    padding: 56px 24px;
+    padding: 56px var(--hh-space-6);
   }
   .onboarding-agent-select:not(.setup-layout):has(.setup-progress) > .welcome-story {
     display: none;
@@ -514,13 +507,11 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
   gap: 6px;
 }
 .setup-followup .connection-state.compact {
-  padding-block: 8px;
+  padding-block: var(--hh-space-2);
 }
 
 .onboarding button.pill.primary:enabled,
 .onboarding button.pill.primary:enabled:is(:hover, :active, :focus-visible) {
-  background: var(--blue);
-  color: white;
   filter: none;
   opacity: 1;
 }
@@ -534,15 +525,15 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
 .onboarding-account-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--hh-space-3);
   flex-wrap: wrap;
 }
 .onboarding-account-actions > .cr-actions {
   margin: 0;
 }
 .harness-pick-cli-details + .onboarding-account-actions {
-  margin-block-start: 16px;
-  padding-block-start: 12px;
+  margin-block-start: var(--hh-space-4);
+  padding-block-start: var(--hh-space-3);
   border-block-start: var(--hh-divider-width) solid var(--border);
 }
 
@@ -555,8 +546,8 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 8px;
+  gap: var(--hh-space-3);
+  margin-bottom: var(--hh-space-2);
 }
 .setup-connections-heading > h2 {
   margin: 0;
@@ -564,7 +555,7 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
 .setup-connections-heading > small {
   flex: none;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--hh-font-size-xs);
   line-height: 1.4;
 }
 .setup-connections-heading .channel-home-heading {
@@ -582,45 +573,29 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
   min-height: 52px;
   padding-block: 6px;
   gap: 10px;
-  border-radius: 8px;
+  border-radius: var(--hh-radius-lg);
   background: transparent;
 }
 .setup-connections-suite .settings-list-entry:has(.settings-list-row:is(:hover, :focus-visible)) {
-  background: #f0f7ff;
+  background: var(--hover);
 }
 .setup-connections-suite .settings-list-row:is(:hover, :focus-visible) {
   background: transparent;
 }
 .setup-connections-suite .settings-list-copy strong {
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
 }
 .setup-connections-suite .settings-list-copy small {
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 1.4;
 }
 .setup-permission > div {
   min-width: 0;
 }
-.setup-permission .setup-open-settings {
-  flex-shrink: 0;
-  border: 1px solid #b8d7fa;
-  border-radius: 9px;
-  background: #edf5ff;
-  color: var(--blue);
-  padding: 7px 10px;
-  font-size: 12px;
-  font-weight: 500;
-}
-.setup-permission .setup-open-settings:enabled:is(:hover, :focus-visible) {
-  background: #dfedff;
-  border-color: var(--blue);
-  color: var(--blue);
-}
-
 /* The access cards use the panel width, without the settings page's extra gutters. */
 .setup-followup-content > .auth-title {
   flex: none;
-  margin: 0 0 8px;
+  margin: 0 0 var(--hh-space-2);
 }
 .setup-followup-content > .auth-title h2 {
   margin: 0;
@@ -638,13 +613,7 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
 
 /* The list owns its insets in both the standalone and embedded layouts. */
 .setup-followup .setup-connections-suite {
-  padding: 12px 16px;
-}
-
-.onboarding .setup-final-actions button.pill.primary[aria-busy='true'] {
-  background: var(--blue);
-  color: white;
-  opacity: 1;
+  padding: var(--hh-space-3) var(--hh-space-4);
 }
 
 /* One rounded hover surface for the entire connector, including its action. */
@@ -652,7 +621,7 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
   transition: background-color 160ms ease;
 }
 .setup-followup .setup-connections-suite .settings-list-entry:is(:hover, :focus-within) {
-  background: #f0f7ff;
+  background: var(--hover);
 }
 .setup-followup
   .setup-connections-suite
@@ -665,7 +634,7 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
 .connector-dialog .channel-detail-identity {
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr);
-  column-gap: 16px;
+  column-gap: var(--hh-space-4);
   row-gap: 6px;
   align-items: center;
 }
@@ -698,12 +667,12 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
   z-index: 11;
   display: grid;
   place-items: center;
-  background: #fcfcfc;
+  background: var(--app);
   pointer-events: none;
 }
 .setup-complete-welcome h1 {
   margin: 0;
-  color: var(--ink, #202020);
+  color: var(--foreground);
   font-size: clamp(28px, 4vw, 42px);
   font-weight: 600;
   letter-spacing: -0.025em;
@@ -713,7 +682,7 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 20px;
+  gap: var(--hh-space-5);
   text-align: center;
 }
 .setup-complete-pet {
@@ -733,8 +702,8 @@ dialog.settings-form-dialog.setup-custom-model-dialog {
 
 .restart-onboarding-link {
   align-self: center;
-  margin-top: 12px;
-  font-size: 12px;
+  margin-top: var(--hh-space-3);
+  font-size: var(--hh-font-size-sm);
   color: var(--muted);
   background: transparent;
 }

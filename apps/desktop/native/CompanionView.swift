@@ -1,9 +1,16 @@
 import AppKit
 import SwiftUI
 
-private let companionInk = Color(red: 0.17, green: 0.21, blue: 0.28)
-private let companionBlue = Color(red: 0.25, green: 0.43, blue: 0.82)
-private let companionMuted = Color(red: 0.48, green: 0.51, blue: 0.56)
+struct CompanionTheme {
+    var scheme: ColorScheme = .light
+    var accent = Color.accentColor
+    var primary = Color.accentColor
+    var primaryForeground = Color.white
+}
+
+private let companionInk = Color.primary
+private let companionMuted = Color.secondary
+private let companionSurface = Color(nsColor: .textBackgroundColor)
 
 private struct CompanionActions: View {
     @ObservedObject var model: DesktopCompanion
@@ -35,7 +42,7 @@ private struct CompanionActions: View {
         }
         .buttonStyle(.plain).font(.system(size: 15, weight: .medium))
         .foregroundStyle(companionInk).padding(.horizontal, 4)
-        .background(.white.opacity(0.98), in: Capsule())
+        .background(companionSurface.opacity(0.98), in: Capsule())
         .overlay(Capsule().strokeBorder(companionInk.opacity(0.09)))
         .shadow(color: .black.opacity(0.10), radius: 4, y: 1)
     }
@@ -63,7 +70,7 @@ struct CompanionPetView: View {
         VStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
                 ZStack {
-                    Ellipse().fill(companionBlue.opacity(hovered ? 0.06 : 0.11))
+                    Ellipse().fill(model.theme.accent.opacity(hovered ? 0.06 : 0.11))
                         .frame(width: 52, height: 7).blur(radius: 4).offset(y: 44)
                     CompanionPetArtwork(
                         pets: model.pets, state: model.spriteState, eventKey: model.spriteEventKey,
@@ -79,7 +86,7 @@ struct CompanionPetView: View {
                         .overlay(Circle().stroke(.white.opacity(0.9), lineWidth: 2))
                         .offset(x: -6, y: 9)
                 } else if model.resultCount > 0 && !hovered {
-                    Circle().fill(companionBlue).frame(width: 10, height: 10)
+                    Circle().fill(model.theme.accent).frame(width: 10, height: 10)
                         .overlay(Circle().stroke(.white, lineWidth: 2)).offset(x: -12, y: 14)
                 }
             }
@@ -108,6 +115,7 @@ struct CompanionPetView: View {
         }
         .frame(width: model.petWindowSize.width, height: model.petWindowSize.height)
         .contentShape(Rectangle())
+        .environment(\.colorScheme, model.theme.scheme)
         .onHover { pointerInside = $0 }
         .task(id: pointerInside) {
             if !pointerInside && controlsHovered {
@@ -253,18 +261,18 @@ struct CompanionSpeechView: View {
             }
             .foregroundStyle(companionInk)
             .padding(.leading, 15).padding(.trailing, 9)
-            .background(Color(white: 0.988).opacity(0.98), in: RoundedRectangle(cornerRadius: 28))
-            .overlay(RoundedRectangle(cornerRadius: 26).stroke(.white.opacity(0.85), lineWidth: 1))
+            .background(companionSurface.opacity(0.98), in: RoundedRectangle(cornerRadius: 28))
+            .overlay(RoundedRectangle(cornerRadius: 26).stroke(companionSurface.opacity(0.85), lineWidth: 1))
             .background {
                 if speech.items.count > 1 {
-                    Capsule().fill(.white.opacity(0.92)).padding(.horizontal, 12).offset(y: 6)
+                    Capsule().fill(companionSurface.opacity(0.92)).padding(.horizontal, 12).offset(y: 6)
                         .allowsHitTesting(false)
                 }
             }
             .shadow(color: .black.opacity(0.13), radius: 5, y: 2)
             .padding(.horizontal, 9).padding(.top, 6).padding(.bottom, 12)
             .frame(width: Self.size.width, height: Self.size.height)
-            .preferredColorScheme(.light)
+            .environment(\.colorScheme, model.theme.scheme)
             .onHover { model.speechHover($0) }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(DesktopLanguage.text("\(model.agentName) 的桌宠提醒", "Pet reminder from \(model.agentName)"))
@@ -277,10 +285,10 @@ struct CompanionSpeechView: View {
                 }
                 .lineLimit(1).font(.system(size: 13))
                 .padding(.horizontal, 16).frame(width: CompanionPanelView.composerSize.width, height: 56, alignment: .leading)
-                .background(Color(white: 0.988).opacity(0.98), in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.9)))
+                .background(companionSurface.opacity(0.98), in: Capsule())
+                .overlay(Capsule().strokeBorder(companionSurface.opacity(0.9)))
             }
-            .buttonStyle(.plain).preferredColorScheme(.light)
+            .buttonStyle(.plain).environment(\.colorScheme, model.theme.scheme)
             .frame(width: Self.size.width, height: Self.size.height)
         }
     }
@@ -288,6 +296,7 @@ struct CompanionSpeechView: View {
 
 private struct CompanionResultRow: View {
     let item: CompanionItem
+    let accent: Color
     let open: () -> Void
     @State private var hovered = false
 
@@ -298,12 +307,12 @@ private struct CompanionResultRow: View {
                 CompanionExcerpt(item: item, title: item.replyTitle,
                     detail: text.isEmpty ? DesktopLanguage.text("收到了新回复", "New reply") : text, lines: 3)
                 Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(hovered ? companionBlue : companionMuted)
+                    .foregroundStyle(hovered ? accent : companionMuted)
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             .frame(minHeight: 56)
-            .background(Color(white: 0.988).opacity(0.98), in: RoundedRectangle(cornerRadius: 28))
-            .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(hovered ? companionBlue.opacity(0.42) : .white.opacity(0.9)))
+            .background(companionSurface.opacity(0.98), in: RoundedRectangle(cornerRadius: 28))
+            .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(hovered ? accent.opacity(0.42) : companionSurface.opacity(0.9)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hovered = $0 }
@@ -340,7 +349,7 @@ private struct CompanionActionRow: View {
                     HStack(spacing: 4) {
                         Text(item.kind == "approval" ? DesktopLanguage.text("查看请求", "Review request") : DesktopLanguage.text("查看详情", "View details"))
                         Image(systemName: "arrow.up.right").font(.system(size: 8, weight: .medium))
-                    }.foregroundStyle(companionBlue)
+                    }.foregroundStyle(model.theme.accent)
                 }
                 Spacer()
                 if model.submittedApprovals.contains(item.key) {
@@ -349,7 +358,7 @@ private struct CompanionActionRow: View {
                     Button(model.confirming == item.key ? DesktopLanguage.text("确认中…", "Approving…") : DesktopLanguage.text("确认一次", "Approve once")) {
                         model.confirmOnce(item)
                     }
-                    .buttonStyle(.borderedProminent).controlSize(.small).tint(companionBlue)
+                    .buttonStyle(.borderedProminent).controlSize(.small).tint(model.theme.primary).foregroundStyle(model.theme.primaryForeground)
                     .disabled(model.confirming != nil || model.connection != "connected" || model.confirmationFailures.contains(item.key))
                 }
                 if item.canDismiss {
@@ -366,7 +375,7 @@ private struct CompanionActionRow: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white, in: RoundedRectangle(cornerRadius: 18))
+        .background(companionSurface, in: RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(companionInk.opacity(0.045), lineWidth: 1))
     }
 }
@@ -379,7 +388,7 @@ private struct CompanionComposer: View {
         if let error = chat.error {
             Text(error.message)
                 .font(.system(size: 11)).foregroundStyle(.brown)
-                .padding(8).background(.white, in: RoundedRectangle(cornerRadius: 10))
+                .padding(8).background(companionSurface, in: RoundedRectangle(cornerRadius: 10))
         }
         HStack(spacing: 8) {
             Menu { CompanionMenu(model: model) } label: {
@@ -405,16 +414,16 @@ private struct CompanionComposer: View {
                     ProgressView().controlSize(.small).frame(width: 24, height: 24)
                 } else {
                     Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white).frame(width: 24, height: 24)
-                        .background(chat.canSend ? companionBlue : companionBlue.opacity(0.4), in: Circle())
+                        .foregroundStyle(model.theme.primaryForeground).frame(width: 24, height: 24)
+                        .background(model.theme.primary.opacity(chat.canSend ? 1 : 0.4), in: Circle())
                 }
             }.disabled(!chat.canSend)
                 .accessibilityLabel(DesktopLanguage.text("发送到主聊", "Send to Main Chat"))
         }
         .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(companionInk)
         .padding(.horizontal, 8).frame(height: CompanionPanelView.composerSize.height)
-        .background(Color(white: 0.988), in: Capsule())
-        .overlay(Capsule().strokeBorder(.white))
+        .background(companionSurface, in: Capsule())
+        .overlay(Capsule().strokeBorder(companionSurface))
     }
 }
 
@@ -513,7 +522,7 @@ struct CompanionPanelView: View {
         .frame(width: Self.composerSize.width)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { model.sizePanel($0) }
-        .preferredColorScheme(.light)
+        .environment(\.colorScheme, model.theme.scheme)
         .onExitCommand { model.dismissPanel() }
     }
 
@@ -522,17 +531,17 @@ struct CompanionPanelView: View {
             let rows = model.panelItems
             if model.surface == .messages && !model.notificationError.isEmpty {
                 Text(model.notificationError).font(.system(size: 11)).foregroundStyle(Color.brown)
-                    .padding(8).background(.white, in: RoundedRectangle(cornerRadius: 10))
+                    .padding(8).background(companionSurface, in: RoundedRectangle(cornerRadius: 10))
             }
             if model.noticeExpired {
                 Text(DesktopLanguage.text("这条提醒已处理或已失效。", "This reminder was handled or has expired."))
                     .font(.system(size: 12)).foregroundStyle(companionMuted)
-                    .padding(12).frame(maxWidth: .infinity).background(.white, in: Capsule())
+                    .padding(12).frame(maxWidth: .infinity).background(companionSurface, in: Capsule())
             }
             if !model.noticeExpired && rows.isEmpty && (model.runningCount == 0 || model.connection != "connected") {
                 VStack(spacing: 12) {
                     Image(systemName: model.connection == "offline" ? "wifi.slash" : model.runningCount > 0 ? "ellipsis" : "leaf")
-                        .font(.system(size: 24, weight: .ultraLight)).foregroundStyle(companionBlue.opacity(0.65))
+                        .font(.system(size: 24, weight: .ultraLight)).foregroundStyle(model.theme.accent.opacity(0.65))
                     Text(model.connection == "offline" ? DesktopLanguage.text("正在尝试重新连接", "Reconnecting…") : model.connection == "signed-out" ? DesktopLanguage.text("打开主聊，登录你的账号", "Open Main Chat and sign in") : model.runningCount > 0 ? DesktopLanguage.text("正在处理 \(model.runningCount) 项工作", "Working on \(model.runningCount) tasks") : DesktopLanguage.text("此刻，没有需要操心的事", "Nothing needs your attention right now."))
                         .font(.system(size: 12)).foregroundStyle(companionInk)
                     if model.connection == "offline" {
@@ -544,13 +553,13 @@ struct CompanionPanelView: View {
                     }
                 }
                 .frame(maxWidth: .infinity).padding(14)
-                .background(.white, in: RoundedRectangle(cornerRadius: 18))
+                .background(companionSurface, in: RoundedRectangle(cornerRadius: 18))
             } else {
                 ForEach(rows.filter(\.requiresAction)) { item in
                     CompanionActionRow(item: item, model: model)
                 }
                 ForEach(rows.filter { !$0.requiresAction }.reversed().sorted { $0.timestamp > $1.timestamp }) { item in
-                    CompanionResultRow(item: item) { model.open(item) }
+                    CompanionResultRow(item: item, accent: model.theme.accent) { model.open(item) }
                 }
             }
             if model.surface == .messages, model.connection == "connected", model.runningCount > 0 {
@@ -574,12 +583,12 @@ struct CompanionPanelView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(15)
-                .background(.white, in: RoundedRectangle(cornerRadius: 18))
+                .background(companionSurface, in: RoundedRectangle(cornerRadius: 18))
             }
             if model.surface == .messages && model.resultCount > 0 {
                 Button(DesktopLanguage.text("标为已读", "Mark as read")) { model.markResultsRead() }
                     .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(companionInk)
-                    .padding(.horizontal, 12).padding(.vertical, 6).background(.white, in: Capsule())
+                    .padding(.horizontal, 12).padding(.vertical, 6).background(companionSurface, in: Capsule())
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }

@@ -11,13 +11,13 @@ dialog.connection-flow-dialog > .detail-panel {
   height: auto;
   min-height: 0;
   max-height: calc(var(--hh-dialog-available-height) - var(--hh-overlay-border-width) * 2);
-  padding: 20px 24px 24px;
+  padding: var(--hh-space-5) var(--hh-space-6) var(--hh-space-6);
   overflow: hidden;
 }
 
 dialog.connection-flow-dialog .detail-head {
   flex: none;
-  gap: 12px;
+  gap: var(--hh-space-3);
   margin: 0;
 }
 
@@ -30,9 +30,9 @@ dialog.connection-flow-dialog > .detail-panel > .connection-state {
   flex: 0 1 auto;
   justify-content: flex-start;
   min-height: 0;
-  gap: 16px;
+  gap: var(--hh-space-4);
   margin: 0;
-  padding: 20px 0 0;
+  padding: var(--hh-space-5) 0 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -49,20 +49,20 @@ dialog.connection-flow-dialog .connection-state-copy {
 }
 
 dialog.connection-flow-dialog .connection-state-copy h2 {
-  font-size: 20px;
+  font-size: var(--text-xl);
   line-height: 1.35;
 }
 
 dialog.connection-flow-dialog .connection-state-copy p {
   margin-top: 6px;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   line-height: 1.55;
 }
 
 dialog.connection-flow-dialog .connection-state-actions {
   width: 100%;
   min-width: 0;
-  margin-top: 4px;
+  margin-top: var(--hh-space-1);
 }
 
 dialog.connection-flow-dialog .connection-state-actions :is(.pill, .channel-connect) {
@@ -76,6 +76,6 @@ dialog.connection-flow-dialog .connection-state-actions :is(.pill, .channel-conn
 
 @media (max-width: 480px) {
   dialog.connection-flow-dialog > .detail-panel {
-    padding: 16px 20px 20px;
+    padding: var(--hh-space-4) var(--hh-space-5) var(--hh-space-5);
   }
 }

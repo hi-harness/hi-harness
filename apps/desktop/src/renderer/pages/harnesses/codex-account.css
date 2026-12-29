@@ -1,6 +1,6 @@
 .cr-drawer .channel-detail-identity {
   margin: 2px 0 18px;
-  gap: 12px;
+  gap: var(--hh-space-3);
 }
 .cr-drawer .channel-detail-identity .channel-logo {
   width: 44px;
@@ -26,7 +26,7 @@
 .cr-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--hh-space-2);
 }
 .cr-groups .cr-row {
   flex-wrap: wrap;
@@ -53,7 +53,7 @@
 }
 .cr-cli-picker {
   min-width: 0;
-  padding-block: 8px 12px;
+  padding-block: var(--hh-space-2) var(--hh-space-3);
 }
 .cr-cli-picker [data-slot='select-value'] {
   overflow: hidden;
@@ -69,17 +69,17 @@
 }
 .cr-groups .cr-copy h3 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   font-weight: 600;
 }
 .cr-groups p {
   margin: 5px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 1.5;
 }
 .cr-prompt strong {
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   font-weight: 550;
 }
 .cr-prompt {
@@ -93,8 +93,8 @@
   margin-top: 10px;
 }
 .cr-groups .cr-prompt {
-  margin-top: 12px;
-  padding: 12px 0 0;
+  margin-top: var(--hh-space-3);
+  padding: var(--hh-space-3) 0 0;
   border-top: var(--hh-divider-width) solid var(--settings-divider);
   border-radius: 0;
   background: transparent;
@@ -120,9 +120,9 @@
   min-width: 0;
   min-height: 44px;
   justify-content: space-between;
-  padding-inline: 8px;
+  padding-inline: var(--hh-space-2);
   color: var(--foreground);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   font-weight: 500;
   text-align: start;
 }
@@ -139,7 +139,7 @@
 }
 .cr-groups .cr-catalog,
 .cr-advanced > [data-slot='disclosure-heading'] {
-  margin-block: 4px;
+  margin-block: var(--hh-space-1);
 }
 .cr-account-group:has(.cr-catalog) .cr-section {
   border-bottom: var(--hh-divider-width) solid var(--settings-divider);
@@ -154,15 +154,15 @@
   transform: rotate(-90deg);
 }
 .cr-path {
-  padding-block: 12px;
+  padding-block: var(--hh-space-3);
   border-top: var(--hh-divider-width) solid var(--settings-divider);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
 }
 .cr-path code {
   display: block;
-  margin-top: 4px;
+  margin-top: var(--hh-space-1);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   overflow-wrap: anywhere;
 }
 dialog.cr-model-dialog {
@@ -174,7 +174,7 @@ dialog.cr-model-dialog {
 .cr-model-dialog .settings-form-body {
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
-  gap: 12px;
+  gap: var(--hh-space-3);
 }
 .cr-model-dialog .cr-model-results {
   overflow: auto;
@@ -183,16 +183,16 @@ dialog.cr-model-dialog {
   scrollbar-gutter: stable;
 }
 .cr-model-dialog .runtime-model-group > .runtime-model-source {
-  font-size: 12px;
-  padding-block-end: 4px;
+  font-size: var(--hh-font-size-sm);
+  padding-block-end: var(--hh-space-1);
 }
 .cr-model-dialog .runtime-model-item {
   min-height: 46px;
-  padding-block: 8px;
+  padding-block: var(--hh-space-2);
 }
 .cr-model-dialog .runtime-model-item + .runtime-model-item {
   border-top-style: solid;
-  border-color: var(--line);
+  border-color: var(--border);
 }
 .runtime-model-levels {
   display: flex;
@@ -200,7 +200,7 @@ dialog.cr-model-dialog {
   align-items: center;
   gap: 3px 14px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   margin-top: 3px;
 }
 .runtime-model-levels [aria-current] {
@@ -209,28 +209,22 @@ dialog.cr-model-dialog {
 }
 .cr-gemini-method {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
 }
 .cr-gemini-form {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-bottom: 12px;
+  padding-bottom: var(--hh-space-3);
 }
 .cr-gemini-form .settings-key-link {
   margin-inline-end: auto;
-  font-size: 12px;
-  color: var(--muted);
-}
-.cr-gemini-form .settings-key-link:hover {
-  color: var(--foreground);
-  text-decoration: underline;
 }
 .cr-gemini-form .cr-gemini-key-guide {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 1.5;
-  color: var(--muted-foreground);
+  color: var(--muted);
 }
 .cr-gemini-form .cr-actions {
   margin-top: 0;
@@ -238,7 +232,7 @@ dialog.cr-model-dialog {
 .cr-kimi-guidance {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--hh-space-2);
 }
 .cr-kimi-guidance p {
   margin: 0;
@@ -248,24 +242,24 @@ dialog.cr-model-dialog {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--hh-space-2);
 }
 .cr-kimi-pending {
-  font-size: 12px;
-  color: var(--muted-foreground);
+  font-size: var(--hh-font-size-sm);
+  color: var(--muted);
 }
 .cr-kimi-region {
   align-items: center;
-  gap: 8px;
+  gap: var(--hh-space-2);
 }
 .cr-kimi-region-label {
-  font-size: 12px;
-  color: var(--muted-foreground);
+  font-size: var(--hh-font-size-sm);
+  color: var(--muted);
 }
 .cr-kimi-device {
   display: grid;
   gap: 6px;
-  padding: 10px 12px;
+  padding: 10px var(--hh-space-3);
   border: 1px solid var(--border);
   border-radius: 10px;
 }
@@ -278,14 +272,14 @@ dialog.cr-model-dialog {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 12px;
-  color: var(--muted-foreground);
+  font-size: var(--hh-font-size-sm);
+  color: var(--muted);
 }
 .cr-kimi-command .cli-code {
   flex: 1 1 10rem;
 }
 .cr-kimi-guidance a {
-  color: var(--accent);
+  color: var(--accent-soft-foreground);
   text-decoration: underline;
   text-underline-offset: 2px;
 }

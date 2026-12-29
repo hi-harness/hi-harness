@@ -12,20 +12,20 @@
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 20px;
   cursor: var(--cursor-interactive);
 }
 
 .recalled-memories-toggle:hover {
-  color: var(--ink);
+  color: var(--foreground);
 }
 
 .recalled-memories-toggle:focus-visible,
 .recalled-memory-button:focus-visible {
   outline: 1px solid var(--muted);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--hh-radius-sm);
 }
 
 .recalled-memories-toggle svg {
@@ -45,9 +45,9 @@
 
 .recalled-memories-list {
   list-style: none;
-  margin: 4px 0 0;
-  padding: 1px 0 1px 8px;
-  border-left: var(--hh-divider-width) solid var(--line);
+  margin: var(--hh-space-1) 0 0;
+  padding: 1px 0 1px var(--hh-space-2);
+  border-left: var(--hh-divider-width) solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -62,7 +62,7 @@
   grid-template-columns: minmax(0, 1fr);
   width: 100%;
   padding: 2px 5px;
-  border-radius: 6px;
+  border-radius: var(--hh-radius-md);
   border: 0;
   background: transparent;
   color: inherit;
@@ -94,11 +94,11 @@
 .recalled-memory-meta {
   flex: 0 0 auto;
   max-width: 100%;
-  gap: 4px;
+  gap: var(--hh-space-1);
   overflow: hidden;
   white-space: nowrap;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--hh-font-size-xs);
   line-height: 16px;
 }
 
@@ -118,8 +118,8 @@
 
 .recalled-memory-title {
   min-width: 0;
-  color: var(--ink);
-  font-size: 12px;
+  color: var(--foreground);
+  font-size: var(--hh-font-size-sm);
   font-weight: 550;
   line-height: 18px;
   overflow: hidden;
@@ -131,7 +131,7 @@
   grid-column: 1;
   min-width: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 17px;
   display: -webkit-box;
   -webkit-line-clamp: 2;

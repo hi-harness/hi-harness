@@ -1,14 +1,14 @@
 import {
   desktopAccent,
+  desktopAccentColor,
   desktopAccents,
-  type DesktopAccent,
   systemMode,
   subscribeAppearance,
 } from './themes/preferences.js';
 import { resolveTheme, type HhTheme } from '@hi-harness/design-tokens';
 import { applyThemeAssets, selected, selectedMode } from './themes/desktop-theme.js';
 import { useSyncExternalStore } from 'react';
-import { applyDesktopTheme } from './theme-style.js';
+import { applyDesktopTheme, syncWindowTheme } from './theme-style.js';
 
 export type DesktopColorMode = 'light' | 'dark';
 export const workbenchColorModeRequest = 'hh-workbench-color-mode-request';
@@ -38,51 +38,25 @@ export function applyDesktopColorMode(
   root.classList.toggle('light', mode === 'light');
   root.dataset.theme = mode === 'dark' ? 'dark' : 'default';
   root.style.colorScheme = mode;
-  applyDesktopTheme(theme, target);
+  const backdrop = applyDesktopTheme(theme, target);
   applyThemeAssets(mode, selected(), target);
-  if (!root.dataset.desktopAccent || root.dataset.desktopAccent === 'theme') {
-    if (theme.colors.blue.startsWith('#'))
-      root.style.setProperty('--accent-foreground', theme.colors['hh-primary-foreground']);
-    else root.style.removeProperty('--accent-foreground');
+  const accent = desktopAccent(selected().theme.appearance?.accent);
+  root.style.setProperty('--accent', desktopAccentColor(accent, theme.colors.blue));
+  if (accent !== 'theme') {
+    const [, foreground] = desktopAccents[accent];
+    root.style.setProperty('--accent-foreground', `var(--${foreground})`);
+    root.style.setProperty('--hh-primary-background', 'var(--accent)');
+    root.style.setProperty('--hh-primary-border', 'var(--accent)');
+    root.style.setProperty('--hh-primary-foreground', 'var(--accent-foreground)');
   }
-  const themeAccent = root.style.getPropertyValue('--accent') || 'var(--desktop-preset-blue)';
-  root.style.setProperty('--accent', `var(--desktop-accent-color, ${themeAccent})`);
   root.style.setProperty('--blue', 'var(--accent)');
-  for (const [property, override] of [
-    ['hh-primary-background', 'color'],
-    ['hh-primary-border', 'color'],
-    ['hh-primary-foreground', 'foreground'],
-  ] as const) {
-    root.style.setProperty(
-      `--${property}`,
-      `var(--desktop-accent-${override}, ${theme.colors[property]})`,
-    );
-  }
+  syncWindowTheme(target, mode === 'dark', backdrop);
   if (changed) target.dispatchEvent(new Event(colorModeChange));
-}
-
-function applyDesktopAccent(accent: DesktopAccent) {
-  const root = document.documentElement;
-  root.dataset.desktopAccent = accent;
-  const [color, foreground] = desktopAccents[accent];
-  if (accent === 'theme') {
-    root.style.removeProperty('--desktop-accent-color');
-    root.style.removeProperty('--desktop-accent-foreground');
-    root.style.removeProperty('--accent-foreground');
-  } else {
-    root.style.setProperty('--desktop-accent-color', `var(--${color})`);
-    root.style.setProperty('--desktop-accent-foreground', `var(--${foreground})`);
-    root.style.setProperty('--accent-foreground', 'var(--desktop-accent-foreground)');
-  }
-  document.dispatchEvent(new Event(colorModeChange));
 }
 
 export function initializeDesktopColorMode() {
   const render = () => {
     const mode = selectedMode();
-    const skin = selected();
-    const accent = skin.theme.appearance?.accent;
-    applyDesktopAccent(desktopAccent(accent));
     applyDesktopColorMode(mode === 'system' ? systemMode() : mode);
   };
   subscribeAppearance(render);

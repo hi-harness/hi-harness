@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import type { HhTheme } from '@hi-harness/design-tokens';
+import { themeColorKey, type HhTheme } from '@hi-harness/design-tokens';
 import { desktopLanguage } from '../renderer/i18n/locale.js';
 import type { WorkbenchMode } from './style-workbench-mode.js';
 import './style-workbench-colors.css';
@@ -8,8 +8,7 @@ type Localized = readonly [string, string];
 type ColorSample = {
   name: Localized;
   property: string;
-  edit?: string;
-  darkEdit?: string | null;
+  edit?: keyof HhTheme['colors'];
   kind?: 'text' | 'selected-text' | 'user-message' | 'field' | 'line';
 };
 
@@ -17,14 +16,13 @@ const groups: { name: Localized; samples: ColorSample[] }[] = [
   {
     name: ['底座', 'Surfaces'],
     samples: [
-      { name: ['主体', 'Content'], property: 'app', edit: 'app', darkEdit: 'app-dark' },
+      { name: ['主体', 'Content'], property: 'app', edit: 'app' },
       {
         name: ['导航', 'Navigation'],
         property: 'navigation',
         edit: 'navigation',
-        darkEdit: 'navigation-dark',
       },
-      { name: ['字段', 'Field'], property: 'field', edit: 'field', darkEdit: null, kind: 'field' },
+      { name: ['字段', 'Field'], property: 'field', edit: 'field', kind: 'field' },
       { name: ['浮层', 'Overlay'], property: 'overlay' },
     ],
   },
@@ -35,14 +33,12 @@ const groups: { name: Localized; samples: ColorSample[] }[] = [
         name: ['默认文字', 'Default text'],
         property: 'ink',
         edit: 'ink',
-        darkEdit: 'ink-dark',
         kind: 'text',
       },
       {
         name: ['选中文字', 'Selected text'],
         property: 'ink-selected',
         edit: 'ink-selected',
-        darkEdit: 'ink-selected-dark',
         kind: 'selected-text',
       },
       { name: ['次级文字', 'Secondary text'], property: 'muted', edit: 'muted', kind: 'text' },
@@ -55,13 +51,11 @@ const groups: { name: Localized; samples: ColorSample[] }[] = [
         name: ['助手消息', 'Assistant message'],
         property: 'bubble',
         edit: 'bubble',
-        darkEdit: 'bubble-dark',
       },
       {
         name: ['用户消息', 'User message'],
         property: 'user',
         edit: 'user',
-        darkEdit: 'user-dark',
         kind: 'user-message',
       },
     ],
@@ -133,7 +127,7 @@ function ColorSwatch({
   english: boolean;
 }) {
   const name = sample.name[english ? 1 : 0];
-  const edit = mode === 'dark' && sample.darkEdit !== undefined ? sample.darkEdit : sample.edit;
+  const edit = sample.edit && themeColorKey(sample.edit, mode);
   const style = { '--wb-cf-color': `var(--${sample.property})` } as CSSProperties;
   const content = (
     <span className="wb-cf-checker">
@@ -225,9 +219,8 @@ function InteractionSamples({ english }: { english: boolean }) {
 
 export function ColorFoundations({ theme, mode }: { theme: HhTheme; mode: WorkbenchMode }) {
   const english = desktopLanguage() === 'en';
-  const contentColor = mode === 'dark' ? theme.colors['app-dark'] : theme.colors.app;
-  const navigationColor =
-    mode === 'dark' ? theme.colors['navigation-dark'] : theme.colors.navigation;
+  const contentColor = theme.colors[themeColorKey('app', mode)];
+  const navigationColor = theme.colors[themeColorKey('navigation', mode)];
   return (
     <div className="wb-color-foundations">
       <p className="wb-cf-intro">

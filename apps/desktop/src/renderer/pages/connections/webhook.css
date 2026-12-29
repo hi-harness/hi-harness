@@ -1,13 +1,13 @@
 dialog.webhook-dialog .settings-form-body {
   grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-  padding-block-start: 12px;
+  gap: var(--hh-space-5);
+  padding-block-start: var(--hh-space-3);
 }
 
 .webhook-line {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--hh-space-3);
   min-width: 0;
 }
 
@@ -23,13 +23,13 @@ dialog.webhook-dialog .settings-form-body {
   gap: 2px;
   min-width: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
 }
 
 .webhook-title strong {
-  font-size: 18px;
+  font-size: var(--text-lg);
   font-weight: 600;
-  color: var(--ink);
+  color: var(--foreground);
   overflow-wrap: anywhere;
 }
 
@@ -48,7 +48,7 @@ dialog.webhook-dialog .settings-form-body {
 
 .webhook-line button:not(.icon-button):hover,
 .webhook-dialog summary:hover {
-  color: var(--ink);
+  color: var(--foreground);
 }
 
 .webhook-line .webhook-disconnect:not(.icon-button):hover {
@@ -66,8 +66,8 @@ dialog.webhook-dialog .settings-form-body {
 
 .webhook-dialog .request-original {
   margin-top: 10px;
-  padding: 12px;
-  font-size: 12px;
+  padding: var(--hh-space-3);
+  font-size: var(--hh-font-size-sm);
 }
 
 .webhook-source {
@@ -76,20 +76,20 @@ dialog.webhook-dialog .settings-form-body {
   align-items: center;
   min-width: 0;
   overflow-wrap: anywhere;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   font-weight: 500;
-  color: var(--ink);
+  color: var(--foreground);
 }
 
 .webhook-source img {
   width: 20px;
   height: 20px;
-  border-radius: 4px;
+  border-radius: var(--hh-radius-sm);
 }
 
 .webhook-json {
   min-width: 0;
-  margin-block: 12px;
+  margin-block: var(--hh-space-3);
 }
 
 .webhook-json button[aria-expanded] {
@@ -109,6 +109,6 @@ dialog.webhook-dialog .settings-form-body {
 
 .webhook-json .request-original {
   margin-top: 10px;
-  padding: 12px;
+  padding: var(--hh-space-3);
   user-select: text;
 }

@@ -3,7 +3,7 @@ import { desktopLanguage } from '../renderer/i18n/locale.js';
 import { previewTheme } from '../renderer/app/themes/desktop-theme.js';
 import { releaseImages, type Skin } from '../renderer/app/themes/catalog.js';
 import { standard, themeSchema, resolveTheme } from '../renderer/app/themes/theme.js';
-import { hhTheme, type HhTheme } from '@hi-harness/design-tokens';
+import { darkThemeColors, hhTheme, themeColorKey, type HhTheme } from '@hi-harness/design-tokens';
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { wbText } from './style-workbench-copy.js';
 import {
@@ -16,14 +16,39 @@ import {
 
 type ThemeSnapshot = { theme: HhTheme; revision: string; canSave: boolean; source: string };
 
-export function applyWorkbenchTheme(theme: HhTheme, mode: WorkbenchMode) {
-  applyWorkbenchMode(mode, theme);
+type ThemeEdits = Partial<Record<WorkbenchMode, HhTheme>>;
+
+export function workbenchManifest(
+  base: HhTheme,
+  saved: HhTheme,
+  plugin?: Skin['theme'],
+  edits: ThemeEdits = {},
+) {
+  const manifest = structuredClone(plugin ?? standard);
+  // Resolve shared keys before an edit can change their meaning in the other palette.
+  if (manifest.dark?.tokens?.colors) manifest.dark.tokens.colors = darkThemeColors(manifest);
+  for (const mode of ['light', 'dark'] as const) {
+    const next = plugin ? edits[mode] : base;
+    if (!next) continue;
+    const original = plugin ? resolveTheme(plugin, mode, base) : saved;
+    const section = (manifest[mode] ??= {});
+    const tokens = (section.tokens ??= {});
+    for (const name of Object.keys(next.colors) as (keyof HhTheme['colors'])[]) {
+      if (name.endsWith('-dark')) continue;
+      const key = themeColorKey(name, mode);
+      if (next.colors[key] !== original.colors[key]) (tokens.colors ??= {})[key] = next.colors[key];
+    }
+    for (const [name, value] of Object.entries(next.metrics)) {
+      if (value !== Reflect.get(original.metrics, name)) (tokens.metrics ??= {})[name] = value;
+    }
+  }
+  return themeSchema.parse(manifest);
 }
 
 export function useWorkbenchTheme() {
   const [mode, setModeState] = useState<WorkbenchMode>(readWorkbenchMode);
   const [plugin, setPlugin] = useState<Skin>();
-  const [edits, setEdits] = useState<Partial<Record<WorkbenchMode, HhTheme>>>({});
+  const [edits, setEdits] = useState<ThemeEdits>({});
   const [base, setTheme] = useState<HhTheme>(() => structuredClone(hhTheme));
   const theme = useMemo(
     () => edits[mode] ?? (plugin ? resolveTheme(plugin.theme, mode, base) : base),
@@ -60,7 +85,7 @@ export function useWorkbenchTheme() {
   }, [reload]);
   useLayoutEffect(() => {
     previewTheme(plugin);
-    applyWorkbenchTheme(theme, mode);
+    applyWorkbenchMode(mode, theme);
   }, [theme, mode, plugin]);
   useLayoutEffect(
     () => () => {
@@ -158,21 +183,8 @@ export function useWorkbenchTheme() {
     async exportPackage() {
       try {
         const { downloadSkin } = await import('../renderer/app/themes/archive.js');
-        const manifest = structuredClone(plugin?.theme ?? standard);
-        for (const key of ['light', 'dark'] as const) {
-          const next = plugin ? edits[key] : base;
-          if (!next) continue;
-          const original = plugin ? resolveTheme(plugin.theme, key, base) : saved;
-          const section = (manifest[key] ??= {});
-          const tokens = (section.tokens ??= {});
-          for (const group of ['colors', 'metrics'] as const) {
-            const diff = (tokens[group] ??= {});
-            for (const [name, value] of Object.entries(next[group])) {
-              if (value !== Reflect.get(original[group], name)) diff[name] = value;
-            }
-          }
-        }
-        await downloadSkin({ theme: themeSchema.parse(manifest), files: plugin?.files ?? {} });
+        const theme = workbenchManifest(base, saved, plugin?.theme, edits);
+        await downloadSkin({ theme, files: plugin?.files ?? {} });
         setError('');
       } catch {
         setError(wbText('invalid'));

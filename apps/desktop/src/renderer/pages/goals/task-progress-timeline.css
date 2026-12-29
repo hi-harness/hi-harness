@@ -14,18 +14,18 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
 
 /* Task list in the goal view. */
 .goal-detail-tasks {
-  margin-block-end: 24px;
-  padding-block-end: 20px;
-  border-bottom: var(--hh-divider-width) solid var(--line);
+  margin-block-end: var(--hh-space-6);
+  padding-block-end: var(--hh-space-5);
+  border-bottom: var(--hh-divider-width) solid var(--border);
 }
 
 .goal-detail-tasks .goal-section-heading {
-  margin-block-end: 12px;
+  margin-block-end: var(--hh-space-3);
 }
 
 .goal-detail-tasks .goal-section-heading h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--hh-font-size-lg);
 }
 
 .goal-detail-task-list {
@@ -33,15 +33,15 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 8px;
+  gap: var(--hh-space-2);
 }
 
 .goal-task-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--hh-space-3);
   width: 100%;
-  padding: 12px 14px;
+  padding: var(--hh-space-3) 14px;
   border-radius: var(--hh-control-radius);
   text-align: start;
   cursor: pointer;
@@ -51,19 +51,19 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 4px;
+  gap: var(--hh-space-1);
 }
 
 .goal-task-row-top {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--hh-space-2);
   min-width: 0;
 }
 
 .goal-task-row-title {
   color: var(--foreground);
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   font-weight: 500;
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -98,7 +98,7 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: var(--hh-space-2) var(--hh-space-3);
   min-width: 0;
 }
 
@@ -106,7 +106,7 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--hh-space-2);
   min-width: 0;
 }
 
@@ -114,7 +114,7 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
   display: inline-flex;
   align-items: center;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 1.4;
 }
 
@@ -137,7 +137,7 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
 
 .goal-task-inline-created {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
   margin-block-start: -6px;
@@ -145,15 +145,15 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
 
 .goal-task-definition {
   padding-block-end: 18px;
-  border-bottom: var(--hh-divider-width) solid var(--line);
+  border-bottom: var(--hh-divider-width) solid var(--border);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
 
 .goal-task-definition h4 {
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   color: var(--muted);
-  margin: 12px 0 5px;
+  margin: var(--hh-space-3) 0 5px;
   font-weight: 500;
 }
 
@@ -190,7 +190,7 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
 
 .goal-task-history-section .goal-section-heading h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--hh-font-size-lg);
 }
 
 .task-timeline-body {
@@ -208,7 +208,7 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
 }
 
 .task-timeline-empty {
-  padding-block: 24px 12px;
+  padding-block: var(--hh-space-6) var(--hh-space-3);
 }
 
 .task-timeline-list {
@@ -218,7 +218,7 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
 }
 .task-timeline-entry {
   position: relative;
-  padding: 0 0 20px 20px;
+  padding: 0 0 var(--hh-space-5) var(--hh-space-5);
   overflow-wrap: anywhere;
 }
 .task-timeline-entry:last-child {
@@ -234,14 +234,14 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
   background: var(--muted);
 }
 .task-timeline-entry:first-child::before {
-  background: var(--blue);
+  background: var(--accent);
 }
 .task-timeline-entry:not(:last-child)::after {
   content: '';
   position: absolute;
   inset: 17px auto -2px 4px;
   width: 1px;
-  background: var(--line);
+  background: var(--border);
 }
 .task-timeline-entry .progress-row {
   display: block;
@@ -252,7 +252,7 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
   flex-direction: row;
   align-items: center;
   gap: 9px;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 20px;
 }
 .task-timeline-entry .progress-open {
@@ -260,7 +260,7 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
   margin-top: 5px;
 }
 .task-timeline-entry .progress-open strong {
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   font-weight: 550;
   line-height: 1.55;
 }
@@ -269,7 +269,7 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   line-height: 1.65;
   color: var(--muted);
   margin-top: 3px;
@@ -277,7 +277,7 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
 .task-timeline-entry .progress-open .progress-cover {
   max-width: min(175px, 100%);
   margin-top: 9px;
-  border-radius: 8px;
+  border-radius: var(--hh-radius-lg);
 }
 .task-timeline-entry .progress-cover img {
   max-height: 98px;
@@ -290,7 +290,7 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
 .goal-legacy-section {
   margin-block-start: 18px;
   padding-block-start: 14px;
-  border-top: var(--hh-divider-width) solid var(--line);
+  border-top: var(--hh-divider-width) solid var(--border);
   display: grid;
   gap: 10px;
 }
@@ -309,22 +309,22 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
 .goal-legacy-badge {
   display: inline-flex;
   align-items: center;
-  margin-inline-start: 8px;
+  margin-inline-start: var(--hh-space-2);
   padding: 1px 6px;
   border-radius: 999px;
   border: var(--hh-card-border-width) solid var(--border);
   background: var(--surface-secondary);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--hh-font-size-xs);
   font-weight: 500;
   line-height: 1.4;
   vertical-align: middle;
 }
 
 .goal-scope-notice {
-  margin: 0 0 12px;
-  padding: 8px 12px;
-  border-radius: 8px;
+  margin: 0 0 var(--hh-space-3);
+  padding: var(--hh-space-2) var(--hh-space-3);
+  border-radius: var(--hh-radius-lg);
   border: var(--hh-card-border-width) solid var(--border);
   background: var(--surface-secondary);
   color: var(--muted);
@@ -350,7 +350,7 @@ dialog.drawer.prd-dialog.goal-detail-dialog[open] {
   border-radius: 50%;
   background: var(--default);
   color: var(--foreground);
-  font-size: 11px;
+  font-size: var(--hh-font-size-xs);
 }
 .task-owner svg {
   width: 13px;
@@ -362,17 +362,17 @@ button.goal-task-inline-goal:hover {
 
 .item-history {
   margin: 21px 0 0;
-  padding: 17px 0 12px;
-  border-top: var(--hh-divider-width) solid var(--line);
+  padding: 17px 0 var(--hh-space-3);
+  border-top: var(--hh-divider-width) solid var(--border);
 }
 .item-history > h4 {
   margin: 0 0 13px;
-  font-size: 15px;
-  color: var(--ink);
+  font-size: var(--hh-font-size-lg);
+  color: var(--foreground);
   font-weight: 620;
   line-height: 1.55;
 }
 .item-history .task-timeline-status {
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   color: var(--muted);
 }

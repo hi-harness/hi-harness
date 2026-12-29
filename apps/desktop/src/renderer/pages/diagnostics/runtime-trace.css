@@ -1,24 +1,24 @@
 .runtime-trace-hint,
 .runtime-trace-id {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
 }
 .runtime-trace-group {
-  margin-top: 16px;
-  border-top: var(--hh-divider-width) solid var(--line);
-  padding-top: 12px;
+  margin-top: var(--hh-space-4);
+  border-top: var(--hh-divider-width) solid var(--border);
+  padding-top: var(--hh-space-3);
 }
 .runtime-trace-group > summary {
   cursor: var(--cursor-interactive);
-  padding: 6px 8px;
+  padding: 6px var(--hh-space-2);
   border-radius: 9px;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
 }
 .runtime-trace-group > summary:is(:hover, :focus-visible) {
   background: var(--list-row-hover);
 }
 .runtime-trace-group summary > span + span {
-  margin-left: 16px;
+  margin-left: var(--hh-space-4);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -29,7 +29,7 @@
   width: 100%;
   table-layout: fixed;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
 }
 .runtime-trace-table th {
   text-align: left;
@@ -44,8 +44,8 @@
 }
 .runtime-trace-table td,
 .runtime-trace-table th {
-  padding: 8px 4px;
-  border-bottom: var(--hh-divider-width) solid var(--line);
+  padding: var(--hh-space-2) var(--hh-space-1);
+  border-bottom: var(--hh-divider-width) solid var(--border);
 }
 .runtime-trace-table tr:hover,
 .runtime-trace-table tr:focus-visible {
@@ -72,7 +72,7 @@
   min-width: 1px;
   height: 100%;
   border-radius: 2px;
-  background: var(--blue);
+  background: var(--accent);
 }
 .runtime-trace-error {
   color: var(--danger);
@@ -82,14 +82,14 @@
 }
 .runtime-trace-controls {
   display: flex;
-  gap: 4px;
+  gap: var(--hh-space-1);
 }
 .runtime-trace-controls button {
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   background: transparent;
   color: inherit;
   padding: 5px 10px;
-  border-radius: 4px;
+  border-radius: var(--hh-radius-sm);
   cursor: var(--cursor-interactive);
 }
 .runtime-trace-controls button[aria-pressed='true'] {
