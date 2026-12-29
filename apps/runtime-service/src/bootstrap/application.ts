@@ -52,12 +52,14 @@ import {
   codexRecallProvider,
   createChatMemoryAssessor,
 } from './memory/memory-recall-decision.js';
+import type { LocalRecall } from './memory/graph-evidence.js';
 import type { MemoryContextAssessor } from './memory/memory-context.js';
 import { createDecisionModelSettings } from './decisions/decision-settings.js';
 import { createManagedThemes, createManagedPets } from '@hi-harness/plugin-sdk';
 import { join, resolve } from 'node:path';
 import { createSessionReferenceService } from '@hi-harness/context';
 import {
+  type GraphEvidenceCandidates,
   createMemoryService,
   createRecentMemoryService,
   createEmbeddingProvider,
@@ -109,6 +111,7 @@ import {
   memorySourceTimeInZone,
   parseMemoryGenerationOutput,
   type MemoryModel,
+  type MemoryDocument,
   type MemoryGenerationModelRef,
   type MemoryGenerationProfileModel,
 } from '@hi-harness/memory/generation';
@@ -161,7 +164,6 @@ import {
   type BackgroundAdmission,
   type HarnessInstallationStatus,
   type DataScope,
-  type PromptMemoryRecall,
   type RequestContext,
   type AccountRequestContext,
   type AccountView,
@@ -1058,9 +1060,7 @@ async function startWithProvider(
         context: RequestContext,
         input: ConversationCompileInput,
         eventQuery?: string,
-      ) => Promise<
-        { recall: PromptMemoryRecall; residentMemory?: ResidentMemorySnapshot } | undefined
-      >)
+      ) => Promise<{ recall: LocalRecall; residentMemory?: ResidentMemorySnapshot } | undefined>)
     | undefined;
   let scopedPreferenceRules:
     | ((context: RequestContext, text: string) => Promise<readonly { content: string }[]>)
@@ -2657,22 +2657,36 @@ async function startWithProvider(
           : 0;
         const recallLimit = Math.min(50, 5 + residentCount);
         const maxContentChars = Math.min(20_000, 4_000 + residentCount * 400);
-        const result = await publishedMemoryStore.recall(context, {
-          query,
-          // Keep verbatim evidence out of automatic recall, including the RRF fallback.
-          filter: { excludeSourceKinds: ['original'] },
-          ...(recent ? { context: recent } : {}),
-          mode,
-          // Foreground recall ranks already extracted facts without waiting on the graph model.
-          ...(mode === 'hybrid' ? { includeGraph: 'stored' as const } : {}),
-          topK: recallLimit,
-          rerank: false,
-          maxContentChars,
-          now: memorySourceTimeInZone(input.trigger.createdAt, hostTimezone()),
-        });
+        let graph: GraphEvidenceCandidates | undefined;
+        const result = await publishedMemoryStore.recall(
+          context,
+          {
+            query,
+            // Keep verbatim evidence out of automatic recall, including the RRF fallback.
+            filter: { excludeSourceKinds: ['original'] },
+            ...(recent ? { context: recent } : {}),
+            mode,
+            // Foreground recall ranks already extracted facts without waiting on the graph model.
+            ...(mode === 'hybrid' ? { includeGraph: 'stored' as const } : {}),
+            topK: recallLimit,
+            rerank: false,
+            maxContentChars,
+            now: memorySourceTimeInZone(input.trigger.createdAt, hostTimezone()),
+          },
+          (candidates) => {
+            graph = candidates;
+          },
+        );
         const items = projection
           ? await projection.filterForConversation(context, result.items, input.conversation)
           : result.items;
+        const documents = new Map<string, MemoryDocument>();
+        const sources =
+          graph && projection
+            ? await projection.filterForConversation(context, graph.sources, input.conversation, {
+                onVisibleDocument: (id, doc) => documents.set(id, doc),
+              })
+            : graph?.sources;
         const reason =
           mode === 'hybrid'
             ? Object.values(result.channels).find(
@@ -2685,6 +2699,28 @@ async function startWithProvider(
             source: 'pa',
             partial: result.partial,
             ...(reason ? { reason } : {}),
+            ...(graph && sources?.length ? { graph: { ...graph, sources, maxContentChars } } : {}),
+            ...(documents.size &&
+            (input.conversation.purpose ?? 'main') === 'main' &&
+            !input.conversation.goalId
+              ? {
+                  documents,
+                  targetConversationId: input.conversation.conversationId,
+                  readMessage: async (conversationId: string, messageId: string) => {
+                    try {
+                      return await conversations.snapshot(context, conversationId, {
+                        messageId,
+                        includeRunDetails: false,
+                      });
+                    } catch (error) {
+                      log.error('memory_recall.source_unavailable', {
+                        code: error instanceof ApplicationError ? error.code : 'unavailable',
+                      });
+                      return { messages: [], conversations: [] };
+                    }
+                  },
+                }
+              : {}),
             items: items.map((item) => {
               const occurredAt = item.source.factOccurredAt ?? item.source.occurredAt;
               return {
@@ -2692,6 +2728,7 @@ async function startWithProvider(
                 content: item.content,
                 ...(item.confidence === undefined ? {} : { confidence: item.confidence }),
                 memoryId: item.memoryId,
+                chunkId: item.chunkId,
                 revision: item.revision,
                 headingPath: item.headingPath,
                 sourceSpan: item.sourceSpan,

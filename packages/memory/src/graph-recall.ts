@@ -173,11 +173,10 @@ function lexicalFacts(
         ...[...groundedPersonNames(ref.name, fact.quotes)].flatMap(entityAliases),
       ];
       if (names.some((name) => name.length >= 2 && text.includes(name))) score += 3;
-      if (
-        ref.identity === 'strong' &&
-        text.includes(normalizeEntityName(ref.key.split(':').slice(2).join(':')))
-      )
-        score += 3;
+      if (ref.identity === 'strong') {
+        const identifier = normalizeEntityName(ref.key.split(':').slice(2).join(':'));
+        if (identifier && text.includes(identifier)) score += 3;
+      }
     }
     const frequencies = new Map<string, number>();
     let length = 0;
@@ -243,7 +242,8 @@ export function rankFacts(input: {
     list.forEach(({ hit }, index) => {
       const id = hit.fact.factId;
       const vote = reciprocalRank(index);
-      if (analysis.timeWindow) relevance.set(id, (relevance.get(id) ?? 0) + vote);
+      if (analysis.timeWindow || input.maxHops === 2)
+        relevance.set(id, (relevance.get(id) ?? 0) + vote);
       if (index >= SEEDS_PER_CHANNEL) return;
       origins.set(id, { hit, score: (origins.get(id)?.score ?? 0) + vote });
     });
@@ -251,16 +251,17 @@ export function rankFacts(input: {
   const seeds = [...origins.values()];
   const direct = seeds.map(({ hit, score }) => path([hit], score * weight(hit.fact), []));
 
-  // A→B and B→A carry the same evidence; keep only the better-scored direction.
+  const compare = (a: FactPath, b: FactPath) =>
+    b.score - a.score || a.group.groupId.localeCompare(b.group.groupId);
+  direct.sort(compare);
+  // Preserve explicit explanations and links corroborated by direct matches
+  // in two different sources. A same-source pair of direct hits adds no evidence.
+  function priority(from: StoredMemoryFactHit, to: StoredMemoryFactHit, type: MemoryLinkType) {
+    if (type === 'causal') return 0;
+    if (!origins.has(to.fact.factId)) return 2;
+    return from.memoryId !== to.memoryId ? 1 : 3;
+  }
   const paths = new Map<string, FactPath>();
-  const add = (candidate: FactPath) => {
-    const key = candidate.hits
-      .map((hit) => hit.fact.factId)
-      .sort()
-      .join('\u0000');
-    const previous = paths.get(key);
-    if (!previous || previous.score < candidate.score) paths.set(key, candidate);
-  };
   for (const seed of seeds) {
     if (input.maxHops === 1 || !canContinue(seed.hit.fact)) continue;
     const neighbours: { hit: StoredMemoryFactHit; weight: number; type: MemoryLinkType }[] = [];
@@ -283,25 +284,36 @@ export function rankFacts(input: {
             weight: (1 - (days / TEMPORAL_LINK_DAYS) * 0.5) * (analysis.timeWindow ? 1.5 : 1),
           });
       }
-      if (a.vector && b.vector) {
+      // Similarity can nominate either endpoint. Across memories it does not establish a relationship.
+      if (hit.memoryId === seed.hit.memoryId && a.vector && b.vector) {
         const similarity = cosine(a.vector, b.vector);
         if (similarity >= SEMANTIC_LINK) links.push({ type: 'semantic', weight: similarity });
       }
       const best = links.sort((x, y) => y.weight - x.weight)[0];
-      if (best) neighbours.push({ hit, ...best });
+      if (best) {
+        const bonus = origins.has(b.factId) ? 0 : (relevance.get(b.factId) ?? 0);
+        neighbours.push({ hit, type: best.type, weight: best.weight * weight(b) * (1 + bonus) });
+      }
     }
-    neighbours
-      .sort((x, y) => y.weight - x.weight || x.hit.fact.factId.localeCompare(y.hit.fact.factId))
-      .slice(0, NEIGHBORS_PER_SEED)
-      .forEach((neighbour) =>
-        add(
-          path(
-            [seed.hit, neighbour.hit],
-            seed.score * neighbour.weight * weight(neighbour.hit.fact),
-            [{ from: seed.hit.fact.factId, to: neighbour.hit.fact.factId, type: neighbour.type }],
-          ),
-        ),
-      );
+    neighbours.sort(
+      (x, y) =>
+        priority(seed.hit, x.hit, x.type) - priority(seed.hit, y.hit, y.type) ||
+        y.weight - x.weight ||
+        x.hit.fact.factId.localeCompare(y.hit.fact.factId),
+    );
+    for (const neighbour of neighbours.slice(0, NEIGHBORS_PER_SEED)) {
+      const { hit, type } = neighbour;
+      const from = seed.hit.fact.factId;
+      const to = hit.fact.factId;
+      // Several origins can lead to the same new fact. Keep its strongest path.
+      const key =
+        type === 'causal' || origins.has(to)
+          ? JSON.stringify([from, to].sort())
+          : JSON.stringify([to]);
+      const score = seed.score * neighbour.weight;
+      if ((paths.get(key)?.score ?? 0) < score)
+        paths.set(key, path([seed.hit, hit], score, [{ from, to, type }]));
+    }
   }
 
   const temporal: FactPath[] = [];
@@ -337,16 +349,26 @@ export function rankFacts(input: {
         ),
       );
   }
-  // Rank complete two-hop evidence groups as a separate, discounted channel.
-  // A strong seed can improve an expansion's position but cannot cast two votes for it.
-  const compare = (a: FactPath, b: FactPath) =>
-    b.score - a.score || a.group.groupId.localeCompare(b.group.groupId);
-  const expanded = [...paths.values()]
-    .sort(compare)
-    .slice(0, SEEDS_PER_CHANNEL)
-    .map((candidate, index) => ({ ...candidate, score: HOP_DECAY * reciprocalRank(index) }));
-  return {
-    paths: [...direct, ...expanded].sort(compare).slice(0, MAX_PATHS),
-    temporal,
-  };
+  // Preserve the leading direct matches. Rank the remaining nominations
+  // against complete paths, with redundant associations as a last resort.
+  const selected = direct.slice(0, SEEDS_PER_CHANNEL);
+  const tier = (p: FactPath) => priority(p.hits[0]!, p.hits[1]!, p.group.links[0]!.type);
+  const expanded = [...paths.values()].sort((a, b) => tier(a) - tier(b) || compare(a, b));
+  const extra: FactPath[] = [];
+  const repeated: FactPath[] = [];
+  for (const candidate of expanded) {
+    (tier(candidate) === 3 ? repeated : extra).push(candidate);
+  }
+  const scoreHop = (candidate: FactPath, index: number) => ({
+    ...candidate,
+    score: HOP_DECAY * reciprocalRank(index),
+  });
+  const spare = [
+    ...direct.slice(SEEDS_PER_CHANNEL),
+    ...extra.slice(0, SEEDS_PER_CHANNEL).map(scoreHop),
+  ].sort(compare);
+  const fallback = repeated
+    .slice(0, Math.max(0, SEEDS_PER_CHANNEL - extra.length))
+    .map((p, i) => scoreHop(p, extra.length + i));
+  return { paths: [...selected, ...spare, ...fallback].slice(0, MAX_PATHS), temporal };
 }
