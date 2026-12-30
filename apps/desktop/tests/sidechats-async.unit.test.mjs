@@ -62,6 +62,10 @@ function sidebar(t, client) {
         });
       }
     },
+    useSyncExternalStore(_subscribe, getSnapshot) {
+      cursor++;
+      return getSnapshot();
+    },
   };
   const jsx = (type, props) => ({ type, props: props ?? {} });
   const components = new Proxy({}, { get: (_target, key) => key });
@@ -73,6 +77,7 @@ function sidebar(t, client) {
     if (name === 'react') return hooks;
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
     if (name.endsWith('sidechat-create.js')) return helpers;
+    if (name.endsWith('sidechat-settled.js')) return loadSource('sidechat-settled.ts', resolve);
     if (name.endsWith('sidechat-fork.js')) return fork;
     if (name.endsWith('chat-client.js')) return { runtimeConnection: { isConnected: () => true } };
     if (name.endsWith('locale.js')) return { t: (key) => key };

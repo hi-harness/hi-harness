@@ -14,6 +14,7 @@ import {
   summarizeSteps,
 } from './sidechat-run-steps.js';
 import { runToolLabel } from './run-progress.js';
+import { isSidechatSettled, useSettledOverrides } from './sidechat-settled.js';
 import { Icon } from '../../ui/components.js';
 import { LoadingSpinner } from '../../ui/loading.js';
 
@@ -246,6 +247,7 @@ export function SidechatDrilldownLinks({
   onOpen(conversationId: string): Promise<ChatSnapshot | void>;
 }) {
   const [openingId, setOpeningId] = useState<string | null>(null);
+  const settledOverrides = useSettledOverrides();
   if (!text || !sidechats.length) return null;
   const titleCounts = new Map<string, number>();
   for (const session of sidechats) {
@@ -285,7 +287,7 @@ export function SidechatDrilldownLinks({
             )}
             <span className="chat-reference-title">{s.title}</span>
             {harness && <span className="chat-reference-source">{harness}</span>}
-            {s.autoSettled && (
+            {isSidechatSettled(s, settledOverrides) && (
               <span className="chat-reference-source">{t('desktop.sidechats.settled')}</span>
             )}
             <Icon name="chevron" />

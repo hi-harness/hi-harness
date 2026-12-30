@@ -19,6 +19,7 @@ import { UiSearchField } from '../../ui/ui-search-field.js';
 import { UiEmptyState } from '../../ui/ui-empty-state.js';
 import { sidechatEmptyCopy } from './sidechat-empty-copy.js';
 import { sidechatDisplayTitle, unreadQuestion, type SeenMessage } from './chat-timeline.js';
+import { isSidechatSettled, setSettledOverride, useSettledOverrides } from './sidechat-settled.js';
 import { SidechatCreateMenu } from './sidechat-create-menu.js';
 import {
   ProjectSwitcherPopover,
@@ -214,32 +215,14 @@ export function Sidechats({
     if (selectedId) markSeen(selectedId);
   }, [selectedId]);
 
-  const [settledOverrides, setSettledOverrides] = useState<Record<string, boolean>>(() => {
-    try {
-      return JSON.parse(window.localStorage?.getItem('hh.sidechat.settled') ?? '{}') ?? {};
-    } catch (error) {
-      console.warn('Could not load settled side chats', error);
-      return {};
-    }
-  });
-  function saveSettledOverrides(next: Record<string, boolean>) {
-    setSettledOverrides(next);
-    try {
-      window.localStorage?.setItem('hh.sidechat.settled', JSON.stringify(next));
-    } catch (error) {
-      console.warn('Could not save settled side chats', error);
-    }
-  }
+  const settledOverrides = useSettledOverrides();
 
   function isSessionSettled(session: SidechatSummary): boolean {
-    if (session.archived || session.status === 'running' || session.status === 'attention')
-      return false;
-    const override = settledOverrides[session.conversationId];
-    if (override !== undefined) return override;
-    if (session.autoSettled) return true;
-    if (inbox.get(session.conversationId)?.inboxReturnAt !== undefined) return false;
-    const ageMs = Date.now() - Date.parse(session.updatedAt ?? session.createdAt);
-    return Number.isFinite(ageMs) && ageMs > 7 * 24 * 3600_000;
+    return isSidechatSettled(
+      session,
+      settledOverrides,
+      inbox.get(session.conversationId)?.inboxReturnAt,
+    );
   }
   const [dragged, setDragged] = useState<DragItem>();
   const [dropTarget, setDropTarget] = useState<string | null>();
@@ -1068,12 +1051,7 @@ export function Sidechats({
                   className="icon-button sidechat-row-settle"
                   aria-label={t(settled ? 'desktop.sidechats.undo' : 'desktop.sidechats.settle')}
                   data-ui-tooltip={settled ? t('desktop.sidechats.undo') : undefined}
-                  onClick={() =>
-                    saveSettledOverrides({
-                      ...settledOverrides,
-                      [session.conversationId]: !settled,
-                    })
-                  }
+                  onClick={() => setSettledOverride(session.conversationId, !settled)}
                 >
                   <Icon name={settled ? 'reset' : 'check'} />
                 </button>

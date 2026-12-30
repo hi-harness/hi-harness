@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ManagedSidechatRunSummary, PendingSidechatRun } from './sidechat-run-summary.js';
-import type { ChatSnapshot } from '@hi-harness/contracts';
+import {
+  ManagedSidechatRunSummary,
+  PendingSidechatRun,
+  SidechatDrilldownLinks,
+} from './sidechat-run-summary.js';
+import type { ChatSnapshot, SidechatSummary } from '@hi-harness/contracts';
 import { runToolLabel } from './run-progress.js';
+import { setSettledOverride } from './sidechat-settled.js';
 import {
   buildRunSteps,
   recordedRunSteps,
@@ -228,4 +233,61 @@ test('recover a previous turn from recorded tools after snapshot rollover', () =
     },
   ]);
   assert.equal(summarizeSteps(steps), '搜索 3 次网页');
+});
+
+test('Main Chat side chat links follow manual and automatic settled state', () => {
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const storage = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    },
+  });
+  try {
+    storage.set('hh.sidechat.settled', JSON.stringify({ active: true, auto: false }));
+    const sessions: SidechatSummary[] = [
+      {
+        conversationId: 'active',
+        title: 'API review',
+        profileId: 'codex',
+        folderId: null,
+        archived: false,
+        createdAt: '2026-12-27T00:00:00Z',
+      },
+      {
+        conversationId: 'auto',
+        title: 'Release checklist',
+        profileId: 'codex',
+        folderId: null,
+        archived: false,
+        createdAt: '2026-12-27T00:00:00Z',
+        autoSettled: true,
+      },
+    ];
+    const render = () =>
+      renderToStaticMarkup(
+        createElement(SidechatDrilldownLinks, {
+          text: 'API review is ready. Release checklist is ready.',
+          sidechats: sessions,
+          onOpen: async () => {},
+        }),
+      );
+    const settledTitles = (html: string) =>
+      [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)]
+        .filter((match) => match[1]!.includes('已收尾'))
+        .map((match) => match[1]!.match(/chat-reference-title">([^<]+)/)?.[1]);
+    assert.deepEqual(settledTitles(render()), ['API review']);
+    setSettledOverride('active', false);
+    setSettledOverride('auto', true);
+    assert.deepEqual(settledTitles(render()), ['Release checklist']);
+    assert.deepEqual(JSON.parse(storage.get('hh.sidechat.settled') ?? '{}'), {
+      active: false,
+      auto: true,
+    });
+  } finally {
+    if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
 });
