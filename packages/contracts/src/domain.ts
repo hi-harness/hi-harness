@@ -99,6 +99,8 @@ export interface RuntimeSessionConfiguration {
 export interface MemoryContextWindowEntry {
   /** SHA-256 of normalized full memory content. */
   hash: string;
+  /** Host-only identity of the local passage that supplied this excerpt. Absent on older windows. */
+  local?: { passageHash: string; revision: number };
   /** Conversation turn index when this memory was actually injected. */
   turn: number;
   /** ISO-8601 timestamp when this memory was actually injected, or empty when undated. */
@@ -176,6 +178,14 @@ export interface ContextPack {
   backgroundBudgetStage?: BackgroundBudgetReminderStage;
   /** UTF-16 lengths of the memory prefix in the two hi harness instruction variants, for local inspection. */
   promptMemoryPrefix?: { initial: number; continuation: number };
+  /** Local proof of checks offered to this Main event run. Never sent to the runtime. */
+  eventChecks?: readonly {
+    deliveryId: string;
+    messageId: string;
+    eventId: string;
+    memoryId: string;
+    version: string;
+  }[];
   /** Frozen followup introductions; the host appends unseen drafts after selecting the native session. */
   followupDrafts?: readonly { draftId: string; text: string }[];
   /** Frozen with the dispatch request; retries reuse the same transformed prompt. */
