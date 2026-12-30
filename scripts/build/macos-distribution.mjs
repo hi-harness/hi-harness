@@ -12,6 +12,14 @@ export const analyticsInfoPlist = analytics?.endpoint
 export const nativeBuild = manifest.hhMacOSBuild
   ? await import(pathToFileURL(join(distributionRoot, manifest.hhMacOSBuild)).href)
   : undefined;
+export function desktopInfoPlist(test) {
+  const edition = nativeBuild?.infoPlist(test) ?? '';
+  if (edition.includes('<key>CFBundleURLTypes</key>')) return edition;
+  return (
+    edition +
+    '<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>dev.hh.market</string><key>CFBundleTypeRole</key><string>Viewer</string><key>CFBundleURLSchemes</key><array><string>hiharness</string></array></dict></array>'
+  );
+}
 export const editionSource =
   nativeBuild?.editionSource ??
   join(import.meta.dirname, '../../apps/desktop/native/DesktopEdition.swift');

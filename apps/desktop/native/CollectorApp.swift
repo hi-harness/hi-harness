@@ -102,7 +102,8 @@ struct Receipt: Decodable { let eventId: String; let status: String }
                   let scheme = PetAppLinkSource.registeredScheme,
                   url.scheme?.lowercased() == scheme, url.user == nil,
                   url.password == nil, url.port == nil else { return false }
-            return (url.host == "settings" && url.path == "/pets") ||
+            return MarketAppLink.route(value, scheme: scheme) != nil ||
+                (url.host == "settings" && url.path == "/pets") ||
                 (url.host == "pets" && url.path == "/import") ||
                 ((url.host?.isEmpty ?? true) && url.path.isEmpty)
         }) else { return }
@@ -113,7 +114,11 @@ struct Receipt: Decodable { let eventId: String; let status: String }
     private func deliver() {
         guard let pending, let window else { return }
         self.pending = nil
-        window.openPetSettings(link: pending)
+        if let link = MarketAppLink.route(pending, scheme: PetAppLinkSource.registeredScheme) {
+            window.openMarket(link)
+        } else {
+            window.openPetSettings(link: pending)
+        }
     }
 }
 

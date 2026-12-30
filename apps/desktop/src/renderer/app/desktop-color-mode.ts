@@ -5,7 +5,8 @@ import {
   systemMode,
   subscribeAppearance,
 } from './themes/preferences.js';
-import { resolveTheme, type HhTheme } from '@hi-harness/design-tokens';
+import type { HhTheme } from '@hi-harness/design-tokens';
+import { desktopTheme, themeKey } from './market-theme.js';
 import { applyThemeAssets, selected, selectedMode } from './themes/desktop-theme.js';
 import { useSyncExternalStore } from 'react';
 import { applyDesktopTheme } from './theme-style.js';
@@ -29,7 +30,7 @@ export function readAppliedDesktopColorMode(target: Document = document): Deskto
 
 export function applyDesktopColorMode(
   mode: DesktopColorMode,
-  theme: HhTheme = resolveTheme(selected().theme, mode),
+  theme: HhTheme = desktopTheme(mode),
   target: Document = document,
 ) {
   const changed = readAppliedDesktopColorMode(target) !== mode;
@@ -87,6 +88,10 @@ export function initializeDesktopColorMode() {
   };
   subscribeAppearance(render);
   document.addEventListener('hh-theme-change', render);
+  window.addEventListener(themeKey, render);
+  window.addEventListener('storage', (event) => {
+    if (event.key === themeKey) render();
+  });
   render();
 }
 

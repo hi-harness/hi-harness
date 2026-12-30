@@ -466,6 +466,9 @@ private final class DesktopTitlebarDragView: NSView {
     func application(_ application: NSApplication, open urls: [URL]) {
         CollectorApp.petAppLink?.application(application, open: urls)
     }
+    func openMarket(_ link: String) {
+        showCompanionTarget(.market(link))
+    }
     func openPetSettings(link: URL? = nil) {
         if let link, link.host == "pets", link.path == "/import" { pendingPetImport = link }
         showCompanionTarget(.petSettings)
@@ -1221,6 +1224,8 @@ private final class DesktopTitlebarDragView: NSView {
             if method == "egoLiteInstall" { try await egoLite.install() }
             if method == "egoLiteOpen" { try await egoLite.open() }
             return egoLite.status()
+        case "marketRead":
+            return try await MarketAppLink.read(input)
         case "petState":
             var state = try await pets.state(refreshCatalog: input["refresh"] as? Bool != false)
             state["scale"] = companion.petScale
@@ -1771,6 +1776,9 @@ private final class DesktopTitlebarDragView: NSView {
         let script: String
         let arguments: [String: Any]
         switch destination {
+        case .market(let link):
+            script = "window.dispatchEvent(new CustomEvent('hh-open-market', {detail: {link, deliveryId}}))"
+            arguments = ["link": link, "deliveryId": id.uuidString]
         case .petSettings, .budget:
             let event: String
             if case .petSettings = destination { event = "hh-open-pets" }

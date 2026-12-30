@@ -50,6 +50,7 @@ const nativeSources = [
   'apps/desktop/native/DesktopPreview.swift',
   'apps/desktop/native/DesktopDeviceAccess.swift',
   'apps/desktop/native/DesktopWebContentRecovery.swift',
+  'apps/desktop/native/MarketAppLink.swift',
   'apps/desktop/native/DesktopLanguage.swift',
   'apps/desktop/native/DesktopAttachments.swift',
   'apps/desktop/native/CompanionState.swift',

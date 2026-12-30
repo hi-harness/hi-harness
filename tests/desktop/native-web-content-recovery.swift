@@ -58,7 +58,17 @@ import WebKit
         precondition(web.loads.count == 4 && web.loads.last == entry && web.reloads == 2)
 
         var navigation = CompanionNavigation()
+        let link = "hiharness://market/import?kind=pet&id=cloud&source=https%3A%2F%2Fmarket.example.org"
+        navigation.enqueue(.market(link))
+        precondition(navigation.beginDelivery() == nil)
         navigation.ready = true
+        guard case let (market, .market(received))? = navigation.beginDelivery(), received == link else {
+            preconditionFailure("The ready page did not receive the pending market link")
+        }
+        navigation.dispatched(market, succeeded: true)
+        navigation.pageEnded()
+        navigation.ready = true
+        precondition(navigation.beginDelivery() == nil)
         navigation.enqueue(.budget)
         let (stale, _) = navigation.beginDelivery()!
         let originalPage = navigation.page

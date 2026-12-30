@@ -1,4 +1,6 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type PreviewServer, type ViteDevServer } from 'vite';
+import { Readable } from 'node:stream';
+import { defaultRegistry, registryRoot } from './src/renderer/pages/discover/market.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +16,41 @@ import { styleWorkbench } from './dev/style-workbench.mjs';
 const manifest = JSON.parse(readFileSync(resolve(distributionRoot, 'package.json'), 'utf8'));
 const { hhDesktopPresentation: desktopPresentation, hhDesktopMessages } = manifest;
 const analytics = desktopAnalytics(manifest);
+
+// A fixed registry root prevents a web request from choosing the proxy's destination.
+function marketServer(server: PreviewServer | ViteDevServer) {
+  server.middlewares.use('/hh-market', async (req, res) => {
+    try {
+      const root = registryRoot(server.config.env.VITE_HH_MARKET_REGISTRY_URL || defaultRegistry);
+      const url = new URL('.' + req.url, root);
+      if (
+        req.method !== 'GET' ||
+        !url.href.startsWith(root) ||
+        !/\.(json|zip)$/.test(url.pathname)
+      ) {
+        res.writeHead(400).end();
+        return;
+      }
+      const controller = new AbortController();
+      res.on('close', () => controller.abort());
+      const response = await fetch(url, { redirect: 'error', signal: controller.signal });
+      if (!response.ok || !response.body) {
+        res.writeHead(502).end();
+        return;
+      }
+      res.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'no-store',
+      });
+      Readable.fromWeb(response.body)
+        .on('error', () => res.destroy())
+        .pipe(res);
+    } catch {
+      if (!res.headersSent) res.writeHead(502).end();
+    }
+  });
+}
 
 // 工作台整页预览复用浏览器开发传输；凭据仍只由本机服务端持有。
 const workbenchData = process.env['HH_UI_SOURCE_ROOT'] && process.env['HH_DATA_DIR'];
@@ -87,6 +124,7 @@ export default defineConfig({
   },
   resolve: { dedupe: ['react', 'react-dom'] },
   plugins: [
+    { name: 'hh-market', configureServer: marketServer, configurePreviewServer: marketServer },
     styleWorkbench(),
     {
       name: 'hh-distribution-presentation',
