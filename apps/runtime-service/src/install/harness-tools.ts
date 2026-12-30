@@ -563,7 +563,7 @@ async function installPackage(
     const archive = join(scratch, 'kimi-code.tar.gz');
     await downloadArchive(progress, release.url, archive);
     progress.phase('installing', 'extracting');
-    await exec(systemTool('tar'), ['-xzf', archive, '-C', stage, release.binary], {
+    await exec(await systemTool('tar'), ['-xzf', archive, '-C', stage, release.binary], {
       env: installEnvironment(scratch),
       windowsHide: true,
     });
@@ -590,7 +590,7 @@ async function installPackage(
       'sha256',
     );
     progress.phase('installing', 'extracting');
-    await exec(systemTool('tar'), ['-xf', archive, '-C', stage], {
+    await exec(await systemTool('tar'), ['-xf', archive, '-C', stage], {
       env: installEnvironment(scratch),
       windowsHide: true,
     });

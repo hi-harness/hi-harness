@@ -93,7 +93,7 @@ export function configureAntigravity(screen) {
   return chat;
 }
 
-export async function verifyAntigravity(screen, waitFor, changeLanguage) {
+export async function verifyAntigravity(screen, waitFor, changeLanguage, scanRequests) {
   const text = () => document.body.innerText;
   const button = (selector, label) =>
     waitFor(() =>
@@ -191,7 +191,12 @@ export async function verifyAntigravity(screen, waitFor, changeLanguage) {
       await waitFor(
         () => finish && inspector().includes(zh ? '正在验证登录' : 'Verifying sign-in'),
       );
+      const before = scanRequests.length;
       finish();
+      await waitFor(() => {
+        const reads = scanRequests.slice(before);
+        return reads.includes('installation/antigravity') && reads.includes('profiles/antigravity');
+      });
       await waitFor(() => inspector().includes(zh ? 'CLI 已登录' : 'CLI signed in'));
     };
     await signIn(false);

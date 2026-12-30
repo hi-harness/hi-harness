@@ -495,7 +495,10 @@ export function ModelForm({
           }
         }}
         submitDisabled={
-          !key.trim() || !url.trim() || Boolean((catalog || manual) && !model.trim()) || limitInvalid
+          !key.trim() ||
+          !url.trim() ||
+          Boolean((catalog || manual) && !model.trim()) ||
+          limitInvalid
         }
         submitLabel={
           catalog || manual
@@ -585,7 +588,7 @@ export function ModelForm({
                 disabled={busy}
                 onChange={(v) => {
                   setVerified(false);
-                  setIds(undefined);
+                  setCatalog(undefined);
                   setError('');
                   setModel('');
                   setProtocol(v as RuntimeModelProtocol);
