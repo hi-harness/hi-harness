@@ -48,8 +48,8 @@
 }
 [data-custom-theme] :is(.chat-view, .skin-sample) .bubble {
   font-family: var(--skin-font, inherit);
-  font-size: var(--skin-size, var(--hh-font-size-base));
-  line-height: var(--skin-leading, var(--hh-message-line-height));
+  font-size: var(--hh-font-size-base);
+  line-height: var(--hh-message-line-height);
   box-shadow: var(--skin-shadow, none);
   border: var(--skin-border, none);
   backdrop-filter: var(--skin-glass, none);
@@ -71,12 +71,12 @@
   min-width: 0;
   display: grid;
   gap: 14px;
-  border: 1px solid var(--line);
-  padding: 16px;
+  border: 1px solid var(--border);
+  padding: var(--hh-space-4);
   border-radius: var(--hh-radius-lg);
   margin: 0;
-  color: var(--ink);
-  font-size: 13px;
+  color: var(--foreground);
+  font-size: var(--hh-font-size-compact);
 }
 .skin-actions,
 .skin-sliders,
@@ -90,13 +90,12 @@
 .skin-actions strong {
   margin-right: auto;
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
 }
-.skin-actions button,
-.skin-actions label:has(input[type='file']) {
+.skin-actions :where(button, label:has(input[type='file'])) {
   position: relative;
   background: var(--subtle);
-  color: var(--ink);
+  color: var(--foreground);
   border: 0;
   border-radius: 9px;
   padding: 6px 11px;
@@ -104,11 +103,11 @@
   overflow: hidden;
 }
 .skin-toolbar {
-  gap: 4px;
+  gap: var(--hh-space-1);
 }
 .skin-actions.skin-toolbar :is(button, label):not(.skin-create) {
   background: transparent;
-  padding-inline: 8px;
+  padding-inline: var(--hh-space-2);
 }
 .skin-actions.skin-toolbar :is(button:enabled, label):not(.skin-create):hover {
   background: var(--subtle);
@@ -117,17 +116,17 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-right: 4px;
+  margin-right: var(--hh-space-1);
   font-weight: 500;
-  color: color-mix(in srgb, var(--accent) 64%, var(--ink));
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent-soft-foreground);
+  background: var(--accent-soft);
 }
 .skin-create svg {
   width: 15px;
   height: 15px;
 }
 .skin-toolbar button.skin-create:enabled:hover {
-  background: color-mix(in srgb, var(--accent) 17%, transparent);
+  background: var(--accent-soft-hover);
 }
 .skin-actions input[type='file'] {
   position: absolute;
@@ -153,7 +152,7 @@
 }
 .skin-entry .skin-remove {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
 }
 .skin-entry .skin-remove:hover {
   color: var(--danger);
@@ -165,12 +164,12 @@
   cursor: pointer;
   background: none;
   color: inherit;
-  border-radius: 12px;
+  border-radius: var(--hh-radius-xl);
   border: 2px solid transparent;
-  padding: 4px;
+  padding: var(--hh-space-1);
 }
 .skin-grid button[aria-pressed='true'] {
-  border-color: var(--accent);
+  border-color: var(--accent-soft-foreground);
 }
 .skin-grid button span {
   overflow: hidden;
@@ -181,7 +180,7 @@
   display: grid;
   place-items: center;
   height: 78px;
-  border-radius: 8px;
+  border-radius: var(--hh-radius-lg);
 }
 .skin-thumb img {
   width: 100%;
@@ -203,8 +202,8 @@
   isolation: isolate;
   overflow: hidden;
   background: var(--app);
-  border-radius: 12px;
-  padding: 20px;
+  border-radius: var(--hh-radius-xl);
+  padding: var(--hh-space-5);
   min-height: 154px;
   justify-content: center;
 }
@@ -241,7 +240,7 @@
 }
 .skin-modes button {
   min-width: 66px;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
 }
 .skin-modes button[aria-pressed='true'] {
   background: var(--panel, var(--app));
@@ -249,14 +248,14 @@
   font-weight: 600;
 }
 .skin-personal {
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
   padding-top: 14px;
 }
 .skin-follow-choice {
   display: flex;
-  gap: 4px;
+  gap: var(--hh-space-1);
   align-items: center;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   cursor: pointer;
 }
 .skin-follow-choice svg {

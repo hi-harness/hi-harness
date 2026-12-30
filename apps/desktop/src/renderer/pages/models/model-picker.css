@@ -3,23 +3,16 @@
   --hh-picker-height: 424px;
   --hh-picker-focus: 1.5px;
   --hh-picker-indicator: 2px;
-  --hh-picker-pad: 8px;
   --hh-picker-rail: 46px;
   --hh-picker-levels: 184px;
   --hh-picker-header: 44px;
-  --hh-picker-row: 36px;
+  --hh-picker-row: max(36px, 1.5em);
   --hh-picker-footer: 40px;
   --hh-picker-radius: 14px;
-  --hh-picker-item-radius: 8px;
-  --hh-picker-ink: #1f2328;
-  --picker-divider: var(--hh-divider-width) solid var(--line);
+  --picker-divider: var(--hh-divider-width) solid var(--border);
   --picker-tint: color-mix(in srgb, var(--navigation) 65%, var(--overlay));
-  --picker-selected: color-mix(in srgb, var(--ink) 7%, transparent);
-  --picker-hover: color-mix(in srgb, var(--ink) 4%, transparent);
+  --picker-hover: color-mix(in srgb, var(--foreground) 4%, transparent);
   --picker-key: rgb(128 128 128 / 8%);
-  --picker-star: #d88d09;
-  --picker-tag: #2366a3;
-  --picker-danger: var(--danger);
   position: relative;
   z-index: 25;
   display: grid;
@@ -29,30 +22,19 @@
   max-width: var(--radix-popover-content-available-width);
   max-height: var(--radix-popover-content-available-height);
   overflow: hidden;
-  color: var(--ink);
+  color: var(--foreground);
   background: var(--overlay);
   border-radius: var(--hh-picker-radius);
-  box-shadow:
-    0 14px 36px -10px rgb(22 27 36 / 14%),
-    0 3px 8px -3px rgb(22 27 36 / 8%);
-  font-size: 14px;
+  box-shadow: var(--hh-overlay-shadow);
+  font-size: var(--hh-font-size-base);
 }
 .model-picker-panel::after {
   content: '';
   pointer-events: none;
   position: absolute;
   inset: 0;
-  border: var(--hh-overlay-border-width) solid var(--line);
+  border: var(--hh-overlay-border-width) solid var(--border);
   border-radius: inherit;
-}
-:is(.dark, [data-theme='dark']) .model-picker-panel {
-  --hh-picker-ink: #e4e4e7;
-  --picker-star: #f3b346;
-  --picker-tag: #8ec7ff;
-  --picker-danger: color-mix(in srgb, var(--danger) 72%, white);
-  box-shadow:
-    0 16px 36px -8px #0008,
-    0 4px 10px -3px #0006;
 }
 .model-picker-panel[data-state='closed'] {
   pointer-events: none;
@@ -72,7 +54,7 @@
   padding: 0;
   border: 0;
   background: transparent;
-  border-radius: var(--hh-picker-item-radius);
+  border-radius: var(--hh-radius-lg);
   --hh-hover-overlay: transparent;
   font: inherit;
   color: inherit;
@@ -114,7 +96,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: var(--hh-space-1);
   background: var(--picker-tint);
   border-right: var(--picker-divider);
 }
@@ -136,10 +118,10 @@
 }
 .model-picker-favorites {
   border-bottom: var(--picker-divider);
-  margin-bottom: 4px;
+  margin-bottom: var(--hh-space-1);
 }
 .model-picker-favorites svg {
-  color: var(--ink);
+  color: var(--foreground);
   fill: currentColor;
 }
 .model-picker-rail-loading {
@@ -210,7 +192,7 @@
 .model-picker-center .search-field .search-field__group {
   width: 100%;
   height: 100%;
-  padding: 0 16px;
+  padding: 0 var(--hh-space-4);
   gap: 9px;
   border: 0;
   border-radius: 0;
@@ -229,9 +211,9 @@
   background: transparent;
   box-shadow: none;
   outline: none;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   color: var(--ink-selected);
-  caret-color: var(--accent);
+  caret-color: var(--accent-soft-foreground);
 }
 .model-picker-center .search-field__input::placeholder {
   color: var(--muted);
@@ -252,28 +234,28 @@
 .model-picker-list,
 .model-picker-options {
   flex: 1;
-  padding: var(--hh-picker-pad);
+  padding: var(--hh-space-2);
 }
 .model-picker-heading,
 .model-picker-footer,
 .model-picker-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--hh-space-1);
 }
 .model-picker-heading {
   justify-content: space-between;
   height: 24px;
   padding: 0 9px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-weight: 500;
   white-space: nowrap;
 }
 .model-picker-levels .model-picker-heading {
-  padding-inline: 12px;
-  font-size: 13px;
-  color: var(--ink);
+  padding-inline: var(--hh-space-3);
+  font-size: var(--hh-font-size-compact);
+  color: var(--foreground);
 }
 .model-picker-fixed {
   flex: 1;
@@ -282,10 +264,10 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 0 8px 28px;
+  padding: 0 var(--hh-space-2) 28px;
   text-align: center;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
 }
 .model-picker-fixed svg {
   width: 28px;
@@ -295,13 +277,13 @@
   margin-bottom: 5px;
 }
 .model-picker-fixed b {
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   font-weight: 500;
-  color: var(--ink);
+  color: var(--foreground);
 }
 .model-picker-heading .model-picker-more {
   gap: 3px;
-  padding: 2px 4px;
+  padding: 2px var(--hh-space-1);
   margin-right: -4px;
   font-weight: 400;
   flex: none;
@@ -309,7 +291,7 @@
 .model-picker-list > .model-picker-more {
   width: 100%;
   height: 36px;
-  color: var(--accent);
+  color: var(--accent-soft-foreground);
 }
 .model-picker-more svg {
   height: 12px;
@@ -321,11 +303,11 @@
 .model-picker-row,
 .model-picker-options .model-picker-level {
   height: var(--hh-picker-row);
-  border-radius: var(--hh-picker-item-radius);
+  border-radius: var(--hh-radius-lg);
   font-weight: 400;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   line-height: 1.45;
-  color: var(--hh-picker-ink);
+  color: var(--foreground);
 }
 .model-picker-row {
   position: relative;
@@ -380,14 +362,14 @@
 }
 .model-picker-choice small[data-consumption='true'] {
   background: color-mix(in srgb, var(--accent) 9%, transparent);
-  color: var(--picker-tag);
+  color: var(--accent-soft-foreground);
 }
 .model-picker-panel :is(.model-picker-choice, .model-picker-level):disabled {
   color: var(--muted);
   opacity: 1;
 }
 .model-picker-panel :is(.model-picker-choice, .model-picker-level):disabled small {
-  color: var(--picker-danger);
+  color: var(--danger-soft-foreground);
   background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 .model-picker-row .model-picker-star {
@@ -403,7 +385,7 @@
   height: 14px;
 }
 .model-picker-star[aria-pressed='true'] svg {
-  color: var(--picker-star);
+  color: var(--warning);
   fill: currentColor;
 }
 @media (hover: hover) {
@@ -421,7 +403,7 @@
 .model-picker-options .model-picker-level {
   width: 100%;
   padding: 0 10px;
-  gap: 8px;
+  gap: var(--hh-space-2);
   justify-content: flex-start;
 }
 .model-picker-level span {
@@ -429,7 +411,7 @@
 }
 .model-picker-level small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-weight: 400;
   max-width: 60%;
 }
@@ -452,16 +434,16 @@
     .model-picker-rail button[aria-pressed='true']
   ) {
   color: var(--ink-selected);
-  background: var(--picker-selected);
+  background: var(--accent-soft);
   font-weight: 500;
 }
 .model-picker-footer {
   min-width: 0;
   justify-content: space-between;
-  padding: 0 8px;
+  padding: 0 var(--hh-space-2);
   background: var(--picker-tint);
   border-top: var(--picker-divider);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   color: var(--muted);
 }
 .model-picker-footer button {
@@ -470,25 +452,25 @@
   border-radius: 16px;
 }
 .model-picker-scope {
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   white-space: nowrap;
   text-align: right;
   padding-right: 6px;
 }
 .model-picker-loading i {
   display: block;
-  margin: 8px;
+  margin: var(--hh-space-2);
   height: 24px;
-  border-radius: var(--hh-picker-item-radius);
+  border-radius: var(--hh-radius-lg);
   background: var(--default);
 }
 .model-picker-loading i:nth-child(2) {
   width: 72%;
 }
 .model-picker-list .ui-empty-state button {
-  color: var(--accent);
+  color: var(--accent-soft-foreground);
   min-height: 32px;
-  padding-inline: 4px;
+  padding-inline: var(--hh-space-1);
 }
 @media (width < 480px) {
   .model-picker-body {
@@ -511,7 +493,7 @@
     flex-direction: row;
     gap: 6px;
     align-items: center;
-    padding: 4px 8px;
+    padding: var(--hh-space-1) var(--hh-space-2);
   }
   .model-picker-options .model-picker-level {
     flex: none;
@@ -524,11 +506,11 @@
   .model-picker-scope {
     white-space: normal;
     line-height: 12px;
-    font-size: 11px;
+    font-size: var(--hh-font-size-xs);
     max-height: 36px;
   }
   .model-picker-footer button {
     padding-inline: 5px;
-    font-size: 12px;
+    font-size: var(--hh-font-size-sm);
   }
 }

@@ -1,17 +1,22 @@
 import { useSyncExternalStore } from 'react';
 export const desktopAccents = {
-  theme: ['blue', 'hh-primary-foreground'],
+  theme: ['accent', 'hh-primary-foreground'],
   default: ['black', 'white'],
-  blue: ['desktop-preset-blue', 'snow'],
+  blue: ['desktop-preset-blue', 'black'],
   green: ['success', 'success-foreground'],
   amber: ['warning', 'warning-foreground'],
-  red: ['danger', 'danger-foreground'],
+  red: ['danger', 'black'],
 } as const;
 export type DesktopAccent = keyof typeof desktopAccents;
 export const desktopAccentChoices = Object.keys(desktopAccents) as DesktopAccent[];
 
 export function desktopAccent(value: string | null | undefined): DesktopAccent {
   return desktopAccentChoices.find((choice) => choice === value) ?? 'theme';
+}
+
+export function desktopAccentColor(accent: DesktopAccent, blue: string) {
+  if (accent !== 'theme') return `var(--${desktopAccents[accent][0]})`;
+  return blue.startsWith('#') ? blue : 'var(--desktop-preset-blue)';
 }
 
 export interface AppearancePreferences {

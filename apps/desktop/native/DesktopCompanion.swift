@@ -71,6 +71,7 @@ private final class CompanionSpeechPanel: NSPanel {
     private var approvalDecision: Task<Void, Never>?
     private var approvalItems: [CompanionItem]?
     private var approvalIdentity: String?
+    @Published var theme = CompanionTheme()
     @Published var runningCount = 0
     @Published var queuedCount = 0
     @Published var activeWork: [CompanionWork] = []

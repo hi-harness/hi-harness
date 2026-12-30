@@ -35,13 +35,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--hh-space-3);
   flex-wrap: wrap;
-  padding: 16px 14px;
+  padding: var(--hh-space-4) 14px;
 }
 .multi-device-host-info {
   display: grid;
-  gap: 4px;
+  gap: var(--hh-space-1);
   min-width: 0;
   flex: 1 1 12rem;
 }
@@ -49,10 +49,10 @@
   display: flex;
   align-items: center;
   justify-self: start;
-  gap: 8px;
+  gap: var(--hh-space-2);
   min-width: 0;
   max-width: 100%;
-  font-size: 16px;
+  font-size: var(--text-base);
   line-height: 1.5;
   font-weight: 550;
   text-align: start;
@@ -72,7 +72,7 @@
   height: 14px;
 }
 .multi-device-name:hover svg {
-  color: var(--ink);
+  color: var(--foreground);
 }
 .multi-device-host .multi-device-add {
   margin-inline-start: auto;
@@ -80,9 +80,6 @@
   white-space: normal;
   height: auto;
   padding-block: 6px;
-  --hh-primary-background: var(--ink-selected);
-  --hh-primary-foreground: var(--app);
-  --hh-primary-border: var(--ink-selected);
 }
 .multi-device-configure svg {
   width: 13px;
@@ -90,7 +87,7 @@
   transform: rotate(-90deg);
 }
 .multi-device-channel .multi-device-actions {
-  gap: 12px;
+  gap: var(--hh-space-3);
 }
 .multi-device-channel .multi-device-configure {
   gap: 3px;
@@ -99,7 +96,7 @@
   padding: 2px 6px;
   margin-inline: -6px;
   border-radius: var(--hh-radius-sm);
-  color: var(--ink);
+  color: var(--foreground);
   font-size: var(--hh-font-size-sm);
   font-weight: 400;
 }
@@ -110,7 +107,7 @@
   .multi-device-actions
   button.multi-device-configure:enabled:is(:hover, [data-hovered='true']) {
   background: transparent;
-  color: var(--blue);
+  color: var(--accent-soft-foreground);
   font-weight: 400;
 }
 .multi-device-load-error {
@@ -122,7 +119,7 @@
   width: 32px;
   height: 32px;
   flex: none;
-  color: var(--ink);
+  color: var(--foreground);
   background: var(--default-soft);
   border-radius: var(--hh-control-radius);
 }
@@ -141,7 +138,7 @@
   color: var(--muted);
 }
 .multi-device-actions .icon-button:is(:hover, :focus-visible):not(:disabled, [aria-pressed]) {
-  color: var(--ink);
+  color: var(--foreground);
 }
 .multi-device-qr-panel .multi-device-danger-btn,
 .multi-device-actions .multi-device-danger-btn:is(:hover, :focus-visible):not(:disabled) {
@@ -162,8 +159,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  padding: 12px 14px;
+  gap: var(--hh-space-2) var(--hh-space-3);
+  padding: var(--hh-space-3) 14px;
 }
 
 .multi-device-row .multi-device-status-dot {
@@ -184,7 +181,7 @@
 .multi-device-guest-card {
   display: grid;
   gap: var(--hh-space-3);
-  padding: 16px 14px;
+  padding: var(--hh-space-4) 14px;
 }
 
 .multi-device-guest-card p {
@@ -196,15 +193,15 @@
 
 .multi-device-mono {
   font-family: var(--hh-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px;
-  color: var(--ink);
+  font-size: var(--hh-font-size-sm);
+  color: var(--foreground);
   word-break: break-all;
 }
 
 .multi-device-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--hh-space-3);
   min-width: 0;
   font-size: var(--hh-font-size-sm);
 }
@@ -212,7 +209,7 @@
 .multi-device-inline {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--hh-space-2);
   align-items: center;
 }
 .multi-device-inline > :not(button) {
@@ -235,11 +232,11 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
 }
 .multi-device-config .settings-form-body,
 .multi-device-pair .settings-form-body {
-  padding-top: 8px;
+  padding-top: var(--hh-space-2);
 }
 .multi-device-config .settings-form-actions {
   flex-wrap: wrap;
@@ -252,7 +249,7 @@
 }
 .multi-device-root summary {
   padding: 14px 0;
-  color: var(--ink);
+  color: var(--foreground);
   font-weight: 500;
   cursor: pointer;
   list-style: revert;
@@ -275,7 +272,7 @@
 .multi-device-pair .settings-form-body {
   min-height: min(280px, 50dvh);
   padding-bottom: 22px;
-  gap: 16px;
+  gap: var(--hh-space-4);
 }
 .multi-device-pair .multi-device-segments {
   display: grid;
@@ -342,7 +339,7 @@
 }
 .multi-device-legacy {
   border-block-start: var(--hh-divider-width) solid var(--border);
-  padding-top: 12px;
+  padding-top: var(--hh-space-3);
   text-align: center;
 }
 .multi-device-success {
@@ -357,13 +354,13 @@
 }
 .multi-device-success .ui-empty-state__title {
   color: var(--hh-success-ink);
-  font-size: 18px;
+  font-size: var(--text-lg);
   font-weight: 550;
 }
 .multi-device-countdown {
   font-size: var(--hh-font-size-sm);
   font-weight: 500;
-  color: var(--ink);
+  color: var(--foreground);
 }
 
 .multi-device-countdown[data-expired='true'] {
@@ -378,7 +375,7 @@
 }
 
 .multi-device-text-action {
-  padding: 4px 2px;
+  padding: var(--hh-space-1) 2px;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -388,7 +385,7 @@
 }
 
 .multi-device-text-action:hover:not(:disabled) {
-  color: var(--ink);
+  color: var(--foreground);
 }
 
 .multi-device-text-action:disabled {
@@ -445,7 +442,7 @@
 }
 .multi-device-root-app,
 .multi-device-root-warning {
-  color: var(--ink);
+  color: var(--foreground);
   font-size: var(--hh-font-size-sm);
   line-height: 1.5;
 }

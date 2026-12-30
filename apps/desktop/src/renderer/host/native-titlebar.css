@@ -19,7 +19,7 @@
   top: 0;
   left: calc(100% - var(--assistant-divider-offset, var(--assistant-panel-width)));
   height: var(--hh-native-titlebar-inset);
-  border-left: var(--hh-divider-width) solid var(--line);
+  border-left: var(--hh-divider-width) solid var(--border);
   pointer-events: none;
 }
 :root[data-native-titlebar='true']

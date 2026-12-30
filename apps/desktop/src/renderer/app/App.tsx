@@ -2902,7 +2902,6 @@ function PersonalAgentApp({
                 <button
                   key={id}
                   className={`nav-button ${page === id ? 'active' : ''}`}
-                  data-page={id}
                   aria-label={label + unreadLabel}
                   aria-current={page === id ? 'page' : undefined}
                   aria-controls={

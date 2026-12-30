@@ -63,14 +63,6 @@
   font-size: 22px;
   margin-inline-start: 6px;
 }
-.goal-page-sidebar .card-tab-header > .pill.primary {
-  --hh-primary-background: var(--blue);
-  --hh-primary-foreground: var(--accent-foreground);
-  --hh-primary-border: var(--blue);
-}
-.goal-page-sidebar .card-tab-header > .pill.primary:hover {
-  background: var(--accent-hover);
-}
 .goal-page-main {
   display: flex;
   flex-direction: column;
@@ -113,7 +105,7 @@
   border-radius: var(--hh-control-radius);
 }
 .goal-page-item:has(> .goal-page-row[aria-current='true']) {
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  background: var(--accent-soft);
 }
 .goal-page-item:has(> .goal-actions > .goal-more[aria-expanded='true']) {
   z-index: 2;
@@ -176,7 +168,7 @@
 }
 .goal-page-group > summary > span {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
 }
 .goal-page-group {
   margin: 0;
@@ -189,7 +181,7 @@
   min-height: var(--hh-control-height);
   margin-inline-start: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   font-weight: 500;
   padding-block: calc(var(--spacing) * 2);
   padding-inline: var(--hh-space-2);
@@ -251,7 +243,7 @@
   min-height: var(--hh-control-height);
   padding: 6px 10px;
   border-radius: var(--hh-menu-item-radius);
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
 }
 .goal-danger {
   color: var(--danger);
@@ -274,7 +266,7 @@
   background: var(--hh-backdrop);
 }
 .prd-dialog > .detail-panel {
-  padding: 24px;
+  padding: var(--hh-space-6);
 }
 .prd-dialog .detail-head {
   gap: 10px;
@@ -282,8 +274,8 @@
 }
 .prd-dialog .detail-head > span {
   min-width: 0;
-  color: var(--ink);
-  font-size: 16px;
+  color: var(--foreground);
+  font-size: var(--text-base);
   font-weight: 500;
   line-height: 24px;
   overflow-wrap: anywhere;
@@ -304,13 +296,13 @@ dialog.drawer.content-dialog.completion-check[open] {
   display: flex;
   flex-direction: column;
   height: auto;
-  padding: 22px 24px;
+  padding: 22px var(--hh-space-6);
 }
 .completion-check .detail-head {
   margin-bottom: 17px;
 }
 .completion-check .detail-head > span {
-  font-size: 18px;
+  font-size: var(--text-lg);
   font-weight: 600;
 }
 .completion-check .completion-content {
@@ -324,8 +316,8 @@ dialog.drawer.content-dialog.completion-check[open] {
   list-style: none;
 }
 .completion-check .completion-content li {
-  color: var(--ink);
-  font-size: 15px;
+  color: var(--foreground);
+  font-size: var(--hh-font-size-lg);
   line-height: 1.65;
 }
 .completion-content li + li {
@@ -334,28 +326,25 @@ dialog.drawer.content-dialog.completion-check[open] {
 .completion-content p {
   margin: 6px 0 0;
   color: var(--muted);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--hh-font-size-base);
+  line-height: max(20px, 1.4em);
 }
 .completion-actions {
-  --hh-primary-background: var(--desktop-preset-blue);
-  --hh-primary-border: var(--desktop-preset-blue);
-  --hh-primary-foreground: var(--accent-foreground);
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 9px;
   border-top: 1px solid var(--border);
-  margin-top: 4px;
-  padding-top: 16px;
+  margin-top: var(--hh-space-1);
+  padding-top: var(--hh-space-4);
 }
 .completion-actions .button {
   min-height: 34px;
   height: auto;
   padding: 6px 9px;
   border: 0;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   font-weight: 500;
   white-space: normal;
 }
@@ -381,7 +370,7 @@ dialog.drawer.content-dialog.completion-check[open] {
   line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  margin: 0 0 20px;
+  margin: 0 0 var(--hh-space-5);
 }
 .goal-modal-continue {
   inline-size: 100%;
@@ -395,23 +384,23 @@ dialog.drawer.content-dialog.completion-check[open] {
 }
 .goal-detail-dialog .goal-timeline-heading h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--hh-font-size-lg);
 }
 .goal-timeline time {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
 }
 .goal-timeline {
   --goal-timeline-dot-size: 7px;
   --goal-timeline-dot-center: 8.5px;
-  margin: 0 0 4px 5px;
+  margin: 0 0 var(--hh-space-1) 5px;
   padding: 0;
   list-style: none;
 }
 .goal-timeline > li {
   position: relative;
-  padding-block-end: 24px;
-  padding-inline-start: 20px;
+  padding-block-end: var(--hh-space-6);
+  padding-inline-start: var(--hh-space-5);
 }
 .goal-timeline > li::before {
   content: '';
@@ -430,12 +419,12 @@ dialog.drawer.content-dialog.completion-check[open] {
   inset-block: var(--goal-timeline-dot-center) calc(-1 * var(--goal-timeline-dot-center));
   inset-inline-start: 0;
   inline-size: var(--hh-divider-width);
-  background: var(--line);
+  background: var(--border);
   pointer-events: none;
 }
 .goal-timeline time {
   display: block;
-  margin-bottom: 8px;
+  margin-bottom: var(--hh-space-2);
 }
 .goal-timeline li > button {
   --goal-timeline-hit-block: calc(var(--spacing) * 1.5);
@@ -450,14 +439,14 @@ dialog.drawer.content-dialog.completion-check[open] {
   overflow-wrap: anywhere;
 }
 .goal-timeline strong {
-  color: var(--ink);
+  color: var(--foreground);
   font-weight: 600;
 }
 .goal-timeline p {
   margin: 7px 0 0;
   color: var(--muted);
   line-height: 1.7;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -481,7 +470,7 @@ dialog.drawer.content-dialog.completion-check[open] {
   margin: 0;
   font-size: 22px;
   font-weight: 500;
-  color: var(--ink);
+  color: var(--foreground);
   text-align: center;
 }
 .goal-starters-heading p {
@@ -543,9 +532,9 @@ dialog.drawer.content-dialog.completion-check[open] {
 }
 .goal-create-form label {
   display: grid;
-  gap: 4px;
+  gap: var(--hh-space-1);
   font-weight: 500;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   color: var(--field-foreground);
 }
 .goal-create-form input,
@@ -559,7 +548,7 @@ dialog.drawer.content-dialog.completion-check[open] {
   box-shadow: var(--hh-control-shadow);
   color: var(--field-foreground);
   font: inherit;
-  line-height: 20px;
+  line-height: max(20px, 1.4em);
   font-size: var(--hh-font-size-base);
 }
 .goal-create-form textarea {
@@ -570,7 +559,7 @@ dialog.drawer.content-dialog.completion-check[open] {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 12px;
+  gap: var(--hh-space-3);
   margin-block-start: calc(var(--hh-space-6) - var(--goal-create-row-gap));
 }
 .goal-chat-link {
@@ -578,17 +567,17 @@ dialog.drawer.content-dialog.completion-check[open] {
   align-items: center;
   justify-content: center;
   align-self: center;
-  margin-bottom: 12px;
+  margin-bottom: var(--hh-space-3);
   max-width: 100%;
-  gap: 8px;
-  padding: 6px 12px;
+  gap: var(--hh-space-2);
+  padding: 6px var(--hh-space-3);
   border: var(--hh-card-border-width) solid color-mix(in srgb, var(--border) 58%, transparent);
   border-radius: var(--hh-button-radius);
   background: var(--surface);
   box-shadow:
     0 2px 8px var(--shadow-soft),
     0 8px 24px -4px var(--shadow-deep);
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   min-height: var(--hh-button-height-sm);
 }
 .goal-chat-link > .goal-chat-title {
@@ -627,30 +616,21 @@ dialog.drawer.content-dialog.goal-new-dialog[open] {
 .goal-new-dialog .goal-create-form label,
 .goal-edit-dialog .goal-edit-rules h3 {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   font-weight: 500;
   line-height: 20px;
   margin: 0;
   gap: 6px;
 }
 .goal-new-dialog :is(input, textarea) {
-  padding: 11px 12px;
+  padding: 11px var(--hh-space-3);
   font-weight: 400;
 }
 .goal-new-dialog footer {
-  --hh-primary-background: var(--desktop-preset-blue);
-  --hh-primary-border: var(--desktop-preset-blue);
-  --hh-primary-foreground: var(--accent-foreground);
   border-top: 1px solid var(--border);
   padding-top: 14px;
   margin: 0;
   gap: 6px;
-}
-.prd-dialog.goal-new-dialog .goal-create-form footer button.pill.primary:disabled {
-  color: var(--accent-foreground);
-  background: var(--desktop-preset-blue);
-  box-shadow: none;
-  opacity: 0.5;
 }
 .goal-edit-rules .goal-add-task {
   justify-self: start;
@@ -668,7 +648,7 @@ dialog.drawer.content-dialog.goal-new-dialog[open] {
   align-content: start;
   gap: var(--goal-create-row-gap);
   overflow-y: auto;
-  padding: 4px;
+  padding: var(--hh-space-1);
   margin: -4px;
 }
 .goal-edit-rules {
@@ -686,7 +666,7 @@ dialog.drawer.content-dialog.goal-new-dialog[open] {
 }
 .goal-actions[data-detail-actions] .goal-action-list {
   min-width: 132px;
-  color: var(--ink);
+  color: var(--foreground);
 }
 .goal-actions[data-detail-actions] {
   display: flex;
@@ -697,13 +677,13 @@ dialog.drawer.content-dialog.goal-new-dialog[open] {
   display: inline-flex;
   align-items: center;
   gap: var(--hh-space-1);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   color: var(--muted);
   padding: 6px;
   border-radius: var(--hh-control-radius);
 }
 .goal-inline-edit:hover {
-  color: var(--ink);
+  color: var(--foreground);
   background: var(--surface);
 }
 .goal-inline-edit svg,
@@ -719,7 +699,7 @@ dialog.drawer.content-dialog.goal-new-dialog[open] {
   border-radius: 50%;
   color: var(--muted);
   background: color-mix(in oklab, var(--muted) 11%, transparent);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   flex-shrink: 0;
 }
 .goal-page-detail .goal-detail-task-list {
@@ -759,13 +739,13 @@ dialog.drawer.content-dialog.goal-new-dialog[open] {
 }
 .goal-page-detail .goal-task-row:has(.goal-task-dependency) .goal-task-row-top,
 .goal-page-detail .goal-task-row-top .chip--accent {
-  color: var(--accent);
+  color: var(--accent-soft-foreground);
 }
 .goal-page-detail .goal-task-progress {
   display: none;
 }
 .goal-page-detail .goal-task-dependency {
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   color: var(--muted);
   max-width: 30%;
   overflow-wrap: anywhere;
@@ -821,26 +801,26 @@ dialog.drawer.content-dialog.goal-new-dialog[open] {
   gap: 10px;
 }
 .goal-page-sidebar .goal-page-description {
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
 }
 .goal-page-sidebar .goal-page-body > :first-child {
   margin-top: 2px;
 }
 
 .goal-rules > h3 {
-  margin: 22px 0 8px;
+  margin: 22px 0 var(--hh-space-2);
 }
 .goal-rules > .goal-add-task,
 .goal-edit-rules .goal-add-task {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding-block: 8px;
+  padding-block: var(--hh-space-2);
   white-space: nowrap;
   color: var(--muted);
 }
 .goal-rules > .goal-add-task:hover {
-  color: var(--ink);
+  color: var(--foreground);
 }
 .goal-rules > .goal-add-task svg {
   width: 15px;
@@ -854,10 +834,10 @@ dialog.drawer.content-dialog.goal-rule-dialog[open] {
 }
 .content-dialog.goal-rule-dialog > .detail-panel {
   height: auto;
-  padding: 22px 24px;
+  padding: 22px var(--hh-space-6);
 }
 .goal-rule-dialog .detail-head {
-  margin-bottom: 16px;
+  margin-bottom: var(--hh-space-4);
 }
 .goal-rule-dialog .goal-rule-editor textarea {
   width: 100%;

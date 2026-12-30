@@ -200,7 +200,7 @@
 .wb-cf-source {
   min-width: 0;
   padding-top: 12px;
-  border-top: var(--hh-divider-width) solid var(--line);
+  border-top: var(--hh-divider-width) solid var(--border);
   color: var(--muted);
   font-size: var(--hh-font-size-sm);
   line-height: 1.7;
@@ -229,7 +229,7 @@
 .wb-cf-api th,
 .wb-cf-api td {
   padding: 7px 8px;
-  border-bottom: var(--hh-divider-width) solid var(--line);
+  border-bottom: var(--hh-divider-width) solid var(--border);
   vertical-align: top;
   font-size: var(--hh-font-size-sm);
   font-weight: 400;

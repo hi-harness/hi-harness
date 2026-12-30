@@ -2,7 +2,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: var(--hh-space-1) var(--hh-space-2);
   min-width: 0;
 }
 
@@ -24,7 +24,7 @@
 .feishu-connection-detail .feishu-detail-group {
   container: feishu-detail-fields / inline-size;
   margin-block: 14px 0;
-  padding: 12px 14px;
+  padding: var(--hh-space-3) 14px;
 }
 
 .feishu-connection-detail .feishu-detail-group > :is(h3, summary) {
@@ -62,7 +62,7 @@
 
 .feishu-detail-group > :is(.channel-feature, .channel-permission-copy) {
   align-items: center;
-  gap: 8px 10px;
+  gap: var(--hh-space-2) 10px;
   margin: 0;
   padding-block: 9px;
   font-size: var(--hh-font-size-sm);
@@ -92,7 +92,7 @@
 
 .feishu-detail-group .channel-source-times > div {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
-  gap: 4px 12px;
+  gap: var(--hh-space-1) var(--hh-space-3);
 }
 
 .feishu-detail-group .channel-source-times dd {
@@ -101,24 +101,24 @@
 }
 
 .feishu-detail-group .channel-source-times time {
-  color: var(--ink);
+  color: var(--foreground);
 }
 
 .feishu-connection-detail .feishu-detail-feedback {
   margin: 14px 0 0;
-  padding: 12px 16px;
-  border: var(--hh-divider-width) dashed var(--settings-divider, var(--line));
-  border-radius: 8px;
+  padding: var(--hh-space-3) var(--hh-space-4);
+  border: var(--hh-divider-width) dashed var(--settings-divider, var(--border));
+  border-radius: var(--hh-radius-lg);
   background: var(--overlay);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   line-height: 1.55;
   text-align: center;
   overflow-wrap: anywhere;
 }
 
 .feishu-connection-detail .feishu-detail-feedback[role='alert'] {
-  color: var(--danger-text, #a73528);
+  color: var(--danger-soft-foreground);
 }
 
 @container feishu-detail-fields (max-width: 460px) {

@@ -2,8 +2,8 @@
   container-type: inline-size;
 }
 .workspace-sheet {
-  font-size: 14px;
-  line-height: 24px;
+  font-size: var(--hh-font-size-base);
+  line-height: max(24px, 1.4em);
   min-width: 0;
 }
 .goal-page-detail-head textarea,
@@ -25,8 +25,8 @@
   max-height: calc(8lh + 10px);
 }
 .goal-page-detail-head > textarea {
-  line-height: 24px;
-  font-size: 14px;
+  line-height: max(24px, 1.4em);
+  font-size: var(--hh-font-size-base);
   max-height: 4lh;
 }
 :is(.goal-page-detail-head, .workspace-sheet) textarea:hover:not(:focus, :disabled, :read-only) {
@@ -34,7 +34,7 @@
 }
 .goal-page-detail-head textarea:focus,
 .workspace-sheet textarea:focus {
-  border-bottom-color: var(--accent);
+  border-bottom-color: var(--accent-soft-foreground);
 }
 .sheet-writing .goal-add-task {
   display: inline-flex;
@@ -42,7 +42,7 @@
   color: var(--muted);
 }
 .sheet-writing .goal-add-task:hover {
-  color: var(--ink);
+  color: var(--foreground);
 }
 .sheet-writing .goal-add-task svg {
   width: 15px;
@@ -52,7 +52,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   white-space: nowrap;
 }
 .sheet-actions button {
@@ -68,13 +68,8 @@
   background: var(--hover);
 }
 .sheet-actions button.sheet-save {
-  background: var(--accent);
-  color: var(--accent-foreground);
   padding-inline: 14px;
   font-weight: 500;
-}
-.sheet-actions button.sheet-save:hover:not(:disabled) {
-  background: var(--accent-hover);
 }
 .sheet-actions button:disabled {
   opacity: 0.48;
@@ -92,7 +87,7 @@
 .sheet-nav {
   min-height: 34px;
   flex-wrap: wrap;
-  gap: 12px 16px;
+  gap: var(--hh-space-3) var(--hh-space-4);
   margin-bottom: 13px;
   position: sticky;
   top: -10px;
@@ -102,8 +97,8 @@
 .sheet-nav .workspace-return {
   padding: 0;
   height: 34px;
-  gap: 8px;
-  font-size: 14px;
+  gap: var(--hh-space-2);
+  font-size: var(--hh-font-size-base);
 }
 .sheet-nav .sheet-actions {
   margin-left: auto;
@@ -114,7 +109,7 @@
 .sheet-pager {
   gap: 2px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-variant-numeric: tabular-nums;
 }
 .sheet-pager::before {
@@ -122,7 +117,7 @@
   width: 1px;
   height: 14px;
   margin-right: 10px;
-  background: var(--line);
+  background: var(--border);
 }
 .sheet-pager button.icon-button {
   width: 26px;
@@ -138,19 +133,19 @@
   transform: rotate(180deg);
 }
 .workspace-sheet textarea.sheet-title {
-  font-size: 20px;
+  font-size: var(--text-xl);
   font-weight: 680;
   line-height: 1.42;
-  padding: 5px 0 4px;
+  padding: 5px 0 var(--hh-space-1);
   letter-spacing: -0.025em;
 }
 .sheet-properties {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 12px;
+  column-gap: var(--hh-space-3);
   padding: 7px 0 11px;
-  border-bottom: var(--hh-divider-width) solid var(--line);
-  font-size: 13px;
+  border-bottom: var(--hh-divider-width) solid var(--border);
+  font-size: var(--hh-font-size-compact);
   line-height: 20px;
 }
 .sheet-properties > div {
@@ -192,7 +187,7 @@
 }
 .sheet-properties button:not(:disabled):hover,
 .sheet-nav .workspace-return:hover {
-  color: var(--accent);
+  color: var(--accent-soft-foreground);
 }
 .sheet-properties button:disabled {
   opacity: 1;
@@ -209,7 +204,7 @@
   flex: none;
 }
 .sheet-properties button.sheet-status.is-in_progress {
-  color: var(--accent);
+  color: var(--accent-soft-foreground);
 }
 .sheet-properties button.sheet-status.is-awaiting_confirmation {
   color: var(--warning-soft-foreground);
@@ -236,7 +231,7 @@
   min-height: 34px;
 }
 :is(.sheet-properties, .task-prerequisite-picker) .prerequisite-row .chip {
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   background: transparent;
   padding: 0;
   gap: 5px;
@@ -261,14 +256,14 @@
 .sheet-time-picker {
   width: min(380px, calc(100vw - 24px));
   display: grid;
-  gap: 12px;
+  gap: var(--hh-space-3);
   background: var(--surface);
   padding: 14px;
   box-shadow: 0 6px 20px var(--shadow-deep);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--hh-control-radius);
   z-index: 20;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
 }
 @media (width < 380px) {
   .sheet-time-picker .goal-task-time {
@@ -280,9 +275,9 @@
 }
 .sheet-writing h4 {
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   line-height: 1.5;
-  margin: 17px 0 4px;
+  margin: 17px 0 var(--hh-space-1);
 }
 .sheet-writing > textarea {
   padding-block: 5px;
@@ -301,14 +296,14 @@
   align-items: center;
 }
 .sheet-writing .task-criteria-line + .task-criteria-line {
-  border-top: var(--hh-divider-width) solid var(--line);
+  border-top: var(--hh-divider-width) solid var(--border);
 }
 .sheet-writing .task-criteria-line .icon-button {
   color: var(--muted);
 }
 .sheet-writing .goal-add-task {
   min-height: 40px;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   gap: 10px;
   padding-inline: 2px;
 }
@@ -317,7 +312,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .sheet-nav {
-    gap: 4px;
+    gap: var(--hh-space-1);
   }
   .sheet-nav .sheet-actions button {
     padding-inline: 7px;
@@ -361,7 +356,7 @@
 .sheet-nav .review-actions .item-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--hh-space-2);
   margin: 0;
   padding: 0;
   border: 0;
@@ -371,12 +366,12 @@
   min-height: 32px;
   height: 32px;
   padding: 0 13px;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   white-space: nowrap;
 }
 .review-actions .pill:not(.primary, :hover) {
   background: var(--subtle);
-  color: var(--ink);
+  color: var(--foreground);
 }
 .workspace-item:has(> .review-input) {
   min-height: 100%;
@@ -396,7 +391,7 @@
 .review-field {
   display: grid;
   gap: 6px;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   margin-bottom: 10px;
   overflow-wrap: anywhere;
 }

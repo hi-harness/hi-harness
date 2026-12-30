@@ -26,7 +26,7 @@
   right: 0;
   bottom: 0;
   width: var(--hh-divider-width);
-  background: var(--line);
+  background: var(--border);
   pointer-events: none;
 }
 .desktop-app > .app-main {

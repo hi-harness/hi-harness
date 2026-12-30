@@ -10,12 +10,12 @@
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 20px;
   cursor: var(--cursor-interactive);
 }
 .chat-run-hint:hover {
-  color: var(--ink);
+  color: var(--foreground);
 }
 .chat-run-hint svg,
 .chat-run-related svg {
@@ -36,11 +36,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 1px 10px 3px 20px;
+  margin: 1px 10px 3px var(--hh-space-5);
   width: calc(100% - 30px);
   min-height: 33px;
-  padding: 4px 0 4px 10px;
-  border-left: var(--hh-divider-width) solid var(--line);
+  padding: var(--hh-space-1) 0 var(--hh-space-1) 10px;
+  border-left: var(--hh-divider-width) solid var(--border);
   text-align: left;
 }
 .chat-run-related strong {
@@ -49,7 +49,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-weight: 550;
 }
 .chat-run-related small,
@@ -58,7 +58,7 @@
 }
 .chat-run-related small {
   flex: none;
-  font-size: 11px;
+  font-size: var(--hh-font-size-xs);
 }
 .chat-run-related:hover {
   background: var(--hover);

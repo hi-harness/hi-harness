@@ -267,11 +267,9 @@ export function applyThemeAssets(mode: Mode, skin: Skin, target: Document) {
   }
   const shape = theme.shape;
   if (shape?.shadow === 'soft') values.shadow = '0 4px 16px #15152212';
-  if (shape?.borderWidth) values.border = shape.borderWidth + 'px solid var(--line)';
+  if (shape?.borderWidth) values.border = shape.borderWidth + 'px solid var(--border)';
   if (shape?.glassBlur) values.glass = 'blur(' + shape.glassBlur + 'px)';
   if (theme.typography?.family) values.font = theme.typography.family;
-  if (theme.typography?.size) values.size = theme.typography.size + 'px';
-  if (theme.typography?.lineHeight) values.leading = String(theme.typography.lineHeight);
   for (const name of previous.get(target) ?? []) root.style.removeProperty('--skin-' + name);
   for (const [name, value] of Object.entries(values))
     root.style.setProperty('--skin-' + name, value);

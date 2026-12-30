@@ -2,14 +2,14 @@
 .hh-tooltip {
   padding: 5px 9px;
   border-radius: 9999px;
-  background: var(--ink);
+  background: var(--foreground);
   color: var(--app);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 16px;
   white-space: nowrap;
 }
 .hh-tooltip[data-multiline='true'] {
-  border-radius: 12px;
+  border-radius: var(--hh-radius-xl);
 }
 .hh-tooltip[data-wrap='true'] {
   white-space: pre-wrap;
@@ -28,7 +28,7 @@
 
 /* 含可点击内容的轮次预览使用面板表面。 */
 .hh-tooltip.chat-turn-preview {
-  padding: 8px 12px;
+  padding: var(--hh-space-2) var(--hh-space-3);
   border: var(--hh-overlay-border-width) solid var(--border);
   background: var(--overlay);
   color: var(--overlay-foreground);

@@ -9,14 +9,14 @@
   z-index: 2;
   gap: 14px;
   background: var(--overlay);
-  margin: 0 8px 6px 0;
-  padding-bottom: 12px;
+  margin: 0 var(--hh-space-2) 6px 0;
+  padding-bottom: var(--hh-space-3);
 }
 
 .market-directory .market-tabs {
   flex: none;
   gap: 0;
-  margin-left: 8px;
+  margin-left: var(--hh-space-2);
 }
 
 .market-directory .market-tabs [role='tablist'],
@@ -32,7 +32,7 @@
   margin: 0;
 }
 .market-directory .market-tabs [role='tab'] {
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   font-weight: 500;
   height: 36px;
   background: none;
@@ -49,14 +49,13 @@
   font-weight: 600;
 }
 .market-directory .market-tabs [role='tab'] .tabs__indicator {
-  background: var(--foreground);
   border-radius: 2px;
   box-shadow: none;
   inset: auto 0 0;
   height: 2px;
 }
 .market-account-count {
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
@@ -72,7 +71,7 @@
 .market-search-wrap .market-search {
   width: 100%;
   max-width: none;
-  border-radius: 8px;
+  border-radius: var(--hh-radius-lg);
 }
 
 .market-search-wrap kbd {
@@ -87,7 +86,7 @@
   width: 18px;
   line-height: 19px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
 }
 
 .market-search-wrap:focus-within kbd {
@@ -95,20 +94,20 @@
 }
 
 .market-directory .market-section-heading {
-  margin: 0 0 4px;
-  padding-inline: 8px;
+  margin: 0 0 var(--hh-space-1);
+  padding-inline: var(--hh-space-2);
   color: var(--muted);
   gap: 6px;
 }
 
 .market-directory .market-section-heading h3 {
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   font-weight: 500;
 }
 
 .market-directory .market-devices {
-  padding-bottom: 12px;
-  margin-bottom: 12px;
+  padding-bottom: var(--hh-space-3);
+  margin-bottom: var(--hh-space-3);
   border-bottom: var(--hh-divider-width) solid var(--separator);
 }
 .market-directory .market-section-heading.market-browse,
@@ -122,18 +121,18 @@
   min-width: 0;
   margin: 0 0 0 -8px;
   flex-wrap: nowrap;
-  gap: 4px;
+  gap: var(--hh-space-1);
 }
 
 .market-directory .market-chip {
   min-width: 0;
   min-block-size: 28px;
-  padding: 4px 10px;
-  gap: 4px;
+  padding: var(--hh-space-1) 10px;
+  gap: var(--hh-space-1);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--hh-radius-lg);
   background: transparent;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   font-weight: 500;
   color: var(--muted);
 }
@@ -161,7 +160,7 @@
 
 .market-directory .market-chip[aria-pressed='true'] {
   color: var(--ink-selected);
-  background: var(--default);
+  background: var(--accent-soft);
 }
 
 @container market-filters (width < 415px) {
@@ -186,7 +185,7 @@
 .market-directory-menu .market-category-list {
   max-height: min(272px, calc(var(--radix-popover-content-available-height) - 64px));
   margin-top: 6px;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
 }
 
 .market-directory-menu .market-category-list button {
@@ -203,7 +202,7 @@
 
 .market-search-count {
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   color: var(--muted);
 }
 
@@ -219,7 +218,7 @@
 .market-directory .market-account {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--hh-space-2);
   padding-right: 6px;
 }
 .market-account .market-card {
@@ -294,7 +293,7 @@
 }
 
 .market-directory .notification-os-mark {
-  background: var(--ink);
+  background: var(--foreground);
 }
 .market-directory .market-brand img {
   width: 100%;
@@ -306,8 +305,8 @@
   grid-template-columns: 26px minmax(0, 1fr) auto;
   grid-template-rows: 20px 16px;
   min-height: 56px;
-  padding: 7px 8px;
-  gap: 1px 12px;
+  padding: 7px var(--hh-space-2);
+  gap: 1px var(--hh-space-3);
 }
 .market-directory:not([data-owned]) .market-card :is(.market-brand, .notification-os-mark) {
   width: 26px;
@@ -315,8 +314,8 @@
   justify-self: center;
 }
 .market-directory:not([data-owned]) .market-card strong {
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--hh-font-size-base);
+  line-height: max(20px, 1.4em);
   font-weight: 500;
   transition: transform var(--m-duration) ease-out;
 }
@@ -334,7 +333,7 @@
   transform: translateY(4px);
 }
 .market-directory:not([data-owned]) .market-card[data-notice] small {
-  color: var(--hh-warning-ink, var(--muted));
+  color: var(--warning-soft-foreground);
 }
 
 .market-directory .market-status {
@@ -345,7 +344,7 @@
   height: 24px;
   border-radius: 50%;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   max-width: 8em;
   transition:
     background-color 140ms,
@@ -365,7 +364,7 @@
 .market-directory[data-owned] .market-status {
   width: 26px;
   height: 26px;
-  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
 }
 .market-directory[data-owned] .market-status[data-linked] {
   background: color-mix(in srgb, var(--hh-success-ink) 11%, transparent);
@@ -401,14 +400,8 @@
   .market-status:has(.market-intent) {
   background: transparent;
   box-shadow: none;
-  padding-inline: 4px;
-  color: var(--hh-warning-ink, #965514);
-}
-:root:is(.dark, [data-theme='dark'])
-  .market-directory
-  .market-card[data-expired]:not(:hover, :focus-visible)
-  .market-status:has(.market-intent) {
-  color: #e7ac6c;
+  padding-inline: var(--hh-space-1);
+  color: var(--warning-soft-foreground);
 }
 @media (prefers-reduced-motion: reduce) {
   .market-directory .market-card,
@@ -439,7 +432,7 @@
 
   .market-directory .market-heading {
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--hh-space-2);
   }
 
   .market-directory .market-search-wrap {
@@ -495,7 +488,7 @@
 .browser-path-code {
   margin: 0;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 1.45;
   overflow-wrap: anywhere;
   user-select: all;
@@ -513,7 +506,7 @@
   border: 0;
   border-radius: var(--hh-radius-xs, 4px);
   background: none;
-  color: var(--blue);
+  color: var(--accent-soft-foreground);
   font: inherit;
   text-decoration: underline;
   text-underline-offset: 0.14em;

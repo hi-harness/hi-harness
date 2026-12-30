@@ -176,21 +176,21 @@ dialog.drawer[open]:is(.pet-confirm-dialog, .storage-confirm) {
 
   .settings-dialog .settings-sidebar {
     min-width: 0;
-    padding: 12px 16px;
+    padding: var(--hh-space-3) var(--hh-space-4);
     overflow: hidden;
     border-right: 0;
-    border-bottom: var(--hh-divider-width) solid var(--line);
+    border-bottom: var(--hh-divider-width) solid var(--border);
   }
 
   .settings-dialog .settings-sidebar h1 {
-    margin: 0 0 8px;
+    margin: 0 0 var(--hh-space-2);
   }
 
   .settings-dialog .settings-sidebar nav {
     display: flex;
-    gap: 4px;
+    gap: var(--hh-space-1);
     max-width: 100%;
-    padding: 4px;
+    padding: var(--hh-space-1);
     margin: -4px;
     overflow-x: auto;
     overscroll-behavior-x: contain;
@@ -199,12 +199,12 @@ dialog.drawer[open]:is(.pet-confirm-dialog, .storage-confirm) {
   .settings-dialog .settings-sidebar button {
     flex: 0 0 auto;
     width: auto;
-    gap: 8px;
+    gap: var(--hh-space-2);
     white-space: nowrap;
   }
 
   .settings-dialog .settings-heading {
-    padding: 12px 16px;
+    padding: var(--hh-space-3) var(--hh-space-4);
   }
 
   .settings-dialog .settings-heading h2 {

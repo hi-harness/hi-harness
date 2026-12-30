@@ -1,11 +1,11 @@
 .schedule-runs {
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   color: var(--muted);
   line-height: 1.55;
 }
 .schedule-run,
 .schedule-runs > .schedule-run-heading {
-  border-block-start: var(--hh-divider-width) solid var(--line);
+  border-block-start: var(--hh-divider-width) solid var(--border);
 }
 .schedule-runs summary {
   list-style: none;
@@ -17,21 +17,21 @@
 .schedule-run-heading {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 11px 4px;
+  gap: var(--hh-space-2);
+  padding: 11px var(--hh-space-1);
   font-variant-numeric: tabular-nums;
-  color: var(--ink);
+  color: var(--foreground);
 }
 .schedule-runs summary.schedule-run-heading:hover {
   background: color-mix(in srgb, var(--muted) 7%, transparent);
-  border-radius: 8px;
+  border-radius: var(--hh-radius-lg);
 }
 .schedule-run-heading [data-state] {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   margin-inline-start: auto;
   white-space: nowrap;
 }
@@ -62,23 +62,23 @@
   transform: rotate(-90deg);
 }
 .schedule-run-body {
-  padding: 2px 4px 14px;
+  padding: 2px var(--hh-space-1) 14px;
   overflow-wrap: anywhere;
 }
 .schedule-runs .schedule-run-body dl {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 24px;
-  margin: 0 0 8px;
+  gap: 6px var(--hh-space-6);
+  margin: 0 0 var(--hh-space-2);
 }
 .schedule-runs .schedule-run-body dl > div {
   display: flex;
-  gap: 8px;
+  gap: var(--hh-space-2);
   margin: 0;
 }
 .schedule-run-body dl dd {
   margin: 0;
-  color: var(--ink);
+  color: var(--foreground);
   font-variant-numeric: tabular-nums;
 }
 .schedule-runs .schedule-run-body p {
@@ -97,18 +97,18 @@
   align-items: center;
   gap: 3px;
   padding-block: 3px;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
 }
 .schedule-run-input summary:hover {
-  color: var(--ink);
+  color: var(--foreground);
 }
 .schedule-run-input pre {
   margin: 6px 0 0;
-  padding: 12px;
-  border-radius: 8px;
+  padding: var(--hh-space-3);
+  border-radius: var(--hh-radius-lg);
   background: color-mix(in srgb, var(--muted) 7%, transparent);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   user-select: text;
 }

@@ -32,7 +32,7 @@
     padding-block: 18px;
   }
   .onboarding-agent-select .onboarding-panel {
-    padding-block: 8px;
+    padding-block: var(--hh-space-2);
   }
   .onboarding-agent-select .onboarding-steps {
     margin-bottom: 18px;
@@ -41,20 +41,20 @@
 
 .harness-pick-list {
   display: grid;
-  gap: 8px;
+  gap: var(--hh-space-2);
 }
 .harness-pick-row {
   --row-inset: 14px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--hh-space-3);
   width: 100%;
   padding: 12px var(--row-inset);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface);
   text-align: left;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
 }
 .harness-pick-row img {
   width: 22px;
@@ -72,18 +72,18 @@
   overflow-wrap: anywhere;
 }
 .harness-pick-row small {
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   color: var(--faint);
 }
 .harness-pick-row small.ready {
-  color: #2f8f5b;
+  color: var(--hh-success-ink);
 }
 .harness-pick-row.off strong {
   color: var(--muted);
 }
 .harness-pick-row .pill {
-  font-size: 12px;
-  padding: 5px 12px;
+  font-size: var(--hh-font-size-sm);
+  padding: 5px var(--hh-space-3);
 }
 .harness-pick-row.with-configure {
   position: relative;
@@ -101,7 +101,7 @@
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 12px;
+  gap: var(--hh-space-3);
   min-width: 0;
   padding: 0;
   text-align: left;
@@ -146,18 +146,18 @@
 }
 .harness-pick-note {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 1.7;
   color: var(--faint);
 }
 .onboarding-card {
   display: grid;
   justify-items: start;
-  gap: 8px;
+  gap: var(--hh-space-2);
   width: min(360px, 100%);
   align-self: flex-start;
   flex: none;
-  margin: 8px 0 18px;
+  margin: var(--hh-space-2) 0 18px;
 }
 .onboarding-intro {
   margin: 0;
@@ -169,12 +169,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--hh-space-2);
   margin-bottom: 6px;
 }
 .welcome-choices-heading strong {
-  color: var(--ink);
-  font-size: 14px;
+  color: var(--foreground);
+  font-size: var(--hh-font-size-base);
   font-weight: 600;
 }
 .welcome-dismiss {
@@ -194,7 +194,7 @@
 }
 .welcome-choices ul {
   display: grid;
-  gap: 8px;
+  gap: var(--hh-space-2);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -207,10 +207,10 @@
   width: 100%;
   min-height: 54px;
   padding: 10px 14px;
-  border: var(--hh-card-border-width) solid var(--line);
+  border: var(--hh-card-border-width) solid var(--border);
   border-radius: var(--hh-card-radius);
   background: var(--surface);
-  color: var(--ink);
+  color: var(--foreground);
   text-align: start;
   transition:
     transform 160ms ease,
@@ -247,12 +247,12 @@
   overflow-wrap: anywhere;
 }
 .welcome-action-copy strong {
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   font-weight: 550;
 }
 .welcome-action-copy > span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 1.45;
 }
 .welcome-action-indicator {
@@ -267,7 +267,7 @@
 }
 
 .harness-pick-expanded {
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface);
 }
@@ -278,17 +278,17 @@
 }
 .harness-pick-drawer {
   margin: 0 14px;
-  padding: 12px 0 14px;
-  border-top: 1px solid var(--line);
+  padding: var(--hh-space-3) 0 14px;
+  border-top: 1px solid var(--border);
 }
 .harness-pick-drawer p {
-  margin: 0 0 8px;
+  margin: 0 0 var(--hh-space-2);
 }
 .harness-pick-cli-details {
   display: grid;
-  gap: 4px;
+  gap: var(--hh-space-1);
   margin: 0;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 1.6;
 }
 .harness-pick-cli-details dt {
@@ -307,7 +307,7 @@
 .harness-pick-drawer .harness-pick-account-note {
   margin: 6px 0 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   line-height: 1.55;
 }
 
@@ -315,7 +315,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: var(--hh-space-2) var(--hh-space-3);
 }
 
 .harness-pick-sign-in {
@@ -325,6 +325,6 @@
 .harness-pick-sign-in p {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   line-height: 1.55;
 }

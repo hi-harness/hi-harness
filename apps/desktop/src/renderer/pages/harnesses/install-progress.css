@@ -1,5 +1,5 @@
 .rt-transfer {
-  padding-block: 20px;
+  padding-block: var(--hh-space-5);
 }
 .rt-transfer-label,
 .rt-stats,
@@ -7,16 +7,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--hh-space-2);
   flex-wrap: wrap;
 }
 .rt-transfer-label strong {
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   font-weight: 550;
 }
 .rt-stats,
 .rt-transfer-end {
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -24,7 +24,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-variant-numeric: tabular-nums;
 }
 .rt-bar {
@@ -44,7 +44,7 @@
   display: block;
   height: 100%;
   border-radius: 100px;
-  background: var(--blue);
+  background: var(--accent);
   transition: width 450ms linear;
 }
 .rt-bar[data-moving] i {
@@ -63,7 +63,7 @@
   margin-top: 18px;
 }
 .rt-transfer-end button {
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   padding: 6px 10px;
   border-radius: 7px;
   background: var(--subtle);

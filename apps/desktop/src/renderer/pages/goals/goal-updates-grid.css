@@ -25,9 +25,9 @@
 
 .updates-page.card-tab .card-tab-surface > .progress-header {
   flex-wrap: nowrap;
-  margin-block-end: 16px;
+  margin-block-end: var(--hh-space-4);
   padding-block: clamp(18px, 3.4vh, 32px) 12px;
-  gap: 12px;
+  gap: var(--hh-space-3);
 }
 .updates-page.card-tab .progress-header h1 {
   font-size: 26px;
@@ -37,7 +37,7 @@
   width: auto;
   min-width: 0;
   max-width: min(65%, 304px);
-  gap: 8px;
+  gap: var(--hh-space-2);
   padding: 6px 10px;
   border-radius: 10px;
   background: transparent;
@@ -55,7 +55,7 @@
 .progress-row {
   display: grid;
   grid-template-columns: 74px minmax(0, 1fr);
-  column-gap: 16px;
+  column-gap: var(--hh-space-4);
   padding-block: 22px;
   cursor: default;
 }
@@ -68,7 +68,7 @@
   align-items: flex-start;
   gap: 7px;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   font-variant-numeric: tabular-nums;
 }
 .updates-page .progress-when time {
@@ -77,22 +77,22 @@
 .progress-kind {
   display: inline-block;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-weight: 500;
   line-height: 1.5;
   white-space: nowrap;
 }
 .progress-kind:is(.is-insight, .is-risk) {
   padding: 1px 6px;
-  border-radius: 6px;
-  color: var(--desktop-preset-blue);
+  border-radius: var(--hh-radius-md);
+  color: var(--accent-soft-foreground);
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
 .progress-kind.is-risk {
   color: var(--warning-soft-foreground);
 }
 .update-card-title > .progress-kind {
-  margin-inline-end: 8px;
+  margin-inline-end: var(--hh-space-2);
 }
 .progress-content {
   display: grid;
@@ -112,7 +112,7 @@
   border: 0;
   cursor: pointer;
   line-height: 1.7;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
@@ -129,21 +129,21 @@
   margin-top: 6px;
 }
 .updates-page .progress-open {
-  font-size: 15px;
+  font-size: var(--hh-font-size-lg);
   line-height: 1.75;
 }
 .updates-page .progress-open strong {
-  font-size: 18px;
+  font-size: var(--text-lg);
   line-height: 1.46;
 }
 .progress-open:is(:hover, :focus-visible) strong {
-  color: var(--desktop-preset-blue);
+  color: var(--accent-soft-foreground);
 }
 .progress-read {
-  color: var(--desktop-preset-blue);
-  margin-inline-start: 8px;
+  color: var(--accent-soft-foreground);
+  margin-inline-start: var(--hh-space-2);
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
 }
 .progress-cover,
 .update-detail-cover,
@@ -171,8 +171,8 @@
 }
 .progress-open > .progress-cover {
   max-width: min(100%, 302px);
-  margin-top: 12px;
-  border-radius: 12px;
+  margin-top: var(--hh-space-3);
+  border-radius: var(--hh-radius-xl);
   cursor: inherit;
 }
 :is(.update-detail-cover, .progress-inline-image) > svg {
@@ -223,7 +223,7 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
   height: fit-content;
 }
 .progress-image-dialog > .detail-panel {
-  padding: 16px 20px 20px;
+  padding: var(--hh-space-4) var(--hh-space-5) var(--hh-space-5);
   height: auto;
   max-height: calc(var(--hh-dialog-available-height) - 2px);
 }
@@ -240,7 +240,7 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
 
 .update-day-groups {
   display: grid;
-  gap: 24px;
+  gap: var(--hh-space-6);
   min-width: 0;
 }
 
@@ -249,9 +249,9 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
 }
 
 .update-day-divider {
-  padding-block-end: 12px;
+  padding-block-end: var(--hh-space-3);
   border-block-end: var(--hh-divider-width) solid var(--border);
-  font-size: 16px;
+  font-size: var(--text-base);
   font-weight: 600;
   line-height: 1.45;
 }
@@ -260,13 +260,13 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding-block: 20px 6px;
+  gap: var(--hh-space-2);
+  padding-block: var(--hh-space-5) 6px;
 }
 
 .update-feed-error {
   margin: 0;
-  color: var(--danger, #c2410c);
+  color: var(--danger);
   font-size: 12.5px;
   line-height: 1.5;
 }
@@ -276,12 +276,12 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
   align-items: center;
   justify-content: center;
   height: 34px;
-  padding: 0 16px;
+  padding: 0 var(--hh-space-4);
   border: var(--hh-card-border-width) solid var(--border);
   border-radius: 999px;
   background: var(--surface);
   color: color-mix(in srgb, var(--foreground) 76%, transparent);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   font-weight: 500;
   cursor: pointer;
   transition:
@@ -340,7 +340,7 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
 
 .update-card-body {
   display: grid;
-  gap: 8px;
+  gap: var(--hh-space-2);
   min-width: 0;
   overflow-wrap: break-word;
 }
@@ -350,7 +350,7 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 4px 16px;
+  gap: var(--hh-space-1) var(--hh-space-4);
   min-width: 0;
 }
 
@@ -372,7 +372,7 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
 
 .update-card.is-compact .update-card-title {
   color: var(--foreground);
-  font-size: 15px;
+  font-size: var(--hh-font-size-lg);
   font-weight: 500;
   letter-spacing: -0.008em;
   line-height: 1.5;
@@ -400,7 +400,7 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
   flex-shrink: 0;
   margin-inline-start: auto;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
   white-space: nowrap;
@@ -428,7 +428,7 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 256px;
   align-items: stretch;
-  gap: 24px;
+  gap: var(--hh-space-6);
   min-width: 0;
   pointer-events: none;
 }
@@ -437,7 +437,7 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--hh-space-3);
   min-width: 0;
 }
 
@@ -463,7 +463,7 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
+  gap: 6px var(--hh-space-3);
   min-width: 0;
   margin-block-start: 2px;
   pointer-events: none;
@@ -475,8 +475,8 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
 
 .update-card-actions.is-refs-bar {
   flex-wrap: nowrap;
-  gap: 6px 8px;
-  margin-block-start: 4px;
+  gap: 6px var(--hh-space-2);
+  margin-block-start: var(--hh-space-1);
 }
 
 .update-card.is-compact .update-card-actions.is-refs-bar {
@@ -602,7 +602,7 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
 
 .update-attachment-more {
   flex-shrink: 0;
-  padding: 0 8px;
+  padding: 0 var(--hh-space-2);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
@@ -650,7 +650,7 @@ dialog.drawer.content-dialog.progress-image-dialog[open] {
   align-items: center;
   max-width: min(100%, 240px);
   margin: -4px -8px;
-  padding: 4px 8px;
+  padding: var(--hh-space-1) var(--hh-space-2);
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -740,12 +740,12 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
 
 .prd-dialog.update-detail-dialog .detail-head {
   flex: none;
-  padding: 14px 20px;
+  padding: 14px var(--hh-space-5);
   margin: 0;
 }
 
 .prd-dialog.update-detail-dialog .detail-head > span {
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   color: var(--muted);
 }
 
@@ -757,7 +757,7 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
 }
 
 .update-detail-dialog .update-detail-body > h2 {
-  font-size: 18px;
+  font-size: var(--text-lg);
   font-weight: 600;
   line-height: 28px;
   margin: 0;
@@ -768,7 +768,7 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
   display: flex;
   align-items: center;
   gap: var(--hh-space-2);
-  margin-block: 8px 18px;
+  margin-block: var(--hh-space-2) 18px;
   color: var(--muted);
   font-size: var(--hh-font-size-sm);
   font-variant-numeric: tabular-nums;
@@ -781,10 +781,10 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
 
 .update-detail-body > .update-card-actions.is-refs-bar {
   flex-wrap: wrap;
-  gap: 8px 20px;
-  padding-top: 16px;
-  margin-top: 24px;
-  border-top: var(--hh-divider-width) solid var(--line);
+  gap: var(--hh-space-2) var(--hh-space-5);
+  padding-top: var(--hh-space-4);
+  margin-top: var(--hh-space-6);
+  border-top: var(--hh-divider-width) solid var(--border);
 }
 
 .update-detail-body .update-goal-chip {
@@ -794,7 +794,7 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
   color: var(--muted);
   background: transparent;
   font-weight: 400;
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   line-height: 20px;
 }
 
@@ -803,7 +803,7 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
 }
 
 .update-detail-body button.update-goal-chip:hover {
-  color: var(--accent);
+  color: var(--accent-soft-foreground);
 }
 
 .update-detail-body .update-goal-chip svg {
@@ -817,7 +817,7 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
 }
 
 .update-detail-cover {
-  margin: 16px auto 20px;
+  margin: var(--hh-space-4) auto var(--hh-space-5);
 }
 .update-detail-cover > img {
   max-height: min(360px, 46dvh);
@@ -827,7 +827,7 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
 .update-detail-body .message-markdown :is(p, li),
 .progress-detail-dialog .message-markdown {
   color: var(--foreground);
-  font-size: 15px;
+  font-size: var(--hh-font-size-lg);
   line-height: 1.8;
 }
 
@@ -844,7 +844,7 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
   font-size: 14.5px;
   font-weight: 600;
   line-height: 1.45;
-  margin-block: 16px 6px;
+  margin-block: var(--hh-space-4) 6px;
 }
 
 .update-detail-body .message-markdown :is(h2, h3, h4):first-child {
@@ -858,7 +858,7 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
 
 .update-detail-body .message-markdown ul {
   list-style-type: disc;
-  padding-inline-start: 20px;
+  padding-inline-start: var(--hh-space-5);
   margin-block: 0 var(--hh-space-3);
 }
 
@@ -870,7 +870,7 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
 
 .update-detail-body .message-markdown ul ul {
   list-style-type: circle;
-  margin-block: 4px 0;
+  margin-block: var(--hh-space-1) 0;
 }
 
 .update-detail-body .message-markdown li::marker {
@@ -884,9 +884,9 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
 .update-detail-body .message-markdown blockquote {
   margin-block: 10px 14px;
   padding: 10px 14px;
-  border-inline-start: 3px solid color-mix(in srgb, var(--warning, #d97706) 72%, var(--foreground));
+  border-inline-start: 3px solid color-mix(in srgb, var(--warning) 72%, var(--foreground));
   border-radius: 0 8px 8px 0;
-  background: color-mix(in srgb, var(--warning, #d97706) 7%, var(--surface-secondary));
+  background: color-mix(in srgb, var(--warning) 7%, var(--surface-secondary));
   color: var(--foreground);
 }
 
@@ -899,8 +899,8 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
 }
 
 :is(.dark, [data-theme='dark']) .update-detail-body .message-markdown blockquote {
-  border-inline-start-color: color-mix(in srgb, var(--warning, #f59e0b) 78%, transparent);
-  background: color-mix(in srgb, var(--warning, #f59e0b) 12%, var(--surface-secondary));
+  border-inline-start-color: color-mix(in srgb, var(--warning) 78%, transparent);
+  background: color-mix(in srgb, var(--warning) 12%, var(--surface-secondary));
   color: var(--foreground);
 }
 
@@ -920,16 +920,16 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
 
 .update-detail-attachments-list {
   display: grid;
-  gap: 8px;
+  gap: var(--hh-space-2);
 }
 
 .update-detail-attachment-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--hh-space-2);
   width: 100%;
   min-width: 0;
-  padding: 9px 12px;
+  padding: 9px var(--hh-space-3);
   border: var(--hh-card-border-width) solid var(--border);
   border-radius: 9px;
   background: var(--surface);
@@ -959,7 +959,7 @@ dialog.drawer.prd-dialog.update-detail-dialog[open] {
 .update-detail-attachment-size {
   flex-shrink: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1011,13 +1011,13 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
   flex: 1 1 auto;
   height: 100%;
   min-height: 0;
-  padding: 14px 18px 16px;
+  padding: 14px 18px var(--hh-space-4);
   overflow: hidden;
 }
 
 .update-attachment-dialog .detail-head {
   flex-shrink: 0;
-  gap: 12px;
+  gap: var(--hh-space-3);
   margin-bottom: 10px;
 }
 
@@ -1030,12 +1030,12 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
 
 .update-attachment-dialog .detail-head-actions {
   flex-shrink: 0;
-  gap: 8px;
+  gap: var(--hh-space-2);
 }
 
 .update-attachment-head-size {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   margin-inline-end: 2px;
@@ -1099,8 +1099,8 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
 }
 
 .update-attachment-tab[data-selected] {
-  border-color: color-mix(in srgb, var(--foreground) 24%, var(--border));
-  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  border-color: var(--accent-soft-foreground);
+  background: var(--accent-soft);
   color: var(--foreground);
   font-weight: 500;
 }
@@ -1115,10 +1115,10 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 18px 20px;
-  border: var(--hh-card-border-width) solid #ecebe7;
+  padding: 18px var(--hh-space-5);
+  border: var(--hh-card-border-width) solid var(--border);
   border-radius: 10px;
-  background: #faf9f6;
+  background: var(--surface-secondary);
   overflow: auto;
 }
 
@@ -1131,7 +1131,7 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
 .update-attachment-dialog .update-attachment-preview-body.is-image-frame {
   align-items: center;
   justify-content: center;
-  padding: 12px;
+  padding: var(--hh-space-3);
 }
 
 .update-attachment-dialog .update-attachment-preview-body.is-image-frame img {
@@ -1142,17 +1142,6 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
   object-fit: contain;
 }
 
-:is(.dark, [data-theme='dark']) .update-attachment-dialog .update-attachment-preview-body {
-  border-color: var(--border);
-  background: var(--surface-secondary);
-}
-
-:is(.dark, [data-theme='dark'])
-  .update-attachment-dialog
-  .update-attachment-preview-body.is-html-frame {
-  background: var(--surface);
-}
-
 .update-attachment-preview-body .message-markdown {
   min-width: 0;
 }
@@ -1160,7 +1149,7 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
 .update-attachment-preview-body .message-markdown,
 .update-attachment-preview-body .message-markdown :is(p, li) {
   color: var(--foreground);
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
   line-height: 1.75;
 }
 
@@ -1198,7 +1187,7 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
   }
 
   .update-attachment-dialog > .detail-panel {
-    padding: 12px 12px 14px;
+    padding: var(--hh-space-3) var(--hh-space-3) 14px;
   }
 
   .update-attachment-dialog .update-attachment-preview-body {
@@ -1214,25 +1203,20 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
   display: grid;
   justify-items: start;
   gap: 10px;
-  padding-block: 4px;
+  padding-block: var(--hh-space-1);
 }
 
 .update-attachment-error-text {
   margin: 0;
-  color: var(--danger, #c2410c);
+  color: var(--danger);
   font-size: 13.5px;
   line-height: 1.55;
-}
-
-:is(.dark, [data-theme='dark']) .update-attachment-tab[data-selected] {
-  background: color-mix(in srgb, var(--foreground) 12%, transparent);
-  border-color: color-mix(in srgb, var(--foreground) 26%, var(--border));
 }
 
 @container (max-width: 580px) {
   .progress-row {
     grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
+    gap: var(--hh-space-2);
   }
 
   .progress-row .progress-when {
@@ -1240,11 +1224,11 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
     align-items: center;
   }
   .update-card-heading {
-    gap: 4px 14px;
+    gap: var(--hh-space-1) 14px;
   }
 
   .update-card-title {
-    font-size: 15px;
+    font-size: var(--hh-font-size-lg);
     line-height: 1.5;
     text-wrap: balance;
   }
@@ -1264,7 +1248,7 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
 
   .update-feature-group {
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: var(--hh-space-3);
   }
 
   .update-card-media {
@@ -1302,8 +1286,8 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
 .progress-inline-image-fallback,
 .progress-inline-image-loading {
   display: inline-block;
-  margin-block: 4px;
-  padding: 4px 10px;
+  margin-block: var(--hh-space-1);
+  padding: var(--hh-space-1) 10px;
   border-radius: 7px;
   border: var(--hh-card-border-width) solid var(--border);
   background: var(--surface-secondary);

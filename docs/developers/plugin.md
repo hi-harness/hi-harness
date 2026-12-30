@@ -286,6 +286,8 @@ In **Settings → Appearance**, choose **Design a theme**. Describe the style in
 
 The built-in `hh-theme-builder` skill prepares a JSON file for colors alone or a ZIP with `theme.json` and local images in `assets/`. Choose **Import** in Appearance to apply the file. Use a new theme ID for a remix. To switch back, select your previous theme.
 
+Set `light.colors.accent` and `dark.colors.accent` to style selected preview tabs and primary actions in each mode. For example, try `#2457B2` in light mode and `#9CC0FF` in dark mode. Choose **Use theme accent** under **Accent color** to see the palette after trying a preset. To give primary buttons a separate fill, set `tokens.colors.hh-primary-background` in that mode. The desktop chooses a contrasting text color unless you also set `hh-primary-foreground`.
+
 In Main Chat, ask to import the generated file and apply it, install only, list themes or switch to an installed theme. Name a custom theme to remove it, or say “delete this theme” to remove the current custom theme and restore the default. Built-in themes cannot be removed. The local runtime saves the selection even when the desktop is closed. Colors, wallpapers and decoration settings are saved separately for each local account and theme. Removing a custom theme clears its settings and keeps the original import file.
 
 ## Add a forward-facing pose to a Pet

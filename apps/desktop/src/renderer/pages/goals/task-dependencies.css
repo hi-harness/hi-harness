@@ -2,7 +2,7 @@
   display: grid;
   gap: 6px;
   margin-block: 14px;
-  font-size: 14px;
+  font-size: var(--hh-font-size-base);
 }
 .prerequisite-trigger,
 .prerequisite-row {
@@ -17,7 +17,7 @@
 .prerequisite-trigger {
   border: 1px solid var(--field-border);
   border-radius: var(--hh-control-radius);
-  padding: 8px 12px;
+  padding: var(--hh-space-2) var(--hh-space-3);
 }
 .prerequisite-trigger > span,
 .prerequisite-row > :first-child:not([data-slot]),
@@ -38,9 +38,6 @@
   margin-inline-start: auto;
 }
 .task-prerequisite-picker {
-  --hh-primary-background: var(--blue);
-  --hh-primary-border: var(--blue);
-  --hh-primary-foreground: var(--accent-foreground);
   display: flex;
   flex-direction: column;
   z-index: 50;
@@ -49,9 +46,9 @@
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--hh-card-radius);
-  padding: 12px;
+  padding: var(--hh-space-3);
   box-shadow: 0 6px 20px var(--shadow-deep);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   color: var(--foreground);
 }
 .task-prerequisite-picker footer .pill:not(.primary, :hover, :active) {
@@ -59,7 +56,7 @@
   color: var(--muted);
 }
 .task-prerequisite-picker p {
-  margin: 0 0 8px;
+  margin: 0 0 var(--hh-space-2);
   color: var(--muted);
 }
 .prerequisite-options {
@@ -70,7 +67,7 @@
 .prerequisite-options > label {
   display: flex;
   width: 100%;
-  padding: 4px 6px;
+  padding: var(--hh-space-1) 6px;
   border-radius: var(--hh-control-radius);
 }
 .prerequisite-options > label:hover {
@@ -80,10 +77,10 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
+  gap: var(--hh-space-2);
+  margin-top: var(--hh-space-2);
+  padding-top: var(--hh-space-2);
+  border-top: 1px solid var(--border);
 }
 .goal-task-editor .task-criteria-line {
   display: flex;
@@ -93,7 +90,7 @@
 }
 .task-criteria-line > span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
 }
 .task-criterion-list {
   list-style: decimal-leading-zero;

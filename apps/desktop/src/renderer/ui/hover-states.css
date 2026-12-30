@@ -247,16 +247,15 @@ summary:not(:where(.tab-card-hit)):active {
   --hh-pressed-overlay: color-mix(in srgb, var(--hh-primary-foreground) 8%, transparent);
 }
 :is(
-  .settings-sidebar button[aria-current],
   .task-filter-options button[aria-pressed='true'],
   .memory-category-filter button[data-selected='true']
 ) {
   --hh-hover-base: var(--default);
 }
-/* 执行记录时间线：选中和 hover 共用一层4%反馈，不能叠 default 选中底。 */
-.run-timeline .timeline-select {
-  --hh-hover-base: transparent;
-  --hh-hover-overlay: var(--hover);
+.run-timeline .timeline-select[aria-current='step'],
+.run-item[aria-current='true'] {
+  --hh-hover-base: var(--accent-soft);
+  background: var(--accent-soft);
 }
 :is(
   .runs-tabs button.active,
@@ -272,8 +271,7 @@ summary:not(:where(.tab-card-hit)):active {
   .wb-navigation > button[aria-current],
   .wb-icon-grid > button[aria-pressed='true'],
   .wb-pages-tabs > button[aria-selected='true'],
-  .wb-responsive-samples .pill[aria-pressed='true'],
-  .run-item[aria-current='true']
+  .wb-responsive-samples .pill[aria-pressed='true']
 ) {
   --hh-hover-base: var(--hover-pressed);
 }
@@ -304,7 +302,7 @@ summary:not(:where(.tab-card-hit)):active {
   --hh-hover-base: var(--overlay);
 }
 .message-markdown .markdown-file-link {
-  --hh-hover-base: color-mix(in srgb, var(--blue) 7%, transparent);
+  --hh-hover-base: color-mix(in srgb, var(--accent) 7%, transparent);
 }
 .progress-card.evidence {
   --hh-hover-base: var(--surface);
@@ -312,9 +310,7 @@ summary:not(:where(.tab-card-hit)):active {
 .wb-icon-grid > button {
   --hh-hover-base: var(--surface-secondary);
 }
-.wb-pages-modes > button[aria-pressed='true'] {
-  --hh-hover-base: var(--surface);
-}
+.wb-pages-modes > button[aria-pressed='true'],
 .composer-inspiration > button.inspiration-trigger {
   --hh-hover-base: var(--surface);
 }
@@ -323,15 +319,18 @@ summary:not(:where(.tab-card-hit)):active {
   --hh-hover-base: var(--default);
 }
 .cr-button.emph {
-  --hh-hover-base: #25262b;
+  --hh-hover-base: var(--hh-primary-background);
 }
 .pet-confirm-actions .pet-danger-button {
   --hh-hover-base: var(--danger);
 }
 
-/* 真正的主行动统一黑底白字；选中项、危险动作和品牌素材保留各自语义。 */
+/* Primary actions share theme colors across rest, hover, focus and disabled states. */
 :is(
   button.pill.primary,
+  button.sheet-save,
+  button.project-create-btn.is-primary,
+  .runtime-inspector :is(.rt-package, .rt-primary) button.channel-connect,
   .onboarding .login-form button.auth-submit.pill,
   .onboarding .setup-nav-actions > button.primary,
   .onboarding .setup-followup-content > .setup-step-body > footer > button.primary,
@@ -414,18 +413,18 @@ summary:not(:where(.tab-card-hit)):active {
   .memory-card strong,
   .idea-row:not(:where(.tab-card)) strong
 ):hover {
-  color: var(--ink);
+  color: var(--foreground);
 }
 :is(.event-open, .event-summary):hover .event-heading,
 .memory-card:hover strong,
 .idea-row:not(:where(.tab-card)):hover strong {
-  color: var(--ink);
+  color: var(--foreground);
 }
 .run-history-related > summary:hover {
   color: var(--muted);
 }
 .request-link:hover {
-  color: var(--ink);
+  color: var(--foreground);
 }
 .event-reference:hover {
   color: var(--request-text);
@@ -434,7 +433,7 @@ summary:not(:where(.tab-card-hit)):active {
   color: var(--muted);
 }
 .artifact-menu-trigger[aria-expanded='true']:hover:not(:disabled) {
-  color: var(--ink);
+  color: var(--foreground);
 }
 :is(
   .chat-run-hint,
@@ -445,10 +444,10 @@ summary:not(:where(.tab-card-hit)):active {
   color: var(--muted);
 }
 .todo-group-label button:hover {
-  color: var(--ink);
+  color: var(--foreground);
 }
 .auth-method-switch:hover {
-  color: var(--auth-muted);
+  color: var(--muted);
 }
 .draft-quote-jump:hover {
   color: inherit;
@@ -458,10 +457,6 @@ summary:not(:where(.tab-card-hit)):active {
 }
 .composer .send.stop-execution:hover {
   color: var(--muted);
-}
-.composer-inspiration > button.inspiration-trigger:is(:hover, :active) {
-  border-color: var(--border);
-  color: var(--foreground);
 }
 :is(.cr-button, .cr-link):enabled:hover {
   filter: none;
@@ -499,7 +494,7 @@ summary:not(:where(.tab-card-hit)):active {
     .settings-key-link,
     .cr-prompt :is(.cr-button, .cr-link)
   ) {
-    color: color-mix(in srgb, var(--blue) 78%, var(--ink-selected));
+    color: var(--accent-soft-foreground);
   }
 
   &:not(
@@ -572,8 +567,8 @@ summary:not(:where(.tab-card-hit)):active {
     background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed));
   }
 }
-.sidechat-row:is(:has(> [aria-current='page']), [data-drop-active]) {
-  --hh-row-base: var(--selected);
+.sidechat-row[data-drop-active] {
+  --hh-row-base: var(--hover-pressed);
 }
 .artifact-card {
   --hh-row-base: var(--surface);

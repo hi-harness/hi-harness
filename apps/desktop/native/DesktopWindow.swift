@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import SwiftUI
 import Foundation
 import WebKit
 import UniformTypeIdentifiers
@@ -291,15 +292,19 @@ private final class DesktopTitlebarDragView: NSView {
         return window
     }
 
-    // 标题栏位于 WebKit 之上，只接收已解析的导航背景，不改变窗口交互。
+    // The renderer resolves theme expressions before sending sRGB colors.
+    private static func themeColor(_ value: Any?) -> NSColor? {
+        guard let color = value as? String, color.range(of: #"^#[0-9a-fA-F]{6}$"#, options: .regularExpression) != nil,
+              let rgb = UInt32(color.dropFirst(), radix: 16) else { return nil }
+        return NSColor(srgbRed: CGFloat((rgb >> 16) & 0xff) / 255,
+                       green: CGFloat((rgb >> 8) & 0xff) / 255,
+                       blue: CGFloat(rgb & 0xff) / 255, alpha: 1)
+    }
+
     static func applyWindowTheme(_ input: [String: Any], to window: NSWindow?) -> Bool {
-        guard let window, let color = input["background"] as? String,
-              color.range(of: #"^#[0-9a-fA-F]{6}$"#, options: .regularExpression) != nil,
-              let rgb = UInt32(color.dropFirst(), radix: 16),
+        guard let window, let background = themeColor(input["background"]),
               let dark = input["dark"] as? Bool else { return false }
-        window.backgroundColor = NSColor(srgbRed: CGFloat((rgb >> 16) & 0xff) / 255,
-                                         green: CGFloat((rgb >> 8) & 0xff) / 255,
-                                         blue: CGFloat(rgb & 0xff) / 255, alpha: 1)
+        window.backgroundColor = background
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         return true
     }
@@ -884,6 +889,14 @@ private final class DesktopTitlebarDragView: NSView {
         guard source === webView || fromDeveloperTools else { replyHandler(nil, "invalid_request"); return }
         if method == "setWindowTheme" {
             guard Self.applyWindowTheme(input, to: source.window) else { replyHandler(nil, "invalid_request"); return }
+            if source === webView {
+                companion.theme = CompanionTheme(
+                    scheme: input["dark"] as? Bool == true ? .dark : .light,
+                    accent: Color(nsColor: Self.themeColor(input["accent"]) ?? .controlAccentColor),
+                    primary: Color(nsColor: Self.themeColor(input["primary"]) ?? .controlAccentColor),
+                    primaryForeground: Color(nsColor: Self.themeColor(input["primaryForeground"]) ?? .white)
+                )
+            }
             replyHandler(NSNull(), nil)
             return
         }

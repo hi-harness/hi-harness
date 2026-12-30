@@ -21,7 +21,7 @@
 .voice-sample {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--hh-font-size-sm);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -31,11 +31,11 @@
 }
 .assistant-style-settings {
   display: grid;
-  gap: 8px;
-  padding-block: 4px 18px;
+  gap: var(--hh-space-2);
+  padding-block: var(--hh-space-1) 18px;
 }
 .assistant-style-detail .assistant-style-settings > h3 {
-  margin: 16px 14px 0;
+  margin: var(--hh-space-4) 14px 0;
 }
 .assistant-style-settings .settings-general-group {
   margin: 0;

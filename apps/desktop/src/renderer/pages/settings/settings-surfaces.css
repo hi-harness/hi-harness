@@ -22,7 +22,11 @@
     .notification-info
   ) {
   --hh-settings-surface: color-mix(in srgb, var(--overlay) 94%, var(--white));
-  --hh-settings-field-surface: color-mix(in srgb, var(--hh-settings-surface) 90%, var(--ink));
+  --hh-settings-field-surface: color-mix(
+    in srgb,
+    var(--hh-settings-surface) 90%,
+    var(--foreground)
+  );
   --hh-settings-secondary-action-background: var(--hh-settings-field-surface);
 }
 .settings-dialog :is(.settings-general, .grouped-settings, .channel-drawer) {
@@ -39,7 +43,7 @@
     :is(.settings-body, .settings-subpage-body) .surface
   ) {
   border: var(--hh-card-border-width) solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--hh-radius-xl);
   background: var(--hh-settings-surface);
   box-shadow: none;
 }
@@ -137,7 +141,7 @@ dialog.settings-form-dialog {
   justify-content: center;
   min-width: 0;
   min-height: var(--hh-button-height-sm);
-  padding: 4px 12px;
+  padding: var(--hh-space-1) var(--hh-space-3);
   border: var(--hh-card-border-width) solid var(--hh-settings-action-border, var(--border));
   border-radius: var(--hh-button-radius);
   background-color: var(--hh-hover-base);

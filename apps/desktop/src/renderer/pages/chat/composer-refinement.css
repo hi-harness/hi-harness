@@ -87,7 +87,7 @@
   --composer-toolbar-gap: calc(var(--spacing) * 0.5);
   --composer-input-min-height: var(--hh-button-height-lg);
   min-width: 0;
-  padding: 14px 10px 8px;
+  padding: 14px 10px var(--hh-space-2);
   border: var(--hh-card-border-width) solid var(--field-border);
   border-radius: var(--hh-card-radius);
   background: var(--field-background);
@@ -236,14 +236,14 @@
   gap: 7px;
   border-radius: 18px;
   color: var(--ink-selected);
-  font-size: 13px;
+  font-size: var(--hh-font-size-compact);
   font-weight: 500;
 }
 .composer .model-picker-trigger.ui-select .ui-select-value {
   font-weight: inherit;
 }
 .composer .model-picker-trigger.ui-select[data-state='open'] {
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
 }
 .composer .composer-add,
 .composer .permission-trigger {
@@ -255,7 +255,7 @@
   border-radius: var(--hh-control-radius);
 }
 .composer :is(.composer-add, .permission-trigger):not(.danger) {
-  color: var(--ink);
+  color: var(--foreground);
 }
 .composer :is(.composer-add, .permission-trigger) > svg {
   width: var(--hh-icon-size);

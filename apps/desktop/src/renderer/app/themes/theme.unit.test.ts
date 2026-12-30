@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { hhTheme } from '@hi-harness/design-tokens';
+import { test, type TestContext } from 'node:test';
+import { hhTheme, type HhTheme } from '@hi-harness/design-tokens';
 import { packSkin, readPackage } from './archive.js';
 import {
   singleMode,
@@ -302,4 +302,260 @@ test('changing wallpaper leaves the other mode and appearance intact', () => {
   assert.equal(changed.dark, base.dark);
   assert.equal(changed.appearance, base.appearance);
   assert.equal(base.light?.backgrounds, undefined);
+});
+
+async function setupThemeDocument(t: TestContext) {
+  const { applyDesktopColorMode } = await import('../desktop-color-mode.js');
+  const { previewTheme } = await import('./desktop-theme.js');
+  const props = new Map<string, string>();
+  const classes = new Set<string>();
+  const doc = Object.assign(new EventTarget(), {
+    documentElement: {
+      dataset: {},
+      toggleAttribute() {},
+      classList: {
+        contains: (key: string) => classes.has(key),
+        toggle: (key: string, on: boolean) => (on ? classes.add(key) : classes.delete(key)),
+      },
+      style: {
+        setProperty: (key: string, value: string) => props.set(key, value),
+        removeProperty: (key: string) => props.delete(key),
+        getPropertyValue: (key: string) => props.get(key) ?? '',
+      },
+    },
+  });
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: doc });
+  t.after(() => {
+    previewTheme();
+    if (previous) Object.defineProperty(globalThis, 'document', previous);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+  return { doc, props, applyDesktopColorMode, previewTheme };
+}
+
+test('mode-specific tokens reach desktop and HeroUI without leaking across switches', async (t) => {
+  const { props, applyDesktopColorMode, previewTheme } = await setupThemeDocument(t);
+  const theme = themeSchema.parse({
+    ...standard,
+    dark: {
+      colors: { background: '#111111', accent: '#222222', border: '#112244' },
+      tokens: {
+        metrics: {
+          'hh-font-size-compact': '15px',
+          'hh-space-2': '10px',
+          'hh-radius-lg': '14px',
+        },
+        colors: {
+          app: '#112233',
+          field: '#223344',
+          ink: '#abcdef',
+          navigation: '#123456',
+          blue: '#eeeeee',
+        },
+      },
+    },
+  });
+  previewTheme({ theme, files: {} });
+  applyDesktopColorMode('dark');
+  for (const key of ['--app', '--background']) assert.equal(props.get(key), '#112233');
+  for (const key of ['--ink', '--foreground']) assert.equal(props.get(key), '#abcdef');
+  for (const key of ['--field', '--field-background']) assert.equal(props.get(key), '#223344');
+  assert.equal(props.get('--navigation'), '#123456');
+  assert.equal(props.get('--border'), '#112244');
+  assert.equal(props.get('--hh-font-size-compact'), '15px');
+  assert.equal(props.get('--hh-space-2'), '10px');
+  assert.equal(props.get('--hh-radius-lg'), '14px');
+  assert.equal(props.get('--accent'), '#eeeeee');
+  assert.equal(props.get('--accent-foreground'), '#000000');
+  assert.equal(props.get('--hh-primary-foreground'), '#ffffff');
+  assert.equal(props.get('--hh-primary-background'), '#222222');
+  const translucent = themeSchema.parse({
+    ...standard,
+    light: { colors: { accent: '#0000000d', userBubble: '#224466', assistantBubble: '#121212' } },
+    dark: {
+      colors: {
+        background: '#18181bcc',
+        accent: '#ffffff0d',
+        userBubble: '#fffde4',
+        assistantBubble: '#eeeeee',
+      },
+    },
+  });
+  previewTheme({ theme: translucent, files: {} });
+  for (const mode of ['light', 'dark', 'light'] as const) {
+    applyDesktopColorMode(mode);
+    const onButton = mode === 'light' ? '#000000' : '#ffffff';
+    const onBubble = mode === 'light' ? '#ffffff' : '#000000';
+    assert.equal(props.get('--accent-foreground'), onButton);
+    assert.equal(props.get('--hh-primary-foreground'), onButton);
+    assert.equal(props.get('--user-foreground'), onBubble);
+    assert.equal(props.get('--bubble-foreground'), onBubble);
+  }
+
+  previewTheme({
+    theme: { ...theme, appearance: { accent: 'red', mainChatCardColor: 'default' } },
+    files: {},
+  });
+  applyDesktopColorMode('dark');
+  assert.equal(props.get('--accent'), 'var(--danger)');
+  assert.equal(props.get('--accent-foreground'), 'var(--black)');
+  assert.equal(props.get('--hh-primary-background'), 'var(--accent)');
+  previewTheme();
+  applyDesktopColorMode('light');
+  assert.equal(props.get('--app'), hhTheme.colors.app);
+  assert.equal(props.get('--accent'), 'var(--desktop-preset-blue)');
+  assert.equal(props.get('--user-foreground'), hhTheme.colors.ink);
+  assert.equal(props.get('--bubble-foreground'), hhTheme.colors.ink);
+  assert.equal(props.has('--border'), false);
+  for (const name of ['hh-font-size-compact', 'hh-space-2', 'hh-radius-lg'] as const)
+    assert.equal(props.get('--' + name), hhTheme.metrics[name]);
+  assert.equal(props.get('--field-background'), hhTheme.colors.field);
+  assert.equal(props.has('--accent-foreground'), false);
+  applyDesktopColorMode('dark');
+  assert.equal(props.get('--field-background'), 'var(--default)');
+  assert.equal(props.get('--app'), hhTheme.colors['app-dark']);
+  assert.equal(props.get('--user-foreground'), '#ffffff');
+  assert.equal(props.get('--bubble-foreground'), hhTheme.colors['ink-dark']);
+});
+
+test('the macOS bridge composites button ink over the resolved primary fill', async (t) => {
+  const { doc, props, applyDesktopColorMode } = await setupThemeDocument(t);
+  props.set('--accent-soft-foreground', '#123456');
+  const messages: string[][] = [];
+  const hh = {
+    async postMessage({
+      primary,
+      primaryForeground,
+    }: {
+      primary: string;
+      primaryForeground: string;
+    }) {
+      messages.push([primary, primaryForeground]);
+    },
+  };
+  Object.assign(doc, {
+    body: {},
+    querySelector: () => null,
+    defaultView: {
+      get top() {
+        return this;
+      },
+      getComputedStyle: () => doc.documentElement.style,
+      webkit: { messageHandlers: { hh } },
+    },
+  });
+  for (const [fill, ink] of [
+    ['#ffffff', '#000000ff'],
+    ['#ffffff', '#000000cc'],
+    ['#ffffff80', '#00000080'],
+  ] as const) {
+    const colors = { 'hh-primary-background': fill, 'hh-primary-foreground': ink };
+    const dark = { colors: { background: '#000000' }, tokens: { colors } };
+    applyDesktopColorMode('dark', resolveTheme({ ...standard, dark }, 'dark'));
+  }
+  assert.deepEqual(messages, [
+    ['#ffffff', '#000000'],
+    ['#ffffff', '#333333'],
+    ['#808080', '#404040'],
+  ]);
+});
+
+test('accent backgrounds choose a readable foreground independently of button overrides', () => {
+  for (const [accent, ink] of [
+    ['#ff0000', '#000000'],
+    ['#112244', '#ffffff'],
+    ['#ffed99', '#000000'],
+  ] as const) {
+    const theme = themeSchema.parse({ ...standard, light: { colors: { accent } } });
+    assert.equal(resolveTheme(theme, 'light').colors['hh-primary-foreground'], ink);
+  }
+});
+
+test('derive readable button text after applying background overrides, preserving explicit ink', () => {
+  const theme = themeSchema.parse({
+    ...standard,
+    light: {
+      colors: { accent: '#ffed99' },
+      tokens: { colors: { 'hh-primary-background': '#663399' } },
+    },
+    dark: {
+      tokens: {
+        colors: { 'hh-primary-background': '#ffffff', 'hh-primary-foreground': '#123456' },
+      },
+    },
+  });
+  assert.equal(resolveTheme(theme, 'light').colors['hh-primary-foreground'], '#ffffff');
+  assert.equal(resolveTheme(theme, 'dark').colors['hh-primary-foreground'], '#123456');
+});
+
+test('explicit dark and button tokens win over general palette values', () => {
+  const theme = themeSchema.parse({
+    ...standard,
+    dark: {
+      tokens: {
+        colors: {
+          'app-dark': '#123456',
+          app: '#aaaaaa',
+          blue: '#888888',
+          'hh-primary-background': '#663399',
+        },
+      },
+    },
+  });
+  const dark = resolveTheme(theme, 'dark');
+  assert.equal(dark.colors['app-dark'], '#123456');
+  assert.equal(dark.colors['hh-primary-background'], '#663399');
+  assert.equal(dark.colors['hh-primary-border'], hhTheme.colors['hh-primary-border']);
+});
+
+test('editing an older shared palette leaves dark mode intact through a ZIP round trip', async () => {
+  const { workbenchManifest } = await import('../../../workbench/style-workbench-state.js');
+  const tokens = { colors: { app: '#fffdec', ink: '#112233' }, metrics: {} };
+  const theme = themeSchema.parse({ ...standard, light: { tokens }, dark: { tokens } });
+  const night = resolveTheme(theme, 'dark');
+  assert.equal(resolveTheme(theme, 'light').colors.app, '#fffdec');
+  assert.equal(night.colors['app-dark'], hhTheme.colors['app-dark']);
+  assert.equal(night.colors['ink-dark'], hhTheme.colors['ink-dark']);
+  const light = resolveTheme(theme, 'light');
+  light.colors.app = '#abcdef';
+  const manifest = workbenchManifest(hhTheme, hhTheme, theme, { light });
+  const bytes = await packSkin({ theme: manifest, files: {} });
+  const restored = await readPackage(new File([bytes], 'theme.zip'));
+  assert.deepEqual(resolveTheme(restored.theme, 'dark'), night);
+  assert.deepEqual(resolveTheme(restored.theme, 'light'), light);
+  assert.deepEqual(theme.dark?.tokens, tokens);
+});
+
+test('base edits round-trip without recoloring buttons or copying light keys into dark mode', async () => {
+  const { workbenchManifest } = await import('../../../workbench/style-workbench-state.js');
+  const edited: HhTheme = structuredClone(hhTheme);
+  edited.colors.blue = '#ffee99';
+  edited.colors.app = '#112233';
+  edited.colors.ink = edited.colors['ink-dark'] = '#777777';
+  edited.colors['navigation-dark'] = '#334455';
+  edited.metrics['hh-font-size-base'] = '18px';
+  const theme = workbenchManifest(edited, hhTheme);
+  assert.deepEqual(theme.dark?.tokens?.colors, {
+    blue: '#ffee99',
+    'ink-dark': '#777777',
+    'navigation-dark': '#334455',
+  });
+  const day = resolveTheme(theme, 'light');
+  const night = resolveTheme(theme, 'dark');
+  assert.equal(day.colors.app, '#112233');
+  assert.equal(night.colors['ink-dark'], '#777777');
+  assert.equal(day.colors.navigation, hhTheme.colors.navigation);
+  assert.equal(night.colors['app-dark'], hhTheme.colors['app-dark']);
+  assert.equal(night.colors['navigation-dark'], '#334455');
+  assert.equal(night.metrics['hh-font-size-base'], '18px');
+  for (const palette of [day, night]) {
+    assert.equal(palette.colors.blue, edited.colors.blue);
+    for (const key of [
+      'hh-primary-background',
+      'hh-primary-border',
+      'hh-primary-foreground',
+    ] as const)
+      assert.equal(palette.colors[key], edited.colors[key]);
+  }
 });

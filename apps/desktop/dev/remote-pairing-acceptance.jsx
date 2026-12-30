@@ -1,9 +1,14 @@
+import '../src/renderer/vendor/heroui-3.2.8.min.css';
+import '../src/renderer/ui/ui-switch.css';
+import { initializeDesktopColorMode } from '../src/renderer/app/desktop-color-mode.ts';
 import { DesktopToastLayer } from '../src/renderer/ui/result-toast.tsx';
 import { createRoot } from 'react-dom/client';
 import { accountRequest, rememberIdentity } from '../src/renderer/host/account-client.ts';
 import { deviceClient } from '../src/renderer/host/chat-client.ts';
 import { MultiDeviceAccessSettings } from '../src/renderer/pages/settings/multi-device-access.tsx';
 import { saveDesktopLanguage, t } from '../src/renderer/i18n/locale.ts';
+
+initializeDesktopColorMode();
 const root = createRoot(document.querySelector('#root'));
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 async function wait(name, fn) {
@@ -103,7 +108,7 @@ for (const lang of ['zh-CN', 'en']) {
     throw Error('Missing disabled state or connection guidance');
   for (const channel of [direct, hub, () => find('.mobile-reminder-card')]) {
     if (
-      toggle(channel).getBoundingClientRect().right > config(channel).getBoundingClientRect().left
+      toggle(channel).getBoundingClientRect().right >= config(channel).getBoundingClientRect().left
     )
       throw Error('The channel switch must appear to the left of Configure');
   }

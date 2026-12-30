@@ -24,7 +24,7 @@
     "test:integration": "node scripts/dev/test.mjs integration",
     "test:e2e": "node scripts/dev/test.mjs e2e",
     "test:platform": "node scripts/dev/test.mjs platform",
-    "check": "pnpm check:workspace && pnpm format:check && pnpm typecheck && pnpm eval:check",
+    "check": "pnpm check:workspace && node --test scripts/dev/desktop-css.unit.test.mjs && pnpm format:check && pnpm typecheck && pnpm eval:check",
     "check:full": "pnpm check:workspace && pnpm format:check && pnpm build && pnpm eval:check && pnpm eval:test && node scripts/dev/test.mjs unit integration e2e platform",
     "clean": "tsc --build --clean && node scripts/build/clean.mjs",
     "demo:decision": "pnpm build && node --import ./scripts/dev/distribution.mjs --env-file-if-exists=.env.local scripts/dev/decision-demo.mjs",
@@ -58,6 +58,8 @@
   "devDependencies": {
     "@hi-harness/runtime-service": "workspace:*",
     "@types/node": "22.20.5",
+    "postcss": "8.5.32",
+    "postcss-value-parser": "4.2.0",
     "prettier": "3.6.2",
     "typescript": "5.9.3",
     "esbuild": "0.28.2",

@@ -56,7 +56,7 @@
 }
 .wb-divider-columns > span:first-child {
   background: var(--navigation);
-  border-right: var(--hh-divider-width) solid var(--line);
+  border-right: var(--hh-divider-width) solid var(--border);
 }
 .wb-divider-columns > span:last-child {
   background: var(--app);
