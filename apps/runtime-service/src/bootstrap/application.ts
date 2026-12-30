@@ -1368,6 +1368,7 @@ async function startWithProvider(
           voiceCallSecrets,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),
           sharedProfiles: true,
+          remoteGateway: !privateGatewayLocal,
           ...(dependencies.harnessInstallations
             ? { harnessInstallations: dependencies.harnessInstallations }
             : {}),
@@ -2968,6 +2969,8 @@ async function startWithProvider(
       return (
         (await nativeRuntime?.codexTarget(context, profileId)) ?? {
           profileId: 'codex',
+          readOnly: false,
+          borrowedStatus: undefined,
           cli: {},
           home: installs?.codexHome(),
         }
@@ -2979,7 +2982,7 @@ async function startWithProvider(
         createCodexRemoteLogin({
           discover: () => installs.discover('codex'),
           invalidate: async () => {
-            await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
+            await nativeRuntime?.runtimes.invalidateManagedCredentials('codex');
           },
         });
     const harnessInstallations: import('@hi-harness/gateway').GatewayServices['harnessInstallations'] =
@@ -2997,7 +3000,8 @@ async function startWithProvider(
               : status;
           return {
             ...resolved,
-            browserAuthSupported: Boolean(remoteLogin),
+            loginStatus: target?.borrowedStatus ?? resolved.loginStatus,
+            browserAuthSupported: Boolean(remoteLogin && !target?.readOnly),
           };
         },
         ...(remoteLogin
@@ -3011,10 +3015,14 @@ async function startWithProvider(
                 // Cancellation releases an existing process; never resolve a newly selected home.
                 if (input.action === 'cancel') return remoteLogin.oauth(input, owner);
                 const target = await codexTarget(context, profileId);
+                if (target.readOnly)
+                  throw new ApplicationError('forbidden', 'Codex uses host login');
                 return remoteLogin.oauth(input, owner, target.home, target.profileId, target.cli);
               },
               async logoutCodex(context: RequestContext, profileId?: string) {
                 const target = await codexTarget(context, profileId);
+                if (target.readOnly)
+                  throw new ApplicationError('forbidden', 'Codex uses host login');
                 return remoteLogin.logout(target.home, target.cli);
               },
             }

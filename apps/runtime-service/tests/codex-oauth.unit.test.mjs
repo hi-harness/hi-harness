@@ -195,3 +195,98 @@ test('Codex Windows job includes startup, user wait, exchange and cleanup', asyn
   assert.equal(codexJobLifetimeMs(900_000), 955_000);
   assert.equal(codexJobLifetimeMs(500), 55_500);
 });
+
+test('dispose waits for an active logout and stops its CLI', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'codex-dispose-'));
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 3 }));
+  const script = join(home, 'logout.cjs');
+  const marker = join(home, 'started');
+  await writeFile(
+    script,
+    `
+    if (process.argv[2] !== 'logout') process.exit(1);
+    require('node:fs').writeFileSync('started', String(process.pid));
+    setTimeout(() => process.exit(1), 30000);
+  `,
+  );
+  const manager = createCodexRemoteLogin({ discover: async () => undefined });
+  t.after(() => manager.dispose());
+  const logout = assert.rejects(
+    manager.logout(home, {
+      command: process.execPath,
+      commandArgs: [script],
+      cwd: home,
+    }),
+    { name: 'AbortError' },
+  );
+  const pid = await t.waitFor(
+    async () => {
+      const value = Number(await readFile(marker, 'utf8'));
+      assert.ok(value > 0);
+      return value;
+    },
+    { timeout: 10000 },
+  );
+  await manager.dispose();
+  await logout;
+  await t.waitFor(() => assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }));
+});
+
+test(
+  'an exited wrapper cannot hold an account probe open through inherited pipes',
+  { skip: process.platform === 'win32', timeout: 3000 },
+  async () => {
+    const { runCodexAccountCommand } = await import('../dist/install/codex-entry.js');
+    const script = `
+      require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(()=>{},4000)'],
+        {detached:true, stdio:'inherit'}).unref();
+    `;
+    const result = await runCodexAccountCommand(
+      process.execPath,
+      ['-e', script],
+      {},
+      undefined,
+      500,
+    );
+    assert.equal(result.code, null);
+  },
+);
+
+test(
+  'inherited login pipes cannot delay cancel, expiry or disposal',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const home = await mkdtemp(join(tmpdir(), 'codex-pipes-'));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const script = join(home, 'wrapper.cjs');
+    await writeFile(
+      script,
+      `
+require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},3500)'],{detached:true,stdio:'inherit'}).unref();
+console.error(${JSON.stringify(url)});
+setInterval(()=>{},1000);
+`,
+    );
+    const manager = createCodexRemoteLogin({
+      discover: async () => ({ command: process.execPath, args: [script], version: 'test' }),
+      codexHome: () => home,
+      authTtlMs: 400,
+    });
+    t.after(() => manager.dispose());
+    const start = async () => {
+      const result = await manager.oauth({ action: 'start' }, 'owner');
+      assert.equal(result.phase, 'waiting');
+      return result.flowId;
+    };
+    const flowId = await start();
+    const before = Date.now();
+    assert.equal((await manager.oauth({ action: 'cancel', flowId }, 'owner')).phase, 'cancelled');
+    assert.ok(Date.now() - before < 2000);
+    await start();
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    await start();
+    const end = Date.now();
+    await manager.dispose();
+    assert.ok(Date.now() - end < 2000);
+  },
+);

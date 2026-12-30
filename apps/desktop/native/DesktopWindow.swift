@@ -317,6 +317,7 @@ private final class DesktopTitlebarDragView: NSView {
         webView?.evaluateJavaScript("window.dispatchEvent(new Event('hh-wake'))")
     }
     private var switchingGateway = false
+    private let gatewayLogins = GatewayLogins()
     private var gatewayLoad: ((Bool) -> Void)?
     // Keep the source view (including any draft) above the candidate until it can paint.
     func presentGateway(in original: NSWindow, commit: () throws -> Void) async throws {
@@ -1792,7 +1793,15 @@ private final class DesktopTitlebarDragView: NSView {
             if protected && !deviceAccess.isUnlocked(for: identity.revision) {
                 throw BridgeError(code: "device_access_locked")
             }
-            let result = try await request(path, post: verb == "POST", body: input["body"])
+            let result: Any
+            if verb == "POST", let body = input["body"] as? [String: Any], body["action"] as? String == "start",
+               path.hasPrefix("/v1/harness-installations/codex/oauth") || path == "/v1/harness-installations/antigravity/configure" {
+                result = try await gatewayLogins.start(path: path) {
+                    try await self.accounts.request(path, post: true, body: body, timeout: 45)
+                }
+            } else {
+                result = try await request(path, post: verb == "POST", body: input["body"])
+            }
             if protected && !deviceAccess.isUnlocked(for: identity.revision) {
                 throw BridgeError(code: "device_access_locked")
             }
@@ -1970,7 +1979,13 @@ private final class DesktopTitlebarDragView: NSView {
         accounts.cancelLogin()
         collector.cancel()
         closeSync()
-        transport.invalidateAndCancel()
+        // Keep the old transport alive without suspending the window ownership handoff.
+        Task { @MainActor in
+            await gatewayLogins.retire { path, flow in
+                _ = try? await self.accounts.request(path, post: true, body: ["action": "cancel", "flowId": flow], timeout: 5)
+            }
+            transport.invalidateAndCancel()
+        }
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "hh", contentWorld: .page)
         webView?.navigationDelegate = nil
         webView?.uiDelegate = nil

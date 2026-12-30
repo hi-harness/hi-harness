@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { spawnWindowsLogin, stopWindowsLogin } from './antigravity-windows.js';
 import { isLocalExecutableFile } from '@hi-harness/fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { localHarnessEnvironment } from '../launch/environment.js';
@@ -44,4 +46,59 @@ export async function codexAccountEntry(
     if (await isLocalExecutableFile(path)) return { command: path, args };
   }
   return undefined;
+}
+
+// Keep the supervisor's stdin open until the entire Windows job has exited.
+export async function runCodexAccountCommand(
+  command: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string | undefined,
+  timeout: number,
+  signal?: AbortSignal,
+) {
+  const win = process.platform === 'win32';
+  const failed = { code: null, stdout: '', stderr: '' };
+  if (signal?.aborted) return failed;
+  try {
+    const child = win
+      ? spawnWindowsLogin(command, args, cwd ?? process.cwd(), env, timeout)
+      : spawn(command, args, { env, cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    return await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+      let stopped = false;
+      const output = { stdout: '', stderr: '' };
+      const stop = () => {
+        if (stopped) return;
+        stopped = true;
+        // A detached shim descendant may keep the output pipes open after its parent exits.
+        child.stdout.destroy();
+        child.stderr.destroy();
+        if (win) stopWindowsLogin(child);
+        else if (child.pid) {
+          try {
+            process.kill(-child.pid, 'SIGKILL');
+          } catch {
+            child.kill('SIGKILL');
+          }
+        }
+      };
+      const timer = setTimeout(stop, timeout);
+      signal?.addEventListener('abort', stop, { once: true });
+      for (const stream of ['stdout', 'stderr'] as const) {
+        child[stream].setEncoding('utf8').on('data', (chunk: string) => {
+          if (stopped) return;
+          if (output[stream].length + chunk.length > 32768) stop();
+          else output[stream] += chunk;
+        });
+      }
+      child.once('error', stop);
+      child.once('close', (code) => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', stop);
+        resolve(stopped ? failed : { code, ...output });
+      });
+    });
+  } catch {
+    return failed;
+  }
 }

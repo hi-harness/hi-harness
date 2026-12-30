@@ -236,3 +236,7 @@ export NO_PROXY=api.example.com
 也支持小写变量，代理地址优先取大写。只设置一个地址时，HTTP 和 HTTPS 共用该地址。也可用 `HH_OUTBOUND_PROXY` 指定默认代理，设为 `off` 或 `none` 可关闭代理。启动脚本合并大小写两份绕过列表，始终让健康检查和登录回调直连回环地址。配置代理后，Runtime 的 fetch 会启用 Node 环境变量代理。修改后请重建容器。工具能读取这些变量，请勿在共享配置中写入凭据。
 
 从 `GET /v1/status` 读取 `codexBrowserAuth` 能力。管理员向 `POST /v1/harness-installations/codex/oauth` 提交 `start`，在浏览器授权后用同一 flowId 和授权码或完整回调地址提交 `complete`，或用 `cancel` 取消。设备会话和 Direct 连接不能管理主机。
+
+显示登录或注销入口前，请检查所选配置的 `browserAuthSupported`。复用宿主登录时，远端不能修改宿主账号或其快照目录中的账号。远端 Codex 历史默认使用当前配置的主目录，可通过 `codexHistoryHome` 单独指定。
+
+复用宿主登录必须显式指定 `codexHome`。只有开启 `reuseLocalCodexLogin: true` 时才能设置 `localCodexAccountKey`。宿主账号与绑定账号不匹配时，连接会被拒绝。

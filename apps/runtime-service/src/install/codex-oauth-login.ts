@@ -121,12 +121,17 @@ export function createBrowserLogin(options: {
       controller.abort();
       if (child?.pid) {
         if (process.platform === 'win32') stopWindowsLogin(child);
-        else
+        else {
+          // Detached descendants can keep inherited pipes open after the wrapper exits.
+          child.stdin?.destroy();
+          child.stdout?.destroy();
+          child.stderr?.destroy();
           try {
             process.kill(-child.pid, 'SIGKILL');
           } catch {
             child.kill('SIGKILL');
           }
+        }
       }
     }
     async function execute(): Promise<Result> {

@@ -16,7 +16,27 @@ extension RuntimeConnection {
 }
 
 @main struct GatewayRegistryCheck {
-    static func main() async throws {
+    @MainActor static func main() async throws {
+        let flows = GatewayLogins()
+        _ = try await flows.start(path: "agy") { ["phase": "waiting", "flowId": "a"] }
+        var cancelled: [String: String] = [:]
+        // A failed switch retires only the candidate.
+        await GatewayLogins().retire { cancelled[$0] = $1 }
+        precondition(cancelled.isEmpty)
+        var pending: CheckedContinuation<Void, Never>?
+        let login = Task { @MainActor in
+            _ = try await flows.start(path: "codex?profileId=B") {
+                await withCheckedContinuation { pending = $0 }
+                return ["phase": "waiting", "flowId": "b"]
+            }
+        }
+        while pending == nil { await Task.yield() }
+        Task { @MainActor in pending?.resume() }
+        await flows.retire { cancelled[$0] = $1 }
+        try await login.value
+        precondition(cancelled == ["agy": "a", "codex": "b"])
+        await flows.retire { _, _ in preconditionFailure("duplicate cancellation") }
+
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let transport = LocalTransport()
         defer { transport.invalidateAndCancel() }

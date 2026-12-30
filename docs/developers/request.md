@@ -236,3 +236,7 @@ export NO_PROXY=api.example.com
 The sandbox accepts lowercase names too. Uppercase proxy URLs take precedence. A single URL covers both protocols. Alternatively set `HH_OUTBOUND_PROXY` as a fallback, or set it to `off` or `none` to disable proxies. The entrypoint merges both bypass lists and always excludes loopback addresses for health checks and sign-in callbacks. It enables Node's environment proxy support for Runtime fetch when configured. Restart by recreating the container after changes. Tools can read these variables, so keep credentials out of shared configuration.
 
 Read the `codexBrowserAuth` capability from `GET /v1/status`. Administrators use `POST /v1/harness-installations/codex/oauth` to start browser authorization, then complete it with the same flowId and a code or full callback URL, or cancel the flow. Device sessions and Direct access cannot administer the host.
+
+Check the selected profile’s `browserAuthSupported` before offering sign-in or logout. Profiles that reuse the host login protect both the source and snapshot homes from remote account changes. Remote Codex history defaults to the profile home unless `codexHistoryHome` is configured.
+
+Host login reuse requires an explicit `codexHome`. Set `localCodexAccountKey` only with `reuseLocalCodexLogin: true`. A mismatched bound account blocks the connection.

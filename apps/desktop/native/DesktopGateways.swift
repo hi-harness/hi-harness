@@ -2,6 +2,33 @@ import AppKit
 import Darwin
 import Foundation
 
+// Each window owns the login flows it started. WebView teardown does not run React cleanup.
+@MainActor final class GatewayLogins {
+    private var flows: [String: String] = [:]
+    private var starting = 0
+    private var drained: CheckedContinuation<Void, Never>?
+
+    func start(path: String, request: () async throws -> Any) async throws -> Any {
+        starting += 1
+        defer {
+            starting -= 1
+            if starting == 0 { drained?.resume(); drained = nil }
+        }
+        let result = try await request()
+        if let value = result as? [String: Any], value["phase"] as? String == "waiting",
+           let flow = value["flowId"] as? String {
+            flows[String(path.prefix(while: { $0 != "?" }))] = flow
+        }
+        return result
+    }
+
+    func retire(cancel: (String, String) async -> Void) async {
+        if starting > 0 { await withCheckedContinuation { drained = $0 } }
+        for (path, flow) in flows { await cancel(path, flow) }
+        flows.removeAll()
+    }
+}
+
 func normalizeGatewayURL(_ raw: String) throws -> String {
     var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     while text.hasSuffix("/") { text.removeLast() }

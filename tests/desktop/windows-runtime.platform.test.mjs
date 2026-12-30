@@ -873,3 +873,55 @@ test(
     }
   },
 );
+
+test(
+  'Windows login supervisor closes Codex shim descendants on status timeout and logout disposal',
+  { skip: process.platform !== 'win32', timeout: 30000 },
+  async (t) => {
+    const { codexLoginStatus } = await import('../../apps/runtime-service/dist/install/codex.js');
+    const { createCodexRemoteLogin } = await import(
+      '../../apps/runtime-service/dist/install/codex-remote-login.js'
+    );
+    const home = await mkdtemp(join(tmpdir(), 'hh-codex-job-'));
+    t.after(() => rm(home, { recursive: true, force: true, maxRetries: 3 }));
+    const script = join(home, 'shim.cjs');
+    await writeFile(
+      script,
+      `
+      if (process.argv[2] === 'worker') {
+        require('node:fs').writeFileSync(process.argv[3],String(process.pid));
+        setTimeout(() => process.exit(1),20000);
+      } else {
+        require('node:child_process').spawn(process.execPath,[__filename,'worker',process.argv[2]],{
+          detached:true,windowsHide:true,stdio:'ignore'
+        }).unref();
+      }
+    `,
+    );
+    const worker = (name) =>
+      t.waitFor(
+        async () => {
+          const pid = Number(await readFile(join(home, name), 'utf8'));
+          assert.ok(pid > 0);
+          return pid;
+        },
+        { timeout: 8000 },
+      );
+    const stopped = (pid) =>
+      t.waitFor(() => assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }));
+    const status = codexLoginStatus(process.execPath, home, [script], home);
+    const first = await worker('login');
+    assert.equal(await status, 'unknown');
+    await stopped(first);
+    const manager = createCodexRemoteLogin({ discover: async () => undefined });
+    t.after(() => manager.dispose());
+    const logout = assert.rejects(
+      manager.logout(home, { command: process.execPath, commandArgs: [script], cwd: home }),
+      { name: 'AbortError' },
+    );
+    const second = await worker('logout');
+    await manager.dispose();
+    await logout;
+    await stopped(second);
+  },
+);

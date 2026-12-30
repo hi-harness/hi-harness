@@ -1,3 +1,4 @@
+import { runCodexAccountCommand } from './codex-entry.js';
 import type { CodexLoginStatus } from '@hi-harness/contracts';
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -836,32 +837,22 @@ export async function codexLoginStatus(
   cwd?: string,
 ): Promise<CodexLoginStatus> {
   if (!isAbsolute(path)) return 'unknown';
-  return new Promise((resolve) => {
-    execFile(
-      path,
-      [...commandArgs, 'login', 'status'],
-      {
-        cwd,
-        windowsHide: true,
-        env: { ...process.env, ...(home ? { CODEX_HOME: home } : {}) },
-        timeout: probeTimeout,
-        maxBuffer: 32_768,
-      },
-      (error, stdout, stderr) => {
-        // 只返回识别到的状态，原始输出可能包含部分密钥。
-        const lines = (stdout + '\n' + stderr).split(/\r?\n/).map((line) => line.trim());
-        if (error) {
-          resolve(error.code === 1 && lines.includes('Not logged in') ? 'signedOut' : 'unknown');
-          return;
-        }
-        for (const [message, method] of loginMethods) {
-          if (lines.includes(message)) return resolve(method);
-        }
-        const apiKey = lines.some((line) =>
-          /^(?:API key configured|Logged in using an API key)(?: - |$)/i.test(line),
-        );
-        resolve(apiKey ? 'apiKey' : 'unknown');
-      },
-    );
-  });
+  const { code, stdout, stderr } = await runCodexAccountCommand(
+    path,
+    [...commandArgs, 'login', 'status'],
+    { ...process.env, ...(home ? { CODEX_HOME: home } : {}) },
+    cwd,
+    probeTimeout,
+  );
+  // Only return recognized states. Raw output may contain partial secrets.
+  const lines = (stdout + '\n' + stderr).split(/\r?\n/).map((line) => line.trim());
+  if (code !== 0) return code === 1 && lines.includes('Not logged in') ? 'signedOut' : 'unknown';
+  for (const [message, method] of loginMethods) {
+    if (lines.includes(message)) return method;
+  }
+  return lines.some((line) =>
+    /^(?:API key configured|Logged in using an API key)(?: - |$)/i.test(line),
+  )
+    ? 'apiKey'
+    : 'unknown';
 }

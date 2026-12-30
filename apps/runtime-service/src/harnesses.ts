@@ -187,6 +187,7 @@ function configureRuntimeProfile(
     ...base,
     ...(sidechatForks && { sidechatForks }),
     managedCredentials:
+      configured.kind === 'codex' ||
       configured.kind === 'workbuddy' ||
       configured.kind === 'kimi' ||
       (!!geminiRoot && (configured.kind === 'antigravity' || configured.kind === 'gemini')),
