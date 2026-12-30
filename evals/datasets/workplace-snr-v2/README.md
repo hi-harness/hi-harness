@@ -2,7 +2,7 @@
 
 [Results and costs](results/report.md) · [Ranked source IDs and timings](results/retrieval.jsonl) · [Model transcripts](results/answers.jsonl)
 
-What gets lost when the same question is asked over a larger history? This diagnostic isolates raw retrieval. The previous [v1](../workplace-snr-v1/README.md) ranking is withdrawn. Its original model requests could not be audited or reconstructed.
+What gets lost when the same question is asked over a larger history? This diagnostic isolates raw retrieval. The previous [v1](../workplace-snr-v1/README.md) ranking is withdrawn. The [historical prompt audit](../workplace-snr-v1/prompt-audit.md) confirms shared reader and judge instructions. The old length shortcut and overlap with an organizer example remain limitations.
 
 ## What changed
 

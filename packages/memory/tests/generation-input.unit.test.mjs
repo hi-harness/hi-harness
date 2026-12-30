@@ -65,6 +65,19 @@ test('without a wiki index, follow-ups only expose eligible Main messages from t
   assert.deepEqual(await memory.recentFollowupSources(otherAgent, 'main'), []);
 });
 
+test('organizer separates scoped instructions from resident preferences without workplace probe examples', async () => {
+  const { batches } = await prepareMemoryBatches(fixture, config);
+  const { systemPrompt } = batches[0].request;
+  assert.match(
+    systemPrompt,
+    /Workflow, monitoring and follow-up scope restrictions MUST be `global: false`/u,
+  );
+  assert.doesNotMatch(
+    systemPrompt,
+    /build automation goals|recurring review meetings|构建自动化|重复的评审会/iu,
+  );
+});
+
 test('organizer keeps single actions as observations without a suggested batch quota', async () => {
   const { batches } = await prepareMemoryBatches(fixture, config);
   const { systemPrompt } = batches[0].request;

@@ -95,7 +95,7 @@ Before deciding between `add`, `edit` (`merge`), and `conflict`, apply the **Sim
 ### Scope & Global Index
 
 - Set `global: true` only for information useful across conversations and unrelated tasks: user identity, multi-context account or email mappings, general communication, writing or working style preferences, and cross-task reflections grounded in the user's own session messages.
-- Workflow, monitoring and follow-up scope restrictions MUST be `global: false`, even when recurring or explicitly requested. Examples include "only proactively follow up on build automation goals" and "confirm which recurring review meetings to track".
+- Workflow, monitoring and follow-up scope restrictions MUST be `global: false`, even when recurring or explicitly requested.
 - Project or module responsibilities, project-specific or module-specific verification criteria (`user`, <= 160 chars), one-off or situational tasks, ordinary facts and all `experience` entries MUST also be `global: false`. Keep these and the scope restrictions above in the memory library for on-demand recall, never resident in `USER.md`.
 - Only use identity and account details stated directly by the user in `sessions`. Never attribute third-party accounts or responsibilities to the user. Store only identifiers and their contexts, never passwords, tokens, API keys, cookies or credentials.
 - Propose `global: true` on qualifying edits even if the existing entry is still non-global. The host checks corroboration and confidence before promotion.
