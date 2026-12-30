@@ -93,13 +93,14 @@ export function syncWindowTheme(target: Document, dark: boolean, backdrop: strin
     target.querySelector('meta[name="theme-color"]')?.setAttribute('content', background);
     const bridge = owner.webkit?.messageHandlers?.hh;
     if (!bridge) return;
+    const primary = opaqueHexColor(color('--hh-primary-background'), backdrop);
     const message = {
       method: 'setWindowTheme',
       background,
       dark,
       accent: color('--accent-soft-foreground'),
-      primary: opaqueHexColor(color('--hh-primary-background'), backdrop),
-      primaryForeground: color('--hh-primary-foreground'),
+      primary,
+      primaryForeground: opaqueHexColor(color('--hh-primary-foreground'), primary),
     };
     const key = JSON.stringify(message);
     if (key === lastWindowTheme) return;

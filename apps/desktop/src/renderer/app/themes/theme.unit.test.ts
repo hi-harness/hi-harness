@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { hhTheme, type HhTheme } from '@hi-harness/design-tokens';
 import { packSkin, readPackage } from './archive.js';
 import {
@@ -304,7 +304,7 @@ test('changing wallpaper leaves the other mode and appearance intact', () => {
   assert.equal(base.light?.backgrounds, undefined);
 });
 
-test('mode-specific tokens reach desktop and HeroUI without leaking across switches', async (t) => {
+async function setupThemeDocument(t: TestContext) {
   const { applyDesktopColorMode } = await import('../desktop-color-mode.js');
   const { previewTheme } = await import('./desktop-theme.js');
   const props = new Map<string, string>();
@@ -331,6 +331,11 @@ test('mode-specific tokens reach desktop and HeroUI without leaking across switc
     if (previous) Object.defineProperty(globalThis, 'document', previous);
     else Reflect.deleteProperty(globalThis, 'document');
   });
+  return { doc, props, applyDesktopColorMode, previewTheme };
+}
+
+test('mode-specific tokens reach desktop and HeroUI without leaking across switches', async (t) => {
+  const { props, applyDesktopColorMode, previewTheme } = await setupThemeDocument(t);
   const theme = themeSchema.parse({
     ...standard,
     dark: {
@@ -412,6 +417,48 @@ test('mode-specific tokens reach desktop and HeroUI without leaking across switc
   assert.equal(props.get('--app'), hhTheme.colors['app-dark']);
   assert.equal(props.get('--user-foreground'), '#ffffff');
   assert.equal(props.get('--bubble-foreground'), hhTheme.colors['ink-dark']);
+});
+
+test('the macOS bridge composites button ink over the resolved primary fill', async (t) => {
+  const { doc, props, applyDesktopColorMode } = await setupThemeDocument(t);
+  props.set('--accent-soft-foreground', '#123456');
+  const messages: string[][] = [];
+  const hh = {
+    async postMessage({
+      primary,
+      primaryForeground,
+    }: {
+      primary: string;
+      primaryForeground: string;
+    }) {
+      messages.push([primary, primaryForeground]);
+    },
+  };
+  Object.assign(doc, {
+    body: {},
+    querySelector: () => null,
+    defaultView: {
+      get top() {
+        return this;
+      },
+      getComputedStyle: () => doc.documentElement.style,
+      webkit: { messageHandlers: { hh } },
+    },
+  });
+  for (const [fill, ink] of [
+    ['#ffffff', '#000000ff'],
+    ['#ffffff', '#000000cc'],
+    ['#ffffff80', '#00000080'],
+  ] as const) {
+    const colors = { 'hh-primary-background': fill, 'hh-primary-foreground': ink };
+    const dark = { colors: { background: '#000000' }, tokens: { colors } };
+    applyDesktopColorMode('dark', resolveTheme({ ...standard, dark }, 'dark'));
+  }
+  assert.deepEqual(messages, [
+    ['#ffffff', '#000000'],
+    ['#ffffff', '#333333'],
+    ['#808080', '#404040'],
+  ]);
 });
 
 test('accent backgrounds choose a readable foreground independently of button overrides', () => {
