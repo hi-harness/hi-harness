@@ -19,7 +19,7 @@ export const failureMessages: Record<RuntimeFailureReason, MessageKey> = {
   runtime_failed: 'desktop.chat.runtimeFailed',
   runtime_timeout: 'desktop.chat.runtimeTimeout',
   runtime_wake_interrupted: 'desktop.chat.incompleteOutcome',
-  runtime_connection_lost: 'desktop.chat.incompleteOutcome',
+  runtime_connection_lost: 'desktop.chat.checkBeforeContinuing',
   image_input_unavailable: 'desktop.chat.imageInputUnavailable',
   image_input_limit: 'desktop.chat.imageInputLimit',
   image_input_unsupported: 'desktop.chat.imageInputUnsupported',

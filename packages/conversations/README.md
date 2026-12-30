@@ -34,7 +34,7 @@ Main/Goal 新产生的普通 final 保留原始 text，以 `displayText: ''` 隐
 
 已实现：消息幂等、原始授权主体复核、编译请求冻结、绑定 epoch 校验、结果去重、取消、WS 持久游标与重启恢复。提交或执行结果未知时，会话轮次以失败结清并继续处理新输入。执行详情保留原始 unknown_outcome；未知轮次的原请求不会重新派发，也不作为待执行输入交给下一轮。通过 Execution 仍可凭原生 Run 回执只读检查结果。服务端持久化业务会话，不持久化 socket。
 
-After a restart, an unfinished user turn first checks the original run. If the runtime has the final answer and delivery was never attempted, the host delivers that answer. If the run was interrupted during shutdown or its outcome is unknown, one separate turn can recover the reply using verifiable results. Explicit cancellation, background work, and previous delivery attempts do not trigger this recovery.
+After a restart, an unfinished user turn first checks the original run. If the runtime has the final answer and delivery was never attempted, the host delivers that answer. Main and Goal chats can recover a missing reply in a separate turn. A sidechat interrupted during shutdown continues the task after checking for newer work and incomplete tool calls. The pending handoff follows that turn across restarts. An unconfirmed sidechat run remains available for inspection without launching a competing worker. Explicit cancellation, background work, and previous delivery attempts do not trigger this recovery.
 
 `deliver(context, { conversationId, clientMessageId, text, wake, trigger?, sourceRef? })` 是普通输入的统一交付入口，供桌面、事件和跨会话委派/汇报使用。先保存消息与幂等交付记录；活动 Run 支持可跟踪的当前轮追加时交给 steer，两种 wake 都一样。空闲时 `wake=now` 入队启动，`wake=next` 只保存。原生能力缺失或确认未发送时，now 用同一消息排队、next 只保存；交付未知不重发、不自动改成新轮次。正在启动或取消时不并行派发。Goal 的暂停/终态准入仍由现有领域规则决定。
 
