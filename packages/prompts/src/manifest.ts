@@ -1175,6 +1175,13 @@ export const promptManifest = [
     variables: [],
   },
   {
+    id: 'conversation.restart-work',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/restart-work.v1.md',
+    variables: ['user_message'],
+  },
+  {
     id: 'conversation.restart-reply',
     version: '1.0.0',
     status: 'draft',

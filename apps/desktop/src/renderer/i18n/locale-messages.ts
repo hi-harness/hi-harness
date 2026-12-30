@@ -3212,6 +3212,7 @@ export const zhCN = {
   'desktop.chat.waitingApproval': '等待审批',
   'desktop.chat.stopped': '已停止',
   'desktop.chat.incompleteOutcome': '未收到完整结果',
+  'desktop.chat.checkBeforeContinuing': '执行结果尚未确认。请先核对已完成的操作，再发消息继续。',
   'desktop.chat.imageInputUnavailable': '无法读取本次提交的图片，请重新添加后发送。',
   'desktop.chat.imageInputLimit':
     '每轮最多发送 8 张图片，单张不超过 20 MiB，内嵌图片合计不超过 40 MiB。请压缩或分批发送。',
@@ -7611,6 +7612,8 @@ export const en = {
   'desktop.chat.waitingApproval': 'Awaiting approval',
   'desktop.chat.stopped': 'Stopped',
   'desktop.chat.incompleteOutcome': 'No complete result received',
+  'desktop.chat.checkBeforeContinuing':
+    'The result is uncertain. Check what already ran before sending a message to continue.',
   'desktop.chat.imageInputUnavailable':
     'An image in this message could not be read. Attach it again and resend.',
   'desktop.chat.imageInputLimit':

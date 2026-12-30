@@ -18,6 +18,12 @@ For `antigravity` and `gemini`, the Client SDK reads settings with `GET /v1/harn
 
 If `savedCredentialUnreadable` is true, the CLI can use its native sign-in. Ask the administrator to reset the saved key with `{ "clear": true }` before replacing it.
 
+## Resume an interrupted sidechat
+
+When the Runtime restarts, it checks the original run. If shutdown interrupted the task, the same sidechat can continue in a new turn with its original instructions and accepted corrections. The worker checks existing results before doing the remaining work. A newer queued request takes priority. An explicit stop stays stopped.
+
+If the executor might still be running or a tool started without returning a result, check the original operation before continuing. For example, check the remote branch before asking the worker to finish a push. Reopening the desktop while its Runtime is still running only reconnects the client.
+
 ## Check a sidechat input after a timeout
 
 When a sidechat times out preparing a user message before dispatch, the Runtime keeps the original turn at the front of the queue. It rechecks authorization and retries preparation once. A slow retry waits for completion, cancellation or service restart. For example, “Continue” queues behind the original question. When the snapshot includes `retryingPreparationTurnId`, show progress and use `cancelTurn(conversationId, retryingPreparationTurnId)` to stop only that turn. Do not resend the question.

@@ -306,6 +306,41 @@ async function humanInputsForTurn(
     .sort((a, b) => a.seq - b.seq);
 }
 
+async function resumeSidechatWork(
+  state: ConversationRows,
+  work: Work,
+  trigger: MessageView,
+  result: ConversationRunUpdate,
+) {
+  // Cancellation stops the executor, but a tool it started may have committed externally.
+  if (!result.detail) return;
+  const pending = new Set<string>();
+  for (const event of result.detail.events) {
+    if (event.type === 'tool_started') pending.add('tool:' + event.callId);
+    if (event.type === 'tool_completed') pending.delete('tool:' + event.callId);
+    if (event.type === 'approval_required') pending.add('approval:' + event.approvalRef);
+    if (event.type === 'approval_resolved' && event.decision !== 'expired')
+      pending.delete('approval:' + event.approvalRef);
+    if (event.type === 'user_input_required') pending.add('input:' + event.request.id);
+    if (event.type === 'user_input_resolved' && event.reason === 'answered')
+      pending.delete('input:' + event.requestId);
+  }
+  if (pending.size) return;
+
+  const inputs = await humanInputsForTurn(state, work, trigger, result.runId);
+  const request = inputs.map((m) => m.text).join('\n\n');
+  // On another restart, keep the original instruction and any accepted follow-ups.
+  // Wrapping the previous recovery prompt again would grow it on every restart.
+  if (!humanMessage(trigger)) return [trigger.text, request].filter(Boolean).join('\n\n');
+  return (
+    await createPromptService().render({
+      id: 'conversation.restart-work',
+      version: '1.0.0',
+      variables: { user_message: request },
+    })
+  ).text;
+}
+
 function deliveryFingerprint(
   context: RequestContext,
   input: DeliverMessageInput,
@@ -1072,9 +1107,12 @@ export function createManagedConversationService(
       const outputAttempted = result.detail?.events.some(
         (event) => event.type === 'tool_started' && event.name === 'request_output',
       );
+      const sidechat = conversation.purpose === 'history';
+      // An unknown executor (including a remote one) might still be running.
+      if (sidechat && result.state === 'unknown_outcome') return;
       const recoverUserReply =
         work.recoveringAfterRestart &&
-        human &&
+        (human || (sidechat && continuedRunId && result.state === 'cancelled')) &&
         !work.background &&
         !work.cancelRequested &&
         !spoken &&
@@ -1088,32 +1126,45 @@ export function createManagedConversationService(
         result.state === 'failed' && result.reason === 'runtime_wake_interrupted';
       if (
         restartInterrupted ||
-        (wakeInterrupted &&
-          !work.cancelRequested &&
-          !work.background &&
-          (continuedRunId || human) &&
-          !(
-            await state.work({ conversationId: conversation.conversationId, unfinished: true })
-          ).some((item) => item.view.turnId !== turnId && !item.background))
+        (wakeInterrupted && !work.cancelRequested && !work.background && (continuedRunId || human))
       ) {
+        if (
+          (sidechat || wakeInterrupted) &&
+          (
+            await state.work({ conversationId: conversation.conversationId, unfinished: true })
+          ).some((item) => item.view.turnId !== turnId && !item.background)
+        )
+          return;
+        let instruction: string;
+        if (restartInterrupted && sidechat && result.state === 'cancelled') {
+          const resume = await resumeSidechatWork(state, work, trigger, result);
+          if (!resume) {
+            await update(state, work, { state: 'failed', reason: unconfirmedExecution });
+            return;
+          }
+          instruction = resume;
+        } else if (restartInterrupted) {
+          instruction = (
+            await createPromptService().render({
+              id: 'conversation.restart-reply',
+              version: '1.0.0',
+              variables: { user_message: trigger.text },
+            })
+          ).text;
+        } else {
+          instruction =
+            'The system pause interrupted the previous run. Resume the last user request. Verify completed steps and tool outcomes first, then do only the remaining work.';
+        }
         const sourceRef = 'wake-continue:' + result.runId;
         const message = await append(state, {
           conversationId: conversation.conversationId,
           role: 'system',
           origin: 'platform',
           sourceRef,
-          text: restartInterrupted
-            ? (
-                await createPromptService().render({
-                  id: 'conversation.restart-reply',
-                  version: '1.0.0',
-                  variables: { user_message: trigger.text },
-                })
-              ).text
-            : 'The system pause interrupted the previous run. Resume the last user request. Verify completed steps and tool outcomes first, then do only the remaining work.',
+          text: instruction,
           displayText: '',
         });
-        await enqueue(
+        const continuation = await enqueue(
           state,
           work.origin,
           {
@@ -1130,6 +1181,10 @@ export function createManagedConversationService(
           undefined,
           work.dispatchPermission,
         );
+        if (sidechat) {
+          const handoff = await state.get(sidechatHandoffCollection, conversation.conversationId);
+          if (handoff?.turnId === turnId && !handoff.received) handoff.turnId = continuation.turnId;
+        }
       }
       if (restartInterrupted || result.state === 'unknown_outcome') return;
       const recoveredReply =

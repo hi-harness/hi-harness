@@ -63,6 +63,7 @@ function fakeRuntimes({
   unknown = false,
   wakeFailure = false,
   shutdown,
+  pendingTool = false,
   persisted,
 } = {}) {
   const approval = Promise.withResolvers();
@@ -107,6 +108,8 @@ function fakeRuntimes({
       });
       yield event({ type: 'started' });
       if (shutdown) {
+        if (pendingTool)
+          yield event({ type: 'tool_started', callId: 'push', name: 'commandExecution' });
         await approval.promise;
         yield event({ type: 'terminal', state: shutdown });
         return;
@@ -1520,6 +1523,138 @@ for (const [shutdown, persisted] of [
       assert.equal(snapshot.messages.filter((m) => m.role === 'user').length, 1);
     },
   );
+}
+
+async function interruptedSidechat(t, { shutdown = 'cancelled', pendingTool = false } = {}) {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const start = (runtimes) =>
+    createRuntimeConversationService({
+      storage,
+      runtimes,
+      runtimeProfileId: 'codex',
+      pollIntervalMs: 10,
+    });
+  const original = fakeRuntimes({ shutdown, pendingTool });
+  (await original.acquire()).steer = async () => ({ status: 'accepted' });
+  let bundle = start(original);
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.chat.createHistoryDraft(
+    owner,
+    'codex',
+    randomUUID(),
+    'auto',
+  );
+  const { turn } = await bundle.conversations.deliver(
+    owner,
+    {
+      conversationId,
+      clientMessageId: 'work',
+      text: 'Create the release notes',
+      wake: 'now',
+      steer: false,
+      sidechatDispatch: true,
+    },
+    'auto',
+  );
+  const snapshot = () => bundle.chat.get(owner, conversationId);
+  const wait = (status) => eventually(async () => (await snapshot()).status === status);
+  await wait('running');
+  return {
+    conversationId,
+    turn,
+    snapshot,
+    wait,
+    get app() {
+      return bundle;
+    },
+    async restart(options) {
+      await bundle.close();
+      const runtimes = fakeRuntimes(options);
+      bundle = start(runtimes);
+      await Promise.all([bundle.conversations.resume(owner), bundle.conversations.resume(owner)]);
+      return runtimes;
+    },
+  };
+}
+
+test('a dispatched sidechat continues across two restarts and keeps one result for Main', async (t) => {
+  const side = await interruptedSidechat(t);
+  const result = () => side.app.conversations.dispatchedSidechatResult(owner, side.conversationId);
+  await side.app.conversations.steer(owner, {
+    conversationId: side.conversationId,
+    runId: (await side.snapshot()).runId,
+    clientMessageId: 'constraint',
+    text: 'Leave the notes unpublished',
+  });
+  const first = await side.restart({ shutdown: 'cancelled' });
+  await eventually(() => first.calls.length > 0);
+  await side.wait('running');
+  assert.equal(await result(), null);
+  assert.equal(first.calls.length, 1);
+  assert.match(
+    first.calls[0].context.instruction,
+    /Create the release notes[\s\S]*Leave the notes unpublished/,
+  );
+  const next = await side.restart();
+  await side.wait('succeeded');
+  assert.equal(next.calls.length, 1);
+  assert.equal(next.calls[0].context.instruction, first.calls[0].context.instruction);
+  assert.equal(next.calls[0].context.runtime.permission, 'auto');
+  assert.deepEqual(
+    (await side.snapshot()).messages.map((m) => m.role),
+    ['user', 'user', 'assistant'],
+  );
+  const done = await result();
+  assert.notEqual(done.turnId, side.turn.turnId);
+  assert.equal(done.status, 'succeeded');
+  assert.equal(done.replyText, 'answer');
+  const after = await side.restart();
+  assert.deepEqual(await result(), done);
+  assert.equal(after.calls.length, 0);
+});
+
+for (const reason of [
+  'unconfirmed executor',
+  'unfinished tool',
+  'explicit stop',
+  'queued correction',
+]) {
+  test('sidechat restart respects ' + reason, async (t) => {
+    const side = await interruptedSidechat(t, {
+      shutdown: reason === 'unconfirmed executor' ? 'unknown_outcome' : 'cancelled',
+      pendingTool: reason === 'unfinished tool',
+    });
+    if (reason === 'explicit stop')
+      await side.app.conversations.cancelTurn(owner, side.conversationId, side.turn.turnId);
+    if (reason === 'queued correction')
+      await side.app.conversations.send(owner, {
+        conversationId: side.conversationId,
+        clientMessageId: 'new',
+        text: 'Only check the dates',
+      });
+    const after = await side.restart({ persisted: { state: 'unknown_outcome' } });
+    if (reason === 'queued correction') {
+      await side.wait('succeeded');
+      assert.deepEqual(
+        after.calls.map((call) => call.context.instruction),
+        ['Only check the dates'],
+      );
+      return;
+    }
+    const stopped = reason === 'explicit stop';
+    await side.wait(stopped ? 'cancelled' : 'failed');
+    const snapshot = await side.snapshot();
+    assert.equal(snapshot.runs.length, 1);
+    if (!stopped) assert.equal(snapshot.failureReason, 'runtime_connection_lost');
+    const row = (await side.app.chat.sidechats(owner)).sessions.find(
+      (s) => s.conversationId === side.conversationId,
+    );
+    assert.equal(row.status, stopped ? 'done' : 'attention');
+    assert.equal(after.calls.length, 0);
+  });
 }
 
 async function titleFixture(t, { runtimes = fakeRuntimes(), sessionModel, ...options }) {
