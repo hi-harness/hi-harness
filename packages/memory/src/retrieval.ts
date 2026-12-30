@@ -48,6 +48,7 @@ interface RankedHit {
   contributions: Partial<Record<Channel, number>>;
 }
 export interface RetrievalOptions {
+  onGraphEvidence?: (candidates: import('./api.js').GraphEvidenceCandidates) => void;
   storage: MemoryStore;
   config: MemoryConfiguration;
   embedding?: EmbeddingProvider;
@@ -353,12 +354,6 @@ export async function recallMemory(
         contributions: {},
       };
       old.contributions[channel] = score;
-      // Chunk vectors and graph facts describe the same source; repeated representations must
-      // not create an extra semantic vote. Keep the stronger semantic lane, plus lexical/time.
-      old.score =
-        (old.contributions.keyword ?? 0) +
-        (old.contributions.temporal ?? 0) +
-        Math.max(old.contributions.vector ?? 0, old.contributions.graph ?? 0);
       old.channels.add(channel);
       ranked.set(key, old);
     }
@@ -477,6 +472,17 @@ export async function recallMemory(
       expected.map((channel) => channels[channel].reason).find(Boolean) ??
         'memory_retrieval_unavailable',
     );
+
+  // An expansion-only neighbour is evidence for the path, not a direct graph
+  // vote for an independent keyword/vector hit. Fuse after all channels finish
+  // so arrival order cannot change the score. Graph-only hits still need a
+  // rank for atomic group packing and never enter the ordinary item queue.
+  const origins = new Set(paths.map((path) => hitKey(path.hits[0]!)));
+  for (const [key, rank] of ranked) {
+    const { keyword = 0, temporal = 0, vector = 0, graph = 0 } = rank.contributions;
+    const directGraph = rank.channels.size === 1 || origins.has(key) ? graph : 0;
+    rank.score = keyword + temporal + Math.max(vector, directGraph);
+  }
 
   // Model calls yield between the initial read and packing. Recheck current authority after them.
   const now = input.now ? Date.parse(input.now) : Date.now();
@@ -654,6 +660,28 @@ export async function recallMemory(
     evidenceGroups.push(path.group);
   }
 
+  // Preserve graph order before full chunks compete for the excerpt budget. Never
+  // resurrect a source removed by filtering, authorization or a revision check.
+  if (options.onGraphEvidence && paths.length && !rerankExpected && !input.rerank) {
+    const sources = new Map<string, MemoryRecallItem>();
+    const groups: MemoryEvidenceGroup[] = [];
+    for (const path of paths) {
+      if (!path.hits.every((hit) => ranked.has(hitKey(hit)))) continue;
+      groups.push(path.group);
+      for (const hit of path.hits) {
+        const key = hitKey(hit);
+        if (!sources.has(key))
+          sources.set(key, item(hit, ranked.get(key)!, hit.chunk.content.length, false)!);
+      }
+    }
+    if (groups.length)
+      options.onGraphEvidence({
+        groups,
+        sources: [...sources.values()],
+        maxChunksPerMemory: options.config.retrieval.maxChunksPerMemory,
+      });
+  }
+
   // Ordinary results and atomic graph groups compete in one RRF-ordered packing queue.
   // Expanded bundles retain the hop discount: an incidental neighbour must not inherit the
   // seed's full fused score and displace independently relevant original evidence.
@@ -674,7 +702,11 @@ export async function recallMemory(
       path,
     });
   }
-  candidates.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+  // Keep ranked path order on tied chunk scores. Group IDs are hashes and
+  // cannot distinguish a causal explanation from an incidental association.
+  candidates.sort(
+    (a, b) => b.score - a.score || ('path' in a && 'path' in b ? 0 : a.key.localeCompare(b.key)),
+  );
   let selectedCandidates = candidates;
   let rerank: NonNullable<MemoryRecallResult['rerank']> = { state: 'not_requested' };
   if (input.rerank === true && !options.rerankEnabled)

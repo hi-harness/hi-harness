@@ -37,23 +37,54 @@ const vector = { memoryId: 'semantic-match', content: 'Marina confirmed the acco
 
 test('main chat assesses local lexical and semantic evidence together before injection', async (t) => {
   const endpoint = 'http://embedding.fixture.invalid/v1/embeddings';
+  const graphEndpoint = 'https://graph.example.test/v1/chat/completions';
+  const statement = 'Rita is responsible for RX42.';
   const fetch = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (url === graphEndpoint) {
+      const output = {
+        entities: [{ id: 'e1', name: 'Rita', type: 'ACTOR', subtype: 'person' }],
+        facts: [
+          {
+            statement,
+            subject: 'e1',
+            predicate: 'responsible_for',
+            value: 'RX42',
+            polarity: 'affirmed',
+            status: 'current',
+            evidenceRanges: [[1, 1]],
+          },
+        ],
+      };
+      return Promise.resolve(
+        Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(output) } }],
+        }),
+      );
+    }
     if (url !== endpoint) return fetch(url, options);
     const { input } = JSON.parse(options.body);
     return Promise.resolve(
       Response.json({
         data: input.map((text, index) => ({
           index,
-          embedding: text === keyword.content ? [-1, 0] : [1, 0],
+          embedding: text.includes(keyword.content) ? [-1, 0] : [1, 0],
         })),
       }),
     );
   });
 
-  for (const embeddingEnabled of [true, false]) {
+  for (const [embeddingEnabled, graphEnabled] of [
+    [true, false],
+    [false, false],
+    [true, true],
+  ]) {
     await t.test(
-      embeddingEnabled ? 'keyword and vector channels' : 'keyword without embeddings',
+      graphEnabled
+        ? 'graph facts with source quotes'
+        : embeddingEnabled
+          ? 'keyword and vector channels'
+          : 'keyword without embeddings',
       async (t) => {
         const dataRoot = await testDirectory('hh-main-memory-recall-');
         const token = 'memory-test-account-token-'.repeat(2);
@@ -70,7 +101,16 @@ test('main chat assesses local lexical and semantic evidence together before inj
             agent: { config: { workspaceRoot: join(dataRoot, 'agents') } },
             memory: {
               enabled: true,
-              graph: { enabled: false },
+              graph: graphEnabled
+                ? {
+                    enabled: true,
+                    llm: {
+                      provider: 'openai-compatible',
+                      endpoint: graphEndpoint,
+                      model: 'fixture',
+                    },
+                  }
+                : { enabled: false },
               ...(embeddingEnabled
                 ? {
                     embedding: {
@@ -86,10 +126,21 @@ test('main chat assesses local lexical and semantic evidence together before inj
           },
         );
         const assessments = [];
+        let storage, requestContext;
+        const direct = graphEnabled ? { ...keyword, memoryId: 'generated:exact-match' } : keyword;
+        const original = 'I put Rita in charge of RX42 yesterday.';
         const service = await startRuntimeService(config, {
-          context: debugContext,
+          context: {
+            compile(context, input) {
+              requestContext = context;
+              return debugContext.compile(context, input);
+            },
+          },
           agentDefineProviders: [localAgentDefinePlugin],
-          createExecution: ({ storage }) => createDebugExecution(storage, 0),
+          createExecution: (deps) => {
+            storage = deps.storage;
+            return createDebugExecution(storage, 0);
+          },
           memoryReranker: {
             profile: 'fixture',
             async close() {},
@@ -109,7 +160,48 @@ test('main chat assesses local lexical and semantic evidence together before inj
         const memory = createMemoryClient({
           request: (path, method = 'GET', body) => client.request(method, path, body),
         });
-        for (const { memoryId, content } of [keyword, vector]) {
+        const chat = await client.main();
+        let source;
+        if (graphEnabled) {
+          await client.send(chat.conversationId, 'Earlier: ' + original, 'source-message');
+          source = await t.waitFor(async () => {
+            const snapshot = await client.snapshot();
+            assert.equal(snapshot.turns[0]?.state, 'succeeded');
+            return snapshot.messages.find((m) => m.role === 'user');
+          });
+          const sourceId = 'message:' + source.messageId;
+          await storage.transaction(requestContext, async (tx) => {
+            await tx.put('memory-documents', {
+              id: keyword.memoryId,
+              expectedRevision: null,
+              value: {
+                ...keyword,
+                title: 'Assignment',
+                type: 'observation',
+                origin: 'memory-compress',
+                applicability: 'user',
+                createdAt: source.createdAt,
+                evidence: [{ sourceId, quote: original }],
+                sources: [
+                  {
+                    sourceId,
+                    conversationId: chat.conversationId,
+                    sourceTime: source.createdAt,
+                    origin: 'session',
+                    role: 'user',
+                    text: source.text,
+                  },
+                ],
+              },
+            });
+            await tx.put('memory-recall-pending', {
+              id: keyword.memoryId,
+              expectedRevision: null,
+              value: true,
+            });
+          });
+        }
+        for (const { memoryId, content } of graphEnabled ? [vector] : [keyword, vector]) {
           await memory.upsert({
             memoryId,
             operationId: memoryId,
@@ -117,11 +209,12 @@ test('main chat assesses local lexical and semantic evidence together before inj
             content,
             format: 'text',
             source: { kind: 'document', id: memoryId },
+            buildGraph: false,
           });
         }
         const recallIds = async (mode) =>
           (await memory.recall({ query, mode })).items.map(({ memoryId }) => memoryId);
-        assert.deepEqual(await recallIds('keyword'), [keyword.memoryId]);
+        assert.deepEqual(await recallIds('keyword'), [direct.memoryId]);
         if (embeddingEnabled) {
           await t.waitFor(async () =>
             assert.deepEqual(await recallIds('vector'), [vector.memoryId]),
@@ -142,20 +235,41 @@ test('main chat assesses local lexical and semantic evidence together before inj
             assert.ok((await recallIds('vector')).includes('original-vector')),
           );
         }
+        if (graphEnabled)
+          await t.waitFor(async () => {
+            const result = await memory.recall({
+              query,
+              mode: 'hybrid',
+              includeGraph: 'stored',
+            });
+            assert.ok(result.items.some((item) => item.matchedBy.includes('graph')));
+            assert.equal(
+              result.items.find((i) => i.memoryId === direct.memoryId).content,
+              keyword.content,
+            );
+          });
         assessments.length = 0;
-        const chat = await client.main();
         await client.send(chat.conversationId, query, 'ask-for-memory');
         const snapshot = await t.waitFor(async () => {
           const snapshot = await client.snapshot();
-          assert.equal(snapshot.turns[0]?.state, 'succeeded');
+          assert.equal(snapshot.turns.length, graphEnabled ? 2 : 1);
+          assert.ok(snapshot.turns.every((t) => t.state === 'succeeded'));
           return snapshot;
         });
-        const selected = embeddingEnabled ? [keyword, vector] : [keyword];
+        const selected = embeddingEnabled ? [direct, vector] : [direct];
         assert.deepEqual(assessments, [
           { query, paths: selected.map(({ memoryId }) => `local/${memoryId}`).sort() },
         ]);
-        const reply = snapshot.messages.find(({ role }) => role === 'assistant').text;
+        const reply = snapshot.messages.findLast(({ role }) => role === 'assistant').text;
         for (const { content } of selected) assert.ok(reply.includes(content), content);
+        if (graphEnabled) {
+          assert.ok(reply.includes(statement), reply);
+          assert.ok(reply.includes('local/generated:exact-match'));
+          assert.ok(reply.includes('"originalMessages"'), reply);
+          assert.ok(reply.includes(original));
+          assert.ok(reply.includes(source.messageId));
+          assert.ok(reply.includes('"quotes"'));
+        }
         if (!embeddingEnabled) assert.ok(!reply.includes(vector.content));
       },
     );

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { selectLocalRecall } from '../dist/bootstrap/memory/graph-evidence.js';
 import { DecisionProviderError } from '@hi-harness/contracts';
 import { compileMemoryInjection } from '../dist/bootstrap/memory/memory-context.js';
 import { transformConversationPrompt } from '../dist/bootstrap/conversations/conversation-prompts.js';
@@ -866,4 +867,293 @@ test('transformConversationPrompt deduplicates resident USER.md IDs only when US
       name,
     );
   }
+});
+
+function citedSource(id, text, start = 10) {
+  const chunkId = 'chunk-' + id;
+  const quote = { text, start, end: start + text.length };
+  const source = {
+    memoryId: id,
+    revision: 3,
+    chunkId,
+    headingPath: [],
+    source: { kind: 'generated' },
+    content: text + ' padding'.repeat(100),
+    sourceSpan: { start, end: quote.end + 800 },
+  };
+  const fact = {
+    memoryId: id,
+    revision: 3,
+    chunkId,
+    factId: 'fact-' + id,
+    statement: 'Statement ' + id,
+    polarity: 'affirmed',
+    status: 'current',
+    quotes: [quote],
+  };
+  return { source, fact };
+}
+
+function graphRecall(entries, items = [], maxContentChars = 4000) {
+  return {
+    ...recall(items),
+    graph: {
+      sources: entries.map((e) => e.source),
+      maxContentChars,
+      maxChunksPerMemory: 3,
+      groups: [
+        {
+          hops: entries.length,
+          evidence: entries.map((e) => e.fact),
+          links: entries.length === 2 ? [{ type: 'entity' }] : [],
+        },
+      ],
+    },
+  };
+}
+
+test('a graph fact carries its exact UTF-16 quote through assessment, preview and injection', async () => {
+  const entry = citedSource('age', '年龄 🧭'.repeat(160));
+  const local = selectLocalRecall(graphRecall([entry], [entry.source]), new Set(), 5);
+  assert.equal(local.items.length, 1);
+  let seen;
+  const result = await compileMemoryInjection(context, {
+    query: 'age',
+    recalls: [local],
+    assessor: {
+      async assess(_, { candidates }) {
+        seen = JSON.parse(candidates[0].snippets[0].content);
+        return [{ id: candidates[0].id, relevant: true }];
+      },
+    },
+  });
+  const [item] = parse(result.text).items;
+  assert.equal(item.content, entry.fact.statement);
+  assert.deepEqual(item.evidence, seen);
+  assert.deepEqual(item.evidence.facts[0].quotes, entry.fact.quotes);
+  assert.equal(item.evidence.facts[0].path, 'local/age');
+  assert.equal(item.evidence.facts[0].revision, 3);
+  assert.ok(!result.text.includes('padding'));
+});
+
+test('a two-hop citation is atomic and cannot bypass projection, profile exclusions or budgets', async () => {
+  const left = citedSource('a', '40 hours');
+  const right = citedSource('b', '10 extra hours');
+  const local = graphRecall([left, right]);
+  const select = (value, excluded = []) => selectLocalRecall(value, new Set(excluded), 5);
+  const packed = select(local);
+  const result = await compileMemoryInjection(context, {
+    query: 'hours',
+    recalls: [packed],
+    useLocalRrfFallback: true,
+  });
+  const [item] = parse(result.text).items;
+  assert.equal(item.evidence.relation, 'entity');
+  assert.deepEqual(
+    item.evidence.facts.map((f) => [f.path, f.quotes[0].text]),
+    [
+      ['local/a', '40 hours'],
+      ['local/b', '10 extra hours'],
+    ],
+  );
+  assert.deepEqual(select(local, ['b']).items, []);
+  assert.deepEqual(
+    select(graphRecall([left, right], [], packed.items[0].content.length - 1)).items,
+    [],
+  );
+  for (const sources of [
+    [left.source],
+    [left.source, { ...right.source, revision: 4 }],
+    [left.source, { ...right.source, content: 'changed' }],
+    [left.source, { ...right.source, source: { kind: 'original' } }],
+  ]) {
+    assert.deepEqual(select({ ...local, graph: { ...local.graph, sources } }).items, []);
+  }
+});
+
+test('compact graph evidence preserves unmatched text and never displaces a later raw hit', () => {
+  const entry = citedSource('a', 'regular hours');
+  const other = { memoryId: 'b', content: 'unrelated source' };
+  const selected = selectLocalRecall(graphRecall([entry], [entry.source, other]), new Set(), 5);
+  assert.equal(selected.items.length, 2);
+  assert.equal(selected.items[1].content, other.content);
+  const raw = { ...entry.source, content: 'regular hours', sourceSpan: { start: 10, end: 23 } };
+  const tight = graphRecall([entry], [raw, other], raw.content.length + other.content.length);
+  assert.deepEqual(selectLocalRecall(tight, new Set(), 5).items, [raw, other]);
+});
+
+test('chat links a generated fact to an exact live message, without leaking adjacent text', async () => {
+  const { selectChatRecall } = await import('../dist/bootstrap/memory/graph-evidence.js');
+  const id = 'generated:hours';
+  const entry = citedSource(id, 'Weekly hours are 40');
+  const local = graphRecall([entry]);
+  const quote = '每周工作四十小时';
+  const text = '🕐' + quote + '。private';
+  const source = {
+    sourceId: 'message:m1',
+    conversationId: 'prior',
+    sourceTime: 't',
+    role: 'user',
+    text,
+  };
+  const doc = {
+    origin: 'memory-compress',
+    applicability: 'user',
+    sources: [source],
+    evidence: [{ sourceId: source.sourceId, quote }],
+  };
+  const message = { conversationId: 'prior', messageId: 'm1', role: 'user', createdAt: 't', text };
+  let reads = 0;
+  const view = { conversationId: 'prior' };
+  let live = message;
+  local.documents = new Map([[id, doc]]);
+  local.readMessage = async (cid, mid) => {
+    reads++;
+    assert.deepEqual([cid, mid], ['prior', 'm1']);
+    return { conversations: [view], messages: live ? [live] : [] };
+  };
+  const run = async () => await selectChatRecall(local, new Set(), 5);
+  assert.deepEqual((await selectChatRecall(local, new Set([id]), 5)).items, []);
+  local.targetConversationId = 'main';
+  doc.sources.push({ ...source, conversationId: 'main', sourceId: 'message:different' });
+  for (const scope of ['workspace', 'session']) {
+    doc.applicability = scope;
+    assert.equal(JSON.parse((await run()).items[0].content).originalMessages, undefined);
+  }
+  doc.applicability = 'user';
+  assert.equal(reads, 0);
+  const selected = await run();
+  const original = [
+    {
+      path: 'local/' + id,
+      conversationId: 'prior',
+      messageId: 'm1',
+      role: 'user',
+      text: quote,
+      start: 2,
+      end: 2 + quote.length,
+    },
+  ];
+  assert.deepEqual(JSON.parse(selected.items[0].content).originalMessages, original);
+  const result = await compileMemoryInjection(context, {
+    query: 'hours',
+    recalls: [selected],
+    assessor: {
+      async assess(_, { candidates }) {
+        assert.deepEqual(JSON.parse(candidates[0].snippets[0].content).originalMessages, original);
+        return [{ id: candidates[0].id, relevant: true }];
+      },
+    },
+  });
+  assert.deepEqual(parse(result.text).items[0].evidence.originalMessages, original);
+  assert.ok(!result.text.includes('private'));
+  for (live of [
+    undefined,
+    { ...message, text: 'changed' },
+    { ...message, role: 'assistant' },
+    { ...message, conversationId: 'other' },
+  ]) {
+    assert.equal(JSON.parse((await run()).items[0].content).originalMessages, undefined);
+  }
+  live = message;
+  view.goalId = 'private';
+  assert.equal(JSON.parse((await run()).items[0].content).originalMessages, undefined);
+  delete view.goalId;
+  local.graph.maxContentChars = selected.items[0].content.length - 1;
+  assert.equal(JSON.parse((await run()).items[0].content).originalMessages, undefined);
+
+  const escaped = '<'.repeat(3100);
+  local.graph.maxContentChars = 4000;
+  local.items = [entry.source, { memoryId: 'other', content: 'Another hit' }];
+  doc.evidence[0].quote = escaped;
+  source.text = escaped;
+  live = { ...message, text: escaped };
+  const large = await run();
+  assert.ok(JSON.parse(large.items[0].content).originalMessages);
+  const packed = await compileMemoryInjection(context, {
+    query: 'hours',
+    recalls: [large],
+    assessor: {
+      async assess(_, { candidates }) {
+        return candidates.map(({ id }) => ({ id, relevant: true }));
+      },
+    },
+  });
+  const final = parse(packed.text).items;
+  assert.equal(final.length, 2);
+  assert.equal(final[0].evidence.originalMessages, undefined);
+  assert.equal(final[0].content, entry.fact.statement);
+  assert.equal(final[1].content, 'Another hit');
+
+  reads = 0;
+  doc.sources = Array.from({ length: 10000 }, (_, i) => ({
+    ...source,
+    sourceId: 'message:' + i,
+    text: 'unavailable',
+  }));
+  doc.evidence = doc.sources.map((s) => ({ sourceId: s.sourceId, quote: s.text }));
+  local.readMessage = async () => {
+    reads++;
+    return { conversations: [], messages: [] };
+  };
+  assert.equal(JSON.parse((await run()).items[0].content).originalMessages, undefined);
+  assert.equal(reads, 5);
+});
+
+test('a verified second hop extends its selected seed without replacing a full top K', () => {
+  const left = citedSource('left', 'project');
+  const right = citedSource('right', 'handoff');
+  const tail = { memoryId: 'last', content: 'another direct result' };
+  const local = graphRecall([left, right], [left.source, tail]);
+  local.graph.groups.unshift(graphRecall([left]).graph.groups[0]);
+  const select = () => selectLocalRecall(local, new Set(), 2).items;
+  const [combined, other] = select();
+  assert.deepEqual(
+    JSON.parse(combined.content).facts.map((f) => f.path),
+    ['local/left', 'local/right'],
+  );
+  assert.equal(other, tail);
+  local.graph.maxContentChars = combined.content.length + tail.content.length - 1;
+  assert.equal(JSON.parse(select()[0].content).facts.length, 1);
+  assert.equal(select()[1], tail);
+  local.graph.maxContentChars = 4000;
+  local.items[1] = { ...tail, memoryId: 'right' };
+  local.graph.maxChunksPerMemory = 1;
+  assert.equal(JSON.parse(select()[0].content).facts.length, 1);
+});
+
+test('the per-memory limit counts distinct source chunks, including both hops', () => {
+  const left = citedSource('doc', 'left', 0);
+  const right = citedSource('doc', 'right', 5);
+  right.fact.factId = 'second';
+  left.source.content = 'left right';
+  left.source.sourceSpan.end = 10;
+  right.source = left.source;
+  const local = graphRecall([left, right], [left.source]);
+  local.graph.maxChunksPerMemory = 1;
+  local.graph.groups.unshift(graphRecall([left]).graph.groups[0]);
+  const selected = () => selectLocalRecall(local, new Set(), 1).items;
+  assert.equal(JSON.parse(selected()[0].content).facts.length, 2);
+  right.fact.chunkId = 'second-chunk';
+  local.graph.sources[1] = { ...left.source, chunkId: right.fact.chunkId };
+  assert.equal(JSON.parse(selected()[0].content).facts.length, 1);
+  local.items = [];
+  local.graph.groups.shift();
+  assert.deepEqual(selected(), []);
+});
+
+test('a repeated quote leaves room for a verified second hop when only one result fits', () => {
+  const left = citedSource('seed', 'Original passage');
+  const right = citedSource('next', 'Related passage');
+  const local = graphRecall([left, right], [left.source]);
+  const first = graphRecall([left]).graph.groups[0];
+  local.graph.groups.unshift(first, {
+    ...first,
+    evidence: [{ ...left.fact, factId: 'another', statement: 'Same source, another fact' }],
+  });
+  const [selected] = selectLocalRecall(local, new Set(), 1).items;
+  assert.deepEqual(
+    JSON.parse(selected.content).facts.map((f) => f.statement),
+    [left.fact.statement, right.fact.statement],
+  );
 });

@@ -22,6 +22,12 @@ const count = (text: string) => Array.from(text).length;
 /** Versioned, deterministic Chinese bigrams plus intact and component identifiers. */
 export function tokenizeMemoryText(text: string): string[] {
   const terms = new Set<string>();
+  visitMemoryTokens(text, (term) => terms.add(term));
+  return [...terms];
+}
+
+/** Preserve term frequency for fact ranking while indexed keywords remain unique. */
+export function visitMemoryTokens(text: string, visit: (token: string) => void): void {
   for (const match of text
     .normalize('NFKC')
     .toLowerCase()
@@ -29,11 +35,11 @@ export function tokenizeMemoryText(text: string): string[] {
     const word = match[0];
     if (/\p{Script=Han}/u.test(word)) {
       const chars = Array.from(word);
-      if (chars.length === 1) terms.add(word);
-      for (let i = 0; i + 1 < chars.length; i++) terms.add(chars[i]! + chars[i + 1]!);
+      if (chars.length === 1) visit(word);
+      for (let i = 0; i + 1 < chars.length; i++) visit(chars[i]! + chars[i + 1]!);
     } else {
-      terms.add(word);
-      for (const part of word.split('_')) if (part) terms.add(part);
+      visit(word);
+      if (word.includes('_')) for (const part of word.split('_')) if (part) visit(part);
     }
   }
   // Keep versions, dates and codes whole as well (1.8, 2026-11-10, nx-71n, dataset:206):
@@ -44,8 +50,7 @@ export function tokenizeMemoryText(text: string): string[] {
     .matchAll(
       /(?:(?!\p{Script=Han})[\p{L}\p{N}_])+(?:[.:/-](?:(?!\p{Script=Han})[\p{L}\p{N}_])+)+/gu,
     ))
-    if (match[0].length <= 128) terms.add(match[0]);
-  return [...terms];
+    if (match[0].length <= 128) visit(match[0]);
 }
 
 function windows(

@@ -8,7 +8,7 @@ import {
   type MemoryQueryAnalysis,
 } from '@hi-harness/contracts';
 import type { StoredMemoryFact, StoredMemoryFactHit } from './memory-api.js';
-import { tokenizeMemoryText } from './chunking.js';
+import { tokenizeMemoryText, visitMemoryTokens } from './chunking.js';
 import { entityAliases, groundedPersonNames, normalizeEntityName } from './links.js';
 import { contains, distanceDays, localDate, overlaps } from './time.js';
 import { readStoredDocument } from './validation.js';
@@ -19,11 +19,13 @@ export interface FactPath {
   group: MemoryEvidenceGroup;
 }
 
-const SEEDS = 8;
+const RRF_K = 10;
+const SEEDS_PER_CHANNEL = 8;
 const NEIGHBORS_PER_SEED = 5;
 const MAX_PATHS = 12;
 const MAX_TEMPORAL = 20;
 const HOP_DECAY = 0.7;
+const reciprocalRank = (index: number) => 1 / (RRF_K + index + 1);
 const SEMANTIC_LINK = 0.8;
 const TEMPORAL_LINK_DAYS = 3;
 /** Generic concepts connect unrelated facts; they never bridge, as in the server evidence graph. */
@@ -147,11 +149,65 @@ function path(
   };
 }
 
-/**
- * Seeds come from three ranked signals fused by RRF: entity names or identifiers written in the
- * query, lexical overlap with the statement, and statement-vector similarity. One bounded hop then
- * follows causal, shared-entity, temporal and semantic links (Hindsight-style spreading).
- */
+type ScoredFact = { hit: StoredMemoryFactHit; score: number };
+
+/** BM25 over the eligible facts for this query. Only query terms need frequency counters. */
+function lexicalFacts(
+  facts: readonly StoredMemoryFactHit[],
+  query: string,
+  minCoverage: number,
+): ScoredFact[] {
+  const text = normalizeEntityName(query);
+  const terms = new Set(tokenizeMemoryText(query));
+  const documentFrequency = new Map<string, number>();
+  const matches: (ScoredFact & { length: number; frequencies: Map<string, number> })[] = [];
+  let totalLength = 0;
+  for (const hit of facts) {
+    const { fact } = hit;
+    let score = 0;
+    for (const ref of [fact.subject, fact.object]) {
+      if (!ref) continue;
+      // The query may write only the nickname or the full name of 「昵称(本名)」, with any spacing.
+      const names = [
+        ...entityAliases(ref.name),
+        ...[...groundedPersonNames(ref.name, fact.quotes)].flatMap(entityAliases),
+      ];
+      if (names.some((name) => name.length >= 2 && text.includes(name))) score += 3;
+      if (ref.identity === 'strong') {
+        const identifier = normalizeEntityName(ref.key.split(':').slice(2).join(':'));
+        if (identifier && text.includes(identifier)) score += 3;
+      }
+    }
+    const frequencies = new Map<string, number>();
+    let length = 0;
+    visitMemoryTokens(
+      [fact.statement, fact.subject.name, fact.object?.name, fact.value].join(' '),
+      (term) => {
+        length++;
+        if (terms.has(term)) frequencies.set(term, (frequencies.get(term) ?? 0) + 1);
+      },
+    );
+    totalLength += length;
+    for (const term of frequencies.keys())
+      documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
+    if (score > 0 || (frequencies.size > 0 && frequencies.size / terms.size >= minCoverage))
+      matches.push({ hit, score, length, frequencies });
+  }
+  const k1 = 1.2;
+  const b = 0.75;
+  const averageLength = totalLength / Math.max(1, facts.length) || 1;
+  for (const match of matches) {
+    const norm = k1 * (1 - b + (b * match.length) / averageLength);
+    for (const [term, tf] of match.frequencies) {
+      const df = documentFrequency.get(term)!;
+      const idf = Math.log1p((facts.length - df + 0.5) / (df + 0.5));
+      match.score += (idf * (tf * (k1 + 1))) / (tf + norm);
+    }
+  }
+  return matches;
+}
+
+/** Expand the union of BM25 and vector candidates before truncating fused paths. */
 export function rankFacts(input: {
   query: string;
   analysis: MemoryQueryAnalysis;
@@ -166,69 +222,47 @@ export function rankFacts(input: {
     (hit) =>
       !(analysis.current && (hit.fact.status === 'superseded' || hit.fact.status === 'cancelled')),
   );
-  const text = normalizeEntityName(input.query);
-  const terms = new Set(tokenizeMemoryText(input.query));
-  const lexical: { hit: StoredMemoryFactHit; score: number }[] = [];
-  const vector: { hit: StoredMemoryFactHit; score: number }[] = [];
+  const lexical = lexicalFacts(facts, input.query, input.minKeywordCoverage);
+  const vector: ScoredFact[] = [];
   for (const hit of facts) {
     const { fact } = hit;
-    let score = 0;
-    for (const ref of [fact.subject, fact.object]) {
-      if (!ref) continue;
-      // The query may write only the nickname or the full name of 「昵称(本名)」, with any spacing.
-      const names = [
-        ...entityAliases(ref.name),
-        ...[...groundedPersonNames(ref.name, fact.quotes)].flatMap(entityAliases),
-      ];
-      if (names.some((name) => name.length >= 2 && text.includes(name))) score += 3;
-      if (
-        ref.identity === 'strong' &&
-        text.includes(normalizeEntityName(ref.key.split(':').slice(2).join(':')))
-      )
-        score += 3;
-    }
-    const tokens = new Set(
-      tokenizeMemoryText(
-        [fact.statement, fact.subject.name, fact.object?.name, fact.value].join(' '),
-      ),
-    );
-    let matched = 0;
-    for (const term of terms) if (tokens.has(term)) matched++;
-    // An explicit entity match or sufficient lexical coverage can seed the graph.
-    if (score > 0 || (matched > 0 && matched / terms.size >= input.minKeywordCoverage))
-      lexical.push({ hit, score: score + matched });
     if (input.queryVectors && fact.vector) {
       const similarity = bestQuerySimilarity(input.queryVectors, fact.vector);
       if (similarity > input.minVectorScore) vector.push({ hit, score: similarity });
     }
   }
   const relevance = new Map<string, number>();
-  for (const list of [lexical, vector]) {
-    list.sort((a, b) => b.score - a.score || a.hit.fact.factId.localeCompare(b.hit.fact.factId));
-    list.forEach(({ hit }, rank) =>
-      relevance.set(hit.fact.factId, (relevance.get(hit.fact.factId) ?? 0) + 1 / (61 + rank)),
-    );
-  }
   const weight = (fact: StoredMemoryFact) =>
     (fact.status === 'superseded' || fact.status === 'cancelled') && !analysis.history ? 0.5 : 1;
-  const byId = new Map(facts.map((hit) => [hit.fact.factId, hit]));
-  const seeds = [...relevance]
-    .map(([id, score]) => ({ hit: byId.get(id)!, score: score * weight(byId.get(id)!.fact) }))
-    .sort((a, b) => b.score - a.score || a.hit.fact.factId.localeCompare(b.hit.fact.factId))
-    .slice(0, SEEDS);
+  // Time-window ranking still considers all eligible facts. Only a channel's
+  // own top hits vote for direct paths and contribute expansion origins.
+  const origins = new Map<string, ScoredFact>();
+  for (const list of [lexical, vector]) {
+    list.sort((a, b) => b.score - a.score || a.hit.fact.factId.localeCompare(b.hit.fact.factId));
+    list.forEach(({ hit }, index) => {
+      const id = hit.fact.factId;
+      const vote = reciprocalRank(index);
+      if (analysis.timeWindow || input.maxHops === 2)
+        relevance.set(id, (relevance.get(id) ?? 0) + vote);
+      if (index >= SEEDS_PER_CHANNEL) return;
+      origins.set(id, { hit, score: (origins.get(id)?.score ?? 0) + vote });
+    });
+  }
+  const seeds = [...origins.values()];
+  const direct = seeds.map(({ hit, score }) => path([hit], score * weight(hit.fact), []));
 
-  // A→B and B→A carry the same evidence; keep only the better-scored direction.
+  const compare = (a: FactPath, b: FactPath) =>
+    b.score - a.score || a.group.groupId.localeCompare(b.group.groupId);
+  direct.sort(compare);
+  // Preserve explicit explanations and links corroborated by direct matches
+  // in two different sources. A same-source pair of direct hits adds no evidence.
+  function priority(from: StoredMemoryFactHit, to: StoredMemoryFactHit, type: MemoryLinkType) {
+    if (type === 'causal') return 0;
+    if (!origins.has(to.fact.factId)) return 2;
+    return from.memoryId !== to.memoryId ? 1 : 3;
+  }
   const paths = new Map<string, FactPath>();
-  const add = (candidate: FactPath) => {
-    const key = candidate.hits
-      .map((hit) => hit.fact.factId)
-      .sort()
-      .join('\u0000');
-    const previous = paths.get(key);
-    if (!previous || previous.score < candidate.score) paths.set(key, candidate);
-  };
   for (const seed of seeds) {
-    add(path([seed.hit], seed.score, []));
     if (input.maxHops === 1 || !canContinue(seed.hit.fact)) continue;
     const neighbours: { hit: StoredMemoryFactHit; weight: number; type: MemoryLinkType }[] = [];
     for (const hit of facts) {
@@ -250,23 +284,36 @@ export function rankFacts(input: {
             weight: (1 - (days / TEMPORAL_LINK_DAYS) * 0.5) * (analysis.timeWindow ? 1.5 : 1),
           });
       }
-      if (a.vector && b.vector) {
+      // Similarity can nominate either endpoint. Across memories it does not establish a relationship.
+      if (hit.memoryId === seed.hit.memoryId && a.vector && b.vector) {
         const similarity = cosine(a.vector, b.vector);
         if (similarity >= SEMANTIC_LINK) links.push({ type: 'semantic', weight: similarity });
       }
       const best = links.sort((x, y) => y.weight - x.weight)[0];
-      if (best) neighbours.push({ hit, ...best });
+      if (best) {
+        const bonus = origins.has(b.factId) ? 0 : (relevance.get(b.factId) ?? 0);
+        neighbours.push({ hit, type: best.type, weight: best.weight * weight(b) * (1 + bonus) });
+      }
     }
-    neighbours
-      .sort((x, y) => y.weight - x.weight || x.hit.fact.factId.localeCompare(y.hit.fact.factId))
-      .slice(0, NEIGHBORS_PER_SEED)
-      .forEach((neighbour) =>
-        add(
-          path([seed.hit, neighbour.hit], seed.score * neighbour.weight * HOP_DECAY, [
-            { from: seed.hit.fact.factId, to: neighbour.hit.fact.factId, type: neighbour.type },
-          ]),
-        ),
-      );
+    neighbours.sort(
+      (x, y) =>
+        priority(seed.hit, x.hit, x.type) - priority(seed.hit, y.hit, y.type) ||
+        y.weight - x.weight ||
+        x.hit.fact.factId.localeCompare(y.hit.fact.factId),
+    );
+    for (const neighbour of neighbours.slice(0, NEIGHBORS_PER_SEED)) {
+      const { hit, type } = neighbour;
+      const from = seed.hit.fact.factId;
+      const to = hit.fact.factId;
+      // Several origins can lead to the same new fact. Keep its strongest path.
+      const key =
+        type === 'causal' || origins.has(to)
+          ? JSON.stringify([from, to].sort())
+          : JSON.stringify([to]);
+      const score = seed.score * neighbour.weight;
+      if ((paths.get(key)?.score ?? 0) < score)
+        paths.set(key, path([seed.hit, hit], score, [{ from, to, type }]));
+    }
   }
 
   const temporal: FactPath[] = [];
@@ -302,10 +349,26 @@ export function rankFacts(input: {
         ),
       );
   }
-  return {
-    paths: [...paths.values()]
-      .sort((a, b) => b.score - a.score || a.group.groupId.localeCompare(b.group.groupId))
-      .slice(0, MAX_PATHS),
-    temporal,
-  };
+  // Preserve the leading direct matches. Rank the remaining nominations
+  // against complete paths, with redundant associations as a last resort.
+  const selected = direct.slice(0, SEEDS_PER_CHANNEL);
+  const tier = (p: FactPath) => priority(p.hits[0]!, p.hits[1]!, p.group.links[0]!.type);
+  const expanded = [...paths.values()].sort((a, b) => tier(a) - tier(b) || compare(a, b));
+  const extra: FactPath[] = [];
+  const repeated: FactPath[] = [];
+  for (const candidate of expanded) {
+    (tier(candidate) === 3 ? repeated : extra).push(candidate);
+  }
+  const scoreHop = (candidate: FactPath, index: number) => ({
+    ...candidate,
+    score: HOP_DECAY * reciprocalRank(index),
+  });
+  const spare = [
+    ...direct.slice(SEEDS_PER_CHANNEL),
+    ...extra.slice(0, SEEDS_PER_CHANNEL).map(scoreHop),
+  ].sort(compare);
+  const fallback = repeated
+    .slice(0, Math.max(0, SEEDS_PER_CHANNEL - extra.length))
+    .map((p, i) => scoreHop(p, extra.length + i));
+  return { paths: [...selected, ...spare, ...fallback].slice(0, MAX_PATHS), temporal };
 }

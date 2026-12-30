@@ -43,6 +43,13 @@ export type {
   MemoryEvidenceGroup,
 } from '@hi-harness/contracts';
 
+/** In-process conversation recall only. The public result still returns verbatim chunks. */
+export interface GraphEvidenceCandidates {
+  groups: readonly import('@hi-harness/contracts').MemoryEvidenceGroup[];
+  sources: readonly import('@hi-harness/contracts').MemoryRecallItem[];
+  maxChunksPerMemory: number;
+}
+
 export interface MemoryService {
   conflicts(
     context: RequestContext,

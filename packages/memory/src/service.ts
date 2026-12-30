@@ -73,6 +73,11 @@ export interface CreateMemoryServiceOptions {
   onRecallTrace?: (trace: MemoryRecallC4cTrace) => void;
 }
 export interface ManagedMemoryService extends MemoryService {
+  recall(
+    context: RequestContext,
+    input: import('@hi-harness/contracts').RecallMemoryInput,
+    onGraphEvidence?: (candidates: import('./api.js').GraphEvidenceCandidates) => void,
+  ): Promise<MemoryRecallResult>;
   replaceEmbedding(selection: MemoryEmbeddingSelection): Promise<void>;
   close(): Promise<void>;
 }
@@ -719,7 +724,7 @@ export async function createMemoryService(
         index: result.index,
       };
     },
-    async recall(context, input) {
+    async recall(context, input, onGraphEvidence) {
       check(context);
       const { embedding, graph, vectorReason, config: activeConfig } = indexes;
       const work = graphEnabled(context)
@@ -728,6 +733,7 @@ export async function createMemoryService(
             {
               storage,
               config: activeConfig,
+              ...(onGraphEvidence ? { onGraphEvidence } : {}),
               ...(embedding ? { embedding } : {}),
               vectorUnavailableReason: vectorReason,
               ...(graphOn && graph ? { graphProfile: graph.profile } : {}),
