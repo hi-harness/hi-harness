@@ -18,7 +18,7 @@ These are counts from a local audit. The original private session logs are outsi
 
 ## What differed
 
-The systems built and selected evidence through their own pipelines. The reader received different evidence. The HH memory organizer in version 1.24.0 used two follow-up examples that overlap with probe `v2_evo_01`. They instructed the organizer how to classify scope restrictions. Neither example was part of the shared reader or judge instructions. Version 1.25.0 removes both examples and retains the scope rule. Measuring the effect would require rebuilding the memories and rerunning the evaluation. The v2 raw retrieval diagnostic bypasses this organizer.
+The systems built and selected evidence through their own pipelines. The reader received different evidence. The HH memory organizer in version 1.24.0 used two follow-up examples that overlap with probe `v2_evo_01`. They instructed the organizer how to classify scope restrictions. Neither example was part of the shared reader or judge instructions. Version 1.25.0 removes both examples and retains the scope rule. The [30-event validation](validation/README.md) rebuilds memories with the revised organizer. It also changes the questions, embedding setup and models, so it cannot isolate the impact of removing those examples.
 
 ## Reader
 

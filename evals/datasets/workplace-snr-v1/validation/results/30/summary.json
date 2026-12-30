@@ -1,0 +1,239 @@
+{
+  "sha256": {
+    "stream-30.jsonl": "b9f2a2d682ac7486f25a468629273a022f1fe068e53f596deb63c5dc68f116a3",
+    "stream-200.jsonl": "ce87c57dfc4ff174e2e844baadcc0313c2a6f554812355b7ded8d90d9514489f",
+    "stream-1000.jsonl": "0da2087439e60343a90da1fd66362f4a21a254ca8a8ce9a21f3d107174b9675b",
+    "questions.json": "919b85514493cc7990739732daf7b7e2d02ff518057ee098966d2f1e44a7a9b6",
+    "grading.json": "78c71babe69b4a56276cc9115c71c00da74d063abb8b78d8634e00c2ad9ee6b0",
+    "memory-model.json": "4d2b2ef112173f10f14994fa81e045479fd47db8a4ad45cf8eb272f8183ddc10",
+    "retrieval.jsonl": "6c64f5cdba6637f96c63c57ecf4253c6c043bd45b1b01081a17cb05a10611c32",
+    "answers.jsonl": "b59b5077d62e928dc8fa1ebb177434548b9084ea36061917bc718ac32fe53e18",
+    "calls.jsonl": "657c992952c6734b3bb59484be964569cfd7050f9e39d5decb7cc2f0b1612a38"
+  },
+  "systems": {
+    "hh": {
+      "passesByRound": [18, 18, 18, 18, 18],
+      "passesByQuestion": [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5],
+      "strictMeanPct": 100.0,
+      "strictStdPp": 0.0,
+      "rubricMeanPct": 100.0,
+      "contradictions": 0,
+      "answerablePasses": 80,
+      "correctAbstentions": 10,
+      "buildMs": 234271,
+      "searchMs": {
+        "p50": 21.13,
+        "p95": 75.74
+      },
+      "retrievalMs": {
+        "p50": 6081.5,
+        "p95": 6694
+      },
+      "meanChars": 51.5,
+      "calls": {
+        "organize": {
+          "attempts": 3,
+          "failed": 0,
+          "ms": {
+            "p50": 36991,
+            "p95": 42806
+          },
+          "unreported": 0,
+          "observed": {
+            "input_tokens": 35854,
+            "cached_input_tokens": 0,
+            "output_tokens": 5383
+          }
+        },
+        "graph": {
+          "attempts": 10,
+          "failed": 0,
+          "ms": {
+            "p50": 12512.5,
+            "p95": 19420
+          },
+          "unreported": 0,
+          "observed": {
+            "input_tokens": 137112,
+            "cached_input_tokens": 75392,
+            "output_tokens": 4085
+          }
+        },
+        "relevance": {
+          "attempts": 18,
+          "failed": 0,
+          "ms": {
+            "p50": 6013.5,
+            "p95": 6624
+          },
+          "unreported": 0,
+          "observed": {
+            "input_tokens": 211715,
+            "cached_input_tokens": 155776,
+            "output_tokens": 1098
+          }
+        },
+        "reader": {
+          "attempts": 90,
+          "failed": 0,
+          "ms": {
+            "p50": 5466.0,
+            "p95": 7152
+          },
+          "unreported": 0,
+          "observed": {
+            "input_tokens": 1017134,
+            "cached_input_tokens": 832916,
+            "output_tokens": 3414
+          }
+        },
+        "judge": {
+          "attempts": 98,
+          "failed": 8,
+          "ms": {
+            "p50": 7654.5,
+            "p95": 21912
+          },
+          "unreported": 8,
+          "observed": {
+            "input_tokens": 1163521,
+            "cached_input_tokens": 497280,
+            "output_tokens": 4161
+          }
+        }
+      },
+      "queriesWithGraphCandidates": 18
+    },
+    "mem0": {
+      "passesByRound": [18, 18, 18, 18, 18],
+      "passesByQuestion": [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5],
+      "strictMeanPct": 100.0,
+      "strictStdPp": 0.0,
+      "rubricMeanPct": 100.0,
+      "contradictions": 0,
+      "answerablePasses": 80,
+      "correctAbstentions": 10,
+      "buildMs": 48807,
+      "searchMs": {
+        "p50": 9.09,
+        "p95": 18.56
+      },
+      "retrievalMs": {
+        "p50": 9.09,
+        "p95": 18.56
+      },
+      "meanChars": 232.28,
+      "calls": {
+        "organize": {
+          "attempts": 3,
+          "failed": 0,
+          "ms": {
+            "p50": 14526,
+            "p95": 16734
+          },
+          "unreported": 0,
+          "observed": {
+            "input_tokens": 59359,
+            "cached_input_tokens": 21504,
+            "output_tokens": 1423
+          }
+        },
+        "reader": {
+          "attempts": 92,
+          "failed": 2,
+          "ms": {
+            "p50": 5748.0,
+            "p95": 8613
+          },
+          "unreported": 2,
+          "observed": {
+            "input_tokens": 1029640,
+            "cached_input_tokens": 846976,
+            "output_tokens": 5312
+          }
+        },
+        "judge": {
+          "attempts": 105,
+          "failed": 15,
+          "ms": {
+            "p50": 8108,
+            "p95": 28767
+          },
+          "unreported": 15,
+          "observed": {
+            "input_tokens": 1165403,
+            "cached_input_tokens": 548608,
+            "output_tokens": 4513
+          }
+        }
+      }
+    },
+    "linger": {
+      "passesByRound": [17, 17, 17, 17, 17],
+      "passesByQuestion": [5, 5, 5, 5, 5, 0, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5],
+      "strictMeanPct": 94.44,
+      "strictStdPp": 0.0,
+      "rubricMeanPct": 94.44,
+      "contradictions": 5,
+      "answerablePasses": 75,
+      "correctAbstentions": 10,
+      "buildMs": 98763,
+      "searchMs": {
+        "p50": 2.83,
+        "p95": 56.75
+      },
+      "retrievalMs": {
+        "p50": 2.83,
+        "p95": 56.75
+      },
+      "meanChars": 1080.67,
+      "calls": {
+        "organize": {
+          "attempts": 4,
+          "failed": 0,
+          "ms": {
+            "p50": 42120.0,
+            "p95": 49305
+          },
+          "unreported": 0,
+          "observed": {
+            "input_tokens": 63182,
+            "cached_input_tokens": 0,
+            "output_tokens": 8196
+          }
+        },
+        "reader": {
+          "attempts": 91,
+          "failed": 1,
+          "ms": {
+            "p50": 5712,
+            "p95": 7101
+          },
+          "unreported": 1,
+          "observed": {
+            "input_tokens": 1055728,
+            "cached_input_tokens": 827648,
+            "output_tokens": 4912
+          }
+        },
+        "judge": {
+          "attempts": 105,
+          "failed": 15,
+          "ms": {
+            "p50": 7888,
+            "p95": 29081
+          },
+          "unreported": 15,
+          "observed": {
+            "input_tokens": 1165015,
+            "cached_input_tokens": 516630,
+            "output_tokens": 4425
+          }
+        }
+      },
+      "missingRawTurnsByQuestion": {
+        "6": [8, 16]
+      }
+    }
+  }
+}
