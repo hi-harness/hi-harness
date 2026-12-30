@@ -1,7 +1,11 @@
 import { OpenChatPreview } from '../cards/preview-context.js';
-import { chatPreviewPolicy, previewUrl } from '../../../host/preview-policy.js';
+import { previewUrl } from '../../../host/preview-policy.js';
 import { useResultToast } from '../../../ui/result-toast.js';
-import { chatInlineImagePath, numberFootnoteIdentifiers } from '@hi-harness/client-sdk';
+import {
+  chatInlineImagePath,
+  numberFootnoteIdentifiers,
+  messageFileReference,
+} from '@hi-harness/client-sdk';
 import { type ChatMessage } from '@hi-harness/contracts';
 import type { FileScope } from '../../../host/native-channels.js';
 import type { ImageSource } from '../../../host/chat-client.js';
@@ -207,8 +211,8 @@ export function FileReference({
 }) {
   const native = typeof window !== 'undefined' && Boolean(desktopBridge());
   const { showToast, toast } = useResultToast();
-  const preview = onPreview && chatPreviewPolicy(path) ? onPreview : undefined;
   const folder = /[\\/]$/.test(path);
+  const preview = folder ? undefined : onPreview;
   async function copyPath() {
     try {
       if (native) {
@@ -224,14 +228,9 @@ export function FileReference({
   async function activate() {
     if (copyOnly) return copyPath();
     try {
-      if (preview && (!fileScope || !('conversationId' in fileScope))) return preview();
-      const { activateFileReference, routeChatFile } = await import(
-        '../../../host/native-channels.js'
-      );
-      const result =
-        preview && fileScope && 'conversationId' in fileScope
-          ? await routeChatFile(path, fileScope, preview)
-          : await activateFileReference(path, fileScope);
+      if (preview) return preview();
+      const { activateFileReference } = await import('../../../host/native-channels.js');
+      const result = await activateFileReference(path, fileScope);
       if (result === 'copied') showToast(t('desktop.markdown.pathCopied'));
     } catch (error) {
       const code = error instanceof Error ? error.message : String(error);
@@ -262,7 +261,7 @@ export function FileReference({
       <button
         type="button"
         className="markdown-file-link"
-        data-file-path={absolute ? path : undefined}
+        data-file-path={absolute || (fileScope && preview) ? path : undefined}
         data-attachment-id={
           fileScope && 'attachmentId' in fileScope ? fileScope.attachmentId : undefined
         }
@@ -428,6 +427,7 @@ function componentsFor(
   footnotePrefix: string,
   messageId: string | undefined,
   onPreview: ((link: MessageLink) => void) | undefined,
+  fileLinks: ChatMessage['fileLinks'],
   renderImage?: (src: string, alt: string) => ReactNode,
 ): Components {
   const components: Components = {
@@ -477,6 +477,19 @@ function componentsFor(
       }
       const offset = node?.position?.start.offset;
       if (href && messageId && onPreview && offset !== undefined) {
+        if (fileLinks) {
+          const ref = messageFileReference({ id: messageId, fileLinks }, href);
+          if (ref)
+            return (
+              <button
+                type="button"
+                className="markdown-file-link"
+                onClick={() => onPreview({ ...ref, path: ref.title })}
+              >
+                {label}
+              </button>
+            );
+        }
         const path = fileLinkPath(href);
         if (path) {
           const name = path.split('/').pop() || path;
@@ -555,6 +568,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   imageSource,
   assistantMessage = false,
   messageId,
+  fileLinks,
   onPreview,
   renderImage,
 }: {
@@ -571,6 +585,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     | undefined;
   assistantMessage?: boolean;
   messageId?: string | undefined;
+  fileLinks?: ChatMessage['fileLinks'];
   onPreview?: (link: MessageLink) => void;
   renderImage?: ((src: string, alt: string) => ReactNode) | undefined;
 }) {
@@ -608,6 +623,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
         footnotePrefix,
         messageId,
         onPreview,
+        fileLinks,
         renderImage,
       ),
     [
@@ -618,6 +634,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       footnotePrefix,
       messageId,
       onPreview,
+      fileLinks,
       renderImage,
     ],
   );

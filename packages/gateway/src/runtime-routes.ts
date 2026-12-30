@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   cardResponseSchema,
+  stripSidechatSystemText,
   TaskConfirmationReplySchema,
   MessageReferencesSchema,
   SessionReferenceListSchema,
@@ -25,7 +26,11 @@ import {
   type RequestContext,
   type Task,
 } from '@hi-harness/contracts';
-import { projectChatInlineImages, scanChatInlineImages } from '@hi-harness/notifications';
+import {
+  projectChatFileLinks,
+  projectChatInlineImages,
+  scanChatInlineImages,
+} from '@hi-harness/notifications';
 import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import type { GatewayServices } from './ports.js';
 import type { GatewayRequest } from './nest-context.js';
@@ -62,18 +67,28 @@ function projectDesktopImages(snapshot: ChatSnapshot): ChatSnapshot {
 export function projectDeviceMessage(
   message: Record<string, unknown>,
   conversationId?: string,
+  history = false,
 ): Record<string, unknown> {
   const text = message['text'];
   if (typeof text !== 'string') return message;
   const id = conversationId ?? message.conversationId;
   const messageId = message.id ?? message.messageId;
-  const extracted = text.includes('/.hh-attachments/') ? extractAttachmentViews(text) : undefined;
-  const body = extracted?.text ?? text;
-  const projected =
+  const links =
     message.role === 'assistant' && typeof id === 'string' && typeof messageId === 'string'
+      ? projectChatFileLinks(
+          history || messageId.startsWith('native:') ? stripSidechatSystemText(text) : text,
+        )
+      : undefined;
+  const linked = links?.text ?? text;
+  const extracted = linked.includes('/.hh-attachments/')
+    ? extractAttachmentViews(linked)
+    : undefined;
+  const body = extracted?.text ?? linked;
+  const projected =
+    links && typeof id === 'string' && typeof messageId === 'string'
       ? projectChatInlineImages(body, id, messageId)
       : body;
-  if (!extracted && projected === text) return message;
+  if (!extracted && projected === text && !links?.fileLinks.length) return message;
   const attachments =
     Array.isArray(message.attachments) && message.attachments.length
       ? message.attachments
@@ -81,6 +96,7 @@ export function projectDeviceMessage(
   return {
     ...message,
     text: projected,
+    ...(links?.fileLinks.length ? { fileLinks: links.fileLinks } : {}),
     ...(attachments?.length ? { attachments } : {}),
   };
 }
@@ -1625,8 +1641,12 @@ export async function routeRuntime(
   }
   if (parts[0] !== 'v1' || parts[1] !== 'conversations' || !parts[2]) return false;
   const id = parts[2];
-  if (parts.length === 4 && parts[3] === 'preview-file' && request.method === 'POST') {
-    if (directAccess || !services.previewMessageFile) return false;
+  if (
+    parts.length === 4 &&
+    (parts[3] === 'preview-file' || parts[3] === 'download-file') &&
+    request.method === 'POST'
+  ) {
+    if (!services.previewMessageFile) return false;
     const v = await input();
     if (
       Object.keys(v).length !== 2 ||
@@ -1639,7 +1659,8 @@ export async function routeRuntime(
     const messageId = text(v.messageId);
     if (messageId.length > 4096) throw new ChannelError('invalid_input');
     response.setHeader('Cache-Control', 'private, no-store');
-    send(await services.previewMessageFile(context, id, messageId, v.offset));
+    const mode = parts[3] === 'download-file' ? 'download' : 'preview';
+    send(await services.previewMessageFile(context, id, messageId, v.offset, mode));
     return true;
   }
   if (parts.length === 4 && parts[3] === 'runtime' && request.method === 'POST') {

@@ -1,3 +1,5 @@
+import { messageFileReference } from '@hi-harness/client-sdk';
+import type { MobileFile } from '../artifacts/export-filename';
 import { useCallback, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import type {
@@ -158,11 +160,11 @@ export function AssistantMessage({
   message: ChatMessage;
   imageScope?: ChatImageScope | undefined;
   related?: ReactNode;
-  onFile?: ((path: string) => boolean) | undefined;
+  onFile?: ((path: string, openExternally?: boolean) => boolean) | undefined;
   onLayout?: (event: LayoutChangeEvent) => void;
   assistantName: string;
   artifacts?: readonly ConversationArtifact[];
-  onOpenArtifact?: ((artifact: ConversationArtifact) => void) | undefined;
+  onOpenArtifact?: ((artifact: MobileFile) => void) | undefined;
   onViewSteps?: (() => void) | undefined;
   onCopy?: (() => void) | undefined;
   onLongPressMessage?: ((message: ChatMessage) => void) | undefined;
@@ -170,6 +172,15 @@ export function AssistantMessage({
   const showActions = useCallback(
     () => onLongPressMessage?.(message),
     [message, onLongPressMessage],
+  );
+  const openFile = useCallback(
+    (path: string, openExternally = false) => {
+      const ref = messageFileReference(message, path);
+      if (!ref || !onOpenArtifact) return onFile?.(path, openExternally) ?? false;
+      onOpenArtifact({ ...ref, openExternally });
+      return true;
+    },
+    [message, onFile, onOpenArtifact],
   );
   const onLongPress = onLongPressMessage ? showActions : undefined;
   const { theme } = useTheme();
@@ -197,7 +208,7 @@ export function AssistantMessage({
       {message.text ? (
         <ChatMarkdown
           onLongPress={onLongPress}
-          onFile={onFile}
+          onFile={openFile}
           content={message.text}
           source={imageScope && { ...imageScope, messageId: message.id }}
         />
@@ -214,6 +225,7 @@ export function AssistantMessage({
               key={artifact.id}
               accessibilityRole="button"
               onPress={() => onOpenArtifact?.(artifact)}
+              onLongPress={() => onOpenArtifact?.({ ...artifact, openExternally: true })}
               style={({ pressed }) => [
                 styles.artifactCard,
                 {

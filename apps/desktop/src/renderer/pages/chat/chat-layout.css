@@ -198,12 +198,12 @@
   flex: 1;
   min-height: 0;
 }
-.artifact-preview-body[data-kind='html'] {
+.artifact-preview-body:is([data-kind='html'], [data-kind='pdf']) {
   display: flex;
   flex-direction: column;
   padding: 0;
 }
-.artifact-preview-body[data-kind='html'] > .artifact-frame {
+.artifact-preview-body:is([data-kind='html'], [data-kind='pdf']) > .artifact-frame {
   min-height: 200px;
   flex: 1;
   border: none;

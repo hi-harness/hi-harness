@@ -417,8 +417,8 @@ test('inline images are bound to the visible assistant message and its original 
     messages.find((message) => message.id === user.messageId).inlineFileImages,
     undefined,
   );
-  const filePreview = (label, fields = {}) =>
-    fetch(gateway.url + '/v1/chat/conversations/' + conversationId + '/preview-file', {
+  const filePreview = (label, fields = {}, route = 'preview-file') =>
+    fetch(gateway.url + '/v1/chat/conversations/' + conversationId + '/' + route, {
       method: 'POST',
       headers: { authorization: 'Bearer test', 'content-type': 'application/json' },
       body: JSON.stringify({ messageId, offset: original.indexOf('[' + label + ']'), ...fields }),
@@ -439,6 +439,16 @@ test('inline images are bound to the visible assistant message and its original 
   );
   assert.equal((await filePreview('周报', { path: 'diagram.png' })).status, 400);
   assert.equal((await filePreview('周报', { offset: -1 })).status, 400);
+  assert.equal((await filePreview('周报', { path: 'outside.png' }, 'download-file')).status, 400);
+  const downloaded = await (await filePreview('周报', {}, 'download-file')).json();
+  assert.equal(downloaded.kind, 'download');
+  assert.equal(Buffer.from(downloaded.base64, 'base64').toString(), '# Summary');
+  for (const label of ['Outside', 'Symlink', 'Website', 'Example']) {
+    assert.equal(
+      (await (await filePreview(label, {}, 'download-file')).json()).kind,
+      'unavailable',
+    );
+  }
   const preview = await get(
     chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[2].index),
   );

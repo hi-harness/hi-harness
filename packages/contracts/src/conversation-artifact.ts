@@ -51,14 +51,26 @@ export type ArtifactPreviewUnavailableCode =
   | 'unsupported_protocol'
   | 'no_local_preview';
 
+export const DOCUMENT_PREVIEW_MAX_BYTES = 5 * 1024 * 1024;
+export const FILE_DOWNLOAD_MAX_BYTES = 10 * 1024 * 1024;
+export type FileReadMode = 'preview' | 'download' | 'local-artifact';
+
 export type ArtifactPreview =
+  | { kind: 'download'; mimeType: string; base64: string; name: string }
+  | { kind: 'pdf'; mimeType: 'application/pdf'; base64: string }
   | { kind: 'markdown'; content: string }
   | { kind: 'text'; content: string }
   | { kind: 'html'; content: string }
   | { kind: 'audio'; mimeType: 'audio/wav'; base64: string }
   | { kind: 'image'; mimeType: string; base64: string }
   | { kind: 'link'; url: string }
-  | { kind: 'unavailable'; reason: string; reasonCode?: ArtifactPreviewUnavailableCode };
+  | {
+      kind: 'unavailable';
+      reason: string;
+      reasonCode?: ArtifactPreviewUnavailableCode;
+      actualBytes?: number;
+      maxBytes?: number;
+    };
 
 const textSuffixes = new Set([
   'txt',
@@ -112,21 +124,35 @@ export function localPreviewPolicy(path: string) {
   if (dot < 1) return;
   const suffix = name.slice(dot + 1).toLowerCase();
   const kind =
-    suffix === 'wav'
-      ? 'audio'
-      : ['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(suffix)
-        ? 'image'
-        : ['md', 'markdown'].includes(suffix)
-          ? 'markdown'
-          : ['html', 'htm'].includes(suffix)
-            ? 'html'
-            : textSuffixes.has(suffix)
-              ? 'text'
-              : undefined;
+    suffix === 'pdf'
+      ? 'pdf'
+      : suffix === 'wav'
+        ? 'audio'
+        : ['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(suffix)
+          ? 'image'
+          : ['md', 'markdown'].includes(suffix)
+            ? 'markdown'
+            : ['html', 'htm'].includes(suffix)
+              ? 'html'
+              : textSuffixes.has(suffix)
+                ? 'text'
+                : undefined;
   if (!kind) return;
   return {
     kind,
     suffix,
-    maxBytes: (kind === 'image' || kind === 'audio' ? 20 : 5) * 1024 * 1024,
+    maxBytes:
+      kind === 'pdf'
+        ? FILE_DOWNLOAD_MAX_BYTES
+        : kind === 'image' || kind === 'audio'
+          ? 20 * 1024 * 1024
+          : DOCUMENT_PREVIEW_MAX_BYTES,
   } as const;
+}
+/** A download can be any regular file. Only render these formats in chat. */
+export function deviceFilePolicy(path: string) {
+  const policy = localPreviewPolicy(path);
+  if (!policy || policy.kind === 'audio' || (policy.kind === 'text' && policy.suffix !== 'txt'))
+    return;
+  return { ...policy, maxBytes: Math.min(policy.maxBytes, FILE_DOWNLOAD_MAX_BYTES) };
 }

@@ -18,7 +18,7 @@ export function ChatMarkdown({
 }: {
   content: string;
   onLongPress?: (() => void) | undefined;
-  onFile?: ((path: string) => boolean) | undefined;
+  onFile?: ((path: string, openExternally?: boolean) => boolean) | undefined;
   source?: (ChatImageScope & { messageId: string }) | undefined;
 }) {
   const { t } = useLocale();

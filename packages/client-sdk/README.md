@@ -111,6 +111,8 @@ Memory 客户端提供 upsert/get/recall/remove/status 以及 list/graph/conflic
 
 `previewMessageFile(conversationId, messageId, offset)` 按助手消息和可见 Markdown 中链接起点的 UTF-16 偏移量读取文件预览。旁聊先用 `stripSidechatSystemText` 去除系统上下文。
 
+`readChatFile(conversationId, ref, options)` 使用 `{id}` 或 `{messageId, offset}` 读取文件。设备端从 `messageFileReference(message, href)` 取得原位置。指定 `download: true` 获取原件，传入 `onAutoDownload` 可在文件无法预览且不超过 10 MiB 时自动下载。两种方式均支持 AbortSignal。
+
 `previewArtifact(conversationId, artifactId)` 通过当前账号连接读取产物预览。卡片元数据来自 ChatSnapshot.artifacts，沿既有会话同步刷新；客户端不把路径作为预览请求参数。
 
 send 的可选第七参数 eventReference 保存事件引用；event(id) 读取当前账号和 PA 下的原事件。

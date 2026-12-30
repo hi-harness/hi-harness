@@ -23,6 +23,7 @@ import {
   Catch,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpException,
   Inject,
@@ -616,7 +617,19 @@ export class ConversationController {
       await this.deps.conversations.listArtifacts(request.context, id),
     );
   }
+  @Get('conversations/:id/artifacts/:artifactId/download')
+  @Header('Cache-Control', 'private, no-store')
+  async downloadArtifact(
+    @Req() request: GatewayRequest,
+    @Param('id') id: string,
+    @Param('artifactId') artifactId: string,
+  ) {
+    if (request.url?.includes('?'))
+      throw new ApplicationError('invalid_request', 'Invalid download query');
+    return this.deps.conversations.previewArtifact(request.context, id, artifactId, 'download');
+  }
   @Get('conversations/:id/artifacts/:artifactId/preview')
+  @Header('Cache-Control', 'private, no-store')
   async previewArtifact(
     @Req() request: GatewayRequest,
     @Param('id') id: string,
@@ -624,7 +637,14 @@ export class ConversationController {
   ) {
     return this.redactIfDevice(
       request,
-      await this.deps.conversations.previewArtifact(request.context, id, artifactId),
+      await this.deps.conversations.previewArtifact(
+        request.context,
+        id,
+        artifactId,
+        request.deviceSession || this.gateway.surface === 'direct_access'
+          ? 'preview'
+          : 'local-artifact',
+      ),
     );
   }
   @Get('conversations/:id/messages') async history(

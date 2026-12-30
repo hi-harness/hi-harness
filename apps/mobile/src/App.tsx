@@ -10,11 +10,11 @@ import {
   CHAT_ATTACHMENT_MAX_BYTES,
   CHAT_ATTACHMENT_MAX_PER_MESSAGE,
   type ChatAttachmentView,
-  type ConversationArtifact,
   type SidechatSummary,
 } from '@hi-harness/contracts';
 import { chatAttachmentUploadPath } from '@hi-harness/client-sdk';
 import { ActivityScreen } from './features/activity/ActivityScreen';
+import type { MobileFile } from './features/artifacts/export-filename';
 import { ArtifactPreviewScreen } from './features/artifacts/ArtifactPreviewScreen';
 import { ImageReferenceContext } from './features/chat/ChatImage';
 import { withImageFile, type ChatImageSource } from './features/chat/image-file';
@@ -107,7 +107,7 @@ function AuthenticatedWorkspace({
   const select = (route: WorkspaceRoute) => dispatch({ type: 'select', route });
   const push = useCallback((route: WorkspaceRoute) => dispatch({ type: 'push', route }), []);
   const showArtifact = useCallback(
-    (conversationId: string, artifact: ConversationArtifact) =>
+    (conversationId: string, artifact: MobileFile) =>
       push({ kind: 'artifact', conversationId, artifact }),
     [push],
   );

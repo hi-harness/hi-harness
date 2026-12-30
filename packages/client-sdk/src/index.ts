@@ -1,4 +1,6 @@
 export type * from './api.js';
+export * from './file-preview.js';
+export { reportDocument, reportShell } from './report-sandbox.js';
 export { createMemoryClient, type MemoryClient } from './memory.js';
 export { createGatewayClient, GatewayClientError } from './client.js';
 export type { GatewayClient, GatewayClientOptions, SyncOptions, SyncConnection } from './client.js';

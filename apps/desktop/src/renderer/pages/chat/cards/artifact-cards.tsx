@@ -1,3 +1,13 @@
+import {
+  canDownloadFile,
+  fileBlob,
+  fileSizeLabel,
+  reportDocument,
+  saveBrowserFile,
+  type ChatFileOptions,
+} from '@hi-harness/client-sdk';
+import { desktopBridge } from '../../../host/desktop-bridge.js';
+import { attachmentRequest } from '../attachments.js';
 import { chatPreviewPolicy, previewUrl } from '../../../host/preview-policy.js';
 import { FeedbackToast } from '../../../ui/result-toast.js';
 import type { ImageSource } from '../../../host/chat-client.js';
@@ -6,8 +16,9 @@ import { t } from '../../../i18n/locale.js';
 import { LoadingLabel } from '../../../ui/loading.js';
 import { useEffect, useMemo, useState } from 'react';
 import {
+  FILE_DOWNLOAD_MAX_BYTES,
+  deviceFilePolicy,
   type ArtifactPreview,
-  type ChatMessage,
   type ConversationArtifact,
 } from '@hi-harness/contracts';
 import { NativePreview } from './native-preview.js';
@@ -16,24 +27,7 @@ import { IconButton, Icon } from '../../../ui/components.js';
 import type { FileScope, ChatFileSource } from '../../../host/native-channels.js';
 import { FileReference, MessageMarkdown, type MessageLink } from '../messages/message-markdown.js';
 
-/** Prefer the Run's last reply; until one arrives, keep deliverables with its query. */
-export function artifactsByMessage(
-  messages: readonly ChatMessage[],
-  artifacts: readonly ConversationArtifact[],
-) {
-  const last = new Map<string, string>();
-  for (const message of messages) {
-    const runId =
-      message.runId ?? (message.source?.kind === 'speak' ? message.source.runId : undefined);
-    if (runId && (message.role === 'assistant' || !last.has(runId))) last.set(runId, message.id);
-  }
-  const grouped = new Map<string, ConversationArtifact[]>();
-  for (const artifact of artifacts) {
-    const id = artifact.runId && last.get(artifact.runId);
-    if (id) grouped.set(id, [...(grouped.get(id) ?? []), artifact]);
-  }
-  return grouped;
-}
+export { artifactsByMessage } from '@hi-harness/client-sdk';
 
 export function ArtifactCards({
   artifacts,
@@ -49,17 +43,6 @@ export function ArtifactCards({
   onAddFile?: ((path: string, source: ChatFileSource) => void) | undefined;
 }) {
   const [error, setError] = useState('');
-  async function activate(artifact: ConversationArtifact) {
-    if (!artifact.path) return onOpen(artifact);
-    try {
-      const { routeChatFile } = await import('../../../host/native-channels.js');
-      await routeChatFile(artifact.path, { conversationId, artifactId: artifact.id }, () =>
-        onOpen(artifact),
-      );
-    } catch {
-      setError(t('desktop.files.openFailed'));
-    }
-  }
   return (
     <div className="artifact-cards" aria-label={t('desktop.artifacts.currentRun')}>
       {artifacts.map((artifact) => (
@@ -67,7 +50,7 @@ export function ArtifactCards({
           key={artifact.id}
           artifact={artifact}
           conversationId={conversationId}
-          onPreview={() => void activate(artifact)}
+          onPreview={() => onOpen(artifact)}
           onQuote={onQuote}
           onAddFile={onAddFile}
           onError={(message) => setError(message ? `${artifact.title}：${message}` : '')}
@@ -75,9 +58,9 @@ export function ArtifactCards({
           <button
             type="button"
             className="artifact-card-main"
-            onClick={() => void activate(artifact)}
+            onClick={() => onOpen(artifact)}
             aria-label={
-              artifact.path && !chatPreviewPolicy(artifact.path)
+              artifact.path && !deviceFilePolicy(artifact.path)
                 ? artifact.title
                 : t('desktop.artifacts.previewTitle', { name: String(artifact.title) })
             }
@@ -89,8 +72,8 @@ export function ArtifactCards({
               <strong>{artifact.title}</strong>
               <span>
                 {artifact.summary ||
-                  (artifact.path && !chatPreviewPolicy(artifact.path)
-                    ? artifact.path
+                  (artifact.path && !deviceFilePolicy(artifact.path)
+                    ? t('desktop.artifacts.download')
                     : t('desktop.artifacts.clickToPreview'))}
               </span>
               <small>{(artifact.subtype || artifact.type).toUpperCase()}</small>
@@ -101,6 +84,24 @@ export function ArtifactCards({
       {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </div>
   );
+}
+
+function PdfPreview({
+  file,
+  title,
+}: {
+  file: Extract<ArtifactPreview, { kind: 'pdf' }>;
+  title: string;
+}) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const object = URL.createObjectURL(fileBlob(file));
+    setUrl(object);
+    return () => URL.revokeObjectURL(object);
+  }, [file]);
+  return url ? (
+    <iframe className="artifact-frame" title={title} src={url} referrerPolicy="no-referrer" />
+  ) : null;
 }
 
 export function ArtifactPreviewContent({
@@ -114,16 +115,22 @@ export function ArtifactPreviewContent({
   fileScope?: FileScope | undefined;
   onOpenImage?: () => void;
 }) {
-  if (preview.kind === 'markdown') return <MessageMarkdown text={preview.content} {...fileScope} />;
+  if (preview.kind === 'pdf') return <PdfPreview file={preview} title={title} />;
+  if (preview.kind === 'download') return null;
+  if (preview.kind === 'markdown')
+    return <MessageMarkdown text={preview.content} {...fileScope} renderImage={(_, alt) => alt} />;
   if (preview.kind === 'text') return <pre className="artifact-text">{preview.content}</pre>;
   if (preview.kind === 'html')
     return (
       <iframe
         className="artifact-frame"
         title={title}
-        sandbox=""
+        sandbox="allow-scripts"
         referrerPolicy="no-referrer"
-        srcDoc={`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">${preview.content}`}
+        src="./report-preview.html"
+        onLoad={(event) =>
+          event.currentTarget.contentWindow?.postMessage(reportDocument(preview.content), '*')
+        }
       />
     );
   if (preview.kind === 'audio')
@@ -172,7 +179,9 @@ export function ArtifactPreviewContent({
       case 'not_found':
         return t('desktop.artifacts.unavailableNotFound');
       case 'too_large':
-        return t('desktop.artifacts.unavailableTooLarge');
+        return preview.actualBytes !== undefined && preview.maxBytes === FILE_DOWNLOAD_MAX_BYTES
+          ? t('desktop.artifacts.fileLimit', { size: fileSizeLabel(preview.actualBytes) })
+          : t('desktop.artifacts.unavailableTooLarge');
       case 'invalid_path':
         return t('desktop.artifacts.unavailableInvalidPath');
       case 'invalid_utf8':
@@ -234,7 +243,7 @@ export function ArtifactPreviewPanel({
           : { conversationId, messageId: artifact.messageId };
   const [preview, setPreview] = useState<ArtifactPreview>();
   const nativeDocument = Boolean(
-    path && !('url' in artifact && artifact.url) && chatPreviewPolicy(path)?.kind === 'document',
+    path && 'attachmentId' in artifact && chatPreviewPolicy(path)?.kind === 'document',
   );
   const url = web
     ? previewUrl(artifact.webUrl)
@@ -251,33 +260,48 @@ export function ArtifactPreviewPanel({
   const [expandedImage, setExpandedImage] = useState(false);
   const [source, setSource] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [options, request] = useState<ChatFileOptions>({});
+  const [downloading, setDownloading] = useState(false);
+  const retry = () => request({ ...options });
   useEffect(() => {
-    let active = true;
     setExpandedImage(false);
-    setPreview(undefined);
+    if (!options.download) setPreview(undefined);
     setError('');
     setHost('');
+    setDownloading(!!options.download);
     if (web || nativeDocument || 'attachmentId' in artifact) return;
-    const read =
-      'image' in artifact
-        ? previewChatImage(artifact.image, revision > 0)
-        : import('../../../host/chat-client.js').then(({ client }) =>
-            'id' in artifact
-              ? client.previewArtifact(conversationId, artifact.id)
-              : client.previewMessageFile(conversationId, artifact.messageId, artifact.offset),
-          );
-    void read.then(
-      (value) => {
-        if (active) setPreview(value);
-      },
-      () => {
-        if (active) setError(t('desktop.artifacts.readFailed'));
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [conversationId, artifact, revision, nativeDocument]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function load() {
+      if ('attachmentId' in artifact || 'webUrl' in artifact) return;
+      const value =
+        'image' in artifact
+          ? await previewChatImage(artifact.image, revision > 0)
+          : await import('../../../host/chat-client.js').then(({ client }) =>
+              client.readChatFile(conversationId, artifact, {
+                ...options,
+                signal,
+                onAutoDownload: () => setDownloading(true),
+              }),
+            );
+      if (signal.aborted) return;
+      if (value.kind === 'download') {
+        if (desktopBridge())
+          await attachmentRequest('saveChatDownload', { name: value.name, base64: value.base64 });
+        else saveBrowserFile(value);
+        if (!signal.aborted && !options.download)
+          setPreview({ kind: 'unavailable', reasonCode: 'unsupported_type', reason: '' });
+      } else setPreview(value);
+    }
+    void load()
+      .catch(() => {
+        if (!signal.aborted) setError(t('desktop.artifacts.readFailed'));
+      })
+      .finally(() => {
+        if (!signal.aborted) setDownloading(false);
+      });
+    return () => controller.abort();
+  }, [conversationId, artifact, revision, nativeDocument, options]);
   return (
     <section className="artifact-preview" aria-label={t('desktop.artifacts.preview')}>
       <header>
@@ -301,6 +325,16 @@ export function ArtifactPreviewPanel({
         ) : (
           <span>{artifact.title}</span>
         )}
+        {preview && !('image' in artifact) && canDownloadFile(preview) && (
+          <button
+            type="button"
+            className="preview-mode"
+            disabled={downloading}
+            onClick={() => request({ download: true })}
+          >
+            {t('desktop.artifacts.download')}
+          </button>
+        )}
         {(preview?.kind === 'markdown' || preview?.kind === 'html') && (
           <button
             type="button"
@@ -314,7 +348,10 @@ export function ArtifactPreviewPanel({
         <IconButton
           icon="refresh"
           label={t('desktop.artifacts.refreshPreview')}
-          onClick={() => setRevision((value) => value + 1)}
+          onClick={() => {
+            request({});
+            setRevision((value) => value + 1);
+          }}
         />
       </header>
       {target ? (
@@ -340,17 +377,35 @@ export function ArtifactPreviewPanel({
               {t('desktop.artifacts.appId', { code: artifact.appCode })}
             </p>
           )}
-          {error ? (
-            <FeedbackToast tone="danger">{error}</FeedbackToast>
+          {downloading ? (
+            <p role="status">
+              <LoadingLabel>{t('desktop.artifacts.downloading')}</LoadingLabel>
+            </p>
+          ) : error ? (
+            <>
+              <FeedbackToast tone="danger">{error}</FeedbackToast>
+              <button type="button" onClick={retry}>
+                {t('desktop.artifacts.retry')}
+              </button>
+            </>
+          ) : preview?.kind === 'unavailable' && canDownloadFile(preview) ? (
+            <p role="status">{t('desktop.artifacts.downloadOnly')}</p>
           ) : source && (preview?.kind === 'markdown' || preview?.kind === 'html') ? (
             <pre className="artifact-text">{preview.content}</pre>
           ) : preview ? (
-            <ArtifactPreviewContent
-              preview={preview}
-              fileScope={fileScope && 'conversationId' in fileScope ? fileScope : undefined}
-              title={artifact.title}
-              onOpenImage={() => setExpandedImage((value) => !value)}
-            />
+            <>
+              <ArtifactPreviewContent
+                preview={preview}
+                fileScope={fileScope && 'conversationId' in fileScope ? fileScope : undefined}
+                title={artifact.title}
+                onOpenImage={() => setExpandedImage((value) => !value)}
+              />
+              {preview.kind === 'unavailable' && preview.reasonCode !== 'too_large' && (
+                <button type="button" onClick={retry}>
+                  {t('desktop.artifacts.retry')}
+                </button>
+              )}
+            </>
           ) : (
             <p role="status">
               <LoadingLabel>{t('desktop.artifacts.loading')}</LoadingLabel>

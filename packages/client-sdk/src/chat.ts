@@ -53,6 +53,12 @@ import type {
   MemoryDirectGenerationConfig,
   MemoryGenerationModelSelection,
 } from '@hi-harness/contracts';
+import {
+  canDownloadFile,
+  checkedFilePreview,
+  type ChatFileOptions,
+  type ChatFileReference,
+} from './file-preview.js';
 import type { SyncConnection, SyncOptions } from './sync.js';
 import { cancelTurnPath } from './client.js';
 import { watchChat, type ChatWatchOptions, type ChatSubscription } from './chat-sync.js';
@@ -208,6 +214,45 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     return (await transport.request(path, method, body, reqOptions)) as T;
   };
   const path = (id: string) => '/v1/chat/conversations/' + encodeURIComponent(id);
+  async function readChatFile(
+    conversationId: string,
+    ref: ChatFileReference,
+    options: ChatFileOptions = {},
+  ): Promise<import('@hi-harness/contracts').ArtifactPreview> {
+    const action = options.download ? 'download' : 'preview';
+    const init = options.signal ? { signal: options.signal } : undefined;
+    const result =
+      'id' in ref
+        ? await request<import('@hi-harness/contracts').ArtifactPreview>(
+            '/v1/conversations/' +
+              encodeURIComponent(conversationId) +
+              '/artifacts/' +
+              encodeURIComponent(ref.id) +
+              '/' +
+              action,
+            'GET',
+            undefined,
+            init,
+          )
+        : await request<import('@hi-harness/contracts').ArtifactPreview>(
+            path(conversationId) + '/' + action + '-file',
+            'POST',
+            { messageId: ref.messageId, offset: ref.offset },
+            init,
+          );
+    const file = checkedFilePreview(result, options);
+    if (
+      !options.download &&
+      options.onAutoDownload &&
+      !options.signal?.aborted &&
+      file.kind === 'unavailable' &&
+      canDownloadFile(file)
+    ) {
+      options.onAutoDownload();
+      return readChatFile(conversationId, ref, { ...options, download: true });
+    }
+    return file;
+  }
   const goalPath = (id: string) => '/v1/goals/' + encodeURIComponent(id);
   const get = (
     id: string,
@@ -318,16 +363,10 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         '/v1/model-usage/prompts/' + encodeURIComponent(id),
       ),
     listDebugTraces: () => request<unknown>('/v1/debug/traces'),
+    readChatFile,
     previewMessageFile: (conversationId: string, messageId: string, offset: number) =>
-      request<import('@hi-harness/contracts').ArtifactPreview>(
-        path(conversationId) + '/preview-file',
-        'POST',
-        { messageId, offset },
-      ),
-    previewArtifact: (conversationId: string, artifactId: string) =>
-      request<import('@hi-harness/contracts').ArtifactPreview>(
-        `/v1/conversations/${encodeURIComponent(conversationId)}/artifacts/${encodeURIComponent(artifactId)}/preview`,
-      ),
+      readChatFile(conversationId, { messageId, offset }),
+    previewArtifact: (conversationId: string, id: string) => readChatFile(conversationId, { id }),
     diagnosticUploadStatus: () =>
       request<import('@hi-harness/contracts').DiagnosticUploadStatus>('/v1/diagnostics/upload'),
     uploadDiagnostics: (input: import('@hi-harness/contracts').DiagnosticRange) =>

@@ -29,7 +29,7 @@ export function createChatInlineImages(
 ): NonNullable<GatewayServices['chatInlineImages']> &
   Required<Pick<GatewayServices, 'previewMessageFile'>> {
   return {
-    async previewMessageFile(context, conversationId, messageId, offset) {
+    async previewMessageFile(context, conversationId, messageId, offset, mode) {
       const unavailable = {
         kind: 'unavailable',
         reasonCode: 'missing_or_unauthorized',
@@ -50,8 +50,9 @@ export function createChatInlineImages(
         return unavailable;
       const { root } = await authorize(context, source);
       const file = root && (await resolveAuthorizedPathPair(root, candidate));
-      if (!file) return unavailable;
-      return previewArtifactFile(file.root, join(file.root, file.relative));
+      if (!file || /(?:^|[\\/])(?:\.hh-attachments|generated_images)[\\/]/i.test(file.relative))
+        return unavailable;
+      return previewArtifactFile(file.root, join(file.root, file.relative), undefined, mode);
     },
     async read(context, conversationId, messageId, index) {
       if (!Number.isSafeInteger(index) || index < 0)

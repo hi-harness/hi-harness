@@ -1,4 +1,3 @@
-import { chatPreviewPolicy } from './preview-policy.js';
 import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { desktopIdentity } from './account-client.js';
 import { readAppliedDesktopColorMode } from '../app/desktop-color-mode.js';
@@ -32,34 +31,6 @@ export async function activateFileReference(
   await navigator.clipboard.writeText(path);
   return 'copied';
 }
-export async function routeChatFile(path: string, scope: FileScope, preview: () => void) {
-  const policy = chatPreviewPolicy(path);
-  const native = desktopBridge();
-  const identity = desktopIdentity();
-  if (policy) {
-    // The runtime checks ownership of generated images against their native thread.
-    if (
-      (!native && !installedWindows()) ||
-      (policy.kind === 'image' && /(?:^|[\\/])generated_images[\\/]/i.test(path))
-    )
-      return preview();
-    const input = {
-      method: 'inspectChatFile',
-      path,
-      ...scope,
-      identity,
-      maxBytes: policy.maxBytes,
-    };
-    const action = native
-      ? await native.postMessage(input)
-      : await windowsRequest('windowsFile', JSON.stringify(input));
-    if (identity !== desktopIdentity()) return;
-    if (action === 'preview') return preview();
-    if (action !== 'reveal') throw new Error('file_unavailable');
-  }
-  return activateFileReference(path, scope);
-}
-
 export type DesktopStatus = {
   notificationDatabase: string;
   verification: boolean;

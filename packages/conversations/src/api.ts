@@ -240,7 +240,7 @@ export interface ConversationService {
     context: RequestContext,
     conversationId: string,
     artifactId: string,
-    purpose?: 'progress',
+    purpose?: 'progress' | import('@hi-harness/contracts').FileReadMode,
   ): Promise<import('@hi-harness/contracts').ArtifactPreview>;
   send(
     context: RequestContext,

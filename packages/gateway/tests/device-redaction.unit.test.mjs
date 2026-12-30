@@ -151,3 +151,35 @@ test('device replies keep images in prose, distinct from attachments, links, cod
       .replace('[diagram]: /work/second.png\n', ''),
   );
 });
+test('projected local links keep their original offsets across images, history and repeated definitions', async () => {
+  const { projectDeviceMessage } = await import('../dist/runtime-routes.js');
+  const text = [
+    '🗂 ![chart](./image.png) [Read][ref] [Read][ref]',
+    '[Read](file:///work/private/report.md) [Other](./data.zip)',
+    '[Web](https://example.org/x.md) `[Code](secret.md)`',
+    '',
+    '[ref]: </work/private/report.md>',
+  ].join('\n');
+  const reply = projectDeviceMessage(
+    {
+      id: 'native:m',
+      role: 'assistant',
+      text: '<system-reminder>hidden</system-reminder>\n' + text,
+    },
+    'chat',
+  );
+  assert.deepEqual(
+    reply.fileLinks.map((l) => l.name),
+    ['report.md', 'report.md', 'report.md', 'data.zip'],
+  );
+  assert.deepEqual(
+    reply.fileLinks.map((l) => l.offset),
+    [...text.matchAll(/\[(?:Read|Other)\]/g)].map((m) => m.index),
+  );
+  for (const ref of reply.fileLinks)
+    assert.ok(reply.text.includes('(#hh-file-' + ref.offset + ')'));
+  assert.doesNotMatch(reply.text, /private|system-reminder/);
+  assert.match(reply.text, /https:\/\/example.org\/x.md/);
+  assert.ok(reply.text.includes('`[Code](secret.md)`'));
+  assert.equal(projectDeviceMessage({ id: 'm', role: 'user', text }, 'chat').fileLinks, undefined);
+});

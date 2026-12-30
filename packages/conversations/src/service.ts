@@ -2964,7 +2964,12 @@ export function createManagedConversationService(
         };
       }
       if (artifact.path && artifact.fileRoot && deps.previewArtifactFile)
-        return deps.previewArtifactFile(artifact.fileRoot, artifact.path, session);
+        return deps.previewArtifactFile(
+          artifact.fileRoot,
+          artifact.path,
+          session,
+          purpose === 'progress' ? undefined : purpose,
+        );
       return {
         kind: 'unavailable',
         reasonCode: 'no_local_preview',

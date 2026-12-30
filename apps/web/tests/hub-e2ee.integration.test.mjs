@@ -14,7 +14,7 @@ import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { chatInlineImagePath } from '@hi-harness/client-sdk';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import '../../../scripts/dev/distribution.mjs';
 import { startHubRelayServer } from '../../hub/dist/index.js';
@@ -195,7 +195,7 @@ test(
     const { conversationId } = await api(first.token, 'chat/conversations/main', {
       profileId: 'claude-code',
     });
-    await chat.send(conversationId, 'TRIGGER_INLINE_IMAGE', 'inline-image-1');
+    await chat.send(conversationId, 'TRIGGER_INLINE_IMAGE TRIGGER_FILE_LINKS', 'inline-image-1');
     let reply;
     for (let i = 0; i < 150 && !reply; i++) {
       await delay(50);
@@ -219,6 +219,32 @@ test(
       'base64',
     );
     await writeFile(filename, png);
+    const refs = reply.fileLinks;
+    assert.deepEqual(
+      refs.map(({ name }) => name),
+      ['report.md', 'report.md', 'report.zip', 'outside.md'],
+    );
+    await writeFile(join(dirname(filename), 'report.md'), '# Local report');
+    const archive = Buffer.from([80, 75, 0, 255]);
+    await writeFile(join(dirname(filename), 'report.zip'), archive);
+    const fileRef = (i) => ({ messageId: reply.id, offset: refs[i].offset });
+    for (const i of [0, 1]) {
+      assert.equal(original.text.slice(refs[i].offset, refs[i].offset + 8), '[Report]');
+      assert.ok(reply.text.includes('(#hh-file-' + refs[i].offset + ')'));
+      assert.deepEqual(await chat.readChatFile(conversationId, fileRef(i)), {
+        kind: 'markdown',
+        content: '# Local report',
+      });
+    }
+    assert.equal(
+      (await chat.readChatFile(conversationId, fileRef(3), { download: true })).kind,
+      'unavailable',
+    );
+    assert.equal(
+      (await chat.readChatFile(conversationId, { messageId: reply.id, offset: refs[0].offset + 1 }))
+        .kind,
+      'unavailable',
+    );
     assert.deepEqual(Buffer.from(await (await chat.attachments.read(inline)).arrayBuffer()), png);
     await assert.rejects(chat.attachments.read(chatInlineImagePath(conversationId, reply.id, 1)));
     // Losing Direct must recover a running SDK subscription without a new pairing or a UI reload.
@@ -301,8 +327,19 @@ test(
     await assert.rejects(web.attachments.read('/v1/plugins'), /invalid_attachment/);
     assert.ok((await web.snapshot(conversationId)).messages.some((m) => m.text.includes(inline)));
     assert.deepEqual(Buffer.from(await (await web.attachments.read(inline)).arrayBuffer()), png);
+    assert.equal((await web.readChatFile(conversationId, fileRef(1))).content, '# Local report');
+    const downloaded = await web.readChatFile(conversationId, fileRef(2), { download: true });
+    assert.equal(downloaded.kind, 'download');
+    assert.equal(downloaded.base64, archive.toString('base64'));
+    assert.equal(downloaded.name, 'report.zip');
+    assert.ok(!wire.join('').includes('# Local report'));
     assert.ok(!wire.join('').includes(png.toString('base64')));
     const otherMain = await api(second.token, 'conversations/main');
+    await assert.rejects(
+      runtime(b.connection, otherMain.agentId).readChatFile(conversationId, fileRef(0), {
+        download: true,
+      }),
+    );
     await assert.rejects(runtime(b.connection, otherMain.agentId).attachments.read(path));
     await assert.rejects(runtime(b.connection, otherMain.agentId).attachments.read(inline));
     await rm(filename);

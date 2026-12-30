@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, symlink } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { reportShell } from '@hi-harness/client-sdk';
 import { attachmentIdFromPath } from '@hi-harness/contracts/chat-attachment';
 import { createChatAttachmentService } from '../../apps/runtime-service/dist/bootstrap/chat-attachments.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
@@ -138,8 +139,28 @@ test(
         '-o',
         executable,
       ]);
+      const fixture = join(directory, 'report.html');
+      const report = reportShell(`
+        <script src="./sibling.js" onerror="window.relativeBlocked=true"></script>
+        <script src="data:text/javascript,window.siblingRan=true" onerror="window.scriptBlocked=true"></script>
+        <script>
+          let locked = false;
+          try { parent.document.title = 'escaped'; } catch { locked = true; }
+          fetch('data:text/plain,hello').catch(() => {
+            if (locked && relativeBlocked && scriptBlocked && !window.siblingRan && self.origin === 'null')
+              parent.postMessage('isolated', '*');
+          });
+        </script>`);
+      await writeFile(
+        fixture,
+        report.replace(
+          '<iframe',
+          '<script>onmessage = event => document.title = event.data</script><iframe',
+        ),
+      );
+      await writeFile(join(directory, 'sibling.js'), 'window.siblingRan=true');
       for (const language of ['en', 'zh-CN']) {
-        const { stdout } = await exec(executable, ['-hh.desktop.language', language]);
+        const { stdout } = await exec(executable, ['-hh.desktop.language', language, fixture]);
         assert.match(stdout, /workspace containment passed/);
         assert.ok(
           stdout.includes('native image preview ' + language + ': labels passed, zoom 125% → 100%'),

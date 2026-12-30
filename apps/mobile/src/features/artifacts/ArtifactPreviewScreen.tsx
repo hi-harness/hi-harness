@@ -3,16 +3,19 @@ import {
   ActivityIndicator,
   Image,
   Linking,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { WebView } from 'react-native-webview';
-import type { ArtifactPreview, ConversationArtifact } from '@hi-harness/contracts';
+import type { ArtifactPreview } from '@hi-harness/contracts';
+import { canDownloadFile, fileSizeLabel, reportShell } from '@hi-harness/client-sdk';
+import type { MobileFile } from './export-filename';
 import { useTheme } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
 import { useChatCoordinator } from '../../session/chat-coordinator';
@@ -27,7 +30,7 @@ export function ArtifactPreviewScreen({
   onBack,
 }: {
   conversationId: string;
-  artifact: ConversationArtifact;
+  artifact: MobileFile;
   onBack(): void;
 }) {
   const { theme } = useTheme();
@@ -35,66 +38,80 @@ export function ArtifactPreviewScreen({
   const { client } = useChatCoordinator();
 
   const [preview, setPreview] = useState<ArtifactPreview | null>(null);
+  const [action, setAction] = useState<{ download?: boolean }>({});
+  const download = action.download ?? !!artifact.openExternally;
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [pdf, setPdf] = useState<string>();
 
   useEffect(() => {
-    let active = true;
-    if (!client) {
-      setLoading(false);
-      return;
-    }
-    setPreview(null);
+    const controller = new AbortController();
+    const { signal } = controller;
+    let pdfFile: File | undefined;
+    setError(false);
     setLoading(true);
-    setError(null);
-    void client
-      .previewArtifact(conversationId, artifact.id)
-      .then((res) => {
-        if (active) setPreview(res);
-      })
-      .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Unable to preview artifact');
+    setSharing(download);
+    setPdf(undefined);
+    async function open() {
+      if (!client) throw new Error('Disconnected');
+      const result = await client.readChatFile(conversationId, artifact, {
+        download,
+        signal,
+        onAutoDownload: () => setSharing(true),
+      });
+      if (signal.aborted) return;
+      if (result.kind === 'pdf' || result.kind === 'download') {
+        const name =
+          result.kind === 'download' ? result.name : safeExportFilename(artifact, result);
+        const key = 'preview-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+        if (result.kind === 'pdf' && Platform.OS === 'ios') {
+          pdfFile = new File(Paths.cache, key + '-' + name);
+          pdfFile.write(result.base64, { encoding: 'base64' });
+          setPdf(pdfFile.uri);
+        } else {
+          setSharing(true);
+          if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing unavailable');
+          if (signal.aborted) return;
+          // The system share sheet uses the last path component as the suggested filename.
+          const directory = new Directory(Paths.cache, key);
+          directory.create();
+          try {
+            const temp = new File(directory, name);
+            temp.write(result.base64, { encoding: 'base64' });
+            await Sharing.shareAsync(temp.uri, {
+              mimeType: result.mimeType,
+              dialogTitle: artifact.title,
+            });
+          } finally {
+            if (directory.exists) directory.delete();
+          }
+          if (signal.aborted) return;
+        }
+      }
+      setPreview(result);
+    }
+    void open()
+      .catch(() => {
+        if (!signal.aborted) setError(true);
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (!signal.aborted) {
+          setLoading(false);
+          setSharing(false);
+        }
       });
     return () => {
-      active = false;
+      controller.abort();
+      if (pdfFile?.exists) pdfFile.delete();
     };
-  }, [artifact.id, client, conversationId]);
+  }, [artifact, action, client, conversationId, download]);
 
   const imageUri =
-    preview?.kind === 'image' ? `data:${preview.mimeType};base64,${preview.base64}` : '';
-  const canShareFile =
-    preview != null &&
-    (preview.kind === 'markdown' ||
-      preview.kind === 'text' ||
-      preview.kind === 'html' ||
-      preview.kind === 'image' ||
-      preview.kind === 'audio');
-
-  const handleShare = async () => {
-    if (!preview || !canShareFile || sharing) return;
-    setSharing(true);
-    try {
-      const filename = safeExportFilename(artifact, preview);
-      const outFile = new File(Paths.cache, filename);
-      if (preview.kind === 'markdown' || preview.kind === 'text' || preview.kind === 'html') {
-        outFile.write(preview.content);
-      } else {
-        outFile.write(preview.base64, { encoding: 'base64' });
-      }
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(outFile.uri, { dialogTitle: artifact.title });
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to export artifact');
-    } finally {
-      setSharing(false);
-    }
-  };
-
+    preview?.kind === 'image' ? 'data:' + preview.mimeType + ';base64,' + preview.base64 : '';
+  const canShareFile = preview && (canDownloadFile(preview) || preview.kind === 'download');
+  const retry = <Button label={t('common.retry')} onPress={() => setAction({ ...action })} />;
+  const handleShare = () => setAction({ download: true });
   return (
     <SafeAreaView
       style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
@@ -106,11 +123,11 @@ export function ArtifactPreviewScreen({
           <IconButton icon="chevron-left" onPress={onBack} accessibilityLabel={t('common.back')} />
         }
         right={
-          canShareFile ? (
+          canShareFile && !loading ? (
             <IconButton
               icon="share"
-              onPress={() => void handleShare()}
-              accessibilityLabel={t('chat.artifactShare')}
+              onPress={handleShare}
+              accessibilityLabel={t('chat.openOther')}
             />
           ) : undefined
         }
@@ -119,23 +136,52 @@ export function ArtifactPreviewScreen({
       {loading ? (
         <View style={styles.centered}>
           <ActivityIndicator color={theme.colors.calloutBar} />
+          <Text style={{ color: theme.colors.inkMuted }}>
+            {t(sharing ? 'chat.fileDownloading' : 'common.loading')}
+          </Text>
         </View>
       ) : error ? (
         <View style={styles.centeredPad}>
-          <Text style={[styles.errorText, { color: theme.colors.danger }]}>{error}</Text>
+          <Text style={[styles.errorText, { color: theme.colors.danger }]}>
+            {t('chat.fileReadError')}
+          </Text>
+          {retry}
         </View>
-      ) : !preview ? null : preview.kind === 'html' ? (
+      ) : !preview ? null : preview.kind === 'html' || (preview.kind === 'pdf' && pdf) ? (
         <View style={styles.webviewWrap}>
           <WebView
-            originWhitelist={['about:blank', 'data:*']}
-            javaScriptEnabled={false}
-            source={{ html: preview.content }}
+            // A whitelist miss opens the OS browser in RN WebView. Route all requests to our deny-by-default handler.
+            originWhitelist={['*']}
+            onShouldStartLoadWithRequest={({ url }) =>
+              pdf ? url === pdf : url === 'about:blank' || url === 'about:srcdoc'
+            }
+            onOpenWindow={() => {}}
+            onError={() => setError(true)}
+            javaScriptEnabled={preview.kind === 'html'}
+            javaScriptCanOpenWindowsAutomatically={false}
+            setSupportMultipleWindows
+            allowFileAccess={false}
+            allowUniversalAccessFromFileURLs={false}
+            allowFileAccessFromFileURLs={false}
+            sharedCookiesEnabled={false}
+            domStorageEnabled={false}
+            thirdPartyCookiesEnabled={false}
+            allowsLinkPreview={false}
+            mixedContentMode="never"
+            cacheEnabled={false}
+            incognito
+            {...(pdf && { allowingReadAccessToURL: pdf })}
+            source={
+              preview.kind === 'html'
+                ? { html: reportShell(preview.content), baseUrl: 'about:blank' }
+                : { uri: pdf! }
+            }
             style={styles.webview}
           />
         </View>
       ) : (
         <ScrollView contentContainerStyle={styles.scroll}>
-          {artifact.summary ? (
+          {'summary' in artifact && artifact.summary ? (
             <Text style={[styles.summary, { color: theme.colors.inkSecondary }]}>
               {artifact.summary}
             </Text>
@@ -159,7 +205,11 @@ export function ArtifactPreviewScreen({
               image={{
                 uri: imageUri,
                 label: artifact.title || t('chat.image'),
-                sourceKey: 'artifact:' + artifact.id,
+                sourceKey:
+                  'artifact:' +
+                  conversationId +
+                  ':' +
+                  ('id' in artifact ? artifact.id : artifact.messageId + ':' + artifact.offset),
               }}
             >
               <Image
@@ -168,7 +218,7 @@ export function ArtifactPreviewScreen({
                 resizeMode="contain"
               />
             </ChatImage>
-          ) : preview.kind === 'audio' ? (
+          ) : preview.kind === 'download' || preview.kind === 'pdf' || preview.kind === 'audio' ? (
             <View
               style={[
                 styles.cardBox,
@@ -177,10 +227,10 @@ export function ArtifactPreviewScreen({
             >
               <MobileIcon name="file" size={24} color={theme.colors.inkStrong} />
               <Text style={[styles.cardTitle, { color: theme.colors.inkStrong }]}>
-                {artifact.title} (WAV)
+                {artifact.title}
               </Text>
               <Button
-                label={t('chat.artifactShare')}
+                label={t('chat.openOther')}
                 variant="primary"
                 disabled={sharing}
                 onPress={() => void handleShare()}
@@ -197,7 +247,7 @@ export function ArtifactPreviewScreen({
                 {preview.url}
               </Text>
               <Button
-                label="Open link"
+                label={t('chat.openLink')}
                 variant="primary"
                 onPress={() => void Linking.openURL(preview.url)}
               />
@@ -211,8 +261,11 @@ export function ArtifactPreviewScreen({
             >
               <MobileIcon name="info" size={24} color={theme.colors.inkMuted} />
               <Text style={[styles.unavailableText, { color: theme.colors.inkSecondary }]}>
-                {preview.reason}
+                {preview.reasonCode === 'too_large' && preview.actualBytes !== undefined
+                  ? t('chat.fileTooLarge', { size: fileSizeLabel(preview.actualBytes) })
+                  : t('chat.fileReadError')}
               </Text>
+              {preview.reasonCode !== 'too_large' && retry}
             </View>
           )}
         </ScrollView>
@@ -223,8 +276,14 @@ export function ArtifactPreviewScreen({
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  centeredPad: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 },
+  centered: { gap: 12, flex: 1, alignItems: 'center', justifyContent: 'center' },
+  centeredPad: {
+    gap: 12,
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
   errorText: { fontSize: 14, textAlign: 'center' },
   scroll: { padding: 20, paddingBottom: 40, gap: 14 },
   summary: { fontSize: 14, lineHeight: 20 },

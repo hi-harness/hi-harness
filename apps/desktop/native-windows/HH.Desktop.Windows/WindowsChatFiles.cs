@@ -51,7 +51,7 @@ internal static class WindowsChatFiles
         if (path is not { Length: > 0 and <= 8192 } || method is not
             ("openLocalFile" or "revealLocalFile" or "inspectChatFile"))
             throw new InvalidDataException();
-        var scoped = args.TryGetProperty("conversationId", out _) && method != "openLocalFile";
+        var scoped = args.TryGetProperty("conversationId", out _);
         if (!scoped && method == "inspectChatFile") throw new InvalidDataException();
         var response = await Target(runtime, args, path, identity, scoped);
         string value;
@@ -60,6 +60,7 @@ internal static class WindowsChatFiles
             if (!current()) throw new OperationCanceledException();
             var external = response.TryGetProperty("external", out var flag) && flag.GetBoolean();
             var directory = !external && response.GetProperty("directory").GetBoolean();
+            if (method == "openLocalFile" && (external || directory)) throw new InvalidDataException();
             if (method == "inspectChatFile")
                 return external || directory || response.GetProperty("size").GetInt64() > args.GetProperty("maxBytes").GetInt32()
                     ? "reveal" : "preview";

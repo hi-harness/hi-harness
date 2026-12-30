@@ -4,7 +4,10 @@ import { access, lstat, open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 export class WorkspaceReadError extends Error {
-  constructor(readonly code: 'invalid_path' | 'not_found' | 'too_large' | 'invalid_utf8') {
+  constructor(
+    readonly code: 'invalid_path' | 'not_found' | 'too_large' | 'invalid_utf8',
+    readonly actualBytes?: number,
+  ) {
     super(code);
   }
 }
@@ -159,7 +162,7 @@ export async function readWorkspaceFileWithMeta(
     try {
       const stat = await file.stat();
       if (!stat.isFile()) throw new WorkspaceReadError('invalid_path');
-      if (stat.size > limit) throw new WorkspaceReadError('too_large');
+      if (stat.size > limit) throw new WorkspaceReadError('too_large', stat.size);
       const bytes = Buffer.alloc(limit + 1);
       let length = 0;
       while (length < bytes.length) {
@@ -167,7 +170,8 @@ export async function readWorkspaceFileWithMeta(
         if (!read.bytesRead) break;
         length += read.bytesRead;
       }
-      if (length > limit) throw new WorkspaceReadError('too_large');
+      if (length > limit)
+        throw new WorkspaceReadError('too_large', Math.max(length, (await file.stat()).size));
       return { resolvedPath: resolved, bytes: bytes.subarray(0, length) };
     } finally {
       await file.close();

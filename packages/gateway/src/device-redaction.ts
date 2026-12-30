@@ -6,6 +6,7 @@ export interface DeviceRedactionOptions {
   transformMessage?: (
     message: Record<string, unknown>,
     conversationId?: string,
+    history?: boolean,
   ) => Record<string, unknown>;
 }
 
@@ -267,10 +268,11 @@ function redactMessageRecord(
   hostRoots: readonly string[],
   transformMessage: DeviceRedactionOptions['transformMessage'],
   conversationId: string | undefined,
+  history: boolean,
 ): unknown {
   if (!message || typeof message !== 'object' || Array.isArray(message)) return message;
   const transformed = transformMessage
-    ? transformMessage(message as Record<string, unknown>, conversationId)
+    ? transformMessage(message as Record<string, unknown>, conversationId, history)
     : (message as Record<string, unknown>);
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(transformed)) {
@@ -367,6 +369,7 @@ export function redactDevicePayload<T>(value: T, options?: DeviceRedactionOption
           hostRoots,
           options?.transformMessage,
           typeof obj.conversationId === 'string' ? obj.conversationId : undefined,
+          obj.purpose === 'history',
         ),
       );
       continue;

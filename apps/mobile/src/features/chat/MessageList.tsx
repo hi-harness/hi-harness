@@ -28,6 +28,7 @@ import { useLocale } from '../../i18n/locale';
 import { useTheme } from '../../theme/theme';
 import { EmptyState, ErrorState, HaiAvatar, LoadingState, MobileIcon } from '../../ui';
 import type { FailedSendItem } from '../../state/app-state';
+import type { MobileFile } from '../artifacts/export-filename';
 import { linkedArtifact } from '../../ui/markdown';
 import { RuntimeIcon } from './RuntimeIcon';
 import { sidechatKind, sidechatMatcher, sidechatSource } from './sidechats';
@@ -115,7 +116,7 @@ export function MessageList({
   onSubmitUserInput?: (runId: string, requestId: string, answers: RuntimeUserInputAnswers) => void;
   onLongPressMessage?: ((message: ChatMessage) => void) | undefined;
   onCopyMessage?: ((message: ChatMessage) => void) | undefined;
-  onOpenArtifact?: ((artifact: ConversationArtifact) => void) | undefined;
+  onOpenArtifact?: ((artifact: MobileFile) => void) | undefined;
   onViewSteps?: ((runId?: string, conversationId?: string) => void) | undefined;
   onRead?: ((ids: string[]) => Promise<void>) | undefined;
   activeRunId?: string | undefined;
@@ -151,11 +152,11 @@ export function MessageList({
     [conversationId, imageViewport],
   );
   const openFile = useCallback(
-    (path: string) => {
+    (path: string, openExternally = false) => {
       if (!onOpenArtifact) return false;
       const artifact = linkedArtifact(path, artifacts);
       if (!artifact) return false;
-      onOpenArtifact(artifact);
+      onOpenArtifact({ ...artifact, openExternally });
       return true;
     },
     [artifacts, onOpenArtifact],

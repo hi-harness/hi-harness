@@ -613,6 +613,82 @@ dd {
   padding: 8px 12px;
 }
 
+.file-link {
+  display: inline;
+  padding: 0;
+  border-radius: 3px;
+  color: var(--calloutBar);
+  font: inherit;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.file-preview {
+  color: var(--ink);
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 0;
+  width: min(900px, 96vw);
+  height: min(800px, 90dvh);
+}
+.file-preview[open] {
+  display: flex;
+  flex-direction: column;
+}
+.file-preview::backdrop {
+  background: #07091266;
+}
+.file-preview header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.file-preview header strong {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.file-preview-body {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: clamp(16px, 4vw, 32px);
+}
+.file-preview-body > pre {
+  font: 14px/1.65 var(--font-mono);
+  white-space: pre-wrap;
+  margin: 0;
+}
+.file-preview-body:has(> iframe) {
+  padding: 0;
+}
+.file-preview-body > iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: white;
+}
+.file-preview-body > img {
+  display: block;
+  max-width: 100%;
+  margin: auto;
+}
+.file-preview-body > :is([role='status'], [role='alert'], button) {
+  max-width: 440px;
+  margin: 10vh auto;
+  text-align: center;
+}
+.file-preview-body :is([role='status'], [role='alert']) button,
+.file-preview header button:first-of-type:not(:last-child) {
+  margin: 8px auto;
+  background: var(--drawerActive);
+}
 .chat-markdown {
   min-width: 0;
   overflow-wrap: anywhere;

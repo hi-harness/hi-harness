@@ -44,14 +44,16 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
             CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested += Forward;
         core.Settings.AreDevToolsEnabled = false;
-        core.FrameNavigationStarting += (_, args) => args.Cancel = args.Uri is not ("about:blank" or "about:srcdoc");
+        core.FrameNavigationStarting += (_, args) => args.Cancel = args.Uri is not ("about:blank" or "about:srcdoc") &&
+            args.Uri != new Uri(InstalledRuntime.Origin, "/report-preview.html").AbsoluteUri &&
+            !args.Uri.StartsWith("blob:" + InstalledRuntime.Origin.GetLeftPart(UriPartial.Authority) + "/", StringComparison.Ordinal);
         core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
     }
 
     private CoreWebView2WebResourceResponse Asset(string path)
     {
         var type = Path.GetExtension(path) switch {
-            ".html" when path == "/index.html" => "text/html; charset=utf-8",
+            ".html" when path is "/index.html" or "/report-preview.html" => "text/html; charset=utf-8",
             ".js" => "text/javascript", ".css" => "text/css", ".json" => "application/json",
             ".svg" => "image/svg+xml", ".png" => "image/png", ".gif" => "image/gif",
             ".webp" => "image/webp", ".woff2" => "font/woff2", _ => null
