@@ -231,9 +231,14 @@ export function Sidechats({
     }
   }
 
+  function settleBlockReason(session: SidechatSummary) {
+    if (session.status === 'running') return 'desktop.sidechats.settleRunning';
+    if (session.status === 'attention') return 'desktop.sidechats.settleAttention';
+    return undefined;
+  }
+
   function isSessionSettled(session: SidechatSummary): boolean {
-    if (session.archived || session.status === 'running' || session.status === 'attention')
-      return false;
+    if (session.archived || settleBlockReason(session)) return false;
     const override = settledOverrides[session.conversationId];
     if (override !== undefined) return override;
     if (session.autoSettled) return true;
@@ -906,6 +911,7 @@ export function Sidechats({
           ? runtimeIcons[kind as keyof typeof runtimeIcons]
           : undefined;
       const settled = isSessionSettled(session);
+      const blocked = settleBlockReason(session);
       const assignedFolder = session.folderId ? folderById.get(session.folderId) : undefined;
       const repoLabel = session.repo?.trim() || assignedFolder?.name || undefined;
       const isSelected = selectedId === session.conversationId;
@@ -1060,24 +1066,25 @@ export function Sidechats({
             )}
           </button>
           <div className="sidechat-row-actions-group">
-            {!session.archived &&
-              session.status !== 'running' &&
-              session.status !== 'attention' && (
-                <button
-                  type="button"
-                  className="icon-button sidechat-row-settle"
-                  aria-label={t(settled ? 'desktop.sidechats.undo' : 'desktop.sidechats.settle')}
-                  data-ui-tooltip={settled ? t('desktop.sidechats.undo') : undefined}
-                  onClick={() =>
-                    saveSettledOverrides({
-                      ...settledOverrides,
-                      [session.conversationId]: !settled,
-                    })
-                  }
-                >
-                  <Icon name={settled ? 'reset' : 'check'} />
-                </button>
-              )}
+            {!session.archived && (
+              <button
+                type="button"
+                className="icon-button sidechat-row-settle"
+                aria-label={t(settled ? 'desktop.sidechats.undo' : 'desktop.sidechats.settle')}
+                disabled={Boolean(blocked)}
+                data-ui-tooltip={
+                  blocked ? t(blocked) : settled ? t('desktop.sidechats.undo') : undefined
+                }
+                onClick={() =>
+                  saveSettledOverrides({
+                    ...settledOverrides,
+                    [session.conversationId]: !settled,
+                  })
+                }
+              >
+                <Icon name={settled ? 'reset' : 'check'} />
+              </button>
+            )}
             <button
               type="button"
               className="icon-button sidechat-row-actions"

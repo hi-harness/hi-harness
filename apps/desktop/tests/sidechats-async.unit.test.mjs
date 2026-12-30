@@ -692,6 +692,25 @@ test('a cancelled lookup cannot finish or unlock a newer create operation', asyn
   assert.equal(ui.opened[0].conversationId, writes[0]);
 });
 
+for (const status of ['running', 'attention']) {
+  test(`a selected ${status} chat keeps Settle visible but disabled until review`, async (t) => {
+    const list = workspace('LongTitle'.repeat(40));
+    list.sessions[0].status = status;
+    const ui = sidebar(t, { sidechats: async () => list });
+    const render = () => ui.render({ selectedId: 'existing' });
+    render();
+    await tick();
+    render();
+    assert.equal(ui.action('settle')?.disabled, true);
+    assert.ok(ui.action('settle')['data-ui-tooltip']);
+    list.sessions[0].status = 'review';
+    ui.changed();
+    await tick();
+    render();
+    assert.equal(ui.action('settle')?.disabled, false);
+  });
+}
+
 test('settling is silent and can be undone from the settled row', async (t) => {
   const ui = sidebar(t, { sidechats: async () => workspace('Example') });
   ui.render();
