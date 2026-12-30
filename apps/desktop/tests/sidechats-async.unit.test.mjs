@@ -692,6 +692,74 @@ test('a cancelled lookup cannot finish or unlock a newer create operation', asyn
   assert.equal(ui.opened[0].conversationId, writes[0]);
 });
 
+test('Working blocks Settle until a selected chat returns for attention', async (t) => {
+  const list = workspace('LongTitle'.repeat(40));
+  const session = list.sessions[0];
+  session.status = 'running';
+  const ui = sidebar(t, { sidechats: async () => list });
+  const render = () => ui.render({ selectedId: 'existing' });
+  render();
+  await tick();
+  render();
+  assert.ok(ui.section('working'));
+  assert.equal(ui.action('settle').disabled, true);
+  assert.ok(ui.action('settle')['data-ui-tooltip']);
+
+  session.status = 'attention';
+  ui.changed();
+  await tick();
+  render();
+  assert.equal(ui.section('working'), undefined);
+  assert.equal(ui.action('settle').disabled, false);
+  ui.action('settle').onClick();
+  render();
+  assert.ok(ui.section('settled'));
+  ui.action('undo').onClick();
+  render();
+  assert.equal(ui.section('settled'), undefined);
+});
+
+test('only an explicit settle of the current attention survives a sidebar reload', async (t) => {
+  const list = workspace('Approval');
+  const session = list.sessions[0];
+  session.createdAt = '2001-01-01';
+  session.status = 'attention';
+  let saved = JSON.stringify({ existing: true });
+  const mount = async (context) => {
+    const ui = sidebar(context, { sidechats: async () => structuredClone(list) });
+    window.localStorage = {
+      getItem: () => saved,
+      setItem: (_, value) => (saved = value),
+    };
+    ui.render();
+    await tick();
+    ui.render();
+    return ui;
+  };
+  await t.test('a prior settle and inactivity cannot hide an approval', async (child) => {
+    const ui = await mount(child);
+    assert.equal(ui.section('settled'), undefined);
+    ui.action('settle').onClick();
+  });
+  const reloaded = await mount(t);
+  assert.ok(reloaded.section('settled'));
+  assert.ok(reloaded.action('undo'));
+
+  session.status = 'running';
+  reloaded.changed();
+  await tick();
+  reloaded.render();
+  assert.ok(reloaded.section('working'));
+  assert.equal(reloaded.action('settle').disabled, true);
+  session.status = 'attention';
+  session.updatedAt = '2001-01-02';
+  reloaded.changed();
+  await tick();
+  reloaded.render();
+  assert.equal(reloaded.section('settled'), undefined);
+  assert.match(reloaded.text(), /sidechats.attention/);
+});
+
 test('settling is silent and can be undone from the settled row', async (t) => {
   const ui = sidebar(t, { sidechats: async () => workspace('Example') });
   ui.render();

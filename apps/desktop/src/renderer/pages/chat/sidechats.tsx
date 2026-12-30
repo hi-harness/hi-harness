@@ -58,6 +58,8 @@ type Edit = (
 type DragItem = { kind: 'session' | 'folder'; id: string };
 type SidebarError = { kind: 'load' | 'open' | 'move'; message: string };
 
+type SettledOverrides = Record<string, boolean | { attentionAt: string }>;
+
 type InboxEntry = {
   status: SidechatSummary['status'];
   updatedAt: string;
@@ -214,7 +216,7 @@ export function Sidechats({
     if (selectedId) markSeen(selectedId);
   }, [selectedId]);
 
-  const [settledOverrides, setSettledOverrides] = useState<Record<string, boolean>>(() => {
+  const [settledOverrides, setSettledOverrides] = useState<SettledOverrides>(() => {
     try {
       return JSON.parse(window.localStorage?.getItem('hh.sidechat.settled') ?? '{}') ?? {};
     } catch (error) {
@@ -222,7 +224,13 @@ export function Sidechats({
       return {};
     }
   });
-  function saveSettledOverrides(next: Record<string, boolean>) {
+  function toggleSettled(session: SidechatSummary, settled: boolean) {
+    const next = { ...settledOverrides };
+    if (!settled && session.status === 'attention') {
+      next[session.conversationId] = { attentionAt: session.updatedAt ?? session.createdAt };
+    } else {
+      next[session.conversationId] = !settled;
+    }
     setSettledOverrides(next);
     try {
       window.localStorage?.setItem('hh.sidechat.settled', JSON.stringify(next));
@@ -232,10 +240,15 @@ export function Sidechats({
   }
 
   function isSessionSettled(session: SidechatSummary): boolean {
-    if (session.archived || session.status === 'running' || session.status === 'attention')
-      return false;
+    if (session.archived || session.status === 'running') return false;
     const override = settledOverrides[session.conversationId];
-    if (override !== undefined) return override;
+    // An earlier settle or the inactivity rule must not hide a new request for attention.
+    if (session.status === 'attention')
+      return (
+        typeof override === 'object' &&
+        override?.attentionAt === (session.updatedAt ?? session.createdAt)
+      );
+    if (typeof override === 'boolean') return override;
     if (session.autoSettled) return true;
     if (inbox.get(session.conversationId)?.inboxReturnAt !== undefined) return false;
     const ageMs = Date.now() - Date.parse(session.updatedAt ?? session.createdAt);
@@ -895,7 +908,7 @@ export function Sidechats({
   }
   if (!showArchived) activeItems.sort((a, b) => returnAt(b) - returnAt(a));
 
-  const rows = (items: SidechatSummary[]) =>
+  const rows = (items: SidechatSummary[], group: 'active' | 'working' | 'settled') =>
     items.map((session) => {
       const kind =
         session.runtimeKind ??
@@ -905,21 +918,11 @@ export function Sidechats({
         kind && Object.hasOwn(runtimeIcons, kind)
           ? runtimeIcons[kind as keyof typeof runtimeIcons]
           : undefined;
-      const settled = isSessionSettled(session);
+      const settled = group === 'settled';
       const assignedFolder = session.folderId ? folderById.get(session.folderId) : undefined;
       const repoLabel = session.repo?.trim() || assignedFolder?.name || undefined;
       const isSelected = selectedId === session.conversationId;
-      const entry = inbox.get(session.conversationId);
-      const seen = isSelected || entry?.seen;
-      const statusKind = settled
-        ? 'done'
-        : session.status === 'running'
-          ? 'running'
-          : !seen && session.status === 'attention'
-            ? 'attention'
-            : !seen && (session.status === 'review' || entry?.inboxReturnAt !== undefined)
-              ? 'review'
-              : 'done';
+      const statusKind = settled ? 'done' : sessionStatusKind(session);
       const statusText =
         statusKind === 'running'
           ? t('desktop.sidechats.working')
@@ -1060,24 +1063,24 @@ export function Sidechats({
             )}
           </button>
           <div className="sidechat-row-actions-group">
-            {!session.archived &&
-              session.status !== 'running' &&
-              session.status !== 'attention' && (
-                <button
-                  type="button"
-                  className="icon-button sidechat-row-settle"
-                  aria-label={t(settled ? 'desktop.sidechats.undo' : 'desktop.sidechats.settle')}
-                  data-ui-tooltip={settled ? t('desktop.sidechats.undo') : undefined}
-                  onClick={() =>
-                    saveSettledOverrides({
-                      ...settledOverrides,
-                      [session.conversationId]: !settled,
-                    })
-                  }
-                >
-                  <Icon name={settled ? 'reset' : 'check'} />
-                </button>
-              )}
+            {!session.archived && (
+              <button
+                type="button"
+                className="icon-button sidechat-row-settle"
+                aria-label={t(settled ? 'desktop.sidechats.undo' : 'desktop.sidechats.settle')}
+                disabled={group === 'working'}
+                data-ui-tooltip={
+                  group === 'working'
+                    ? t('desktop.sidechats.settleRunning')
+                    : settled
+                      ? t('desktop.sidechats.undo')
+                      : undefined
+                }
+                onClick={() => toggleSettled(session, settled)}
+              >
+                <Icon name={settled ? 'reset' : 'check'} />
+              </button>
+            )}
             <button
               type="button"
               className="icon-button sidechat-row-actions"
@@ -1109,7 +1112,7 @@ export function Sidechats({
     const remaining = items.length - visible.length;
     const content = (
       <>
-        {rows(visible)}
+        {rows(visible, kind)}
         {remaining > 0 && (
           <button
             type="button"
@@ -1297,7 +1300,7 @@ export function Sidechats({
         )}
         {workspace && (
           <>
-            {rows(activeItems)}
+            {rows(activeItems, 'active')}
             {!showArchived && (
               <div
                 className="sidechat-t3-footer-shelves"

@@ -1319,7 +1319,6 @@ button.sidechat-waiting:hover {
 .sidechat-row-actions-group > .icon-button {
   position: static;
   transform: none;
-  opacity: 1;
   width: 26px;
   height: 26px;
   border-radius: 7px;
