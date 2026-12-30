@@ -2,6 +2,8 @@ import type {
   RequestContext,
   Event,
   EventReceipt,
+  EventPassage,
+  ResolvedDispatch,
   Page,
   PageQuery,
   EventSearchQuery,
@@ -17,7 +19,7 @@ import type {
 
 /** Immutable evidence for one evaluation, retained after downstream receipt. */
 export interface EventBatch {
-  dispatch?: import('@hi-harness/contracts').EventDispatch;
+  dispatch?: ResolvedDispatch;
   /** Absent in older evidence; original event timestamps remain available. */
   evaluatedAt?: string;
   /** null only for legacy decided batches whose original snapshot was never stored. */
@@ -33,6 +35,7 @@ export interface EventDelivery {
   deliveryId: string;
   parentBatchId: string;
   dispatchBatchId?: string;
+  passage?: EventPassage;
   target: EventTarget;
   summary: string;
   batch: DecidedEventsBatch;

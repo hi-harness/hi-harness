@@ -288,3 +288,78 @@ test('held logs cannot crowd a short action out of the shared preview', () => {
   assert.equal(JSON.parse(texts[1]).events.length, 112);
   assert.ok(texts.join('').length <= 24576);
 });
+
+test('cited passages share the preview budget and never change complete input', () => {
+  const text = 'line\n"🙂'.repeat(32);
+  const body = 'a'.repeat(30000) + text + 'b'.repeat(30000);
+  const passage = { eventId, field: 'body', start: 30000, end: 30000 + text.length };
+  const batches = Array.from({ length: 16 }, (_, i) => ({ ...batch([body]), batch_id: 'b' + i }));
+  const refs = new Map(batches.map((b) => [b.batch_id, passage]));
+  const preview = renderEventBatches(batches, false, refs);
+  assert.ok(preview.texts.join('').length <= 24576);
+  for (const raw of preview.texts) {
+    const [row] = JSON.parse(raw).events;
+    assert.equal(row.passage.text, text);
+    assert.ok(row.head && row.tail);
+  }
+  const short = batch([text]);
+  const single = new Map([['b', { ...passage, start: 0, end: text.length }]]);
+  for (const goal of [true, false])
+    assert.deepEqual(renderEventBatches([short], goal, single), renderEventBatches([short], goal));
+});
+
+test('a quoted instruction keeps its negation, conditions and correction on the same line', () => {
+  const quote = '立即付款';
+  const before = '财务更正：未收到签收单，绝对不要';
+  const after = '。本条撤销昨天的许可。';
+  const prefix = 'x'.repeat(30000) + '\n' + before;
+  const body = prefix + quote + after + '\r\n' + 'y'.repeat(30000);
+  const ref = { eventId, field: 'body', start: prefix.length, end: prefix.length + quote.length };
+  const [raw] = renderEventBatches([batch([body])], true, new Map([['b', ref]])).texts;
+  const [row] = JSON.parse(raw).events;
+  assert.equal(row.passage.before, before);
+  assert.equal(row.passage.after, after);
+  assert.equal(row.passage.text, body.slice(row.passage.start, row.passage.end));
+});
+
+test('a dense batch retains a cited correction alongside a brief instruction', () => {
+  const text =
+    '11:46 财务复核结论：撤回采购单 P-41 的批准，禁止打款。只有收到供应商盖章的验收单，且财务主管核对金额后，才能重新申请。之前发出的自动提醒一律作废。';
+  const body = 'a'.repeat(600) + '\n' + text + '\n' + 'b'.repeat(600);
+  const ref = { eventId, field: 'body', start: 601, end: 601 + text.length };
+  const input = batch([body, '暂停发布', ...Array(126).fill('x'.repeat(1400))]);
+  const [raw] = renderEventBatches([input], false, new Map([['b', ref]])).texts;
+  const rows = JSON.parse(raw).events;
+  assert.equal(rows[0].passage?.text, text);
+  assert.equal(rows[1].body, '暂停发布');
+  assert.ok(rows.slice(2).every((row) => row.head && row.tail));
+  assert.ok(raw.length <= 24576);
+});
+
+test('citation margins keep surrogate pairs intact and invalid ranges do not create evidence', () => {
+  const left = 'x'.repeat(20000) + '📋' + 'a'.repeat(63);
+  const right = 'b'.repeat(63) + '📋' + 'y'.repeat(20000);
+  const body = left + '✅' + right;
+  const render = (start, end) => {
+    const ref = { eventId, field: 'body', start, end };
+    const [raw] = renderEventBatches([batch([body])], true, new Map([['b', ref]])).texts;
+    return JSON.parse(raw).events[0].passage;
+  };
+  const match = render(left.length, left.length + 1);
+  assert.equal(match.before, 'a'.repeat(63));
+  assert.equal(match.after, 'b'.repeat(63));
+  assert.equal(render(20001, 20005), undefined);
+  assert.equal(render(-1, 3), undefined);
+  assert.equal(render(body.length - 1, body.length + 1), undefined);
+});
+
+test('a cited message stays whole if its body costs less than an annotated excerpt', () => {
+  const body = 'a'.repeat(80) + '不要转账' + 'b'.repeat(80);
+  const input = batch([body, ...Array(127).fill('x'.repeat(1400))]);
+  const ref = { eventId, field: 'body', start: 82, end: 84 };
+  const [raw] = renderEventBatches([input], false, new Map([['b', ref]])).texts;
+  const [row] = JSON.parse(raw).events;
+  assert.equal(row.body, body);
+  assert.equal(row.passage, undefined);
+  assert.ok(raw.length <= 24576);
+});

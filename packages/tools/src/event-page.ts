@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { EventRecord } from '@hi-harness/contracts';
+import { eventBodyText, type EventRecord } from '@hi-harness/contracts';
 
 export const eventPageInput = z.strictObject({
   field: z.enum(['body', 'event']).optional(),
@@ -13,8 +13,7 @@ const pageSize = 2048;
 export function readEventPage(record: EventRecord, page: z.infer<typeof eventPageInput>) {
   const event = record.received.event;
   const field = page.field ?? 'body';
-  const value = field === 'body' ? event.body : event;
-  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  const text = field === 'body' ? eventBodyText(event.body) : JSON.stringify(event);
   const total = text.length;
   const offset = Math.min(page.offset ?? 0, total);
   const source = { eventId: record.eventId, field, total };

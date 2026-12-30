@@ -3,6 +3,9 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { renderEventBatches } from '../../packages/context/dist/index.js';
+import { createSourceToolService } from '../../packages/tools/dist/index.js';
+import { withEventContext } from '../../apps/runtime-service/dist/bootstrap/events/event-routing.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import {
   createEventService,
@@ -289,6 +292,149 @@ test('a superseded batch cannot submit after mode changes and its queue stays co
   assert.equal((await service.get(context, receipt.eventId)).evaluation.status, 'decided');
 });
 
+test('dispatch can point two targets to different lines of one long body after restart', async (t) => {
+  const db = await database(t);
+  const policy = { mode: 'main', intervalMinutes: 5, revision: 1 };
+  const quotes = { release: '推迟上线到周五', budget: '先别打款，等我确认。' };
+  const padding = '📋"\n'.repeat(4000);
+  const body = [padding, quotes.release, padding, quotes.budget, padding].join('\n');
+  const sent = [];
+  let path;
+  const open = () =>
+    createEventService({
+      storage: db.storage,
+      processing: async () => policy,
+      snapshot: async () => snapshot,
+      dispatchEvents: async (_, { instruction, readMaterial, submit }) => {
+        path = /(?:^|\n)path: (.+)/.exec(instruction)[1];
+        let raw = '',
+          next = {};
+        do {
+          const page = await readMaterial({ path, ...next });
+          raw += page.content;
+          next = page.next;
+        } while (next);
+        const { eventId, event } = JSON.parse(raw);
+        assert.equal(event.body, body);
+        const routes = Object.entries(quotes).map(([target, text]) => ({
+          target,
+          eventIds: [eventId],
+          summary: '项目进度有变化',
+          quote: { eventId, text },
+        }));
+        const payload = { routes, noAction: [] };
+        await submit(payload);
+        await submit(payload);
+        await assert.rejects(
+          submit({ ...payload, routes: [{ ...routes[0], quote: routes[1].quote }, routes[1]] }),
+          /Different routes/,
+        );
+      },
+      receiver: {
+        async accept(_, delivery) {
+          sent.push(delivery);
+          return { status: 'accepted', batch_id: delivery.deliveryId };
+        },
+      },
+    });
+  let service = open();
+  const { eventId } = await service.ingest(context, {
+    ...untargeted,
+    body,
+    request_id: 'project',
+    timestamp: new Date().toISOString(),
+  });
+  await service.processBatch(context, policy, new AbortController().signal);
+  await assert.rejects(readFile(path), { code: 'ENOENT' });
+  await db.reopen();
+  service = open();
+  await service.processDeliveries(context);
+  assert.equal(sent.length, 2);
+  const compiler = withEventContext(() => service, { compile: async (_, input) => input });
+  for (const { deliveryId, dispatchBatchId, target, batch, summary } of sent) {
+    const text = quotes[target.id];
+    const start = body.indexOf(text);
+    const end = start + text.length;
+    const { dispatch } = await service.getBatch(context, dispatchBatchId);
+    const route = dispatch.routes.find((item) => item.target === target.id);
+    assert.deepEqual(route.passage, { eventId, field: 'body', start, end });
+    assert.equal(route.quote, undefined);
+    assert.ok(!renderEventBatches([batch], true).texts[0].includes(text));
+    const trigger = { messageId: 't', seq: 1, text: summary };
+    const result = await compiler.compile(context, {
+      trigger,
+      messages: [trigger],
+      eventPaging: true,
+      inputTrigger: { kind: 'event', sourceId: deliveryId, summary },
+      conversation: { purpose: 'goal' },
+      goalContext: { goal: { goalSessionId: target.id } },
+    });
+    const [row] = JSON.parse(result.eventBatchText).events;
+    assert.deepEqual(row.passage, { field: 'body', start, end, text });
+    assert.ok(
+      !result.eventBatchText.includes(quotes[target.id === 'release' ? 'budget' : 'release']),
+    );
+    const resultPage = await createSourceToolService(service).invoke(context, {
+      callId: 'read',
+      name: 'events_search',
+      input: {
+        eventId: row.eventId,
+        page: { field: row.passage.field, offset: row.passage.start },
+      },
+    });
+    const [page] = resultPage.output.items;
+    assert.equal(page.start, start);
+    assert.equal(page.text.slice(0, end - start), text);
+  }
+});
+
+test('dispatch ignores uncertain quotes and rejects references outside the route', async (t) => {
+  const db = await database(t);
+  const policy = { mode: 'main', intervalMinutes: 5, revision: 1 };
+  const eventBodies = ['abaaba', 'abc🍎', 'ordinary', { note: '📋"\n', action: 'hold funds' }];
+  const texts = ['aba', '\uD83C', 'context only', 'hold funds'];
+  const service = createEventService({
+    storage: db.storage,
+    processing: async () => policy,
+    snapshot: async () => snapshot,
+    dispatchEvents: async (_, { submit }) => {
+      const routes = receipts.map(({ eventId }, i) => ({
+        target: 'budget',
+        eventIds: [eventId],
+        summary: 'Progress',
+        quote: { eventId, text: texts[i] },
+      }));
+      const replace = (quote) =>
+        submit({ routes: [{ ...routes[0], quote }, ...routes.slice(1)], noAction: [] });
+      await assert.rejects(replace(routes[1].quote), /outside route/);
+      await assert.rejects(replace({ ...routes[0].quote, text: 'a'.repeat(257) }));
+      await assert.rejects(replace({ ...routes[0].quote, start: 1 }));
+      await submit({ routes, noAction: [] });
+    },
+  });
+  const receipts = await service.ingestBatch(
+    context,
+    eventBodies.map((body, i) => ({
+      ...untargeted,
+      body,
+      context: 'context only',
+      request_id: 'quote-' + i,
+      timestamp: new Date().toISOString(),
+    })),
+  );
+  await service.processBatch(context, policy, new AbortController().signal);
+  const { evaluation } = await service.get(context, receipts[0].eventId);
+  const { dispatch } = await service.getBatch(context, evaluation.batchId);
+  for (const route of dispatch.routes.slice(0, 3)) assert.equal(route.passage, undefined);
+  const start = JSON.stringify(eventBodies[3]).indexOf(texts[3]);
+  assert.deepEqual(dispatch.routes[3].passage, {
+    eventId: receipts[3].eventId,
+    field: 'body',
+    start,
+    end: start + texts[3].length,
+  });
+});
+
 test('one window reads all 300 originals from a temporary file and reopens a failed handoff', async (t) => {
   const { storage } = await database(t);
   const policy = { mode: 'main', intervalMinutes: 5, revision: 1 };
@@ -364,4 +510,50 @@ test('one window reads all 300 originals from a temporary file and reopens a fai
   assert.deepEqual(sent[0], sent[1]);
   assert.deepEqual(submitted, [300, 1]);
   assert.equal(sent.length, 3);
+});
+
+test('a correction before delivery invalidates the dispatch summary and passage even when the old quote still matches', async (t) => {
+  const db = await database(t);
+  const policy = { mode: 'main', intervalMinutes: 5, revision: 1 };
+  const text = '付款已批准';
+  const summary = '请按原计划付款';
+  const sent = [];
+  const service = createEventService({
+    storage: db.storage,
+    processing: async () => policy,
+    snapshot: async () => snapshot,
+    dispatchEvents: async (_, { submit }) =>
+      submit({
+        routes: [{ target: 'budget', eventIds: [eventId], summary, quote: { eventId, text } }],
+        noAction: [],
+      }),
+    receiver: {
+      async accept(_, d) {
+        sent.push(d);
+        return { status: 'accepted', batch_id: d.deliveryId };
+      },
+    },
+  });
+  const { eventId } = await service.ingest(context, {
+    ...untargeted,
+    body: text,
+    timestamp: new Date().toISOString(),
+    request_id: 'corrected',
+  });
+  await service.processBatch(context, policy, new AbortController().signal);
+  const corrected = text + '。更正：撤回批准，禁止转账。';
+  await db.storage.transaction(
+    context,
+    async (tx) => {
+      const row = await tx.get('events', eventId);
+      row.value.received.event.body = corrected;
+      await tx.put('events', { id: eventId, expectedRevision: row.revision, value: row.value });
+    },
+    { stream: 'events' },
+  );
+  await service.processDeliveries(context);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].passage, undefined);
+  assert.notEqual(sent[0].summary, summary);
+  assert.equal(sent[0].batch.events[0].event.body, corrected);
 });

@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { backgroundPauseFor, type EventRecord, type RequestContext } from '@hi-harness/contracts';
+import {
+  backgroundPauseFor,
+  eventBodyText,
+  type EventRecord,
+  type RequestContext,
+} from '@hi-harness/contracts';
 import type { EventInboxMetadata, StoredRecord } from '@hi-harness/storage';
 import type { EventBatch, EventDelivery } from './api.js';
 import type { EventDependencies } from './ports.js';
@@ -7,6 +12,22 @@ import { inboxKey, targetKey, type DeliveryEntry } from './records.js';
 
 const MAX_EVENTS = 128;
 const MAX_BYTES = 256 * 1024;
+
+function sameBodies(
+  input: EventBatch['input'] | undefined,
+  selected: readonly { entry: EventDelivery['batch']['events'][number] }[],
+) {
+  if (!input) return false;
+  const originals = new Map(input.events.map(({ event }) => [event.request_id, event.body]));
+  return selected.every(({ entry: { event } }) => {
+    const body = originals.get(event.request_id);
+    return (
+      body !== undefined &&
+      typeof body === typeof event.body &&
+      eventBodyText(body) === eventBodyText(event.body)
+    );
+  });
+}
 
 /** One bounded target page per tick; a rotating cursor prevents a blocked target starving peers. */
 export async function flushInboxes(
@@ -68,11 +89,8 @@ export async function flushInboxes(
           selected.push({ row, entry });
         }
         const group = first.value.group;
-        const route =
-          group &&
-          (await tx.get<EventBatch>('event_batches', group.batchId))?.value.dispatch?.routes[
-            group.index
-          ];
+        const batch = group && (await tx.get<EventBatch>('event_batches', group.batchId))?.value;
+        const route = group && batch?.dispatch?.routes[group.index];
         // A committed dispatch group carries one summary for exactly these originals.
         if (group) {
           if (!route || route.target !== candidate.target.id)
@@ -113,14 +131,19 @@ export async function flushInboxes(
             a.row.id.localeCompare(b.row.id),
         );
         const actions = selected.filter(({ row }) => row.value.tag === 'do').length;
+        // The visible source may change while admission is deferred. Even if the
+        // quote still matches, an appended correction can invalidate the summary.
+        const stale = route?.passage && !sameBodies(batch?.input, selected);
         const delivery: EventDelivery = {
           createdAt: new Date(now).toISOString(),
           deliveryId,
           parentBatchId: deliveryId,
           ...(group && { dispatchBatchId: group.batchId }),
+          ...(!stale && route?.passage && { passage: route.passage }),
           target: candidate.target,
-          summary:
-            route?.summary ?? `${selected.length} related event(s); ${actions} require action.`,
+          summary: stale
+            ? 'Source material changed after dispatch. Review the current events before acting.'
+            : (route?.summary ?? `${selected.length} related event(s); ${actions} require action.`),
           batch: { batch_id: deliveryId, events: selected.map(({ entry }) => entry) },
         };
         await tx.put<EventDelivery>('event_deliveries', {

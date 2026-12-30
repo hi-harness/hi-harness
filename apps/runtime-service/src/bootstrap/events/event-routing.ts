@@ -4,6 +4,7 @@ import {
   ApplicationError,
   DecidedEventsBatchSchema,
   type DecisionSnapshot,
+  type EventPassage,
   type Goal,
   type ReceivedEvent,
   type RequestContext,
@@ -266,6 +267,7 @@ export function withEventContext(
         };
       }
       const goal = input.conversation.purpose === 'goal';
+      const passages = new Map<string, EventPassage>();
       async function targetBatch(id: string) {
         const service = events();
         const delivery = await observePreparation('context.read_event_delivery', async () =>
@@ -284,6 +286,8 @@ export function withEventContext(
           ? input.goalContext!.goal.goalSessionId
           : input.conversation.conversationId;
         const type = goal ? 'goal_session' : 'main_session';
+        if (delivery?.passage && delivery.target.type === type && delivery.target.id === targetId)
+          passages.set(batch.batch_id, delivery.passage);
         return {
           batch_id: batch.batch_id,
           ...(goal && delivery?.dispatchBatchId ? { summary: delivery.summary } : {}),
@@ -341,7 +345,9 @@ export function withEventContext(
           : undefined;
       for (const item of messages ?? []) if (item.batch) batches.push(item.batch);
       const projection =
-        input.eventPaging && batches.length ? renderEventBatches(batches, goal) : undefined;
+        input.eventPaging && batches.length
+          ? renderEventBatches(batches, goal, passages)
+          : undefined;
       function compile(rendered?: typeof projection) {
         let index = eventBatch ? 1 : 0;
         return compiler.compile(context, {

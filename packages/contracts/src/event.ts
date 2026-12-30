@@ -65,3 +65,8 @@ export type EventTarget = z.infer<typeof EventTargetSchema>;
 export type Event = z.infer<typeof EventSchema>;
 export type ReceivedEvent = z.infer<typeof ReceivedEventSchema>;
 export type BatchReceipt = z.infer<typeof BatchReceiptSchema>;
+
+/** Shared coordinate space for Dispatch passages and paged reads. */
+export function eventBodyText(body: Event['body']): string {
+  return typeof body === 'string' ? body : JSON.stringify(body);
+}
