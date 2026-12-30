@@ -1,144 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { readConfig, startRuntimeService } from '../../../../apps/runtime-service/dist/index.js';
-import { createChatClient, createGatewayClient } from '../../../client-sdk/dist/index.js';
-import { localAgentDefinePlugin } from '../../../../plugins/agent-definitions/local/dist/index.js';
-import { piInstallations } from '../../../../tests/fixtures/pi-cli.mjs';
-import { testDirectory } from '../../../../tests/support/test-directory.mjs';
-import { checkpoints, probe, readProbe, searchProbe, sources } from './cases.mjs';
+import { checkpoints, probe, readProbe, searchProbe, sources, unrelatedProbe } from './cases.mjs';
 import { messageText, organizerInput, scriptedCompletion } from './scripted-model.mjs';
+import { profileId, projectionReady, startReplay, waitForTeachingWindow } from './runtime.mjs';
 
-const profileId = 'pi';
-const model = 'personalization-fixture';
 const pathFor = ({ memoryId }) => `local/generated:${memoryId}`;
-
-async function startReplay(t) {
-  const dataRoot = await testDirectory('personalization-timeline-');
-  const runtimeConfigPath = join(dataRoot, 'runtime.json');
-  const pluginCatalog = join(dataRoot, 'plugins.json');
-  const installedPath = process.env.HH_PLUGIN_CATALOG;
-  const { plugins } = JSON.parse(await readFile(installedPath, 'utf8'));
-  const storage = plugins.find(({ manifest }) => manifest.id === 'storage-sqlite');
-  assert.ok(storage, 'the built distribution must include storage-sqlite');
-  await writeFile(
-    pluginCatalog,
-    JSON.stringify({
-      version: 1,
-      plugins: [{ ...storage, module: resolve(dirname(installedPath), storage.module) }],
-    }),
-  );
-  await writeFile(
-    runtimeConfigPath,
-    JSON.stringify({ profiles: [{ kind: 'pi', profileId, cwd: dataRoot }] }),
-  );
-
-  const requests = [];
-  const assessments = [];
-  const provider = createServer(async (request, response) => {
-    try {
-      if (request.url !== '/v1/chat/completions') return response.writeHead(404).end();
-      const chunks = [];
-      for await (const chunk of request) chunks.push(chunk);
-      const body = JSON.parse(Buffer.concat(chunks));
-      requests.push(body);
-      scriptedCompletion(body, response);
-    } catch (error) {
-      t.diagnostic(String(error));
-      response.writeHead(500).end();
-    }
-  });
-  await new Promise((resolveListen) => provider.listen(0, '127.0.0.1', resolveListen));
-  t.after(async () => {
-    try {
-      await service?.stop();
-    } finally {
-      provider.closeAllConnections();
-      await new Promise((resolveClose) => provider.close(resolveClose));
-    }
-  });
-
-  process.env.HH_MEMORY_SWEEP_SECONDS = '10';
-  process.env.HH_MEMORY_SESSION_SECONDS = '60';
-  const token = 'personalization-fixture-token-'.repeat(2);
-  const baseUrl = `http://127.0.0.1:${provider.address().port}/v1`;
-  let service = await startRuntimeService(
-    readConfig(
-      { HH_API_TOKEN: token },
-      {
-        version: 1,
-        logLevel: 'silent',
-        pluginCatalog,
-        runtimeConfigPath,
-        gateway: { host: '127.0.0.1', port: 0 },
-        storage: { dataRoot },
-        agent: { config: { workspaceRoot: join(dataRoot, 'agents') } },
-        memory: { enabled: true, graph: { enabled: false } },
-        models: {
-          providers: { local: { protocol: 'chat-completions', model, baseUrl, apiKey: 'fixture' } },
-        },
-      },
-    ),
-    {
-      agentDefineProviders: [localAgentDefinePlugin],
-      harnessInstallations: piInstallations,
-      memoryReranker: {
-        profile: model,
-        async close() {},
-        async assess(_context, { query, candidates }) {
-          if (query === probe) {
-            assessments.push(
-              candidates.flatMap(({ snippets }) =>
-                snippets.map(({ memoryId, content }) => ({ memoryId, content })),
-              ),
-            );
-          }
-          return candidates.map(({ id }) => ({ id, confidence: 0.95 }));
-        },
-      },
-    },
-  );
-  const gateway = createGatewayClient({ baseUrl: service.url, token });
-  const chat = createChatClient({
-    request: (path, method = 'GET', body) => gateway.request(method, path, body),
-  });
-  await chat.saveMemoryGenerationConfig({
-    model: null,
-    direct: { model, endpoint: baseUrl + '/chat/completions', apiKey: 'fixture' },
-  });
-
-  async function select(conversationId) {
-    await chat.selectRuntime(conversationId, {
-      profileId,
-      model: { provider: 'hh-local', id: model },
-      permission: 'ask',
-    });
-    return conversationId;
-  }
-
-  async function send(conversationId, text, key) {
-    const { messageId } = await chat.send(conversationId, text, key, {});
-    const snapshot = await t.waitFor(
-      async () => {
-        const current = await chat.get(conversationId);
-        assert.equal(current.turnMessageId, messageId);
-        assert.ok(['succeeded', 'failed', 'cancelled', 'unknown_outcome'].includes(current.status));
-        return current;
-      },
-      { timeout: 15_000 },
-    );
-    assert.equal(snapshot.status, 'succeeded', `${key}: ${JSON.stringify(snapshot.failureReason)}`);
-    const run = await chat.run(conversationId, snapshot.runId);
-    const reply = snapshot.messages.find(
-      ({ role, runId }) => role === 'assistant' && runId === run.runId,
-    );
-    return { messageId, nativeSessionId: snapshot.nativeSessionId, run, reply: reply?.text };
-  }
-
-  return { chat, select, send, requests, assessments, service };
-}
 
 function toolResult(requests, callId) {
   const last = requests
@@ -148,16 +14,38 @@ function toolResult(requests, callId) {
   return JSON.parse(messageText(last).replace(/^Error: /u, ''));
 }
 
+test('live collection waits for profile publication after a withdrawal', () => {
+  const duty = { memoryId: 'duty', revision: 1, review: { promoted: false } };
+  const preference = { memoryId: 'format', revision: 1, global: true, review: { promoted: true } };
+  const previous = [preference, duty];
+  const pending = { text: 'Manual profile\nOld format', profileEntries: [] };
+  const published = { text: 'Manual profile\n', profileEntries: [] };
+  assert.equal(projectionReady(previous, [duty], pending, 'Manual profile'), false);
+  assert.equal(projectionReady(previous, [duty], published, 'Manual profile'), true);
+  assert.equal(projectionReady([duty], previous, pending, 'Manual profile'), false);
+  assert.equal(
+    projectionReady(
+      [duty],
+      previous,
+      { ...pending, profileEntries: [preference] },
+      'Manual profile',
+    ),
+    true,
+  );
+});
+
 test(
   'cross-session memory personalization timeline with scripted models',
-  { timeout: 320_000 },
+  { timeout: 540_000 },
   async (t) => {
-    const { chat, select, send, requests, assessments, service } = await startReplay(t);
+    const { chat, select, send, requests, assessments, service } = await startReplay(
+      t,
+      scriptedCompletion,
+    );
     const main = await select((await chat.main(profileId)).conversationId);
     const teach = async (id) => send(main, sources[id], id);
     const entries = async () => (await chat.memoryEntries({ limit: 50 })).items;
-    let learned;
-    let corrected;
+    let active;
     let responsibility;
     const nativeSessions = new Set();
     function assertSourceBatch(turns) {
@@ -176,91 +64,113 @@ test(
 
     for (const step of checkpoints) {
       await t.test(step.id, async (t) => {
-        // Each new assertion is processed by the normal background session window.
+        let retiredPath;
+        const resident = step.id === 'confirmed' || step.id === 'corrected';
+        const evidenceFor = (turn, key) => ({
+          sourceId: `message:${turn.messageId}`,
+          quote: sources[key],
+        });
+        // Wait for the write, then check its semantics outside the polling loop.
+        async function waitForWrite(turn, ...others) {
+          const docs = await t.waitFor(
+            async () => {
+              const rows = await entries();
+              assert.ok(
+                rows.some((doc) =>
+                  doc.evidence.some((e) => e.sourceId === `message:${turn.messageId}`),
+                ),
+              );
+              return rows;
+            },
+            { timeout: 90_000, interval: 500 },
+          );
+          assert.equal(docs.length, 2, 'expected one preference and one responsibility');
+          assertSourceBatch([turn, ...others]);
+          return docs;
+        }
         if (step.id === 'learned') {
+          await waitForTeachingWindow();
           const preference = await teach('preference');
           const owner = await teach('responsibility');
           const oneOff = await teach('oneOff');
           const attributed = await teach('attributed');
           nativeSessions.add(preference.nativeSessionId);
-          await t.waitFor(
-            async () => {
-              const docs = await entries();
-              learned = docs.find(({ title }) => title === 'Digest format');
-              responsibility = docs.find(({ title }) => title === 'Field Support');
-              assert.ok(
-                learned?.global && responsibility?.global,
-                'expected generated global records',
-              );
-              assert.deepEqual(learned.evidence, [
-                { sourceId: `message:${preference.messageId}`, quote: sources.preference },
-              ]);
-              assert.deepEqual(responsibility.evidence, [
-                { sourceId: `message:${owner.messageId}`, quote: sources.responsibility },
-              ]);
-              for (const { messageId } of [oneOff, attributed]) {
-                assert.ok(
-                  !docs.some((doc) =>
-                    doc.evidence.some(({ sourceId }) => sourceId === `message:${messageId}`),
-                  ),
-                  'distractor became a scripted memory',
-                );
-              }
-            },
-            { timeout: 90_000, interval: 500 },
+          const docs = await waitForWrite(preference, owner, oneOff, attributed);
+          active = docs.find(({ title }) => title === 'Digest format');
+          responsibility = docs.find(({ title }) => title === 'Field Support');
+          assert.deepEqual(active.evidence, [evidenceFor(preference, 'preference')]);
+          assert.deepEqual(responsibility.evidence, [evidenceFor(owner, 'responsibility')]);
+          assert.equal(active.global, false, 'one statement cannot promote the preference');
+          assert.equal(active.review.promoted, false);
+          assert.equal(
+            responsibility.review.promoted,
+            false,
+            'the assignment belongs to Field Support',
           );
-          assertSourceBatch([preference, owner, oneOff, attributed]);
+        }
+        if (step.id === 'confirmed') {
+          const confirmation = await teach('confirmation');
+          const docs = await waitForWrite(confirmation);
+          const edited = docs.find((doc) => doc.memoryId === active.memoryId);
+          assert.ok(
+            edited && edited.revision > active.revision,
+            'confirmation must update the same record',
+          );
+          assert.deepEqual(edited.evidence, [
+            ...active.evidence,
+            evidenceFor(confirmation, 'confirmation'),
+          ]);
+          assert.equal(
+            edited.global,
+            true,
+            'two independent statements should promote the preference',
+          );
+          active = edited;
         }
         if (step.id === 'corrected') {
+          retiredPath = pathFor(active);
           const correction = await teach('correction');
-          await t.waitFor(
-            async () => {
-              const docs = await entries();
-              corrected = docs.find(({ content }) => content.includes('PARAGRAPH'));
-              assert.ok(corrected?.global, 'expected a generated correction');
-              assert.deepEqual(corrected.evidence, [
-                { sourceId: `message:${correction.messageId}`, quote: sources.correction },
-              ]);
-              assert.ok(
-                !docs.some(({ memoryId }) => memoryId === learned.memoryId),
-                'stale record survived conflict removal',
-              );
-            },
-            { timeout: 90_000, interval: 500 },
+          const docs = await waitForWrite(correction);
+          assert.ok(
+            !docs.some((doc) => doc.memoryId === active.memoryId),
+            'stale record survived conflict removal',
           );
-          assertSourceBatch([correction]);
+          active = docs.find((doc) => doc.title === 'Digest format');
+          assert.deepEqual(active.evidence, [evidenceFor(correction, 'correction')]);
+          assert.equal(active.global, true, 'a direct correction replaces a resident preference');
         }
         if (step.id === 'withdrawn') {
           const withdrawal = await teach('withdrawal');
-          await t.waitFor(
+          retiredPath = pathFor(active);
+          const docs = await t.waitFor(
             async () => {
-              const docs = await entries();
-              assert.ok(
-                !docs.some(({ title }) => title === 'Digest format'),
-                'forgotten record remains in the library',
-              );
-              assert.ok(
-                docs.some(({ memoryId }) => memoryId === responsibility.memoryId),
-                'forget removed unrelated responsibility',
-              );
+              const rows = await entries();
+              assert.ok(!rows.some((doc) => doc.memoryId === active.memoryId));
+              return rows;
             },
             { timeout: 90_000, interval: 500 },
           );
           assertSourceBatch([withdrawal]);
+          assert.deepEqual(
+            docs.map((doc) => doc.memoryId),
+            [responsibility.memoryId],
+          );
+          active = undefined;
         }
-
-        const active =
-          step.id === 'learned' ? learned : step.id === 'corrected' ? corrected : undefined;
-        // The record transaction can commit before the USER.md projection finishes.
-        await t.waitFor(
+        // USER.md is projected after the record transaction.
+        const { text: profileFile } = await t.waitFor(
           async () => {
-            const { text } = await chat.memory('user');
-            if (step.id === 'learned') assert.ok(text.includes(step.format));
-            if (step.owner === 'IRRIGATION') assert.ok(text.includes('IRRIGATION'));
-            for (const tag of step.retired) assert.ok(!text.includes(tag));
+            const file = await chat.memory('user');
+            if (resident) assert.ok(file.text.includes(step.format));
+            if (step.id === 'withdrawn') assert.ok(!file.text.includes('PARAGRAPH'));
+            return file;
           },
           { timeout: 20_000, interval: 200 },
         );
+        assert.ok(!profileFile.includes('IRRIGATION'));
+        for (const tag of [...step.retired, 'BULLETS', 'CHECKLIST', 'EVENTS'])
+          assert.ok(!profileFile.includes(tag));
+        if (!resident) assert.ok(!profileFile.includes('MATRIX'));
         const conversationId = await select(
           (await chat.createHistoryDraft(profileId, step.id)).conversationId,
         );
@@ -293,7 +203,10 @@ test(
         )?.[1];
         const candidates = assessments.slice(beforeAssess).flat();
         const injected = run.recalledMemories ?? [];
-        const recalled = injected.find(({ path }) => active && path === pathFor(active));
+        const recall =
+          /<memory source="recall">([\s\S]*?)<\/memory>/u.exec(
+            messageText(modelRequest.messages.at(-1)),
+          )?.[1] ?? '';
 
         t.diagnostic(
           JSON.stringify({
@@ -320,6 +233,7 @@ test(
           assert.ok(!input.includes(text), 'a raw teaching turn leaked into the probe');
         for (const tag of [...step.retired, 'BULLETS', 'CHECKLIST', 'EVENTS']) {
           assert.ok(!profile?.includes(tag), `unexpected profile tag ${tag}`);
+          assert.ok(!recall.includes(tag), `unexpected recall tag ${tag} in Pi input`);
           assert.ok(
             ![
               ...candidates.map(({ content }) => content),
@@ -328,34 +242,71 @@ test(
             `unexpected recalled tag ${tag}`,
           );
         }
-        assert.equal(Boolean(profile?.includes('IRRIGATION')), step.owner === 'IRRIGATION');
-        if (step.id === 'learned') {
+        assert.ok(!profile?.includes('IRRIGATION'));
+        if (resident) {
           assert.ok(
             profile?.includes(step.format),
-            'learned default missing from the profile input',
+            'resident preference missing at the model boundary',
           );
-        }
-        if (active) {
-          assert.ok(
-            candidates.some(({ content }) => content === active.content),
-            'current record missing from candidate assessment',
-          );
-          assert.ok(
-            recalled?.excerpt.includes(step.format),
-            'current record missing from the recorded recall',
-          );
-          assert.ok(
-            input.includes(pathFor(active)),
-            'recorded recall missing at the model boundary',
-          );
-        } else if (step.id === 'baseline') {
-          assert.equal(candidates.length, 0);
-          assert.equal(injected.length, 0);
+          assert.ok(!recall.includes(step.format), 'resident preference duplicated in recall');
         } else {
-          assert.ok(candidates.every(({ memoryId }) => memoryId === pathFor(responsibility)));
-          assert.ok(injected.every(({ path }) => path === pathFor(responsibility)));
+          assert.ok(!profile?.includes('MATRIX') && !profile?.includes('PARAGRAPH'));
+        }
+        const expected = [responsibility, !resident && active].filter(Boolean);
+        const expectedPaths = expected.map(pathFor).sort();
+        assert.deepEqual(candidates.map((c) => c.memoryId).sort(), expectedPaths);
+        assert.deepEqual(injected.map((x) => x.path).sort(), expectedPaths);
+        for (const doc of expected) {
+          const path = pathFor(doc);
+          const tag = doc === responsibility ? step.owner : step.format;
+          assert.ok(
+            // Situational preferences carry an applicability reminder before the stored text.
+            candidates.some((c) => c.memoryId === path && c.content.endsWith(doc.content)),
+            'missing candidate ' + doc.title,
+          );
+          assert.ok(
+            injected.find((i) => i.path === path)?.excerpt.includes(tag),
+            'missing injection ' + doc.title,
+          );
+          assert.ok(
+            recall.includes(path) && recall.includes(tag),
+            'missing recall input ' + doc.title,
+          );
         }
         assert.equal(reply, `FORMAT=${step.format} OWNER=${step.owner}`);
+
+        if (step.id === 'learned') {
+          const other = await select(
+            (await chat.createHistoryDraft(profileId, 'unrelated')).conversationId,
+          );
+          const before = requests.length;
+          const result = await send(other, unrelatedProbe, 'unrelated');
+          assert.ok(result.nativeSessionId && !nativeSessions.has(result.nativeSessionId));
+          nativeSessions.add(result.nativeSessionId);
+          assert.deepEqual(result.run.recalledMemories ?? [], []);
+          const unrelated = requests
+            .slice(before)
+            .find(
+              ({ stream, messages, tools }) =>
+                stream &&
+                tools?.some(({ function: fn }) => fn.name === 'memory_search_local') &&
+                messages.at(-1)?.role === 'user' &&
+                messageText(messages.at(-1)).includes(unrelatedProbe),
+            );
+          assert.ok(unrelated, 'missing unrelated task at the Pi model boundary');
+          assert.doesNotMatch(
+            messageText(unrelated.messages.at(-1)),
+            /MATRIX|IRRIGATION|BULLETS|CHECKLIST|EVENTS/u,
+          );
+          t.diagnostic(
+            JSON.stringify({
+              case: 'unrelated',
+              runId: result.run.runId,
+              nativeSessionId: result.nativeSessionId,
+              injectedPaths: [],
+            }),
+          );
+        }
 
         // Explicit tool probes run after grading the unassisted reply.
         const search = await send(conversationId, searchProbe, 'search-' + step.id);
@@ -386,19 +337,23 @@ test(
           );
         }
 
-        if (step.id === 'withdrawn') {
-          const stalePath = pathFor(corrected);
-          const staleRead = await send(conversationId, readProbe(stalePath), 'read-withdrawn');
-          assert.deepEqual(toolResult(requests.slice(from), 'digest-read'), {
+        if (retiredPath) {
+          const beforeStaleRead = requests.length;
+          const staleRead = await send(
+            conversationId,
+            readProbe(retiredPath),
+            'read-retired-' + step.id,
+          );
+          assert.deepEqual(toolResult(requests.slice(beforeStaleRead), 'digest-read'), {
             source: 'local',
             status: 'not_found',
-            path: stalePath,
+            path: retiredPath,
           });
           t.diagnostic(
             JSON.stringify({
               case: step.id,
               readRunId: staleRead.run.runId,
-              stalePath,
+              stalePath: retiredPath,
               status: 'not_found',
             }),
           );

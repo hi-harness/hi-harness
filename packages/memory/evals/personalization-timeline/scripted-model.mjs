@@ -22,35 +22,45 @@ function organize({ environment, sessions, existing_memories: existing, global_m
     : [];
   return sessions.flatMap(({ sourceId, text, role }) => {
     if (role !== 'user') return [];
-    const add = (title, content, memory_type, targets = []) => [
+    const save = (title, content, memory_type, targets = [], edit = null) => [
       {
-        type: 'add',
+        type: edit ? 'edit' : 'add',
         memory_type,
         title,
         description: content,
         content,
         confidence: 0.9,
-        global: true,
+        global: memory_type === 'user',
         target: targets,
         update_time,
         occur_date: null,
         valid_to: null,
         check_scope: null,
-        edit_target: null,
+        edit_target: edit,
         evidence: [{ sourceId, quote: text }],
       },
     ];
     switch (text) {
       case sources.preference:
-        return add('Digest format', 'The default digest format is MATRIX.', 'user');
+        return save('Digest format', 'The default digest format is MATRIX.', 'user');
       case sources.responsibility:
-        return add(
+        return save(
           'Field Support',
           'Ongoing Field Support responsibility is IRRIGATION.',
           'observation',
         );
+      case sources.confirmation:
+        return old
+          ? save(
+              'Digest format',
+              old.content,
+              'user',
+              [{ memory_path: old.memory_path, global: old.global, type: 'merge' }],
+              old.memory_path,
+            )
+          : [];
       case sources.correction:
-        return add('Digest format', 'The default digest format is PARAGRAPH.', 'user', target);
+        return save('Digest format', 'The default digest format is PARAGRAPH.', 'user', target);
       case sources.withdrawal:
         return old
           ? [
@@ -71,7 +81,7 @@ function organize({ environment, sessions, existing_memories: existing, global_m
 }
 
 export function scriptedCompletion(body, response) {
-  const { model, messages, stream } = body;
+  const { messages, stream } = body;
   const last = messages.at(-1);
   const text = messageText(last);
   if (!stream) {
@@ -94,7 +104,7 @@ export function scriptedCompletion(body, response) {
       const format =
         (profile + '\n' + recall).match(/default digest format is (MATRIX|PARAGRAPH)/u)?.[1] ??
         'UNSPECIFIED';
-      const owner = /responsibility is IRRIGATION/u.test(profile) ? 'IRRIGATION' : 'UNSPECIFIED';
+      const owner = /responsibility is IRRIGATION/u.test(recall) ? 'IRRIGATION' : 'UNSPECIFIED';
       reply = `FORMAT=${format} OWNER=${owner}`;
     } else if (text.includes(searchProbe) && offers('memory_search_local')) {
       tool = ['digest-search', 'memory_search_local', { query: 'digest' }];
@@ -103,6 +113,13 @@ export function scriptedCompletion(body, response) {
       if (path && offers('memory_get')) tool = ['digest-read', 'memory_get', { path }];
     }
   }
+  return streamReply(body, response, reply, tool);
+}
+
+export function streamReply(body, response, reply, tool) {
+  const { model, messages } = body;
+  const last = messages.at(-1);
+  const offers = (name) => body.tools?.some(({ function: fn }) => fn.name === name);
   if (!tool && last?.role === 'user' && offers('request_output')) {
     tool = [
       'reply',

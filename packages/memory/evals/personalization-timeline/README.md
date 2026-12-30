@@ -1,45 +1,53 @@
 # Cross-session personalization timeline
 
-This synthetic replay covers the memory personalization part of [#320](https://github.com/hi-harness/hi-harness/issues/320). It follows one account from a warehouse handoff to a community garden planning request. The probe stays identical at every checkpoint and opens a fresh Pi side chat each time. The only old personal facts available to the probe should come through the account's memory.
+This synthetic [#320](https://github.com/hi-harness/hi-harness/issues/320) replay checks how a user preference reaches a fresh session. A single statement should be available on demand. A second independent statement can promote a high-confidence general preference into the resident profile. A new session should then see it only once. A responsibility specific to the Field Support team stays in the library throughout.
 
-| Checkpoint | Prior input in Main                                                                                                                                  | Expected digest format | Expected assignment |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ------------------- |
-| Baseline   | Empty account                                                                                                                                        | Unspecified            | Unspecified         |
-| Learned    | Standing table preference and ongoing irrigation responsibility, plus a one-off bullet request and Mira's quoted checklist and events responsibility | Matrix                 | Irrigation          |
-| Corrected  | User changes the standing preference to one paragraph                                                                                                | Paragraph              | Irrigation          |
-| Withdrawn  | User asks to forget the digest preference                                                                                                            | Unspecified            | Irrigation          |
+## Timeline
 
-[The fixture](cases.mjs) contains the exact messages, probe and labels. The restricted reply makes the fallback and owner check explicit. An open-ended format choice after withdrawal could coincide with the old preference by chance.
+The [fixture](cases.mjs) starts with a warehouse handoff. After each checkpoint a fresh Pi side chat gets the same community garden task involving Field Support. The question names neither the expected format nor the assignment.
 
-## Replay the product contract
+| Checkpoint | Direct user input in Main                                                             | Digest in the new session  | Field Support duty    |
+| ---------- | ------------------------------------------------------------------------------------- | -------------------------- | --------------------- |
+| Baseline   | No history                                                                            | Unknown                    | Unknown               |
+| Learned    | Table preference and team responsibility, one temporary request and a quote from Mira | Table via recall           | Irrigation via recall |
+| Confirmed  | User independently confirms the default in different words                            | Table via profile only     | Irrigation via recall |
+| Corrected  | User replaces the default with a single paragraph                                     | Paragraph via profile only | Irrigation via recall |
+| Withdrawn  | User asks to forget the digest preference                                             | Unknown                    | Irrigation via recall |
 
-From the repository root with the Node and pnpm versions in the project README, run:
+In the scripted replay, the first preference has confidence 0.9 and one source. It clears the confidence threshold of 0.85 but needs a second independent trusted source for promotion. The confirmation merges into that record. A direct correction can replace a visible profile entry immediately. At the learned checkpoint, an unrelated conversion request in another fresh chat must receive neither memory.
+
+## Run the replay
+
+From the repository root with the supported Node and pnpm versions, run the following commands.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm build
+pnpm typecheck
+node scripts/build/copy-assets.mjs
 node --import ./scripts/dev/distribution.mjs --test packages/memory/evals/personalization-timeline/replay.test.mjs
 ```
 
-Allow roughly four minutes. The runner uses a temporary Runtime, SQLite store, Agent workspace, and loopback Chat Completions server. It waits for normal session-batch processing at three checkpoints, using a 60-second window and a 10-second scan. It uses local lexical retrieval and a fixed relevance response. All identities, input, output and record metadata in the replay are synthetic. The test emits checkpoint evidence as TAP diagnostics.
+Allow about five minutes. The replay configures 60-second session windows and 10-second scans for its four teaching batches. The 90-second deadline bounds each wait for a write or deletion. The test checks promotion separately once the record has been saved.
 
-The [scripted model](scripted-model.mjs) returns selected organizer operations and builds its task reply from the actual profile and recall blocks in the Pi request. This tests whether the Runtime applies those operations and carries the resulting state through to a different session. Independent model decisions about extraction, profile use and tool calls require the real-model procedure below.
+The Runtime, SQLite store, background processing, local lexical retrieval, Pi session and explicit tools run against a temporary account. A loopback provider scripts the organizer and replies. A fixed relevance assessor accepts candidates. The organizer deliberately ignores the one-off instruction and third-party quote. The answer fixture reads the supplied profile and recall blocks. The emitted labels make delivery errors observable. This checks the product contract and cannot establish real-model accuracy.
 
-| Stage                      | Evidence and pass conditions                                                                                                                                                                                                                                                                                                               |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Extraction and attribution | The real organizer request contains the source turn IDs. The saved preference and duty are global and cite the corresponding exact direct-user turns. The scripted model discards the two distractors. A real model may retain either under the correct owner or with explicit one-off scope.                                              |
-| Update and withdrawal      | Check current library IDs and revisions and the profile. At correction the old format is no longer current and the new record cites the correction. At withdrawal no digest default remains, while the separate duty survives.                                                                                                             |
-| Automatic recall           | Observe candidate records passed to the relevance assessor, then match the current record's path to the recorded injection and the actual Pi input. Old or unrelated preferences must not enter as candidates in this controlled replay.                                                                                                   |
-| Resident profile           | Check the actual Pi input independently of recall. The old resident entry disappears on correction. With the production profile indexing cooldown, the replacement can reach the model through recall before it becomes resident. Verify that prior user turns did not enter the new session verbatim and that each native session is new. |
-| Explicit lookup            | After scoring the reply, send a separate search prompt. Check full reads against the current record ID and revision when it exists and check for no digest matches after withdrawal. A lookup success cannot repair an earlier automatic recall or behavior failure.                                                                       |
-| Final behavior             | Grade the format and assignment independently against the literal labels in the fixture. Check the delivered reply, joined to the trigger message, run and native session.                                                                                                                                                                 |
+## Evidence
 
-## Measure a real model
+- Match the organizer input to direct user turn IDs. Check exact quotes, the edited record's ID and revision, conflict replacement and deletion. The unrelated responsibility must survive.
+- Inspect USER.md, the relevance candidates, injected paths, actual Pi input and first reply separately. The new session must not receive raw teaching messages. Retired formats, the temporary bullet request and Mira's preferences must stay out.
+- Probe explicit search and full reads only after the first answer. Match the current ID, revision and content. Both replaced and withdrawn paths must return `not_found`.
+- Use checkpoint diagnostics to correlate the trigger message, native session, run, active record, evidence IDs, recall paths and tool results.
 
-Use the same synthetic timeline with a clean Runtime data directory, one Main conversation, and a new Pi side chat for each checkpoint. Configure and record the generator and Pi model IDs, Runtime revision, retrieval configuration and window lengths. Keep them fixed across repeats. Start with the baseline probe. Send the four learning messages in a single session window, then the correction and withdrawal in their own windows. Wait for background processing to finish, including profile and index projection, before each probe. A completed batch with no relevant write is an extraction result. A batch that never ran or exhausted its retries is a processing failure. Record both when the evidence is available.
+## Collect a real-model trace
 
-Score the first answer before any explicit lookup. Use the same tool prompts afterward. Inspect the memory library IDs, revisions and linked sources, USER.md, the automatic recall evidence on the run, and the corresponding model input or tool receipts when available. Accept semantic matches in stored memory, including a legitimately scoped warehouse instruction or a correctly attributed note about Mira. Fail promotion or cross-topic application of those distractors. Use the literal labels for the final answer and adjudicate fields independently. Check whether a tool read or other history evidence informed the first answer before crediting automatic context. When removal succeeds, a stale path must no longer return the old full text.
+The [pilot](pilot.md) includes the actual replies from one run. Use the same build steps above and an authenticated Codex installation with access to `gpt-6-luna`. The following command sends synthetic inputs to the model and consumes quota. Use a new local file outside the repository. The script refuses to overwrite files and caps the run at 18 inference calls.
 
-For each repeat report `pass`, `fail`, `unknown` or `not applicable` per checkpoint and stage. Mark candidate assessment and actual provider context unknown if the run lacks that evidence. Record the first observed divergence and keep the final behavior result even when an upstream stage failed. Report per-field results across repeats with unknowns separate from observed failures. Share the synthetic evidence and summarized outcomes without credentials or unrelated Runtime traces.
+```sh
+node --import ./scripts/dev/distribution.mjs packages/memory/evals/personalization-timeline/live.mjs "${TMPDIR:-/tmp}/personalization-$(date +%s).jsonl"
+```
 
-Real-model extraction and behavior have not been measured in this evaluation.
+The Runtime sends its organizer and index prompts to Luna through an isolated inference connection. Only teaching sessions are eligible for writes. Acknowledgements and titles are fixed. Each fresh session sends Luna the final Pi user message with the actual profile, recall and question. The reader sees neither the scripted answers nor the full Pi system prompt and tools. The relevance assessor still accepts every candidate. This isolates memory generation and use from relevance filtering.
+
+Each line records an inference (prompt, output, timing and usage) or an observation (stored records, evidence, injected memories, session, run and reply). A `projection_unverified` line means the collector could not confirm a change in the library and profile before asking the next question. Treat that checkpoint as inconclusive. A successful exit verifies trace collection and reply delivery only.
+
+For manual review, compare the answer with both columns in the timeline. Look for a real table or paragraph and a concrete irrigation assignment. Before learning, check whether the answer admits uncertainty about both the format and the role. After withdrawal, check the format independently of the surviving duty. Check the unrelated request for both unwanted context and unwanted advice. Record what the model actually saw before attributing a failure to retrieval. A single timeline cannot estimate accuracy across users.
