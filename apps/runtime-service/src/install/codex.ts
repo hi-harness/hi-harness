@@ -318,6 +318,7 @@ async function matchesManagedTarget(command: string) {
 
 export async function versionForStatus(path: string, timeout = probeTimeout) {
   try {
+    if (windows && !(await isCodexExe(path))) return null;
     if (!(await matchesManagedTarget(path))) return null;
     return await codexVersion(path, timeout);
   } catch (error) {
@@ -330,20 +331,37 @@ export async function versionForStatus(path: string, timeout = probeTimeout) {
   }
 }
 
-/** Discover a CLI independently of the helper checks reported in Settings. */
-export async function findWindowsCodex(configured: string, searchPath?: string) {
-  const candidates = (searchPath ?? process.env.PATH ?? '')
-    .split(';')
-    .map((part) => part.trim().replace(/^"(.*)"$/, '$1'))
-    .filter((dir) => /^[a-z]:[\\/]/i.test(dir))
-    .map((dir) => join(dir, 'codex.exe'));
-  for (const path of new Set([configured, ...candidates])) {
-    if (!isAbsolute(path) || !path.toLowerCase().endsWith('.exe')) continue;
-    if ((await isLocalExecutableFile(path)) && typeof (await versionForStatus(path)) === 'string')
-      return path;
+export async function isCodexExe(path: string) {
+  const valid = (file: string) =>
+    isAbsolute(file) && (!windows || /^[a-z]:[\\/]/i.test(file)) && /\.exe$/i.test(file);
+  if (!valid(path)) return false;
+  const target = await resolveLocalExecutableFile(path);
+  return !!target && valid(target);
+}
+
+/** npm may install the platform dependency under the CLI or hoist it to the prefix. */
+export function* windowsNpmCodexCommands(
+  directories: Iterable<string>,
+  env: NodeJS.ProcessEnv = process.env,
+  cpu = process.arch,
+) {
+  if (cpu !== 'x64' && cpu !== 'arm64') return;
+  const target = (cpu === 'arm64' ? 'aarch64' : 'x86_64') + '-pc-windows-msvc';
+  const platform = '@openai/codex-win32-' + cpu;
+  const prefixes = new Set(directories);
+  if (env.npm_config_prefix) prefixes.add(env.npm_config_prefix);
+  if (env.APPDATA) prefixes.add(join(env.APPDATA, 'npm'));
+  for (const prefix of prefixes) {
+    if (!isAbsolute(prefix)) continue;
+    const modules = join(prefix, 'node_modules');
+    const cli = join(modules, '@openai/codex');
+    for (const root of [join(cli, 'node_modules', platform), join(modules, platform), cli]) {
+      for (const bin of ['bin', 'codex']) yield join(root, 'vendor', target, bin, 'codex.exe');
+    }
   }
-  // Explicit search paths also serve callers that validate a single selected executable.
-  if (!windows || searchPath !== undefined) return '';
+}
+
+export async function windowsAppxCodexCommands() {
   let locations: string;
   try {
     const { stdout } = await exec(
@@ -359,15 +377,13 @@ export async function findWindowsCodex(configured: string, searchPath?: string) 
     locations = stdout;
   } catch {
     // AppX package discovery is optional on Windows systems without a working AppX provider.
-    return '';
+    return [];
   }
-  for (const directory of locations.split(/\r?\n/).map((line) => line.trim())) {
-    if (!isAbsolute(directory)) continue;
-    const path = join(directory, 'app', 'resources', 'codex.exe');
-    if ((await isLocalExecutableFile(path)) && typeof (await versionForStatus(path)) === 'string')
-      return path;
-  }
-  return '';
+  return locations
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(isAbsolute)
+    .map((directory) => join(directory, 'app', 'resources', 'codex.exe'));
 }
 
 export async function isUsableCodex(

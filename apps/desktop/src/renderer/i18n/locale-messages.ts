@@ -996,7 +996,7 @@ export const zhCN = {
   'settings.memory.edit': '编辑',
   'settings.memory.close': '关闭',
   'settings.memory.saveFailed': '保存失败，请重试。',
-  'settings.memory.saveConflict': '画像已更新。加载最新版本后可以继续编辑，草稿会保留。',
+  'settings.memory.saveConflict': '画像已在别处更新。加载最新版本后可继续编辑，草稿会保留。',
   'settings.memory.reloadFailed': '无法加载最新版本。草稿已保留，请重试。',
   'settings.memory.reloadLatest': '加载最新版本',
   'settings.memory.saveDraft': '用草稿覆盖并保存',
@@ -1427,12 +1427,50 @@ export const zhCN = {
   'settings.harnessSettings.needsSetup': '待设置',
   'settings.harnessSettings.usesYourConfiguredAntigravity':
     '使用服务主机上的 Antigravity CLI（agy），可用已有登录或 Gemini API Key。',
+  'settings.harnessSettings.workBuddyDescription':
+    '可使用 WorkBuddy 自带的 CLI，或安装腾讯 CodeBuddy CLI。首次登录可在浏览器中使用微信扫码。',
+  'settings.harnessSettings.workBuddyVerify': '检查登录状态',
+  'settings.harnessSettings.workBuddyLogin': '登录 WorkBuddy',
+  'settings.harnessSettings.workBuddyOpen': '打开登录页面',
+  'settings.harnessSettings.workBuddyFailed': '未能连接 WorkBuddy。请检查安装和登录状态后重试。',
+  'settings.harnessSettings.workBuddyLocal': '请在本机的单用户 Runtime 中登录 WorkBuddy。',
   'settings.harnessSettings.usesYourConfiguredGemini':
     '使用本机已安装的 Gemini CLI（gemini）及其账号或 API Key 模型。',
   'settings.harnessSettings.usesYourConfiguredQwenCode':
     '使用本机已安装的 Qwen Code（qwen）及其账号、服务商配置和模型。',
   'settings.harnessSettings.qwenCodeSignIn':
     '如需登录，请在服务主机终端运行下面的命令，然后输入 /auth 完成配置，再点击「重新检测」。',
+  'settings.harnessSettings.usesYourConfiguredTrae':
+    '使用本机已安装的 TRAE CLI（traecli）及其账号、组织模型和配置。',
+  'settings.harnessSettings.traeSignIn':
+    '如需登录，请在服务主机终端运行下面的命令，然后点击「重新检测」。',
+  'settings.harnessSettings.traeNoCliAccess':
+    'TRAE CLI 已登录，但当前账号没有可用的 CLI 模型或权限。请联系组织管理员确认 TRAE CLI 访问权限。',
+  'settings.harnessSettings.usesYourConfiguredKimi':
+    '使用服务主机上的 Kimi Code CLI（kimi）及其登录状态和模型。',
+  'settings.harnessSettings.kimiCliMissing':
+    '服务主机上未检测到可用的 Kimi Code CLI。可在此安装，或在服务主机安装后点击「重新检测」。',
+  'settings.harnessSettings.kimiAuthRequired':
+    'Kimi Code CLI 需要登录或确认账号权限。请点击「登录 Kimi」或在终端运行 kimi login，并确认订阅状态。',
+  'settings.harnessSettings.kimiSignIn':
+    '可在浏览器中直接登录 Kimi；若连接到远端或无桌面环境的主机，可在终端运行以下命令后点击「重新检测」。',
+  'settings.harnessSettings.kimiLoginButton': '登录 Kimi',
+  'settings.harnessSettings.kimiReloginButton': '重新登录',
+  'settings.harnessSettings.kimiLoginPending': '请在浏览器中完成登录…',
+  'settings.harnessSettings.kimiLoginFailed':
+    '未能完成 Kimi 登录。请检查浏览器授权和账号权限后重试，或在终端运行 kimi login。',
+  'settings.harnessSettings.kimiRegionLabel': '账号区域',
+  'settings.harnessSettings.kimiRegionCn': '中国大陆（kimi.com）',
+  'settings.harnessSettings.kimiRegionGlobal': '国际站（kimi.ai）',
+  'settings.harnessSettings.kimiDeviceFallback':
+    '若浏览器未自动打开，可手动打开授权链接并输入授权码：',
+  'settings.harnessSettings.kimiOpenVerificationUrl': '打开授权页面 ↗',
+  'settings.harnessSettings.kimiDeviceCodeLabel': '授权码',
+  'settings.harnessSettings.kimiCopyCode': '复制授权码',
+  'settings.harnessSettings.kimiCopyCommand': '复制命令',
+  'settings.harnessSettings.kimiDocsLink': '查看 Kimi Code CLI 文档 ↗',
+  'settings.harnessSettings.kimiModelDiscoveryNote':
+    '成功列出模型不代表当前账号一定可以发起对话；如首次发送提示授权失败，请检查登录状态和订阅权限。',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
   'settings.harnessSettings.antigravitySignIn':
     '可沿用已有登录。如需登录，在服务主机运行 agy acp --login，然后重新检查。',
@@ -2468,6 +2506,7 @@ export const zhCN = {
   'settings.onboarding.checking': '检测中',
   'settings.onboarding.unverified': '待核实',
   'settings.onboarding.needsConfiguration': '需配置',
+  'settings.onboarding.needsSignIn': '需登录',
   'settings.onboarding.notInstalled': '未安装',
   'settings.onboarding.installFirst': '请先安装 {name}',
   'settings.onboarding.disconnected': '未接入',
@@ -3180,11 +3219,21 @@ export const zhCN = {
   'desktop.chat.historySummaryOnlyNotice': '正在续接原生会话；此前的历史聊天原文未导入。',
   'desktop.chat.quota': '模型额度已用完，请换一个可用模型',
   'desktop.chat.authorization': '模型授权失败，请检查模型凭据或访问权限',
+  'desktop.chat.kimiAuthorization':
+    'Kimi Code CLI 授权失败。请在服务主机运行 kimi login，并确认当前账号的订阅或访问权限。',
   'desktop.chat.rateLimit': '模型请求受到限流，请稍后重试或换一个模型',
   'desktop.chat.contextLength': '会话内容超出模型容量，请缩短输入或换一个模型',
   'desktop.chat.modelUnavailable': '模型服务暂时不可用，请稍后重试或换一个模型',
   'desktop.chat.retryingPreparation': '准备超时，正在自动重试，请勿重复发送',
   'desktop.chat.preparationTimedOut': '准备超时，这条消息未执行。请重新发送原文。',
+  'desktop.chat.workBuddyAuth': '请在「设置 → Runtime → WorkBuddy」中重新登录。',
+  'desktop.chat.workBuddyHistory':
+    '无法恢复 WorkBuddy 原会话。请切回原账号、工作目录和 CLI 后重试，或新建旁聊。这里的消息仍会保留。',
+  'desktop.chat.workBuddySetup':
+    '请在「设置 → Runtime → WorkBuddy」中检查安装、登录状态和所选模型。',
+  'desktop.chat.workBuddyModel': 'WorkBuddy 未接受当前请求。请选择可用的模型和推理强度后再试。',
+  'desktop.chat.workBuddyLost':
+    '与 WorkBuddy 的连接中断。请先检查工具是否已经执行，再决定是否重试。',
   'desktop.chat.preparationFailed': '执行准备失败，请检查执行器和模型配置',
   'desktop.chat.deadlineMissed': '后台任务已错过启动时间，本次已跳过',
   'desktop.chat.codexBusy': '原会话仍被 Codex 占用，消息未发送。请释放原会话后重新发送。',
@@ -3341,6 +3390,7 @@ export const zhCN = {
   'desktop.modelPicker.switchRuntime': '切换到 {name}',
   'desktop.modelPicker.effort.default': '默认',
   'desktop.modelPicker.effort.off': '关闭',
+  'desktop.modelPicker.effort.on': '开启',
   'desktop.modelPicker.effort.none': '关闭',
   'desktop.modelPicker.effort.minimal': '极低',
   'desktop.modelPicker.effort.low': '低',
@@ -3371,10 +3421,9 @@ export const zhCN = {
   'desktop.chat.partnerName': '名称',
   'desktop.chat.editPartnerName': '编辑名称',
   'desktop.chat.partnerAppearance': '形象',
-  'desktop.chat.editManualProfile': '手工画像',
-  'desktop.chat.manualProfileHint': '补充你希望助手记住的背景、习惯或偏好…',
+  'desktop.chat.profileMemoryHint': '这里的修改只更新个人画像。原始记忆仍保留，可在记忆库中管理。',
+  'desktop.chat.profileMarkdownHint': '用 Markdown 写下你的背景、习惯或偏好…',
   'desktop.chat.editArchiveDocument': '编辑「{title}」',
-  'desktop.chat.archiveLearnedPreferences': '从记忆中整理的偏好',
   'desktop.chat.changeAppearance': '更换形象',
   'settings.petPreview.replay': '重播动作',
   'desktop.chat.discussArchiveSection': '聊聊这段内容',
@@ -3587,11 +3636,15 @@ export const zhCN = {
   'settings.runtime.claude-code': '沿用已有的 Claude 账号，或在终端登录。',
   'settings.runtime.pi': '使用已配置的模型，也可以添加新模型。',
   'settings.runtime.openclaw': '安装后连接 OpenClaw 网关。',
+  'settings.runtime.workBuddyVendor': '腾讯',
+  'settings.runtime.workbuddy': '安装腾讯 CodeBuddy CLI，使用微信扫码登录 WorkBuddy。',
   'settings.runtime.gemini': '使用 Google 账号登录，或配置 API Key。',
   'settings.runtime.qwen-code': '沿用 Qwen Code 的配置，并在终端完成登录或 /auth。',
+  'settings.runtime.trae': '沿用 TRAE CLI 的登录和组织模型配置。',
   'settings.runtime.opencode': '连接服务主机上的 OpenCode，沿用已有凭据。',
   'settings.runtime.antigravity': '安装后使用 Google 账号登录。',
   'settings.runtime.dsh': '沿用已有的模型配置，或添加 API Key。',
+  'settings.runtime.kimi': '安装或沿用 Kimi Code CLI，并在浏览器中登录。',
   'settings.runtimeModels.noSelection': '当前会话未指定模型。',
   'settings.harnessSettings.currentRuntime': '当前 Runtime',
   'settings.harnessSettings.readyRuntimes': '可直接使用',
@@ -3682,6 +3735,8 @@ export const zhCN = {
   'desktop.chat.stopRun': '停止本次执行',
   'desktop.chat.artifactPreview': '内容预览栏',
   'desktop.chat.closeArtifactPreview': '关闭内容预览',
+  'desktop.chat.closeAllPreviews': '关闭所有预览',
+  'desktop.chat.resizePreview': '调整预览栏宽度',
   'desktop.chat.assistantPanel': '助手面板',
   'desktop.chat.collapseAssistantPanel': '收起助手面板',
 
@@ -3748,7 +3803,7 @@ export const zhCN = {
   'desktop.artifacts.openOriginalLink': '打开原链接',
   'desktop.artifacts.readFailed': '产物暂时无法读取，请重试。',
   'desktop.artifacts.timeout': '预览加载超时，请重试。',
-  'desktop.artifacts.unavailableUnsupportedType': '此格式暂不支持内嵌预览，可从原文件打开。',
+  'desktop.artifacts.unavailableUnsupportedType': '此格式暂不支持内嵌预览，可在文件夹中查看。',
   'desktop.artifacts.unavailableNotFound': '原文件已不存在。',
   'desktop.artifacts.unavailableTooLarge': '文件超过内嵌预览大小限制。',
   'desktop.artifacts.unavailableInvalidPath': '文件不在已授权工作目录内，或不是普通文件。',
@@ -3762,10 +3817,13 @@ export const zhCN = {
   'desktop.artifacts.imagePreviewFailed': '暂时无法打开图片预览。',
   'desktop.artifacts.preview': '内容预览',
   'desktop.artifacts.refreshPreview': '刷新预览',
+  'desktop.artifacts.viewSource': '查看源码',
   'desktop.artifacts.originalFile': '原文件',
-  'desktop.artifacts.webPreviewHint': '预览已禁用脚本。若页面显示不完整，请打开原链接。',
+  'desktop.artifacts.webFailed': '无法加载网页。请刷新或打开原链接。',
+  'desktop.artifacts.documentFailed':
+    '无法预览此文档。请确认文件有效且系统支持预览，或点击上方文件名定位原文件。',
   'desktop.artifacts.appId': '应用标识：{code}',
-  'desktop.artifacts.loading': '正在读取产物…',
+  'desktop.artifacts.loading': '正在加载预览…',
   'desktop.artifacts.maximize': '放大预览',
   'desktop.artifacts.restore': '还原大小',
   'desktop.artifacts.copyFailed': '复制失败，请重试。',
@@ -3794,14 +3852,12 @@ export const zhCN = {
   'desktop.files.addToChat': '添加到聊天',
   'desktop.markdown.pathCopied': '已复制路径',
   'desktop.markdown.fileMissing': '文件不存在，请核对路径。',
-  'desktop.markdown.revealFailed': '暂时无法在 Finder 中显示文件。',
+  'desktop.markdown.revealFailed': '无法显示此路径，请检查文件位置和访问权限。',
   'desktop.markdown.copyPathFailed': '复制失败，请手动复制路径。',
   'desktop.markdown.revealInExplorer': '在文件资源管理器中显示',
   'desktop.markdown.revealInFinder': '在 Finder 中显示',
   'desktop.markdown.copyPath': '复制文件路径',
-  'desktop.markdown.downloadTitle': '下载文件：{name}',
-  'desktop.markdown.downloadFailed': '下载失败，请检查文件权限。',
-  'desktop.markdown.download': '下载',
+  'desktop.markdown.openDirectory': '打开文件夹',
   'desktop.markdown.footnotes': '脚注',
   'desktop.markdown.backToFootnote': '返回脚注引用 {reference}',
   'desktop.markdown.image': '图片',
@@ -5121,7 +5177,7 @@ export const en = {
   'settings.memory.close': 'Close',
   'settings.memory.saveFailed': 'Could not save. Try again.',
   'settings.memory.saveConflict':
-    'The profile changed. Load the latest version to continue. Your draft will be kept.',
+    'Your profile changed elsewhere. Load the latest version to continue editing without losing your draft.',
   'settings.memory.reloadFailed':
     'Could not load the latest version. Your draft is kept. Try again.',
   'settings.memory.reloadLatest': 'Load latest version',
@@ -5599,12 +5655,52 @@ export const en = {
   'settings.harnessSettings.needsSetup': 'Needs setup',
   'settings.harnessSettings.usesYourConfiguredAntigravity':
     'Uses Antigravity CLI (agy) on the Runtime host with your existing sign-in or a Gemini API key.',
+  'settings.harnessSettings.workBuddyDescription':
+    'Use the CLI bundled with WorkBuddy or install Tencent CodeBuddy CLI. You can sign in with WeChat in your browser.',
+  'settings.harnessSettings.workBuddyVerify': 'Check sign-in',
+  'settings.harnessSettings.workBuddyLogin': 'Sign in to WorkBuddy',
+  'settings.harnessSettings.workBuddyOpen': 'Open sign-in page',
+  'settings.harnessSettings.workBuddyFailed':
+    'Could not connect to WorkBuddy. Check the installation and sign-in status, then try again.',
+  'settings.harnessSettings.workBuddyLocal':
+    'Sign in to WorkBuddy on a local, single-user Runtime.',
   'settings.harnessSettings.usesYourConfiguredGemini':
     'Uses your installed Gemini CLI (gemini) and account or API key models.',
   'settings.harnessSettings.usesYourConfiguredQwenCode':
     'Uses your installed Qwen Code CLI (qwen), account or provider configuration, and models.',
   'settings.harnessSettings.qwenCodeSignIn':
     'To sign in, run the command below on the service host, then enter /auth, and select Check again.',
+  'settings.harnessSettings.usesYourConfiguredTrae':
+    'Uses your installed TRAE CLI (traecli), account, organization models, and configuration.',
+  'settings.harnessSettings.traeSignIn':
+    'To sign in, run the command below on the service host, then select Check again.',
+  'settings.harnessSettings.traeNoCliAccess':
+    'TRAE CLI is signed in, but this account has no CLI models or access. Ask your organization administrator to confirm TRAE CLI access.',
+  'settings.harnessSettings.usesYourConfiguredKimi':
+    'Uses Kimi Code CLI (kimi), sign-in state, and models on the service host.',
+  'settings.harnessSettings.kimiCliMissing':
+    'No usable Kimi Code CLI was found on the service host. Install it here or on the service host, then select Check again.',
+  'settings.harnessSettings.kimiAuthRequired':
+    'Kimi Code CLI requires sign-in or account access. Select Sign in to Kimi or run kimi login, and verify your subscription.',
+  'settings.harnessSettings.kimiSignIn':
+    'Sign in directly through your browser, or run the command below on remote or headless hosts and select Check again.',
+  'settings.harnessSettings.kimiLoginButton': 'Sign in to Kimi',
+  'settings.harnessSettings.kimiReloginButton': 'Sign in again',
+  'settings.harnessSettings.kimiLoginPending': 'Continue sign-in in your browser…',
+  'settings.harnessSettings.kimiLoginFailed':
+    'Could not complete Kimi sign-in. Check browser authorization and account access, or run kimi login in a terminal.',
+  'settings.harnessSettings.kimiRegionLabel': 'Account region',
+  'settings.harnessSettings.kimiRegionCn': 'Mainland China (kimi.com)',
+  'settings.harnessSettings.kimiRegionGlobal': 'Global (kimi.ai)',
+  'settings.harnessSettings.kimiDeviceFallback':
+    'If your browser did not open, open the link below and enter this code:',
+  'settings.harnessSettings.kimiOpenVerificationUrl': 'Open sign-in link ↗',
+  'settings.harnessSettings.kimiDeviceCodeLabel': 'Code',
+  'settings.harnessSettings.kimiCopyCode': 'Copy code',
+  'settings.harnessSettings.kimiCopyCommand': 'Copy command',
+  'settings.harnessSettings.kimiDocsLink': 'View Kimi Code CLI docs ↗',
+  'settings.harnessSettings.kimiModelDiscoveryNote':
+    'Listing models does not confirm prompt access. If the first message fails with an authorization error, check your sign-in state and subscription.',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
   'settings.harnessSettings.antigravitySignIn':
     'Use your existing sign-in or run agy acp --login on the Runtime host, then click Check again.',
@@ -6761,6 +6857,7 @@ export const en = {
   'settings.onboarding.checking': 'Checking',
   'settings.onboarding.unverified': 'Unverified',
   'settings.onboarding.needsConfiguration': 'Needs configuration',
+  'settings.onboarding.needsSignIn': 'Needs sign-in',
   'settings.onboarding.notInstalled': 'Not installed',
   'settings.onboarding.installFirst': 'Please install {name} first',
   'settings.onboarding.disconnected': 'Disconnected',
@@ -7524,6 +7621,8 @@ export const en = {
   'desktop.chat.quota': 'Model quota reached. Select another available model.',
   'desktop.chat.authorization':
     'Model authentication failed. Check the model credentials and access.',
+  'desktop.chat.kimiAuthorization':
+    'Kimi Code CLI authorization failed. Run kimi login on the service host and verify your subscription or account access.',
   'desktop.chat.rateLimit':
     'Model requests are rate-limited. Try again later or choose another model.',
   'desktop.chat.contextLength':
@@ -7534,6 +7633,15 @@ export const en = {
     'Preparation timed out. Retrying automatically. No need to resend.',
   'desktop.chat.preparationTimedOut':
     'Preparation timed out before execution. Please resend the original message.',
+  'desktop.chat.workBuddyAuth': 'Sign in again in Settings → Runtime → WorkBuddy.',
+  'desktop.chat.workBuddyHistory':
+    'WorkBuddy could not restore this session. Switch back to the original account, workspace and CLI, or start a new side chat. Your messages here are preserved.',
+  'desktop.chat.workBuddySetup':
+    'Check the installation, sign-in and selected model in Settings → Runtime → WorkBuddy.',
+  'desktop.chat.workBuddyModel':
+    'WorkBuddy could not accept this request. Choose an available model and reasoning level.',
+  'desktop.chat.workBuddyLost':
+    'WorkBuddy disconnected. Check whether the tool already ran before retrying.',
   'desktop.chat.preparationFailed':
     'Could not prepare the run. Check the runtime and model configuration.',
   'desktop.chat.deadlineMissed': 'The background task missed its scheduled start and was skipped.',
@@ -7704,6 +7812,7 @@ export const en = {
   'desktop.modelPicker.switchRuntime': 'Switch to {name}',
   'desktop.modelPicker.effort.default': 'Default',
   'desktop.modelPicker.effort.off': 'Off',
+  'desktop.modelPicker.effort.on': 'On',
   'desktop.modelPicker.effort.none': 'None',
   'desktop.modelPicker.effort.minimal': 'Minimal',
   'desktop.modelPicker.effort.low': 'Low',
@@ -7734,10 +7843,11 @@ export const en = {
   'desktop.chat.partnerName': 'Name',
   'desktop.chat.editPartnerName': 'Edit name',
   'desktop.chat.partnerAppearance': 'Appearance',
-  'desktop.chat.editManualProfile': 'Manual profile',
-  'desktop.chat.manualProfileHint': 'Add background, habits or preferences to remember…',
+  'desktop.chat.profileMemoryHint':
+    'Edits only update your profile. Manage your original memories in the Memory library.',
+  'desktop.chat.profileMarkdownHint':
+    'Describe your background, habits or preferences in Markdown…',
   'desktop.chat.editArchiveDocument': 'Edit {title}',
-  'desktop.chat.archiveLearnedPreferences': 'Preferences from memory',
   'desktop.chat.changeAppearance': 'Change appearance',
   'settings.petPreview.replay': 'Replay action',
   'desktop.chat.discussArchiveSection': 'Discuss this section',
@@ -7956,13 +8066,18 @@ export const en = {
   'settings.runtime.claude-code': 'Use an existing Claude account or sign in from the terminal.',
   'settings.runtime.pi': 'Use an existing model or add a new one.',
   'settings.runtime.openclaw': 'Connect to the OpenClaw gateway after installation.',
+  'settings.runtime.workBuddyVendor': 'Tencent',
+  'settings.runtime.workbuddy':
+    'Install Tencent CodeBuddy CLI and sign in to WorkBuddy with WeChat.',
   'settings.runtime.gemini': 'Sign in with Google or configure an API key.',
   'settings.runtime.qwen-code':
     'Reuse Qwen Code configuration and complete sign-in or /auth in a terminal.',
+  'settings.runtime.trae': 'Reuse TRAE CLI sign-in and organization model settings.',
   'settings.runtime.opencode':
     'Connect to OpenCode on the service host using your saved credentials.',
   'settings.runtime.antigravity': 'Sign in with your Google account after installing.',
   'settings.runtime.dsh': 'Use your model settings or add an API key.',
+  'settings.runtime.kimi': 'Install or reuse Kimi Code CLI, then sign in through your browser.',
   'settings.runtimeModels.noSelection': 'No model specified for the current chat.',
   'settings.harnessSettings.currentRuntime': 'Current runtime',
   'settings.harnessSettings.readyRuntimes': 'Ready to use',
@@ -8060,6 +8175,8 @@ export const en = {
   'desktop.chat.stopRun': 'Stop this run',
   'desktop.chat.artifactPreview': 'Content preview panel',
   'desktop.chat.closeArtifactPreview': 'Close content preview',
+  'desktop.chat.closeAllPreviews': 'Close all previews',
+  'desktop.chat.resizePreview': 'Resize preview pane',
   'desktop.chat.assistantPanel': 'Assistant panel',
   'desktop.chat.collapseAssistantPanel': 'Collapse assistant panel',
 
@@ -8127,7 +8244,7 @@ export const en = {
   'desktop.artifacts.readFailed': 'Could not read the output. Try again.',
   'desktop.artifacts.timeout': 'Preview timed out. Try again.',
   'desktop.artifacts.unavailableUnsupportedType':
-    'Preview is not available for this file format. Open the original file instead.',
+    'Preview is not available for this file format. Show it in its folder instead.',
   'desktop.artifacts.unavailableNotFound': 'The source file no longer exists.',
   'desktop.artifacts.unavailableTooLarge': 'This file exceeds the inline preview size limit.',
   'desktop.artifacts.unavailableInvalidPath':
@@ -8144,11 +8261,13 @@ export const en = {
   'desktop.artifacts.imagePreviewFailed': 'Could not open the image preview.',
   'desktop.artifacts.preview': 'Content preview',
   'desktop.artifacts.refreshPreview': 'Refresh preview',
+  'desktop.artifacts.viewSource': 'View source',
   'desktop.artifacts.originalFile': 'Original file',
-  'desktop.artifacts.webPreviewHint':
-    'Scripts are disabled in previews. If content is missing, open the original link.',
+  'desktop.artifacts.webFailed': 'Could not load this page. Refresh or open the original link.',
+  'desktop.artifacts.documentFailed':
+    'Could not preview this document. Check the file and system preview support, or select its name above to locate it.',
   'desktop.artifacts.appId': 'App ID: {code}',
-  'desktop.artifacts.loading': 'Loading output…',
+  'desktop.artifacts.loading': 'Loading preview…',
   'desktop.artifacts.maximize': 'Expand preview',
   'desktop.artifacts.restore': 'Restore size',
   'desktop.artifacts.copyFailed': 'Copy failed. Try again.',
@@ -8177,14 +8296,12 @@ export const en = {
   'desktop.files.addToChat': 'Add to chat',
   'desktop.markdown.pathCopied': 'Path copied',
   'desktop.markdown.fileMissing': 'File not found. Check the path.',
-  'desktop.markdown.revealFailed': 'Couldn’t show the file in its folder.',
+  'desktop.markdown.revealFailed': 'Couldn’t show this path. Check its location and permissions.',
   'desktop.markdown.copyPathFailed': 'Copy failed. Copy the path manually.',
   'desktop.markdown.revealInExplorer': 'Show in File Explorer',
   'desktop.markdown.revealInFinder': 'Show in Finder',
   'desktop.markdown.copyPath': 'Copy file path',
-  'desktop.markdown.downloadTitle': 'Download file: {name}',
-  'desktop.markdown.downloadFailed': 'Download failed. Check file permissions.',
-  'desktop.markdown.download': 'Download',
+  'desktop.markdown.openDirectory': 'Open folder',
   'desktop.markdown.footnotes': 'Footnotes',
   'desktop.markdown.backToFootnote': 'Back to footnote reference {reference}',
   'desktop.markdown.image': 'Image',

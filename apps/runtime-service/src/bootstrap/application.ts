@@ -6,15 +6,21 @@ import { homedir } from 'node:os';
 import {
   acpEntryIdentity,
   claudeCodeLoginCommand,
+  kimiLoginCommand,
   openCodeTransport,
   qwenCodeSignInCommand,
+  traeLoginStatus,
+  traeModelStatus,
+  traeSignInCommand,
   harnessKinds,
   installPluginPackage,
   latestPluginRelease,
 } from '../install/harness-tools.js';
 import { runPluginCommandFromChat } from '../plugins/install-command.js';
+import { createWorkBuddySetupManager } from '../install/workbuddy-setup.js';
 import { createDshSetupManager } from '../install/dsh-setup.js';
 import { createGeminiSetupManager } from '../install/gemini-setup.js';
+import { createKimiSetupManager } from '../install/kimi-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
 import { createRuntimeVoiceCalls } from './conversations/voice-calls.js';
@@ -148,6 +154,7 @@ import {
   writeMemory,
 } from '@hi-harness/context';
 import {
+  createDeviceExecutors,
   startGateway,
   type GatewayHandle,
   type GatewayMemory,
@@ -678,6 +685,20 @@ async function startWithProvider(
   const privateGatewayLocal =
     !config.gateway.publicUrl &&
     ['localhost', '127.0.0.1', '::1'].includes(config.gateway.host ?? '127.0.0.1');
+  // Direct and Hub are separate listeners. Only a private, single-owner base Gateway
+  // can authorize use of the service host's files.
+  const hostOwner =
+    privateGatewayLocal &&
+    !dependencies.authenticate &&
+    config.accounts.length === 1 &&
+    config.accounts[0]?.manageHarnesses === true
+      ? config.accounts[0]
+      : undefined;
+  // Keep use of host credentials and history restricted to the configured local identity.
+  async function canUseHostHistory(scope: DataScope) {
+    if (!hostOwner || hostOwner.tenantId !== scope.tenantId) return false;
+    return (await activeLocalAccount(hostOwner)).accountId === scope.accountId;
+  }
   const canManageHost = async (credential: string): Promise<boolean> => {
     if (dependencies.authenticate) return false;
     return config.accounts.some(
@@ -719,6 +740,12 @@ async function startWithProvider(
   }
   // Keep the authenticated session kind on the request, never in the wire identity.
   const historySession = Symbol('historySession');
+  async function resolveExecutor(
+    { account, device }: Awaited<ReturnType<typeof authenticateAccountDetailed>>,
+    agentId: string,
+  ) {
+    return { context: await agents.resolve(account, agentId), device };
+  }
   const authenticateResolved = async (
     {
       account,
@@ -792,7 +819,15 @@ async function startWithProvider(
   const lookupVersion =
     dependencies.latestPluginVersion ??
     (dependencies.installPluginPackage ? undefined : latestPluginRelease);
+  const deviceExecutors = createDeviceExecutors(async (context) => {
+    const [grants, profiles] = await Promise.all([
+      accounts.listDevices(context),
+      remoteAccessManager?.management.profiles(context),
+    ]);
+    return grants.map((grant) => ({ ...grant, ...profiles?.get(grant.deviceId) }));
+  });
   const plugins = createPluginHost({
+    devices: deviceExecutors.client,
     validateActivation({ id }) {
       if (id === 'hub-connector' || id === 'direct-lan-connector')
         throw new ApplicationError(
@@ -1325,6 +1360,7 @@ async function startWithProvider(
             ? { harnessInstallations: dependencies.harnessInstallations }
             : {}),
           geminiDataRoot: config.storage.dataRoot,
+          useHostCredentials: canUseHostHistory,
           backgroundSubagentRecovery:
             dependencies.backgroundSubagentRecovery === true ||
             dependencies.deferBackgroundStartup === true,
@@ -2593,8 +2629,13 @@ async function startWithProvider(
         const configuredSoul = await readLocalConfigText(agent.soulPath, { maxBytes: 65_536 });
         return configuredSoul ? { ...document, configuredSoul } : document;
       },
-      write: async (context, file, text, expectedText) =>
-        writeMemory(await agents.getDefinition(context), file, text, expectedText),
+      async write(context, file, text, expectedText) {
+        const agent = await agents.getDefinition(context);
+        const write = () => writeMemory(agent, file, text, expectedText);
+        if (file === 'user')
+          return (await memoryWikiService(context)).saveUserProfile(context, write);
+        await write();
+      },
     };
     const memoryWikiPort: GatewayMemoryWiki = {
       get: (context, id) => memoryWikiReader.get(context, id),
@@ -2647,7 +2688,9 @@ async function startWithProvider(
         const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
         const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
         const residentMemory = await projection?.residentMemorySnapshot(context);
-        const residentCount = residentMemory?.ids.length ?? 0;
+        const residentCount = residentMemory
+          ? residentMemory.ids.length + residentMemory.customizedIds.length
+          : 0;
         const recallLimit = Math.min(50, 5 + residentCount);
         const maxContentChars = Math.min(20_000, 4_000 + residentCount * 400);
         const result = await publishedMemoryStore.recall(context, {
@@ -2685,6 +2728,9 @@ async function startWithProvider(
                 content: item.content,
                 ...(item.confidence === undefined ? {} : { confidence: item.confidence }),
                 memoryId: item.memoryId,
+                revision: item.revision,
+                headingPath: item.headingPath,
+                sourceSpan: item.sourceSpan,
                 ...(occurredAt ? { occurredAt: occurredAt.slice(0, 10) } : {}),
               };
             }),
@@ -2818,20 +2864,6 @@ async function startWithProvider(
       },
     });
     let stopping: Promise<void> | undefined;
-    // Direct and Hub are separate listeners. Only a private, single-owner base Gateway
-    // can authorize use of the service host's files.
-    const hostOwner =
-      privateGatewayLocal &&
-      !dependencies.authenticate &&
-      config.accounts.length === 1 &&
-      config.accounts[0]?.manageHarnesses === true
-        ? config.accounts[0]
-        : undefined;
-    // Keep use of OpenCode credentials restricted to the configured local identity.
-    async function canUseHostHistory(scope: DataScope) {
-      if (!hostOwner || hostOwner.tenantId !== scope.tenantId) return false;
-      return (await activeLocalAccount(hostOwner)).accountId === scope.accountId;
-    }
     async function canReferenceHostFiles(request: RequestContext) {
       const { scope, principalId } = request;
       if (!hostOwner || principalId !== scope.accountId || request.delegationRef) return false;
@@ -2880,6 +2912,24 @@ async function startWithProvider(
       config.gateway.host === '127.0.0.1' ||
       config.gateway.host === 'localhost' ||
       config.gateway.host === '::1';
+    const workBuddySetup =
+      installs &&
+      createWorkBuddySetupManager({
+        discover: () => installs.discover('workbuddy'),
+        localRuntime: !!hostOwner,
+        invalidate: async () => {
+          await nativeRuntime?.runtimes.invalidateManagedCredentials('workbuddy');
+        },
+      });
+    const kimiSetup =
+      installs &&
+      createKimiSetupManager({
+        discover: () => installs.discover('kimi'),
+        localRuntime: !!hostOwner,
+        invalidate: async () => {
+          await nativeRuntime?.runtimes.invalidateManagedCredentials('kimi');
+        },
+      });
     const dshSetup =
       installs &&
       createDshSetupManager({
@@ -2910,10 +2960,10 @@ async function startWithProvider(
             ? { ...status, pendingPath: status.runningPath, runningPath: active }
             : status;
         },
-        async configureCodex(action, value) {
+        async configureCodex(action, value, pickerToken) {
           const changed =
             action === 'select'
-              ? await installs.selectCodex(value)
+              ? await installs.selectCodex(value, pickerToken)
               : await installs.updateCodex(value);
           if (changed) await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
         },
@@ -2926,12 +2976,24 @@ async function startWithProvider(
             status.installPlans = installs.installPlans();
           await Promise.all(
             kinds.map(async (kind) => {
-              const entry = await installs.discover(kind, true);
+              let entry;
+              try {
+                entry = await installs.discover(kind, true);
+              } catch (error) {
+                if (!requestedKind && kind === 'workbuddy' && error instanceof ApplicationError) {
+                  status[kind] = false;
+                  return;
+                }
+                throw error;
+              }
               if (
                 kind === 'dsh' ||
                 kind === 'claude-code' ||
                 kind === 'opencode' ||
-                kind === 'qwen-code'
+                kind === 'qwen-code' ||
+                kind === 'trae' ||
+                kind === 'workbuddy' ||
+                kind === 'kimi'
               )
                 await nativeRuntime?.runtimes.invalidateManagedEntry(
                   kind,
@@ -2944,6 +3006,14 @@ async function startWithProvider(
                 status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
               if (kind === 'qwen-code' && entry && canManage)
                 status.qwenCodeSignInCommand = qwenCodeSignInCommand(entry);
+              if (kind === 'trae' && entry && canManage) {
+                status.traeSignInCommand = traeSignInCommand(entry);
+                status.traeLoginStatus = await traeLoginStatus(entry);
+                status.traeModelStatus =
+                  status.traeLoginStatus === 'signed_in' ? await traeModelStatus(entry) : 'unknown';
+              }
+              if (kind === 'kimi' && entry && canManage)
+                status.kimiLoginCommand = kimiLoginCommand(entry);
               if (kind === 'opencode' && entry?.version && !entry.unsupportedOpenCode) {
                 status.openCodeVersion = entry.version;
                 if (openCodeTransport(entry.version) === 'acp')
@@ -2958,10 +3028,15 @@ async function startWithProvider(
         async install(kind) {
           const before = kind === 'codex' ? await installs.discover(kind) : undefined;
           const entry = await installs.install(kind);
-          if (kind === 'claude-code')
+          if (kind === 'claude-code' || kind === 'workbuddy' || kind === 'kimi')
             await nativeRuntime?.runtimes.invalidateManagedEntry(
               kind,
-              await acpEntryIdentity(entry),
+              await acpEntryIdentity(entry, { kind }),
+            );
+          else if (kind === 'trae')
+            await nativeRuntime?.runtimes.invalidateManagedEntry(
+              kind,
+              await acpEntryIdentity(entry, { kind }),
             );
           else if (
             kind === 'antigravity' ||
@@ -2999,11 +3074,25 @@ async function startWithProvider(
           },
         }),
         setupStatus: (kind, canManage) =>
-          kind === 'dsh'
-            ? dshSetup!.status(kind, canManage)
-            : keySetups[kind]!.status(kind, canManage),
-        startConfigure: () => dshSetup!.startDshConfigure(true),
-        cancelConfigure: () => dshSetup!.cancelDshConfigure(true),
+          kind === 'workbuddy'
+            ? workBuddySetup!.status()
+            : kind === 'kimi'
+              ? kimiSetup!.status(canManage)
+              : kind === 'dsh'
+                ? dshSetup!.status(kind, canManage)
+                : keySetups[kind]!.status(kind, canManage),
+        startConfigure: (kind, configureOptions) =>
+          kind === 'workbuddy'
+            ? workBuddySetup!.start()
+            : kind === 'kimi'
+              ? kimiSetup!.start(true, configureOptions?.region)
+              : dshSetup!.startDshConfigure(true),
+        cancelConfigure: (kind) =>
+          kind === 'workbuddy'
+            ? workBuddySetup!.cancel()
+            : kind === 'kimi'
+              ? kimiSetup!.cancel(true)
+              : dshSetup!.cancelDshConfigure(true),
         configureGemini: (input, kind) => keySetups[kind]!.configure(input, true),
       };
     const { sidechatTitleSettings, outputReviewModels } =
@@ -3019,6 +3108,11 @@ async function startWithProvider(
     const voiceCalls = nativeRuntime?.voiceCalls ?? standaloneVoiceCalls!;
     const scheduleService = processing?.scheduler;
     const baseGatewayDeps: import('@hi-harness/gateway').GatewayDependencies = {
+      ...(!dependencies.authenticate && {
+        deviceExecutors,
+        authenticateExecutor: async (token: string, agentId: string) =>
+          resolveExecutor(await authenticateAccountDetailed(token), agentId),
+      }),
       ...(config.gateway.tls ? { iosPush } : {}),
       testDevicePush: iosPush.test,
       ...(dependencies.storageControlToken && storageController
@@ -3248,7 +3342,10 @@ async function startWithProvider(
               ...accounts,
               async revokeDevice(owner, id) {
                 const revoked = await accounts.revokeDevice(owner, id);
-                if (revoked) await iosPush.forgetDevice(id);
+                if (revoked) {
+                  deviceExecutors.revoke(owner.scope, id);
+                  await iosPush.forgetDevice(id);
+                }
                 await remoteAccessManager?.forget(owner, id);
                 return revoked;
               },
@@ -3328,6 +3425,12 @@ async function startWithProvider(
         return {
           ...directDeps,
           iosPush,
+          async authenticateExecutor(token: string, agentId: string) {
+            const session = await (verifiedKeySession
+              ? verifiedKeySession(token)
+              : accounts.authenticateSession(token));
+            return resolveExecutor(await verifyAccountSession(session), agentId);
+          },
           async authenticate(token: string, agentId?: string) {
             const session = await (verifiedKeySession
               ? verifiedKeySession(token)
@@ -3504,6 +3607,8 @@ async function startWithProvider(
           for (const [stage, close] of [
             ['mobile_reminders', () => reminders.close()],
             ['external_login', () => externalLogin?.close()],
+            ['workbuddy_setup', () => workBuddySetup?.dispose()],
+            ['kimi_setup', () => kimiSetup?.dispose()],
             ['dsh_setup', () => dshSetup?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
             ['hub_access', () => remoteAccessManager?.close() ?? Promise.resolve()],

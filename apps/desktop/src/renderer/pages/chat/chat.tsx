@@ -6,7 +6,7 @@ import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
 import { SpeechInput } from './speech-input.js';
 import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import type { MessageKey } from '../../i18n/locale-messages.js';
-import { failureMessages } from '../../i18n/runtime-failures.js';
+import { failureMessages, workBuddyFailures } from '../../i18n/runtime-failures.js';
 import {
   appendDraftText,
   applyPrefill,
@@ -55,12 +55,13 @@ import {
 } from './attachments.js';
 import {
   ArtifactCards,
-  ArtifactPreviewPanel,
   artifactsByMessage,
-  chatPreviewKey,
+  addPreviewTab,
   type ChatPreview,
 } from './cards/artifact-cards.js';
 import type { PreparedSessionReference } from '@hi-harness/contracts';
+import { PreviewPane, type PreviewSelection } from './cards/preview-pane.js';
+import { OpenChatPreview } from './cards/preview-context.js';
 import './cards/artifacts.css';
 import './chat-layout.css';
 import {
@@ -983,10 +984,7 @@ export function ChatView({
     [panelOpen, setPanelOpen] = useState(false),
     [stopping, setStopping] = useState(false),
     [panelTab, setPanelTab] = useState<'runs' | 'schedules' | 'archive'>('runs'),
-    [previewSelection, setPreviewSelection] = useState<{
-      conversationId: string;
-      artifact: ChatPreview;
-    }>(),
+    [previewSelection, setPreviewSelection] = useState<PreviewSelection>(),
     [allRuns, setAllRuns] = useState(Boolean(embedded)),
     [visibleRunCount, setVisibleRunCount] = useState(30),
     [runId, setRunId] = useState(''),
@@ -1078,6 +1076,7 @@ export function ChatView({
     kind: string;
     model?: RuntimeModelSelection | null;
   } | null>(null);
+  const [dismissedKimiAuthKey, setDismissedKimiAuthKey] = useState<string>();
   const queuedExecution = useRef<
     | {
         patch: ExecutionSelectionPatch;
@@ -1925,7 +1924,6 @@ export function ChatView({
       ? previewSelection.artifact
       : undefined;
   const artifactOpener = useRef<HTMLElement | null>(null);
-  const artifactClose = useRef<HTMLButtonElement>(null);
   const stopRequested = useRef(false);
   useEffect(() => {
     if (!archiveRequest) return;
@@ -1976,8 +1974,11 @@ export function ChatView({
       if (!conversationId) return;
       artifactOpener.current = document.activeElement as HTMLElement | null;
       setRunsOpen(false);
-      setPreviewSelection({ conversationId, artifact });
-      requestAnimationFrame(() => artifactClose.current?.focus());
+      setPreviewSelection((prev) => ({
+        conversationId,
+        artifact,
+        tabs: addPreviewTab(prev?.conversationId === conversationId ? prev.tabs : [], artifact),
+      }));
     },
     [conversationId],
   );
@@ -3292,7 +3293,7 @@ export function ChatView({
       </OverlayPresence>
     </>
   );
-  return (
+  const chatContent = (
     <section
       data-hh-retain={
         initialDraft ||
@@ -3832,9 +3833,15 @@ export function ChatView({
             <div className="runtime-progress" role="status">
               <strong>
                 {chat.failureReason
-                  ? Object.hasOwn(failureMessages, chat.failureReason)
-                    ? t(failureMessages[chat.failureReason])
-                    : undefined
+                  ? chat.failureReason === 'model_authorization_failed' && chat.kind === 'kimi'
+                    ? t('desktop.chat.kimiAuthorization')
+                    : Object.hasOwn(failureMessages, chat.failureReason)
+                      ? t(
+                          (chat.kind === 'workbuddy'
+                            ? workBuddyFailures[chat.failureReason]
+                            : undefined) ?? failureMessages[chat.failureReason],
+                        )
+                      : undefined
                   : chat.status === 'failed'
                     ? t('desktop.chat.runFailedHint')
                     : t('desktop.chat.incompleteOutcome')}
@@ -3845,6 +3852,21 @@ export function ChatView({
                   {t('desktop.chat.viewRunDetails')}
                 </button>
               )}
+              {chat.status === 'failed' &&
+                chat.failureReason === 'model_authorization_failed' &&
+                chat.kind === 'kimi' &&
+                dismissedKimiAuthKey !== (chat.runId ?? chat.conversationId) && (
+                  <FeedbackToast
+                    blocking
+                    action={{
+                      children: t('desktop.chat.openRuntimeSettings'),
+                      onPress: () => onOpenSettings('runtime'),
+                    }}
+                    onDismiss={() => setDismissedKimiAuthKey(chat.runId ?? chat.conversationId)}
+                  >
+                    {t('desktop.chat.kimiAuthorization')}
+                  </FeedbackToast>
+                )}
             </div>
           )}
         {purpose !== 'main' && failedTools > 0 && chat?.runId && chat.status !== 'failed' && (
@@ -4080,9 +4102,16 @@ export function ChatView({
                 <Icon name="plus" />
               </button>
               {chat &&
-                (['codex', 'pi', 'claude-code', 'antigravity', 'gemini', 'qwen-code'].includes(
-                  chat.kind,
-                ) ||
+                ([
+                  'codex',
+                  'pi',
+                  'claude-code',
+                  'antigravity',
+                  'gemini',
+                  'qwen-code',
+                  'trae',
+                  'workbuddy',
+                ].includes(chat.kind) ||
                   (chat.kind === 'opencode' && !!chat.permission)) && (
                   <PermissionMenu
                     label={t('desktop.chat.permission', {
@@ -4101,7 +4130,7 @@ export function ChatView({
                     onOpen={() => setFullConfirm(false)}
                   >
                     {(close) =>
-                      (chat.kind === 'pi' || chat.kind === 'opencode'
+                      (chat.kind === 'pi' || chat.kind === 'opencode' || chat.kind === 'trae'
                         ? (['ask', 'full'] as const)
                         : (['ask', 'auto', 'full'] as const)
                       ).map((level) => (
@@ -4209,36 +4238,12 @@ export function ChatView({
           </form>
         </div>
       </div>
-      {selectedArtifact && chat && (
-        <aside
-          className="chat-artifact-panel"
-          aria-label={t('desktop.chat.artifactPreview')}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && !event.defaultPrevented) {
-              event.preventDefault();
-              closeArtifact();
-            }
-          }}
-        >
-          <header className="chat-artifact-header">
-            <Icon name={'webUrl' in selectedArtifact ? 'globe' : 'file'} />
-            <strong data-ui-tooltip={selectedArtifact.title}>{selectedArtifact.title}</strong>
-            <button
-              ref={artifactClose}
-              type="button"
-              className="icon-button"
-              aria-label={t('desktop.chat.closeArtifactPreview')}
-              onClick={closeArtifact}
-            >
-              <Icon name="close" />
-            </button>
-          </header>
-          <ArtifactPreviewPanel
-            key={chat.conversationId + ':' + chatPreviewKey(selectedArtifact)}
-            conversationId={chat.conversationId}
-            artifact={selectedArtifact}
-          />
-        </aside>
+      {selectedArtifact && previewSelection && chat && (
+        <PreviewPane
+          selection={previewSelection}
+          onChange={setPreviewSelection}
+          onClose={closeArtifact}
+        />
       )}
       <OverlayPresence>
         {profilePopup && !hidden && (
@@ -4265,4 +4270,5 @@ export function ChatView({
       {!profilePopup && executionDetails}
     </section>
   );
+  return <OpenChatPreview.Provider value={openArtifact}>{chatContent}</OpenChatPreview.Provider>;
 }

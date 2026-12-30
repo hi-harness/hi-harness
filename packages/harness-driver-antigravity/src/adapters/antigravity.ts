@@ -4,7 +4,8 @@ import {
   extractAcpModels,
   fetchGeminiApiModels,
   findAcpModelConfig,
-  type AcpClient,
+  AcpClient,
+  type AcpConnection,
   type AcpInitializeResult,
   type AcpModeInfo,
   type AcpSessionResult,
@@ -12,6 +13,11 @@ import {
 } from '@hi-harness/harness-adapter/driver-acp';
 import type { RunFailureReason, Snapshot, TokenUsage } from '@hi-harness/harness-adapter/driver';
 import type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
+import {
+  networkFailure,
+  missingPlanModel,
+  isStaleModelError,
+} from './antigravity-executor-error.js';
 import { observeSubagents } from './antigravity-hooks.js';
 import { AntigravityKeySettings } from './antigravity-settings.js';
 export type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
@@ -53,6 +59,17 @@ export class AntigravityDriver extends AcpSessionDriver {
     return args;
   }
 
+  protected override readonly modelStartupDiagnostic = missingPlanModel;
+  protected override readonly terminalFailure = networkFailure;
+
+  protected override isStaleModelError(error: unknown, requested: string): boolean {
+    return error instanceof AcpRpcError && isStaleModelError(error.message, requested);
+  }
+
+  prepareRun(nativeId: string): Promise<void> {
+    return this.prepareModelRecovery(nativeId);
+  }
+
   protected override mapFailureReason(error: unknown): RunFailureReason {
     const reason = super.mapFailureReason(error);
     if (reason !== 'runtime_failed') return reason;
@@ -69,7 +86,8 @@ export class AntigravityDriver extends AcpSessionDriver {
     const run = session?.run;
     return (root: string) => {
       if (!session || !run || session.run !== run || this.sessions.get(root) !== session) return;
-      if (client?.alive && !session.quarantined && !run.finished && !run.cancelled) run.activity();
+      if (client?.alive && !session.quarantined && !run.finished && !run.cancelled)
+        run.childActivity();
     };
   }
 
@@ -84,7 +102,7 @@ export class AntigravityDriver extends AcpSessionDriver {
         ? await observeSubagents(options.cwd, () => this.childActivity(client))
         : undefined;
     try {
-      const started = await super.launchClient({
+      const started = await AcpClient.start({
         ...options,
         ...(settings && { args: settings.args }),
         ...(observer && { env: { ...options.env, ...observer.env } }),
@@ -135,7 +153,7 @@ export class AntigravityDriver extends AcpSessionDriver {
   }
 
   protected override async applySessionMode(
-    client: AcpClient,
+    client: AcpConnection,
     nativeId: string,
     permission: Snapshot['permission'],
     availableModes?: readonly AcpModeInfo[],
@@ -159,7 +177,7 @@ export class AntigravityDriver extends AcpSessionDriver {
   protected override async resolveDiscoveredModels(
     created: AcpSessionResult,
     env: NodeJS.ProcessEnv,
-    client: AcpClient,
+    client: AcpConnection,
   ) {
     const models = extractAcpModels(created);
     const { models: catalog, cacheable } = await fetchGeminiApiModels(
