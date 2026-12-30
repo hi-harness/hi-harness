@@ -1,6 +1,8 @@
 import type { EventTarget } from '@hi-harness/contracts';
 import type {
   ConversationRun,
+  DeviceGrantSource,
+  DevicePlatform,
   DiagnosticRange,
   RequestContext,
   EventRecord,
@@ -65,11 +67,27 @@ export interface StoredAccount {
   externalSubject?: string | null;
   createdAt: string;
 }
+export interface StoredDeviceGrant {
+  deviceId: string;
+  tenantId: string;
+  accountId: string;
+  platform: DevicePlatform;
+  deviceName: string;
+  grantSource: DeviceGrantSource;
+  createdAt: string;
+  lastSeenAt: string;
+  revokedAt: string | null;
+}
 export interface StoredLoginSession {
   tokenHash: string;
   tenantId: string;
   accountId: string;
   expiresAt: string;
+  deviceId?: string | null;
+}
+export interface StoredSessionLookup {
+  account: StoredAccount;
+  device: StoredDeviceGrant | null;
 }
 export interface AccountStore {
   currentGuestId(tenantId: string): Promise<string>;
@@ -98,6 +116,12 @@ export interface AccountStore {
     now: string,
     passwordHash: string | null,
   ): Promise<boolean>;
+  createDeviceSession(input: {
+    grant: Omit<StoredDeviceGrant, 'deviceId' | 'revokedAt'> & { deviceId?: string };
+    session: Omit<StoredLoginSession, 'deviceId'>;
+    now: string;
+    expectedPasswordHash?: string | null;
+  }): Promise<StoredDeviceGrant | null>;
   changePassword(input: {
     expectedPasswordHash: string;
     passwordHash: string;
@@ -105,7 +129,26 @@ export interface AccountStore {
     now: string;
   }): Promise<boolean>;
   session(tokenHash: string, now: string): Promise<StoredAccount | null>;
+  sessionWithDevice(tokenHash: string, now: string): Promise<StoredSessionLookup | null>;
   revokeSession(tokenHash: string): Promise<void>;
+  listDeviceGrants(tenantId: string, accountId: string): Promise<StoredDeviceGrant[]>;
+  getDeviceGrant(
+    tenantId: string,
+    accountId: string,
+    deviceId: string,
+  ): Promise<StoredDeviceGrant | null>;
+  touchDeviceGrant(
+    tenantId: string,
+    accountId: string,
+    deviceId: string,
+    lastSeenAt: string,
+  ): Promise<void>;
+  revokeDeviceGrant(
+    tenantId: string,
+    accountId: string,
+    deviceId: string,
+    revokedAt: string,
+  ): Promise<boolean>;
 }
 export interface StoredRecord<T> {
   id: string;
@@ -137,7 +180,11 @@ export type ConversationRowQuery =
   | {
       kind: 'views';
       main?: boolean;
-      recentSidechats?: { before?: { createdAt: string; id: string }; onlyId?: string };
+      recentSidechats?: {
+        before?: { createdAt: string; id: string };
+        onlyId?: string;
+        archived?: boolean;
+      };
       goalId?: string;
       history?: { nativeSessionId: string; profileId: string };
       limit?: number;
@@ -159,6 +206,8 @@ export type ConversationRowQuery =
       human?: boolean;
       latestHumanAt?: boolean;
       eventDecision?: boolean;
+      outputReview?: boolean;
+      excludeTranscriptOnly?: boolean;
       cardResponses?: boolean;
       cardResponseRunIds?: readonly string[];
       from?: string;
@@ -171,6 +220,8 @@ export type ConversationRowQuery =
       conversationId?: string;
       unfinished?: boolean;
       nonterminal?: boolean;
+      /** Unknown executions, including settled turns with an unconfirmed run. */
+      unresolvedOutcome?: boolean;
       /** Work that can exclude triggers or runs from the current turn's reconstructed history. */
       historyExceptionsAfter?: string;
       latest?: boolean;
@@ -178,6 +229,7 @@ export type ConversationRowQuery =
       messageIds?: readonly string[];
       runIds?: readonly string[];
       clientMessageId?: string;
+      schedule?: { id: string; before?: string };
       /** Include matching message/run IDs, nonterminal turns and the conversation's latest turn. */
       windowMessageIds?: readonly string[];
       from?: string;
@@ -203,9 +255,17 @@ export type OutputIndexQuery =
   | { kind: 'children'; parent: string; after: string }
   | { kind: 'history'; item: string }
   | { kind: 'attention' }
+  | { kind: 'pendingText' }
+  | { kind: 'textByRun'; runIds: readonly string[] }
   | { kind: 'resume'; after: string };
 
 export interface StorageTransaction {
+  /** Ownership-only keys for channel cleanup. Interceptors still govern each delete. */
+  channelGroupIds(
+    collection: 'channel_checkpoints' | 'channel_sync',
+    principalId: string,
+    connectionId: string,
+  ): AsyncIterable<string>;
   /** Runtime queue projections: no event or frozen delivery body is loaded. */
   eventInboxTargets(query: PageQuery): Promise<Page<{ key: string; target: EventTarget }>>;
   eventInboxPage(
@@ -327,9 +387,16 @@ export interface CreateStoredGoalInput {
 export type { StringListEdit } from '@hi-harness/contracts';
 
 export interface UpdateStoredGoalInput {
+  /** Set by the agent tool, never by a model argument. */
+  requireCompletionEvidence?: true;
   goalId: string;
   expectedRevision: number;
-  patch: GoalPatch;
+  patch: Omit<GoalPatch, 'rules'> & {
+    /** A revision-checked form can replace the whole list in one transaction. */
+    rules?: NonNullable<GoalPatch['rules']> | { set: readonly string[] };
+  };
+  /** Latest report observed by the host before file verification. Null means no report. */
+  checkedReport?: string | null;
 }
 
 export type GoalUpdateResult =
@@ -337,7 +404,10 @@ export type GoalUpdateResult =
   | { status: 'not_found' }
   | { status: 'conflict' }
   /** 状态流转不允许，例如从终态改回 active。 */
-  | { status: 'invalid_transition' }
+  | {
+      status: 'invalid_transition';
+      reason?: 'unfinished_tasks' | 'update_required' | 'definition_changed';
+    }
   | InvalidItemNumber;
 
 export interface ListStoredGoalsQuery {
@@ -377,7 +447,54 @@ export interface GoalStore {
   getSession(scope: GoalStorageScope, goalId: string): Promise<GoalSession | null>;
 }
 
+export const HUMAN_TASK_NOTICES_COLLECTION = 'human-task-notices';
+export const HUMAN_TASK_NOTICES_PENDING_COLLECTION = 'human-task-notices-pending';
+export const HUMAN_TASK_CREATION_RECEIPTS_COLLECTION = 'human-task-creation-receipts';
+
+export interface PendingHumanTaskNoticeInput {
+  principalId: string;
+  conversationId: string;
+  text: string;
+}
+
+export interface HumanTaskNoticeRecord {
+  taskId: string;
+  principalId: string;
+  conversationId: string;
+  messageKey: string;
+  sourceRef: string;
+  text: string;
+  status: 'pending' | 'delivered';
+  createdAt: string;
+  deliveredAt?: string;
+  messageId?: string;
+}
+
+export interface PendingHumanTaskNoticeMarker {
+  taskId: string;
+  principalId: string;
+  createdAt: string;
+}
+
+export interface HumanTaskCreationReceiptInput {
+  principalId: string;
+  conversationId: string;
+  runId: string;
+}
+
+export interface HumanTaskCreationReceipt {
+  taskId: string;
+  principalId: string;
+  conversationId: string;
+  runId: string;
+  createdAt: string;
+  noticeRequestId?: string;
+  claimedAt?: string;
+}
+
 export interface CreateStoredTaskInput {
+  /** Trusted tool invocation identity. Omit for independent manual creates. */
+  operationId?: string;
   /** 归属二选一，由宿主按调用来源绑定；Agent 不指定。 */
   owner: TaskOwner;
   /** 省略时按 agent 处理：已有调用都是 Agent 推进的待办。 */
@@ -390,6 +507,10 @@ export interface CreateStoredTaskInput {
   checkAt?: string | null;
   /** ISO 8601 带偏移；省略或 null 表示没有硬死线。 */
   dueAt?: string | null;
+  /** Host-prepared Main notice intent persisted atomically with Goal background human task creation. */
+  pendingNotice?: PendingHumanTaskNoticeInput;
+  /** Host-verified creation receipt persisted atomically with Main human task creation. */
+  creationReceipt?: HumanTaskCreationReceiptInput;
 }
 export interface ListStoredTasksQuery extends PageQuery {
   needsMe?: boolean;
@@ -415,7 +536,8 @@ type InvalidItemNumber = { status: 'invalid_item_number' };
 /** 依赖须是同一 Goal 内的其他任务，且不能成环。 */
 type InvalidDependency = { status: 'invalid_dependency' };
 export type TaskCreateResult =
-  | { status: 'created'; task: Task }
+  | { status: 'created'; task: Task; replayed?: true }
+  | { status: 'conflict' }
   | { status: 'not_found' }
   | InvalidDependency;
 export type TaskEditResult =
@@ -476,6 +598,11 @@ export interface TaskStore {
     | { status: 'saved'; receipt: import('@hi-harness/contracts').TaskConfirmationReceipt }
     | { status: 'not_found' | 'conflict' | 'invalid_transition' | 'invalid_input' }
   >;
+  getConfirmationReceipt(
+    scope: GoalStorageScope,
+    confirmationId: string,
+    principalId: string,
+  ): Promise<import('@hi-harness/contracts').TaskConfirmationReceipt | null>;
   pendingConfirmations(
     scope: GoalStorageScope,
     principalId: string,
@@ -545,6 +672,8 @@ export interface ProgressRecordWithMeta {
   taskTitle?: string;
 }
 export interface FeedProgressV2Query {
+  /** Limit history and incremental updates to this goal in the caller's scope. */
+  goalId?: string;
   cursor?: string;
   /** Local IANA time zone. Invalid values fall back to UTC. */
   timezone?: string;
@@ -556,6 +685,8 @@ export interface FeedProgressV2Query {
   afterSeq?: number;
 }
 export interface FeedProgressV2Result {
+  /** All matching reports in the first goal-scoped history snapshot, before pagination. */
+  totalCount?: number;
   items: ProgressRecordWithMeta[];
   nextCursor?: string;
   latestSeq: number;

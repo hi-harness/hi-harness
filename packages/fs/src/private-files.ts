@@ -15,7 +15,7 @@ import {
 } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import lockfile from 'proper-lockfile';
 import { readLocalFileChunks } from './private-stream.js';
 import { openRegular } from './open-regular.js';
@@ -23,6 +23,7 @@ import { constants } from 'node:fs';
 import {
   fileRevision,
   localFileRevision,
+  isInvalidConfigContentError,
   readLocalConfigText,
   resolveCanonicalPath,
 } from './local.js';
@@ -43,6 +44,19 @@ export async function ensurePrivateDirectory(directory: string): Promise<void> {
   )
     throw Error('unsafe_private_directory');
 }
+export async function writeReadOnlySnapshot(directory: string, text: string) {
+  await ensurePrivateDirectory(directory);
+  const path = join(directory, randomUUID() + '.txt');
+  const file = await open(path, 'wx', 0o400);
+  try {
+    await file.writeFile(text);
+    if (process.platform === 'win32') await file.chmod(0o400);
+  } finally {
+    await file.close();
+  }
+  return path;
+}
+
 export async function writePrivateExecutable(path: string, contents: string): Promise<void> {
   await writePrivateTextFile(path, contents);
   if (process.platform !== 'win32') await chmod(path, 0o700);
@@ -163,12 +177,18 @@ export async function publishPrivateTextSnapshot(
 export async function updatePrivateTextFile(
   path: string,
   update: (current: string | undefined) => string | Promise<string>,
-  maxBytes?: number,
+  options: number | { maxBytes?: number; resetInvalidContent?: boolean } = {},
 ): Promise<void> {
+  const { maxBytes, resetInvalidContent } =
+    typeof options === 'number' ? { maxBytes: options } : options;
   await withPrivateFileLock(path, async () => {
     const current = await readLocalConfigText(path, {
       optional: true,
       ...(maxBytes === undefined ? {} : { maxBytes }),
+    }).catch((error: unknown) => {
+      // An explicit reset can replace invalid UTF-8 or an oversized regular file under this lock.
+      if (resetInvalidContent && isInvalidConfigContentError(error)) return undefined;
+      throw error;
     });
     const next = await update(current);
     if (next !== current) await writePrivateTextFile(path, next);
@@ -243,10 +263,13 @@ async function withPrivateFileLock<T>(path: string, work: () => Promise<T>): Pro
   }
 }
 
-/** Create a private directory (and missing parents) with mode 0700. */
-export async function createPrivateDirectory(directory: string): Promise<void> {
+/** Exclusive creation requires an existing parent and refuses any existing directory, file or link. */
+export async function createPrivateDirectory(
+  directory: string,
+  options: { exclusive?: boolean } = {},
+): Promise<void> {
   if (!isAbsolute(directory)) throw new Error('Private directory path must be absolute');
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await mkdir(directory, { recursive: !options.exclusive, mode: 0o700 });
 }
 
 export const DIRECTORY_MIGRATION_LOCK_PREFIX = '.migrate-lock-';
@@ -446,6 +469,8 @@ async function acquireKernelExclusiveLock(
 
   let db: DatabaseSync | null = null;
   try {
+    // Native plugins also import this package in hosts without node:sqlite.
+    const { DatabaseSync } = await import('node:sqlite');
     const existingJsonStat = await pathLstatOptional(lockPath);
     if (existingJsonStat && (existingJsonStat.isSymbolicLink() || !existingJsonStat.isFile())) {
       throw createBusyError();
@@ -510,6 +535,7 @@ async function acquireKernelExclusiveLock(
  * an inode locked by our own process on POSIX.
  */
 async function isKernelLockHeldByOtherProcess(lockPath: string): Promise<boolean | null> {
+  const { DatabaseSync } = await import('node:sqlite');
   const dbPath = kernelLockSqlitePath(lockPath);
   const stat = await pathLstatOptional(dbPath);
   if (!stat) return null;

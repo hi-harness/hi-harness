@@ -1,0 +1,25 @@
+{
+  "id": "goals.main",
+  "revision": 1,
+  "suites": ["goals", "live"],
+  "scope": "e2e",
+  "adapter": "main-goal",
+  "environment": "./environment.json",
+  "dataset": {
+    "id": "goals.main",
+    "revision": 1,
+    "inputs": "./inputs.jsonl",
+    "labels": "./labels.jsonl"
+  },
+  "grader": {
+    "ref": "main-goal",
+    "revision": 1,
+    "params": {
+      "title": "R-42 release review"
+    }
+  },
+  "window": {
+    "deadlineMs": 120000,
+    "observeUntilMs": 120000
+  }
+}

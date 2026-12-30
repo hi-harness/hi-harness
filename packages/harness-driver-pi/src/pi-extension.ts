@@ -20,6 +20,7 @@ export interface Bootstrap {
     directory: string;
     id?: string;
     read?: boolean;
+    forkCwd?: string;
   };
 }
 
@@ -50,7 +51,10 @@ export function nativeHistoryPages(cwd: string, canonical: string, directory: st
     const stamp = await version(file);
     const manager = SessionManager.open(file, directory);
     if (manager.getSessionId() !== id) throw new Error('Pi native session identity changed');
-    previous = { id, file, version: stamp, read: transcript(manager, id) };
+    // The history header must agree with the directory configured by the host.
+    const recorded = manager.getHeader()?.cwd;
+    const root = recorded === cwd || recorded === canonical ? recorded : undefined;
+    previous = { id, file, version: stamp, read: transcript(manager, id, root) };
     return previous.read(cursor, limit);
   };
 }
@@ -71,7 +75,9 @@ export default async function extension(pi: ExtensionAPI) {
     if (!response.ok) throw new Error(String(await response.json()));
     return (await response.json()) as T;
   }
-  const initialized = await call<{ token: string; configuration: Bootstrap }>('bootstrap');
+  const initialized = await call<{ token: string; configuration: Bootstrap }>('bootstrap', {
+    sessionFork: typeof SessionManager.prototype.createBranchedSession === 'function',
+  });
   token = initialized.token;
   const boot = initialized.configuration;
   if (boot.history) {
@@ -132,7 +138,28 @@ export default async function extension(pi: ExtensionAPI) {
       }
       const manager = SessionManager.open(file, directory);
       if (manager.getSessionId() !== id) throw new Error('Pi native session identity changed');
-      await call('history', { file, cwd: manager.getCwd() });
+      const { forkCwd } = boot.history;
+      if (forkCwd !== undefined) {
+        // Pi's clone operation uses a separate SessionManager at the active leaf.
+        // Never switch the session owned by the source writer.
+        try {
+          if ((await realpath(manager.getCwd())) !== (await realpath(forkCwd)))
+            throw new Error('Pi session working directory changed');
+          const leaf = manager.getLeafId();
+          if (!leaf) throw new Error('Cannot fork an empty Pi session');
+          const branch = manager.createBranchedSession(leaf);
+          if (!branch || branch === file || manager.getSessionId() === id)
+            throw new Error('Pi did not create an independent session');
+          await stat(branch);
+          await call('history', {
+            file: branch,
+            cwd: manager.getCwd(),
+            id: manager.getSessionId(),
+          });
+        } catch (error) {
+          await call('historyError', error instanceof Error ? error.message : 'Pi fork failed');
+        }
+      } else await call('history', { file, cwd: manager.getCwd(), id });
     }
   }
   for (const model of boot.models) {
@@ -154,7 +181,7 @@ export default async function extension(pi: ExtensionAPI) {
           id: model.id,
           name: model.name ?? model.id,
           reasoning: model.reasoning ?? false,
-          input: ['text'],
+          input: ['text', 'image'],
           ...(Object.keys(compat).length > 0 ? { compat } : {}),
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           contextWindow: model.contextWindow ?? 131072,

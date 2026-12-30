@@ -1,5 +1,12 @@
+import { useVisibleReceipts } from '../../host/use-visible-receipts.js';
+import { useBackdropDismiss } from '../../ui/use-backdrop-dismiss.js';
+import { UiTooltip } from '../../ui/ui-tooltip.js';
+import type { NavigationIntentGuard } from './conversation-search.js';
+import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
 import { SpeechInput } from './speech-input.js';
+import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import type { MessageKey } from '../../i18n/locale-messages.js';
+import { failureMessages, workBuddyFailures } from '../../i18n/runtime-failures.js';
 import {
   appendDraftText,
   applyPrefill,
@@ -25,22 +32,36 @@ import type { PluginUiView, ChatExtensionLabel, GoalSummary } from '@hi-harness/
 import type { ComponentProps } from 'react';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel, LoadingSpinner } from '../../ui/loading.js';
+import { GoalRunEntry } from '../goals/goal-run-entry.js';
 import { GoalStatusChip } from '../goals/goal-status-chip.js';
 import { Chip } from '@heroui/react/chip';
 import './attachments.css';
-import { RunProgressBubble } from './run-progress-bubble.js';
-import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
-import { toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
 import {
-  ChatImage,
+  ManagedSidechatRunSummary,
+  PendingSidechatRun,
+  SidechatDrilldownLinks,
+} from './sidechat-run-summary.js';
+import { projectMonogram, projectTone } from './project-picker.js';
+import { currentRunProgress, runToolLabel } from './run-progress.js';
+import { toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
+import type { ChatFileSource } from '../../host/native-channels.js';
+import { AttachmentDrafts } from './attachment-drafts.js';
+import {
   attachmentMarkdown,
   chooseChatFiles,
   attachmentRequest,
   savePastedFiles,
   type Attachment,
 } from './attachments.js';
-import { ArtifactCards, ArtifactPreviewPanel, artifactsByMessage } from './cards/artifact-cards.js';
-import type { ConversationArtifact, PreparedSessionReference } from '@hi-harness/contracts';
+import {
+  ArtifactCards,
+  artifactsByMessage,
+  addPreviewTab,
+  type ChatPreview,
+} from './cards/artifact-cards.js';
+import type { PreparedSessionReference } from '@hi-harness/contracts';
+import { PreviewPane, type PreviewSelection } from './cards/preview-pane.js';
+import { OpenChatPreview } from './cards/preview-context.js';
 import './cards/artifacts.css';
 import './chat-layout.css';
 import {
@@ -56,6 +77,7 @@ import { RecalledMemories } from './recalled-memories.js';
 import type { MessageQuoteInput, MessageQuote } from '@hi-harness/contracts';
 import { desktopIdentity } from '../../host/account-client.js';
 import {
+  stripSidechatSystemText,
   canQuoteMessage,
   computerUseApprovalDetails,
   genericFormTemplateId,
@@ -78,28 +100,36 @@ import {
 } from 'react';
 import { client } from '../../host/chat-client.js';
 
+import { readChatProfiles, resolveChatProfiles } from './chat-profiles.js';
 import {
+  canUseModelSelection,
   currentModelChoice,
   modelKey,
+  modelSelectionKey,
   modelSourceLabel,
   runtimeModelChoices,
 } from '../models/model-catalog.js';
 
 import { ChatMessages, type ChatMessagesHandle } from './chat-messages.js';
 import {
+  assistantRepliesByRun,
   chatNavigationTurns,
+  retainOpeningPage,
+  type SeenMessage,
   chatTimeline,
+  mergeSubmissions,
+  type SubmittedMessage,
+  sidechatRunPresentation,
   sidechatDisplayTitle,
   latestAssistantReply,
   sidechatDisplayMessages,
-  stripSidechatSystemText,
 } from './chat-timeline.js';
+import { ChatSubmissions } from './chat-submissions.js';
 import type { ChatSubscription, SyncState } from '@hi-harness/client-sdk';
 import type {
   AttentionItem,
   ChatMessage,
   ChatProfile,
-  RuntimeModel,
   RuntimeModelSelection,
   RuntimePermission,
   ChatSnapshot,
@@ -107,11 +137,11 @@ import type {
   ConversationRunStatus,
   ConversationRunSummary,
   MessageContent,
-  RuntimeFailureReason,
 } from '@hi-harness/contracts';
 import { createPortal } from 'react-dom';
-import { ModelPicker } from '../models/model-picker.js';
-import { harnessLabels, type RuntimeSelection } from '../harnesses/harness-settings.js';
+import { ModelPicker, type ExecutionSelectionPatch } from '../models/model-picker.js';
+import { PermissionMenu } from './permission-menu.js';
+import type { RuntimeSelection } from '../harnesses/harness-settings.js';
 import { RuntimeConversationModels } from '../models/model-settings.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { SettingsDetailContext, Drawer, Icon, IconButton } from '../../ui/components.js';
@@ -123,7 +153,9 @@ import { Tabs } from '@heroui/react/tabs';
 import { UserQuestionFlow } from './user-question-flow.js';
 import { steeringStatus } from './steering.js';
 import { ResourceApprovalDetails } from './cards/resource-approval.js';
-import { PermissionMenu } from './permission-menu.js';
+import { useRuntimeCatalogs } from '../models/use-runtime-catalogs.js';
+import { useModelFavorites } from '../models/model-favorites.js';
+import { checkCodexHealth, checkRuntimeReady } from '../harnesses/runtime-readiness.js';
 
 /** Switching Runtime settings normally takes a second or two; past this the spinner must give way. */
 const switchLimitMs = 15_000;
@@ -193,37 +225,15 @@ const permissionLabels = {
     hint: 'desktop.chat.fullAccessHint',
   },
 } as const;
-const labels = {
-  queued: 'desktop.chat.waiting',
-  starting: 'desktop.chat.preparing',
-  running: 'desktop.chat.processing',
-  awaiting_approval: 'desktop.chat.waitingApproval',
-  succeeded: 'desktop.chat.finished',
-  failed: 'desktop.chat.runFailed',
-  cancelled: 'desktop.chat.stopped',
-  unknown_outcome: 'desktop.chat.incompleteOutcome',
+const antigravityPermissionLabels = {
+  ask: { ...permissionLabels.ask, hint: 'desktop.chat.antigravityAskHint' },
+  auto: {
+    ...permissionLabels.auto,
+    name: 'desktop.chat.antigravityAcceptEdits',
+    hint: 'desktop.chat.antigravityAcceptEditsHint',
+  },
+  full: { ...permissionLabels.full, hint: 'desktop.chat.antigravityFullHint' },
 } as const;
-const failureMessages: Record<RuntimeFailureReason, MessageKey> = {
-  model_quota_exhausted: 'desktop.chat.quota',
-  model_authorization_failed: 'desktop.chat.authorization',
-  model_rate_limited: 'desktop.chat.rateLimit',
-  model_tools_require_responses: 'desktop.chat.modelToolsRequireResponses',
-  model_tool_regex_unsupported: 'desktop.chat.modelToolRegexUnsupported',
-  model_tool_schema_invalid: 'desktop.chat.modelToolSchemaInvalid',
-  model_request_rejected: 'desktop.chat.modelRequestRejected',
-  model_context_exceeded: 'desktop.chat.contextLength',
-  model_service_unavailable: 'desktop.chat.modelUnavailable',
-  runtime_preparation_failed: 'desktop.chat.preparationFailed',
-  background_start_expired: 'desktop.chat.deadlineMissed',
-  runtime_session_busy: 'desktop.chat.codexBusy',
-  runtime_rejected: 'desktop.chat.runtimeRejected',
-  runtime_session_validation_unavailable: 'desktop.chat.sessionScopeUnconfirmed',
-  runtime_failed: 'desktop.chat.runtimeFailed',
-  runtime_timeout: 'desktop.chat.runtimeTimeout',
-  runtime_wake_interrupted: 'desktop.chat.incompleteOutcome',
-  runtime_connection_lost: 'desktop.chat.incompleteOutcome',
-  image_input_unsupported: 'desktop.chat.imageInputUnsupported',
-};
 const deliveryErrors: Record<string, MessageKey> = {
   invalid_request: 'desktop.chat.invalidMessage',
   too_large: 'desktop.chat.messageTooLarge',
@@ -232,12 +242,6 @@ const deliveryErrors: Record<string, MessageKey> = {
   not_found: 'desktop.chat.chatMissing',
   conflict: 'desktop.chat.sendConflict',
   rate_limited: 'desktop.chat.sendRateLimited',
-};
-type SubmittedMessage = {
-  conversationId: string;
-  clientMessageId: string;
-  message: ChatMessage;
-  status?: string;
 };
 const active = (
   chat?: ChatSnapshot,
@@ -269,7 +273,7 @@ const runStatus: Record<ConversationRunStatus, { text: MessageKey; tone: string 
     tone: 'grey',
   },
   unknown_outcome: {
-    text: 'desktop.chat.unconfirmed',
+    text: 'desktop.chat.incompleteOutcome',
     tone: 'grey',
   },
 };
@@ -514,6 +518,7 @@ export function RunModal({
   const settings = useContext(SettingsDetailContext);
   const displayText = hideSidechatSystemText ? stripSidechatSystemText : (text: string) => text;
   const dialog = useRef<HTMLDialogElement>(null);
+  const backdrop = useBackdropDismiss(onClose);
   const st = runStatus[run.status];
   const active = ['starting', 'running', 'awaiting_approval'].includes(run.status);
   const steps = buildSteps(run).map((step) => ({
@@ -592,23 +597,25 @@ export function RunModal({
           </strong>
           <span>
             {t('desktop.timeline.inputTokens', { value: count(run.tokenUsage.inputTokens) })}
-            {run.tokenUsage.cachedInputTokens > 0 && (
-              <small>
-                {t('desktop.timeline.cachedTokens', {
-                  value: count(run.tokenUsage.cachedInputTokens),
-                })}
-              </small>
-            )}
+            {run.tokenUsage.cachedInputTokens !== undefined &&
+              run.tokenUsage.cachedInputTokens > 0 && (
+                <small>
+                  {t('desktop.timeline.cachedTokens', {
+                    value: count(run.tokenUsage.cachedInputTokens),
+                  })}
+                </small>
+              )}
           </span>
           <span>
             {t('desktop.timeline.outputTokens', { value: count(run.tokenUsage.outputTokens) })}
-            {run.tokenUsage.reasoningOutputTokens > 0 && (
-              <small>
-                {t('desktop.timeline.reasoningTokens', {
-                  value: count(run.tokenUsage.reasoningOutputTokens),
-                })}
-              </small>
-            )}
+            {run.tokenUsage.reasoningOutputTokens !== undefined &&
+              run.tokenUsage.reasoningOutputTokens > 0 && (
+                <small>
+                  {t('desktop.timeline.reasoningTokens', {
+                    value: count(run.tokenUsage.reasoningOutputTokens),
+                  })}
+                </small>
+              )}
           </span>
         </div>
       )}
@@ -705,7 +712,13 @@ export function RunModal({
               )}
             </div>
           )}
-          {step.kind === 'text' && <MessageMarkdown text={displayText(step.text ?? '')} />}
+          {step.kind === 'text' && (
+            <MessageMarkdown
+              text={displayText(step.text ?? '')}
+              conversationId={run.conversationId}
+              runId={run.runId}
+            />
+          )}
           {step.kind === 'tool' && step.call && (
             <>
               <section className="tool-payload">
@@ -741,7 +754,11 @@ export function RunModal({
             <div className="run-step-prose">
               {failureMessage && <p className="runtime-error">{failureMessage}</p>}
               {step.final ? (
-                <MessageMarkdown text={displayText(step.text ?? '')} />
+                <MessageMarkdown
+                  text={displayText(step.text ?? '')}
+                  conversationId={run.conversationId}
+                  runId={run.runId}
+                />
               ) : (
                 <>
                   {!failureMessage && <p className="run-muted">{t(st.text)}</p>}
@@ -774,9 +791,7 @@ export function RunModal({
         event.stopPropagation();
         onClose();
       }}
-      onClick={(event) => {
-        if (event.target === dialog.current) onClose();
-      }}
+      {...backdrop}
     >
       {content}
     </dialog>
@@ -811,6 +826,8 @@ export type MainDraftRequest = DraftPrefill & {
 };
 
 const missingAssistant = Symbol('missingAssistant');
+type ChatError = string | { key: MessageKey };
+const errorText = (error: ChatError) => (typeof error === 'string' ? error : t(error.key));
 
 function NoAssistantToast({
   storageKey,
@@ -851,13 +868,19 @@ export function ChatView({
   harnessRevision,
   initialDraft,
   composerDrafts,
+  chatSubmissions,
   draftAddition,
   onDraftAdditionConsumed,
   onDraftChange,
   goal,
   onOpenGoal,
+  onOpenSidechat,
+  onOpenSidechatById,
+  navigationGuard,
   goalState,
   initialChat,
+  initialUnreadId,
+  seenMessages,
   openingMessage,
   preferCodex = false,
   openingKey,
@@ -866,12 +889,15 @@ export function ChatView({
   composerAccessory,
   hidden,
   onMessageSubmitted,
+  embedded,
   onLatestAssistantMessageChange,
   modelSettingsContainer,
   runtimeSettingsContainer,
   renderRuntimeSettings,
   modelSettingsRevision,
   attention,
+  companionDeliveryId,
+  readsPaused,
   onAttentionHandled,
   onStartupReadyChange,
   onLaunchContentReadyChange,
@@ -891,9 +917,15 @@ export function ChatView({
   harnessRevision: number;
   goal?: { goalId: string; title: string };
   onOpenGoal?(): void;
+  onOpenSidechat?(snapshot: ChatSnapshot): void;
+  onOpenSidechatById?(conversationId: string): Promise<void>;
+  navigationGuard?: NavigationIntentGuard;
   goalState?: GoalSummary['state'];
   initialChat?: ChatSnapshot;
+  initialUnreadId?: string | undefined;
+  seenMessages?: Map<string, SeenMessage>;
   composerDrafts?: ConversationDrafts;
+  chatSubmissions?: ChatSubmissions;
   initialDraft?: MainDraftRequest | undefined;
   draftAddition?: { text: string } | undefined;
   onDraftAdditionConsumed?(addition: { text: string }): void;
@@ -908,12 +940,19 @@ export function ChatView({
   composerAccessory?: ReactNode;
   hidden?: boolean;
   onMessageSubmitted?(): void;
+  embedded?: {
+    historyOpen: boolean;
+    onHistoryChange(open: boolean): void;
+    backToChat: boolean;
+  };
   onLatestAssistantMessageChange?: ((text: string) => void) | undefined;
   modelSettingsContainer?: HTMLElement | null;
   runtimeSettingsContainer?: HTMLElement | null;
   renderRuntimeSettings?(selection: RuntimeSelection): ReactNode;
   modelSettingsRevision: number;
   attention?: AttentionNavigation | undefined;
+  companionDeliveryId?: string | undefined;
+  readsPaused?: boolean;
   onAttentionHandled?(target: AttentionNavigation): void;
   onStartupReadyChange?(ready: boolean): void;
   onLaunchContentReadyChange?(ready: boolean): void;
@@ -925,16 +964,11 @@ export function ChatView({
   const [avatarReady, setAvatarReady] = useState(false);
   const [profiles, setProfiles] = useState<ChatProfile[]>([]),
     [profileId, setProfileId] = useState(initialChat?.profileId ?? ''),
-    [catalog, setCatalog] = useState<{
-      profileId: string;
-      items: RuntimeModel[];
-      error?: string;
-    }>(),
     [catalogRevision, setCatalogRevision] = useState(0),
     [chat, setChat] = useState<ChatSnapshot | undefined>(initialChat),
     [quote, setQuote] = useState<{ input: MessageQuoteInput; preview: MessageQuote }>(),
-    [error, setError] = useState(''),
-    [runtimeFailure, setRuntimeError] = useState<string | typeof missingAssistant>(''),
+    [error, setError] = useState<ChatError>(''),
+    [runtimeFailure, setRuntimeError] = useState<ChatError | typeof missingAssistant>(''),
     [showRuntimeErrorInChat, setShowRuntimeErrorInChat] = useState(true),
     [switching, setSwitching] = useState(false),
     [pendingRuntime, setPendingRuntime] = useState<ChatProfile | null>(null),
@@ -947,11 +981,11 @@ export function ChatView({
     [syncState, setSyncState] = useState<SyncState>('connecting'),
     [syncError, setSyncError] = useState(''),
     [slowProgress, setSlowProgress] = useState(false),
-    [runsOpen, setRunsOpen] = useState(false),
+    [panelOpen, setPanelOpen] = useState(false),
     [stopping, setStopping] = useState(false),
     [panelTab, setPanelTab] = useState<'runs' | 'schedules' | 'archive'>('runs'),
-    [selectedArtifact, setSelectedArtifact] = useState<ConversationArtifact>(),
-    [allRuns, setAllRuns] = useState(false),
+    [previewSelection, setPreviewSelection] = useState<PreviewSelection>(),
+    [allRuns, setAllRuns] = useState(Boolean(embedded)),
     [visibleRunCount, setVisibleRunCount] = useState(30),
     [runId, setRunId] = useState(''),
     /** Set when the opened Run belongs to another conversation, e.g. a Goal update. */
@@ -965,10 +999,14 @@ export function ChatView({
   }, [editingRuntime]);
   const unavailableKey = 'hh.missingAssistant.dismissed:' + scopeKey;
   const runtimeError =
-    runtimeFailure === missingAssistant ? t('desktop.chat.noAssistant') : runtimeFailure;
+    runtimeFailure === missingAssistant ? t('desktop.chat.noAssistant') : errorText(runtimeFailure);
+  const runsOpen = embedded?.historyOpen ?? panelOpen;
+  const setRunsOpen = embedded?.onHistoryChange ?? setPanelOpen;
   const chatError =
-    error || (showRuntimeErrorInChat && runtimeFailure !== missingAssistant ? runtimeError : '');
+    errorText(error) ||
+    (showRuntimeErrorInChat && runtimeFailure !== missingAssistant ? runtimeError : '');
   const historyKind = chat?.purpose === 'history' ? chat.kind : undefined;
+  const permissions = chat?.kind === 'antigravity' ? antigravityPermissionLabels : permissionLabels;
   const runHistoryList = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setVisibleRunCount(30);
@@ -976,33 +1014,77 @@ export function ChatView({
   }, [chat?.conversationId, allRuns]);
   const [speechActive, setSpeechActive] = useState(false);
   const sending = useRef(false);
-  const [submittedMessages, setSubmittedMessages] = useState<SubmittedMessage[]>([]);
-  const [sendPending, setSendPending] = useState(false);
+  const [preparingSend, setPreparingSend] = useState(false);
   const selectedProfile = profiles.find((profile) => profile.profileId === profileId);
-  const activeCatalog = catalog?.profileId === profileId ? catalog : undefined;
+  const identity = desktopIdentity();
+  const favorites = useModelFavorites(identity);
+  const directory = useRuntimeCatalogs(
+    client,
+    identity,
+    harnessRevision,
+    modelSettingsRevision,
+    catalogRevision,
+  );
+  // Pre-warm selectable runtime directory metadata in the background once chat loads so opening
+  // the picker never blocks on installation probing (view=selection acquires no runtime connections).
+  const directoryWarmId = !historyKind ? chat?.conversationId : undefined;
+  useEffect(() => {
+    if (!directoryWarmId) return;
+    void directory.loadSelectableProfiles();
+  }, [directoryWarmId, directory.loadSelectableProfiles]);
+  const activeCatalog = directory.catalogs.get(profileId);
+  const selectableProfiles = useMemo(() => {
+    const combined = new Map(
+      (directory.profiles ?? (selectedProfile ? [selectedProfile] : [])).map((item) => [
+        item.profileId,
+        item,
+      ]),
+    );
+    if (selectedProfile) combined.set(profileId, selectedProfile);
+    else if (chat?.kind && profileId && !combined.has(profileId))
+      combined.set(profileId, {
+        profileId,
+        kind: chat.kind,
+        hostId: '',
+        availability: 'unavailable',
+      });
+    return [...combined.values()];
+  }, [directory.profiles, profileId, selectedProfile, chat?.kind]);
   const rawModels =
     chat?.kind === 'codex' && activeCatalog?.error ? [] : (activeCatalog?.items ?? []);
   const models = runtimeModelChoices(rawModels, historyKind ?? selectedProfile?.kind ?? chat?.kind);
-  const listedModel = currentModelChoice(models, chat?.model);
+  const listedModel = currentModelChoice(models, chat?.model, chat?.kind);
   const selectedModelKey = listedModel
     ? modelKey(listedModel)
     : chat?.model
       ? modelKey(chat.model)
       : '';
   const listedSelection = Boolean(listedModel);
-  const canUseModel = Boolean(
-    active(chat) ||
-      (historyKind && historyKind !== 'pi' && historyKind !== 'codex' && !models.length) ||
-      (chat?.model &&
-        (listedModel ? listedModel.available !== false : !historyKind && chat.kind !== 'codex')),
-  );
+  const canUseModel = canUseModelSelection({
+    active: active(chat),
+    historyKind,
+    kind: chat?.kind,
+    current: chat?.model,
+    listed: listedModel,
+    modelCount: models.length,
+  });
   const chatRef = useRef<ChatSnapshot | undefined>(initialChat);
   const selectionPending = useRef(false);
-  const [optimisticModel, setOptimisticModel] = useState<{
-    key: string;
+  const [optimisticExecution, setOptimisticExecution] = useState<{
     conversationId: string;
-    profileId: string | undefined;
+    profileId: string;
+    kind: string;
+    model?: RuntimeModelSelection | null;
   } | null>(null);
+  const [dismissedKimiAuthKey, setDismissedKimiAuthKey] = useState<string>();
+  const queuedExecution = useRef<
+    | {
+        patch: ExecutionSelectionPatch;
+        reportError: (message: ChatError) => void;
+        resolve: (ok: boolean) => void;
+      }
+    | undefined
+  >(undefined);
   const viewVersion = useRef(0);
   const refreshVersion = useRef(0);
   const previousHarnessRevision = useRef(harnessRevision);
@@ -1086,6 +1168,21 @@ export function ChatView({
     drafts.set(key, { ...current, references: next });
   }
   const subscription = useRef<ChatSubscription | undefined>(undefined);
+  const [localSubmissions] = useState(() => new ChatSubmissions());
+  const submissions = chatSubmissions ?? localSubmissions;
+  const subscribeToSubmissions = useCallback(
+    (notify: () => void) =>
+      submissions.subscribe(key, (settled) => {
+        notify();
+        if (settled) subscription.current?.refresh();
+      }),
+    [submissions, key],
+  );
+  const { messages: submittedMessages, pending } = useSyncExternalStore(
+    subscribeToSubmissions,
+    () => submissions.get(key),
+  );
+  const sendPending = preparingSend || pending;
   const writerStatusId = useId();
   const goalStatusId = useId();
   const pendingInput = useRef<
@@ -1113,48 +1210,57 @@ export function ChatView({
     !chat || !chat.canSend,
     () => void chooseFilesFromMention(),
     invalidatePendingSubmit,
+    () => onOpenSettings('runtime'),
   );
   const [petGreeting, setPetGreeting] = useState(0);
   const submittedDraft = useRef('');
   const appliedAddition = useRef<typeof draftAddition>(undefined);
   chatRef.current = chat;
   const purpose = goal ? 'goal' : chat?.purpose === 'history' ? 'history' : 'main';
-  function reportSettingsError(message: string) {
+  function reportSettingsError(message: ChatError) {
     setShowRuntimeErrorInChat(false);
     setRuntimeError(message);
   }
   async function open(
     profile: string,
-    reportError: (message: string) => void,
+    reportError: (message: ChatError) => void,
     model?: RuntimeModelSelection | null,
     permission?: RuntimePermission,
     runtimeSwitch?: { target: ChatProfile; checkReady(): Promise<boolean> },
   ) {
-    if (selectionPending.current) return;
+    if (selectionPending.current || (goal && !chatRef.current)) return;
     const version = viewVersion.current;
+    const identity = desktopIdentity();
     selectionPending.current = true;
     setSwitching(true);
     if (runtimeSwitch) setPendingRuntime(runtimeSwitch.target);
     setSwitchingPermission(permission !== undefined);
     reportError('');
+    const previousProfileId = profileId;
+    if (runtimeSwitch) {
+      // Optimistically reflect target harness immediately; roll back on error.
+      setProfileId(profile);
+    }
     try {
-      if (runtimeSwitch) {
+      if (runtimeSwitch && runtimeSwitch.target.availability !== 'ready') {
         const ready = await withinSwitchLimit(runtimeSwitch.checkReady());
-        if (version !== viewVersion.current) return;
+        if (identity !== desktopIdentity() || version !== viewVersion.current) return;
         if (!ready) {
+          setProfileId(previousProfileId);
           reportError(t('desktop.chat.selectedAssistantUnavailable'));
           return;
         }
       }
-      if (runtimeSwitch?.target.kind === 'codex') {
-        const identity = desktopIdentity();
-        const healthy = await withinSwitchLimit(
-          client.harnessInstallations().then((result) => result.codex),
-        );
+      if (
+        runtimeSwitch?.target.kind === 'codex' &&
+        runtimeSwitch.target.desktopDefaultConnection &&
+        runtimeSwitch.target.availability !== 'ready'
+      ) {
+        const healthy = await withinSwitchLimit(checkCodexHealth());
         if (desktopIdentity() !== identity || version !== viewVersion.current) return;
         if (healthy === false) {
+          setProfileId(previousProfileId);
           reportError(t('desktop.chat.codexFixFirst'));
-          window.dispatchEvent(new Event('hh-codex-health-changed'));
           return;
         }
       }
@@ -1167,26 +1273,33 @@ export function ChatView({
               ...(permission !== undefined ? { permission } : {}),
             }),
           )
-        : goal
-          ? await client.goalConversation(goal.goalId, profile)
-          : await client.main(profile);
-      if (version !== viewVersion.current) return;
+        : await client.main(profile);
+      if (identity !== desktopIdentity() || version !== viewVersion.current) return;
       if (next.profileId !== profile) throw new Error('runtime_profile_mismatch');
       chatRef.current = next;
       setProfileId(next.profileId);
       setChat(next);
       localStorage.removeItem(unavailableKey);
       setRuntimeError('');
-      if (desktopMain && runtimeSwitch)
-        setProfiles([{ ...runtimeSwitch.target, availability: 'ready' }]);
+      if (runtimeSwitch && next.purpose === 'history')
+        window.dispatchEvent(new Event('hh-sidechats-changed'));
+      if (runtimeSwitch)
+        setProfiles((current) => [
+          ...current.filter((item) => item.profileId !== profile),
+          { ...runtimeSwitch.target, availability: 'ready' },
+        ]);
       return next;
     } catch (error) {
       if (version === viewVersion.current) {
-        reportError(
-          error instanceof SwitchTimeout
-            ? t('desktop.chat.switchTimedOut')
-            : t('desktop.chat.switchFailed'),
-        );
+        if (runtimeSwitch) setProfileId(previousProfileId);
+        reportError({
+          key:
+            error instanceof SwitchTimeout
+              ? 'desktop.chat.switchTimedOut'
+              : error instanceof Error && error.message === 'model_switch_busy'
+                ? 'desktop.chat.modelSwitchBusy'
+                : 'desktop.chat.switchFailed',
+        });
       }
     } finally {
       if (version === viewVersion.current) {
@@ -1204,35 +1317,23 @@ export function ChatView({
     !desktopMain ||
     profiles.some((profile) => profile.profileId === profileId && profile.availability === 'ready');
   useEffect(() => {
-    let cancelled = false;
-    if (waitingForStartupChat) return;
-    if (!selectedProfileReady || !profileId || (hidden && !modelSettingsContainer)) return;
-    const identity = desktopIdentity();
-    void client
-      .models(profileId)
-      .then((items) => ({ profileId, items }))
-      .then((next) => {
-        if (!cancelled && identity === desktopIdentity()) setCatalog(next);
-      })
-      .catch(() => {
-        if (!cancelled && identity === desktopIdentity())
-          setCatalog((previous) => ({
-            profileId,
-            items: previous?.profileId === profileId ? previous.items : [],
-            error: t('desktop.chat.modelListUnavailable'),
-          }));
-      });
-    return () => {
-      cancelled = true;
-    };
+    if (
+      waitingForStartupChat ||
+      !selectedProfileReady ||
+      !profileId ||
+      (hidden && !modelSettingsContainer)
+    )
+      return;
+    void directory.ensureCatalog(profileId);
   }, [
     profileId,
     selectedProfileReady,
     waitingForStartupChat,
-    catalogRevision,
     hidden,
     modelSettingsContainer,
     modelSettingsRevision,
+    catalogRevision,
+    directory.ensureCatalog,
   ]);
   useEffect(() => {
     if (
@@ -1250,11 +1351,16 @@ export function ChatView({
   function loadProfiles(profileId?: string) {
     const pending = profilesRequest.current;
     if (pending && pending.profileId === profileId) return pending.result;
-    const result = client.profiles(undefined, desktopMain, profileId).finally(() => {
+    const result = readChatProfiles(client, profileId).finally(() => {
       if (profilesRequest.current?.result === result) profilesRequest.current = null;
     });
     profilesRequest.current = { profileId, result };
     return result;
+  }
+  function openingPage(next: ChatSnapshot) {
+    return initialUnreadId && initialChat && historyLimit.current.limit === historyPage
+      ? retainOpeningPage(initialChat, next)
+      : next;
   }
   async function refresh() {
     const version = ++refreshVersion.current;
@@ -1266,9 +1372,16 @@ export function ChatView({
     try {
       let restored = false;
       if (chatRef.current?.purpose === 'history') {
-        const profilesResult = loadProfiles().catch(() => []);
-        const snapshot = await client.get(chatRef.current.conversationId);
-        if (!snapshot) throw new Error('native_conversation_unavailable');
+        const profilesResult = loadProfiles(chatRef.current.profileId).catch(() => []);
+        const fresh = await client.get(
+          chatRef.current.conversationId,
+          historyLimit.current.limit,
+          initialUnreadId && historyLimit.current.limit === historyPage
+            ? { paged: true }
+            : undefined,
+        );
+        if (!fresh) throw new Error('native_conversation_unavailable');
+        const snapshot = openingPage(fresh);
         if (mounted.current && version === refreshVersion.current && view === viewVersion.current) {
           chatRef.current = snapshot;
           setChat(snapshot);
@@ -1281,29 +1394,44 @@ export function ChatView({
         return;
       }
       const existing = chatRef.current;
-      const [conversation, fullDirectory] = await Promise.all([
-        profileId || existing
+      const conversation =
+        existing || (!goal && profileId)
           ? undefined
           : goal
-            ? client.goalConversationInfo(goal.goalId)
-            : client.mainConversation(),
-        desktopMain ? undefined : loadProfiles(),
-      ]);
+            ? await client.goalConversationInfo(goal.goalId)
+            : await client.mainConversation();
       if (!mounted.current || version !== refreshVersion.current || view !== viewVersion.current)
         return;
-      const selectedId = existing?.profileId || profileId || conversation?.runtimeProfileId;
-      const [items, snapshot] = await Promise.all([
-        fullDirectory ?? loadProfiles(selectedId),
+      const requestedId =
+        existing?.profileId || conversation?.runtimeProfileId || profileId || undefined;
+      const [initial, saved] = await Promise.all([
+        loadProfiles(requestedId),
         conversation?.runtimeProfileId ? client.get(conversation.conversationId) : undefined,
       ]);
+      // Before the PA has chosen a profile, read the service fallback without pinning a Goal.
+      const snapshot =
+        goal && conversation && !conversation.runtimeProfileId && initial.length
+          ? await client.get(conversation.conversationId)
+          : saved;
+      if (
+        !mounted.current ||
+        version !== refreshVersion.current ||
+        view !== viewVersion.current ||
+        selectionPending.current
+      )
+        return;
+      const { items, target, selectedId } = await resolveChatProfiles(
+        loadProfiles,
+        initial,
+        requestedId,
+        snapshot?.profileId,
+        desktopMain,
+        preferCodex,
+      );
       if (!mounted.current || version !== refreshVersion.current || view !== viewVersion.current)
         return;
       const currentProfileId = chatRef.current?.profileId;
-      if (
-        desktopMain &&
-        (selectionPending.current || (currentProfileId && currentProfileId !== selectedId))
-      )
-        return;
+      if (selectionPending.current || (currentProfileId && currentProfileId !== selectedId)) return;
       if (snapshot) {
         chatRef.current = snapshot;
         setChat(snapshot);
@@ -1312,14 +1440,6 @@ export function ChatView({
       }
       if (!chatRef.current) setSyncState('connected');
       setProfiles(items);
-      const savedProfile = items.find((profile) => profile.profileId === selectedId);
-      const defaultCodex =
-        !selectedId && preferCodex
-          ? items.find((profile) => profile.profileId === 'codex' && profile.kind === 'codex')
-          : undefined;
-      const target = selectedId
-        ? savedProfile
-        : (defaultCodex ?? items.find((profile) => profile.availability === 'ready'));
       if (target?.availability === 'ready') localStorage.removeItem(unavailableKey);
       if (selectedId || target) setRuntimeError('');
       if (selectedId && !profileId) setProfileId(selectedId);
@@ -1343,7 +1463,8 @@ export function ChatView({
               current.map((profile) => (profile.profileId === status.profileId ? status : profile)),
             );
             if (status.availability === 'ready') {
-              if (!chatRef.current?.model) void open(status.profileId, setRuntimeError);
+              setRuntimeError('');
+              if (!goal && !chatRef.current?.model) void open(status.profileId, setRuntimeError);
             } else if (!status.recovering) {
               setRuntimeError(
                 status.unavailableReason ?? t('desktop.chat.selectedAssistantUnavailable'),
@@ -1366,6 +1487,7 @@ export function ChatView({
       const selected = target?.availability === 'ready' ? target : undefined;
       if (!selectedId && !selected) setRuntimeError(missingAssistant);
       if (
+        !goal &&
         selected &&
         (chatRef.current?.profileId !== selected.profileId || !chatRef.current.model)
       ) {
@@ -1373,7 +1495,7 @@ export function ChatView({
       } else {
         if (selectedId && !selected)
           setRuntimeError(
-            savedProfile?.unavailableReason ?? t('desktop.chat.selectedAssistantUnavailable'),
+            target?.unavailableReason ?? t('desktop.chat.selectedAssistantUnavailable'),
           );
         if (!restored) {
           if (syncState === 'disconnected') setWatchVersion((version) => version + 1);
@@ -1456,6 +1578,9 @@ export function ChatView({
     onDraftAdditionConsumed?.(draftAddition);
     requestAnimationFrame(() => composerInput.current?.focus());
   }, [draftAddition, draftKey, composingText]);
+  // The docked composer is interactive even when its message timeline is not visible.
+  const messagesHidden =
+    hidden || Boolean(embedded && (!embedded.backToChat || embedded.historyOpen));
   const conversationVisible = !hidden || Boolean(modelSettingsContainer);
   const needsVisibleSnapshot = useRef(false);
   useEffect(() => {
@@ -1472,21 +1597,40 @@ export function ChatView({
     const current = () => !disposed && version === viewVersion.current;
     const conversationId = chat.conversationId;
     const watching = client.watch(conversationId, {
+      get paged() {
+        return !!initialUnreadId && historyLimit.current.limit === historyPage;
+      },
       ...(cursor ? { cursor } : {}),
       limit: () =>
         historyLimit.current.conversationId === conversationId
           ? historyLimit.current.limit
           : historyPage,
-      onSnapshot(next) {
+      onSnapshot(fresh) {
         if (current() && !selectionPending.current) {
-          if (next.purpose === 'history' && chatRef.current?.title !== next.title)
+          const next = openingPage(fresh);
+          if (
+            next.purpose === 'history' &&
+            (chatRef.current?.title !== next.title ||
+              (!chatRef.current?.nativeSessionId && next.nativeSessionId) ||
+              (chatRef.current?.status !== next.status &&
+                ['failed', 'cancelled', 'unknown_outcome', 'succeeded'].includes(next.status)))
+          )
             window.dispatchEvent(new Event('hh-sidechats-changed'));
           const profileChanged = chatRef.current?.profileId !== next.profileId;
+          const previousModel = chatRef.current?.model;
+          // A replay of the unchanged selection must not dismiss a failed switch.
+          if (
+            next.model &&
+            (profileChanged ||
+              !previousModel ||
+              modelSelectionKey(next.model) !== modelSelectionKey(previousModel))
+          )
+            setRuntimeError('');
           chatRef.current = next;
           setChat(next);
           setProfileId(next.profileId);
           setSyncError('');
-          if (desktopMain && profileChanged) void refresh();
+          if (profileChanged && !historyKind) void refresh();
         }
       },
       onState(state) {
@@ -1521,65 +1665,90 @@ export function ChatView({
       document.removeEventListener('visibilitychange', refreshWriterState);
     };
   }, [chat?.conversationId, chat?.purpose, chat?.kind, chat?.nativeSessionId, hidden]);
-  const submittedForChat = submittedMessages.filter(
-    (item) => item.conversationId === chat?.conversationId,
-  );
+  const lastMessage = chat?.messages.at(-1);
+  useLayoutEffect(() => {
+    if (!messagesHidden && chat?.conversationId && lastMessage && seenMessages) {
+      const { id, role, runId } = lastMessage;
+      seenMessages.set(chat.conversationId, { id, role, ...(runId && { runId }) });
+    }
+  }, [messagesHidden, chat?.conversationId, lastMessage, seenMessages]);
   const persistedMessageIds = new Set(chat?.messages.map((message) => message.id));
-  const displayMessages = useMemo(() => {
-    const messages = chat?.messages ?? [];
-    const extra = submittedMessages.filter(
-      (item) =>
-        item.conversationId === chat?.conversationId &&
-        !messages.some((message) => message.clientMessageId === item.clientMessageId),
+  const reading = !messagesHidden && !attention && !readsPaused;
+  const readMessage = useVisibleReceipts(scopeKey, reading, {
+    kind: 'speak',
+    conversationId: chat?.conversationId,
+  });
+  const { messages: displayMessages, remaining } = useMemo(() => {
+    const { messages, remaining } = mergeSubmissions(
+      chat?.messages ?? [],
+      chat?.conversationId,
+      submittedMessages,
     );
-    const displayed = [...messages, ...extra.map((item) => item.message)];
-    return historyKind ? sidechatDisplayMessages(displayed) : displayed;
+    return { messages: historyKind ? sidechatDisplayMessages(messages) : messages, remaining };
   }, [chat?.conversationId, chat?.messages, historyKind, submittedMessages]);
-  const { rows, firstReplyByRun, mergedRuns } = useMemo(
+  useEffect(() => {
+    submissions.reconcile(key, submittedMessages, remaining);
+  }, [submissions, key, remaining, submittedMessages]);
+  const { rows, mergedRuns } = useMemo(
     () => chatTimeline(displayMessages, chat?.runs ?? [], purpose),
     [displayMessages, chat?.runs, purpose],
   );
-  const replyVisible = chat?.runId !== undefined && firstReplyByRun.has(chat.runId);
   const {
     sequence: latestSequence,
-    activity,
+    retrying,
     ended,
-  } = useMemo(
-    () => currentRunProgress(chat?.events, chat?.runId, replyVisible),
-    [chat?.events, chat?.runId, replyVisible],
-  );
-  const toolNotice = chat && runToolNotice(chat);
+  } = useMemo(() => currentRunProgress(chat?.events, chat?.runId), [chat?.events, chat?.runId]);
+  const toolNotice = chat && runToolNotice(chat, runToolLabel);
   const currentRun = chat?.runs?.find((run) => run.runId === chat.runId);
-  const failedTools = currentRun?.failedToolCalls ?? 0;
+  const submittedId = submittedMessages.filter((item) => item.pendingTurn).at(-1)?.clientMessageId;
+  const { sidechatRunRows, pendingMessage, replies, hasCurrentFeed, failedTools } = useMemo(
+    () =>
+      sidechatRunPresentation(
+        rows,
+        historyKind ? chat?.runs : undefined,
+        currentRun,
+        historyKind && chat && !chat.backgroundPause
+          ? { submittedId, status: chat.status, turnMessageId: chat.turnMessageId }
+          : undefined,
+      ),
+    [
+      rows,
+      historyKind,
+      chat?.runs,
+      currentRun,
+      submittedId,
+      chat?.status,
+      chat?.turnMessageId,
+      chat?.backgroundPause,
+    ],
+  );
   useEffect(() => {
     setSlowProgress(false);
     if (chat?.status !== 'starting' && chat?.status !== 'running') return;
     const timer = setTimeout(() => setSlowProgress(true), 15000);
     return () => clearTimeout(timer);
   }, [chat?.conversationId, chat?.runId, chat?.status, latestSequence]);
-  useEffect(() => {
-    const ids = new Set(chat?.messages.map((message) => message.clientMessageId));
-    setSubmittedMessages((previous) =>
-      previous.some(
-        (item) =>
-          item.conversationId === chat?.conversationId &&
-          !item.status &&
-          ids.has(item.clientMessageId),
-      )
-        ? previous.filter(
-            (item) =>
-              item.conversationId !== chat?.conversationId ||
-              item.status ||
-              !ids.has(item.clientMessageId),
-          )
-        : previous,
-    );
-  }, [chat?.conversationId, chat?.messages]);
   const turns = useMemo(
     () => chatNavigationTurns(displayMessages, chat?.runs ?? [], purpose),
     [displayMessages, chat?.runs, purpose],
   );
   const turnIds = new Set(turns.map((turn) => turn.id));
+  const waitingForFirstReply =
+    (purpose === 'main' || historyKind) &&
+    (chat?.status === 'starting' || chat?.status === 'running') &&
+    !stopping &&
+    !ended &&
+    !currentRun?.endedAt &&
+    !chat.userInputRequests?.length &&
+    (currentRun?.trigger.kind === 'human' ||
+      (chat.turnMessageId && turnIds.has(chat.turnMessageId))) &&
+    !rows.some(
+      ({ message }) =>
+        message.role === 'assistant' &&
+        chat.runId &&
+        (message.source?.runId ?? message.runId) === chat.runId &&
+        message.text.trim(),
+    );
   const runTitle = (r: ConversationRunSummary) =>
     r.trigger.kind !== 'human'
       ? Object.hasOwn(triggerTitles, r.trigger.kind)
@@ -1731,7 +1900,7 @@ export function ChatView({
         onClick={() => {
           const parent = chat?.runs?.find((run) => run.runId === record.runId);
           if (parent && parent.trigger.kind !== 'human') setAllRuns(true);
-          setSelectedArtifact(undefined);
+          setPreviewSelection(undefined);
           setQueryTarget({ runId: record.runId, messageId });
           setPanelTab('runs');
           setRunsOpen(true);
@@ -1749,44 +1918,92 @@ export function ChatView({
       .map(({ message }) => message),
     chat?.artifacts ?? [],
   );
+  const conversationId = chat?.conversationId;
+  const selectedArtifact =
+    !messagesHidden && previewSelection && previewSelection.conversationId === conversationId
+      ? previewSelection.artifact
+      : undefined;
   const artifactOpener = useRef<HTMLElement | null>(null);
-  const artifactClose = useRef<HTMLButtonElement>(null);
   const stopRequested = useRef(false);
   useEffect(() => {
     if (!archiveRequest) return;
-    setSelectedArtifact(undefined);
+    setPreviewSelection(undefined);
     setPanelTab('archive');
     setRunsOpen(true);
   }, [archiveRequest]);
   const profilePopup = runsOpen && Boolean(selectedArtifact);
-  const profileSidebar = runsOpen && !selectedArtifact;
-  const openArtifact = (artifact: ConversationArtifact) => {
-    artifactOpener.current = document.activeElement as HTMLElement | null;
-    setRunsOpen(false);
-    setSelectedArtifact(artifact);
-    requestAnimationFrame(() => artifactClose.current?.focus());
-  };
+  const profileSidebar = runsOpen && !embedded && !selectedArtifact;
+  const inlineHistory = embedded && runsOpen;
+  const historyReplies = useMemo(
+    () => (inlineHistory ? assistantRepliesByRun(rows) : undefined),
+    [inlineHistory, rows],
+  );
+  const historyBack = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (inlineHistory) {
+      setPreviewSelection(undefined);
+      setAllRuns(true);
+      historyBack.current?.focus({ preventScroll: true });
+    }
+  }, [inlineHistory]);
+  const [mainSidechatIndex, setMainSidechatIndex] = useState<
+    readonly import('@hi-harness/contracts').SidechatSummary[]
+  >([]);
+
+  useEffect(() => {
+    if (purpose !== 'main') return;
+    let active = true;
+    const load = () => {
+      void client
+        .sidechats()
+        .then((ws) => {
+          if (active) setMainSidechatIndex(ws.sessions.filter((s) => !s.archived && !s.external));
+        })
+        .catch(() => {});
+    };
+    load();
+    window.addEventListener('hh-sidechats-changed', load);
+    return () => {
+      active = false;
+      window.removeEventListener('hh-sidechats-changed', load);
+    };
+  }, [client, purpose, chat?.messages.length]);
+
+  const openArtifact = useCallback(
+    (artifact: ChatPreview) => {
+      if (!conversationId) return;
+      artifactOpener.current = document.activeElement as HTMLElement | null;
+      setRunsOpen(false);
+      setPreviewSelection((prev) => ({
+        conversationId,
+        artifact,
+        tabs: addPreviewTab(prev?.conversationId === conversationId ? prev.tabs : [], artifact),
+      }));
+    },
+    [conversationId],
+  );
   const closeArtifact = () => {
-    setSelectedArtifact(undefined);
+    setPreviewSelection(undefined);
     requestAnimationFrame(() => {
       const opener = artifactOpener.current;
       (opener?.isConnected ? opener : persona.current)?.focus();
     });
   };
+  const retryTurnId = chat?.status === 'queued' ? chat.retryingPreparationTurnId : undefined;
+  const canStop = active(chat) || Boolean(retryTurnId);
   useEffect(() => {
-    if (!active(chat)) {
-      stopRequested.current = false;
-      setStopping(false);
-    }
-  }, [chat?.status]);
+    stopRequested.current = false;
+    setStopping(false);
+  }, [canStop, chat?.conversationId, chat?.turnMessageId]);
   async function stopExecution() {
-    if (!active(chat) || stopRequested.current) return;
+    if (!chat || !canStop || stopRequested.current) return;
     const version = viewVersion.current;
     stopRequested.current = true;
     setStopping(true);
     setError('');
     try {
-      await client.interrupt(chat.conversationId);
+      if (retryTurnId) await client.cancelTurn(chat.conversationId, retryTurnId);
+      else await client.interrupt(chat.conversationId);
       // The execution receipt, not the HTTP response, determines the final state.
       if (mounted.current && version === viewVersion.current) subscription.current?.refresh();
     } catch {
@@ -1798,17 +2015,7 @@ export function ChatView({
       }
     }
   }
-  const sidechatRunRows = new Map<string, ChatSnapshot['messages'][number]>();
-  if (historyKind) {
-    const runIds = new Set(chat?.runs?.map((run) => run.runId));
-    for (const { message, showSource } of rows) {
-      const id = message.runId;
-      if (!id || !runIds.has(id) || message.card || showSource) continue;
-      const current = sidechatRunRows.get(id);
-      if (!current || (current.role === 'user' && message.role === 'assistant'))
-        sidechatRunRows.set(id, message);
-    }
-  }
+  const fork = useSidechatFork(client, onOpenSidechat, scopeKey, navigationGuard);
   const cardInputLocked =
     chat?.messages.some(({ card }) => {
       if (!card || card.response || !card.payload.interactionLock?.disableInput) return false;
@@ -1903,16 +2110,13 @@ export function ChatView({
       if (mounted.current) setAttachmentBusy(false);
     }
   }
-  async function addFileFromMessage(path: string) {
+  async function addFileFromMessage(path: string, source: ChatFileSource) {
     if (attachmentBusy || !chat?.canSend || cardInputLocked || sessionRefs.preparing) return;
     const conversation = chat.conversationId;
     invalidatePendingSubmit();
     setAttachmentBusy(true);
     try {
-      const files = await attachmentRequest<Attachment[]>('addFileAttachment', {
-        path,
-        conversationId: conversation,
-      });
+      const files = await attachmentRequest<Attachment[]>('addFileAttachment', { path, ...source });
       if (mounted.current && attachmentConversation.current === conversation) {
         addAttachments(files);
         composerInput.current?.focus();
@@ -2014,6 +2218,7 @@ export function ChatView({
       !visibleText ||
       attachmentBusy ||
       sending.current ||
+      submissions.get(key).pending ||
       selectionPending.current ||
       !chat.canSend ||
       cardInputLocked ||
@@ -2045,9 +2250,10 @@ export function ChatView({
     const version = viewVersion.current;
     const current = () => mounted.current && version === viewVersion.current;
     sending.current = true;
-    setSendPending(true);
+    setPreparingSend(true);
     setError('');
     let shownId: string | undefined;
+    let dispatchStarted = false;
     try {
       await beforeSubmit.current?.();
       if (!current()) return;
@@ -2075,11 +2281,29 @@ export function ChatView({
         ...(references ? { references } : {}),
         createdAt: new Date().toISOString(),
       };
-      const status = active(chat) ? t('desktop.chat.appending') : t('desktop.chat.sending');
-      setSubmittedMessages((previous) => [
-        ...previous.filter((item) => item.clientMessageId !== submittedId),
-        { conversationId, clientMessageId: submittedId, message: localMessage, status },
-      ]);
+      const status: SubmittedMessage['status'] = packageCommand
+        ? {
+            pluginProgress: updateDraft?.checkOnly
+              ? 'plugins.checkingUpdates'
+              : updateDraft
+                ? 'plugins.updating'
+                : uninstallDraft
+                  ? 'plugins.working'
+                  : 'plugins.installing',
+          }
+        : active(chat)
+          ? 'desktop.chat.appending'
+          : 'desktop.chat.sending';
+      const afterId = chatRef.current.messages.at(-1)?.id;
+      submissions.start({
+        conversationId,
+        clientMessageId: submittedId,
+        message: localMessage,
+        afterId,
+        status,
+        pendingTurn: !active(chat) && !packageCommand,
+      });
+      setPreparingSend(false);
       shownId = submittedId;
       drafts.set(key, emptyComposerDraft);
       if (requestRef.current?.expectedDraft === composer) changeRequest();
@@ -2089,6 +2313,8 @@ export function ChatView({
       // Prefilled requests with a submit ID are sent by an effect, without a composer action.
       if (!clientMessageId)
         trackQuery({ page: chatPages[purpose], type: active(chat) ? 'follow_up' : 'message' });
+      // Once the SDK has been called, a missing response does not rule out delivery.
+      dispatchStarted = true;
       const result = packageCommand
         ? updateDraft
           ? await client.updatePluginsFromChat(conversationId, submission.text, submittedId)
@@ -2105,48 +2331,49 @@ export function ChatView({
           );
       if (mounted.current && packageCommand) window.dispatchEvent(new Event('hh-plugins-changed'));
       if (mounted.current && historyKind) window.dispatchEvent(new Event('hh-sidechats-changed'));
-      if (!current()) return;
       const confirmed = result.messages.find((message) => message.clientMessageId === submittedId);
-      setSubmittedMessages((previous) =>
-        confirmed
-          ? previous.map((item) =>
-              item.clientMessageId === submittedId
-                ? { conversationId, clientMessageId: submittedId, message: confirmed }
-                : item,
-            )
-          : previous.filter((item) => item.clientMessageId !== submittedId),
-      );
-      subscription.current?.refresh();
+      submissions.finish(conversationId, submittedId, { confirmed });
     } catch (cause) {
-      if (mounted.current && version === viewVersion.current) {
+      if (shownId || current()) {
         const code = cause instanceof Error ? cause.message : '';
-        const detail = Object.hasOwn(deliveryErrors, code) ? t(deliveryErrors[code]!) : undefined;
+        const unsent =
+          !dispatchStarted &&
+          purpose === 'main' &&
+          !packageCommand &&
+          !clientMessageId &&
+          !contextText &&
+          !references &&
+          !quote &&
+          !attachments.length;
+        const failure = unsent
+          ? 'desktop.chat.notSent'
+          : Object.hasOwn(deliveryErrors, code)
+            ? deliveryErrors[code]!
+            : packageCommand
+              ? 'desktop.chat.pluginCommandError'
+              : 'desktop.chat.deliveryUnconfirmed';
         if (!shownId) {
           if (pendingInput.current !== submission) return;
           pendingInput.current = undefined;
           if (clientMessageId && requestRef.current?.submitId === clientMessageId)
             invalidatePendingSubmit();
           if (readDraft() !== composer) return;
+          setError({ key: failure });
+          subscription.current?.refresh();
+        } else if (unsent && drafts.restoreUnsent(key, composer)) {
+          if (pendingInput.current === submission) pendingInput.current = undefined;
+          submissions.finish(submission.conversationId, shownId, { confirmed: undefined });
+          setError({ key: failure });
         } else {
-          setSubmittedMessages((previous) =>
-            previous.map((item) =>
-              item.clientMessageId === shownId
-                ? { ...item, status: detail ?? t('desktop.chat.deliveryUnconfirmed') }
-                : item,
-            ),
-          );
+          submissions.finish(submission.conversationId, shownId, {
+            failure: packageCommand ? { pluginError: failure } : failure,
+          });
         }
-        setError(
-          shownId
-            ? (detail ?? t('desktop.chat.deliveryUnconfirmedNoRetry'))
-            : t('desktop.chat.failed'),
-        );
-        subscription.current?.refresh();
       }
     } finally {
       sending.current = false;
       if (current()) {
-        setSendPending(false);
+        setPreparingSend(false);
       }
     }
   }
@@ -2189,12 +2416,28 @@ export function ChatView({
     setQuote(undefined);
     setDetail(undefined);
     setQueryTarget(undefined);
-    setSelectedArtifact(undefined);
-    setRunsOpen(false);
+    setPanelOpen(false);
     stopRequested.current = false;
     setStopping(false);
   }, [chat?.conversationId]);
+  useEffect(() => {
+    setPreviewSelection(undefined);
+    artifactOpener.current = null;
+  }, [conversationId, hidden]);
   const pendingApprovals = chatApprovals(chat);
+  const waitingInSidechat = historyKind && waitingForFirstReply && !hasCurrentFeed;
+  const sidechatAvatar = (
+    <span className="sidechat-reply-avatar" aria-hidden="true">
+      <Avatar still />
+    </span>
+  );
+  const replyDots = (
+    <span className="chat-reply-dots" role="status" aria-label={t('desktop.chat.running')}>
+      <span />
+      <span />
+      <span />
+    </span>
+  );
   const [approvalBusy, setApprovalBusy] = useState(false);
   async function decide(approvalId: string, decision: 'allow' | 'deny' | 'allow-always') {
     if (!chat || approvalBusy) return;
@@ -2265,85 +2508,160 @@ export function ChatView({
       (item) => item.conversationId === chat?.conversationId && item.runId === queryTarget?.runId,
     ) + 1,
   );
-  const modelsLoading = !!profileId && !activeCatalog;
+  const modelsLoading = !!profileId && (!activeCatalog || activeCatalog.loading);
   const modelsError = activeCatalog?.error;
   const modelPlaceholder = modelsLoading
     ? t('desktop.chat.loading')
     : modelsError || (models.length ? t('desktop.chat.chooseModel') : t('desktop.chat.noModels'));
-  const modelOptions = [
-    ...(chat?.model && selectedModelKey && !listedSelection
-      ? [
-          {
-            value: modelKey(chat.model),
-            label: chat.model.id,
-            detail: t('desktop.chat.currentSelection'),
-            disabled: true,
-          },
-        ]
-      : []),
-    ...models.map((model) => ({
-      value: modelKey(model),
-      label: model.name,
-      detail: [
-        model.available === false
-          ? model.unavailableReason || t('desktop.chat.unavailable')
-          : undefined,
-        modelSourceLabel(model),
-        model.budgetLabel,
+  const modelOptions = goal
+    ? [
+        ...(chat?.model && selectedModelKey && !listedSelection
+          ? [
+              {
+                value: modelKey(chat.model),
+                label: chat.model.id,
+                detail: t('desktop.chat.currentSelection'),
+                disabled: true,
+              },
+            ]
+          : []),
+        ...models.map((model) => ({
+          value: modelKey(model),
+          label: model.name,
+          detail: [
+            model.available === false
+              ? model.unavailableReason || t('desktop.chat.unavailable')
+              : undefined,
+            modelSourceLabel(model),
+            model.budgetLabel,
+          ]
+            .filter(Boolean)
+            .join(' / '),
+          disabled: model.available === false,
+        })),
       ]
-        .filter(Boolean)
-        .join(' / '),
-      disabled: model.available === false,
-    })),
-  ];
-  const selectModel = async (key: string, reportError: (message: string) => void) => {
-    const selected = models.find((model) => modelKey(model) === key);
-    if (!selected || selected.available === false || selectionPending.current || !chat)
+    : [];
+  function reportPickerError(message: ChatError) {
+    setError('');
+    setShowRuntimeErrorInChat(true);
+    setRuntimeError(message);
+  }
+  async function selectExecution(
+    patch: ExecutionSelectionPatch,
+    reportError: (message: ChatError) => void = reportPickerError,
+  ): Promise<boolean> {
+    const currentChat = chatRef.current;
+    if (!currentChat) return false;
+    const target = selectableProfiles.find((p) => p.profileId === patch.profileId);
+    const crossRuntime = patch.profileId !== currentChat.profileId;
+    if (
+      crossRuntime &&
+      (!target ||
+        (currentChat.purpose === 'history' &&
+          !currentChat.sidechatRuntimeIds?.includes(patch.profileId)))
+    ) {
+      reportError(t('desktop.chat.selectedAssistantUnavailable'));
       return false;
-    const currentChat = chatRef.current ?? chat;
-    const pending = { key, conversationId: currentChat.conversationId, profileId };
-    setOptimisticModel(pending);
-    try {
-      const updated = await open(profileId, reportError, {
-        id: selected.id,
-        ...(selected.provider ? { provider: selected.provider } : {}),
-        ...(selected.reasoningEffort ? { reasoningEffort: selected.reasoningEffort } : {}),
-        ...(selected.configurationId ? { configurationId: selected.configurationId } : {}),
-        ...(selected.accountProviderId ? { accountProviderId: selected.accountProviderId } : {}),
-      });
-      return Boolean(updated);
-    } finally {
-      setOptimisticModel((cur) => (cur === pending ? null : cur));
     }
-  };
-  const hasOptimistic =
-    optimisticModel &&
-    optimisticModel.conversationId === chat?.conversationId &&
-    optimisticModel.profileId === profileId;
+    const model = patch.model ? selectRuntimeModel(patch.model) : patch.model;
+    const normalizedPatch: ExecutionSelectionPatch = {
+      profileId: patch.profileId,
+      ...(model !== undefined ? { model } : {}),
+    };
+    // Reflect the user's choice immediately (0ms) without blocking rapid model -> effort clicks.
+    setOptimisticExecution({
+      conversationId: currentChat.conversationId,
+      profileId: normalizedPatch.profileId,
+      kind: target?.kind ?? currentChat.kind,
+      ...(model !== undefined ? { model } : {}),
+    });
+    if (selectionPending.current) {
+      queuedExecution.current?.resolve(false);
+      return new Promise<boolean>((resolve) => {
+        queuedExecution.current = { patch: normalizedPatch, reportError, resolve };
+      });
+    }
+    let activePatch = normalizedPatch;
+    let activeReport = reportError;
+    let pendingResolve: ((ok: boolean) => void) | undefined;
+    let lastOk = false;
+    try {
+      while (true) {
+        const liveChat = chatRef.current;
+        if (!liveChat || liveChat.conversationId !== currentChat.conversationId) {
+          pendingResolve?.(false);
+          queuedExecution.current?.resolve(false);
+          queuedExecution.current = undefined;
+          return false;
+        }
+        const activeTarget = selectableProfiles.find((p) => p.profileId === activePatch.profileId);
+        const isCross = activePatch.profileId !== liveChat.profileId;
+        const updated = await open(
+          activePatch.profileId,
+          activeReport,
+          activePatch.model,
+          undefined,
+          isCross && activeTarget
+            ? { target: activeTarget, checkReady: () => checkRuntimeReady(activeTarget) }
+            : undefined,
+        );
+        lastOk = Boolean(updated);
+        if (pendingResolve) {
+          pendingResolve(lastOk);
+          pendingResolve = undefined;
+        }
+        const queued = queuedExecution.current;
+        if (!queued) break;
+        queuedExecution.current = undefined;
+        activePatch = queued.patch;
+        activeReport = queued.reportError;
+        pendingResolve = queued.resolve;
+      }
+      return lastOk;
+    } finally {
+      setOptimisticExecution((current) =>
+        current?.conversationId === currentChat.conversationId ? null : current,
+      );
+    }
+  }
   const selectionLocked = switching;
+  const activeOptimistic =
+    optimisticExecution && optimisticExecution.conversationId === chat?.conversationId
+      ? optimisticExecution
+      : null;
+  const pickerProfileId = activeOptimistic?.profileId ?? profileId;
+  const pickerKind = activeOptimistic?.kind ?? chat?.kind ?? selectedProfile?.kind ?? '';
+  const pickerModel = activeOptimistic
+    ? activeOptimistic.model !== undefined
+      ? (activeOptimistic.model ?? undefined)
+      : activeOptimistic.profileId === chat?.profileId
+        ? chat?.model
+        : undefined
+    : chat?.model;
   const modelAccessibleLabel = goal
     ? t('desktop.chat.selectGoalModel', { title: goal.title })
     : t('desktop.chat.selectAgentModel');
   const composerModel = (
     <div className="composer-model">
       <ModelPicker
-        key={profileId}
-        models={models}
-        kind={historyKind ?? selectedProfile?.kind ?? chat?.kind}
+        profileId={pickerProfileId}
+        kind={pickerKind}
+        profiles={selectableProfiles}
+        catalogs={directory.catalogs}
+        directoryLoading={directory.directoryLoading}
+        directoryError={directory.directoryError}
+        loadProfiles={directory.loadSelectableProfiles}
+        loadCatalog={directory.ensureCatalog}
+        favorites={favorites}
+        scope={purpose}
+        sidechatRuntimeIds={chat?.sidechatRuntimeIds}
         label={modelAccessibleLabel}
         placeholder={modelPlaceholder}
-        selected={hasOptimistic ? optimisticModel.key : selectedModelKey}
-        unlisted={
-          hasOptimistic
-            ? undefined
-            : selectedModelKey && !listedSelection
-              ? chat?.model?.id
-              : undefined
-        }
-        disabled={!chat || modelsLoading}
-        busy={selectionLocked}
-        onSelect={(key) => selectModel(key, setError)}
-        onSettings={() => onOpenSettings('models')}
+        selected={pickerModel}
+        disabled={!chat}
+        busy={switchingPermission}
+        onSelectExecution={(patch) => void selectExecution(patch)}
+        onSettings={onOpenSettings}
       />
     </div>
   );
@@ -2376,21 +2694,19 @@ export function ChatView({
   const backgroundPause =
     chat?.backgroundPause ??
     (chat?.backgroundPauseReason ? { reason: chat.backgroundPauseReason } : undefined);
-  function loadingStatus() {
-    if (chat?.status === 'queued') return t(stopping ? 'desktop.chat.stopping' : labels.queued);
-    if (!active(chat) || ended || currentRun?.endedAt) return;
-    if (stopping) return t('desktop.chat.stopping');
-    if (chat.userInputRequests?.length) return t('desktop.chat.waitingForAnswer');
-    if (chat.status === 'awaiting_approval') return t(labels.awaiting_approval);
+  function composerPlaceholder() {
+    if (retryTurnId) {
+      return stopping ? t('desktop.chat.stopping') : t('desktop.chat.retryingPreparation');
+    }
+    if (chat?.writerBlocked) return t('desktop.chat.waitForCodex');
+    if (chat?.status === 'queued' && !backgroundPause) return t('desktop.chat.waiting');
+    if (!active(chat) || ended || currentRun?.endedAt || stopping) return;
+    if (chat.userInputRequests?.length || chat.status === 'awaiting_approval') return;
     if (connectionState === 'offline') return t('desktop.chat.waitingForSync');
-    if (activity?.type === 'retrying') return t('desktop.chat.modelRetry');
-    if (chat.status === 'running')
-      return progressLabel(activity, { replyVisible, slow: slowProgress });
+    if (retrying) return t('desktop.chat.modelRetry');
     if (slowProgress) return t('desktop.chat.noNewProgress');
-    return t(labels[chat.status]);
+    if (chat.status === 'starting') return t('desktop.chat.preparing');
   }
-  const loadingLabel = loadingStatus();
-  const progressRunId = active(chat) ? chat.runId : undefined;
   const messageList = useRef<ChatMessagesHandle>(null);
   const [composerActions, setComposerActions] = useState<HTMLDivElement | null>(null);
   const chatSection = useRef<HTMLElement>(null);
@@ -2416,7 +2732,7 @@ export function ChatView({
     messageId?: string;
   }>();
   useEffect(() => {
-    if (!attention || hidden) return;
+    if (!attention || messagesHidden) return;
     let disposed = false;
     const target = attention;
     const locateReply = (view: ChatSnapshot) => {
@@ -2487,9 +2803,10 @@ export function ChatView({
     return () => {
       disposed = true;
     };
-  }, [attention, hidden, onAttentionHandled]);
+  }, [attention, messagesHidden, onAttentionHandled]);
   useEffect(() => {
-    if (hidden || !attentionFocus || attentionFocus.target !== attention) return;
+    if (messagesHidden || readsPaused || !attentionFocus || attentionFocus.target !== attention)
+      return;
     const { target, messageId } = attentionFocus;
     const frame = requestAnimationFrame(() => {
       if (messageId) {
@@ -2513,10 +2830,10 @@ export function ChatView({
       onAttentionHandled?.(target);
     });
     return () => cancelAnimationFrame(frame);
-  }, [attention, attentionFocus, hidden, onAttentionHandled]);
+  }, [attention, attentionFocus, messagesHidden, readsPaused, onAttentionHandled]);
   useEffect(() => {
     if (
-      !hidden &&
+      !messagesHidden &&
       attention &&
       (attention.kind === 'failed' || attention.kind === 'unknown') &&
       run &&
@@ -2524,15 +2841,16 @@ export function ChatView({
       run.conversationId === attention.conversationId
     )
       onAttentionHandled?.(attention);
-  }, [attention, hidden, onAttentionHandled, run]);
+  }, [attention, messagesHidden, onAttentionHandled, run]);
 
   useEffect(() => {
     const native = companionContextBridge();
-    if (!native || hidden || attention || !chat?.conversationId) return;
+    if (!native || !reading || !chat?.conversationId) return;
     const send = (conversationId: string | null) => {
       void native
         .postMessage({
           method: 'companionContext',
+          deliveryId: companionDeliveryId,
           identity: desktopIdentity(),
           conversationId,
         })
@@ -2545,22 +2863,43 @@ export function ChatView({
       document.removeEventListener('visibilitychange', update);
       send(null);
     };
-  }, [hidden, chat?.conversationId, attention]);
+  }, [reading, chat?.conversationId, companionDeliveryId]);
   const showWelcome =
     !openingMessage &&
     !openingItem &&
     !rows.length &&
-    !loadingLabel &&
+    chat?.status !== 'queued' &&
+    !active(chat) &&
     chat?.status !== 'failed' &&
     chat?.status !== 'unknown_outcome';
   function closeRuns() {
     setRunsOpen(false);
     setQueryTarget(undefined);
+    if (embedded && !queryTarget) return;
     requestAnimationFrame(() => {
       if (!queryTarget?.messageId || !messageList.current?.focusMessage(queryTarget.messageId))
         persona.current?.focus();
     });
   }
+  useEffect(() => {
+    if (!inlineHistory || hidden) return;
+    function leaveHistory(event: KeyboardEvent) {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        !chatSection.current?.getClientRects().length ||
+        document.querySelector(
+          'dialog[open], [role="dialog"], [role="listbox"], [role="menu"], .goal-more[aria-expanded="true"]',
+        )
+      )
+        return;
+      event.preventDefault();
+      closeRuns();
+    }
+    document.addEventListener('keydown', leaveHistory);
+    return () => document.removeEventListener('keydown', leaveHistory);
+  }, [inlineHistory, hidden, queryTarget, setRunsOpen]);
   function discussArchive(text: string) {
     applyIncoming();
     const next = appendText(text);
@@ -2650,7 +2989,7 @@ export function ChatView({
     ? (['runs', 'schedules', 'archive'] as const)
     : (['runs', 'schedules'] as const);
   const selectPanelTab = (tab: (typeof panelTabs)[number]) => {
-    if (tab === 'archive') setSelectedArtifact(undefined);
+    if (tab === 'archive') setPreviewSelection(undefined);
     setPanelTab(tab);
   };
   const panelTabLabel = (tab: (typeof panelTabs)[number]) =>
@@ -2671,6 +3010,174 @@ export function ChatView({
     )
       composerInput.current?.focus();
   }, [hidden, composerDisabled, chat?.conversationId]);
+  const runHistory = (
+    <Tabs
+      className={embedded ? 'goal-run-history' : 'hh-underline-tabs runs-scope-tabs'}
+      variant={embedded ? 'primary' : 'secondary'}
+      selectedKey={runScope}
+      onSelectionChange={(key: string | number) => setAllRuns(key === 'all')}
+    >
+      <Tabs.ListContainer>
+        <Tabs.List aria-label={t('desktop.chat.traceScope')}>
+          {(embedded ? ['all', 'mine'] : ['mine', 'all']).map((scope) => (
+            <Tabs.Tab key={scope} id={scope}>
+              <span className={embedded ? undefined : 'assistant-scope-label'}>
+                {t(scope === 'all' ? 'desktop.chat.all' : 'desktop.chat.humanOnly')}
+                <Tabs.Indicator />
+              </span>
+            </Tabs.Tab>
+          ))}
+        </Tabs.List>
+      </Tabs.ListContainer>
+      <Tabs.Panel className="runs-list" id={runScope} ref={runHistoryList}>
+        {!panelRuns.length && (
+          <UiEmptyState
+            size="sm"
+            media={<Icon name="checklist" />}
+            title={t('desktop.chat.emptyHistory')}
+            description={t('desktop.chat.emptyHistoryDescription')}
+          />
+        )}
+        {panelRuns.slice(0, displayedRunCount).map((item, i) => {
+          const day = dayLabel(item.at);
+          const attachments =
+            item.conversationId === chat?.conversationId
+              ? projections.byRun.get(item.runId)
+              : undefined;
+          const record = attachments?.[0]?.record;
+          const targeted = record && item.runId === queryTarget?.runId;
+          const held = 'batchId' in item;
+          const selected =
+            targeted ||
+            (held
+              ? heldBatch === item.batchId
+              : runId === item.runId &&
+                (runConversation || chat?.conversationId) === item.conversationId);
+          const status = record
+            ? localLabel(record.label)
+            : item.summary
+              ? t(runStatus[item.summary.status].text)
+              : t(held ? 'desktop.activity.held' : 'desktop.activity.handoff');
+          const tone =
+            record?.tone ?? (item.summary ? runStatus[item.summary.status].tone : 'grey');
+          if (inlineHistory && item.summary && !record) {
+            return (
+              <GoalRunEntry
+                key={item.conversationId + item.runId}
+                run={item.summary}
+                title={item.title}
+                source={t(
+                  item.source === 'human' ? 'desktop.chat.humanOnly' : activitySources[item.source],
+                )}
+                status={status}
+                tone={tone}
+                reply={historyReplies?.get(item.runId)}
+                onDetails={() => openRun(item.runId, item.conversationId)}
+              />
+            );
+          }
+          return (
+            <div key={item.conversationId + item.runId}>
+              {(inlineHistory || i === 0 || dayLabel(panelRuns[i - 1]!.at) !== day) && (
+                <h3 className="runs-day">{day}</h3>
+              )}
+              <div
+                className="run-history-entry"
+                data-last-in-day={!panelRuns[i + 1] || dayLabel(panelRuns[i + 1]!.at) !== day}
+              >
+                <button
+                  ref={targeted ? queryRecord : undefined}
+                  type="button"
+                  aria-current={selected ? 'true' : undefined}
+                  aria-haspopup="dialog"
+                  className="run-item"
+                  data-ui-tooltip={item.detail ?? item.title}
+                  onClick={() =>
+                    'batchId' in item && typeof item.batchId === 'string'
+                      ? setHeldBatch(item.batchId)
+                      : openRun(item.runId, item.conversationId)
+                  }
+                >
+                  {record?.tone ? (
+                    <span className={'run-icon ' + tone} aria-hidden="true">
+                      <Icon name={record.tone === 'red' ? 'close' : 'clock'} />
+                    </span>
+                  ) : item.summary ? (
+                    <RunStatusIcon status={item.summary.status} />
+                  ) : (
+                    <span className="run-icon" aria-hidden="true">
+                      <Icon name={held ? 'clock' : 'reply'} />
+                    </span>
+                  )}
+                  <span className="run-item-text">
+                    <span className="run-item-heading">
+                      <strong>{item.title}</strong>
+                      <time dateTime={item.at}>{hm(item.at)}</time>
+                    </span>
+                    <span className="run-item-meta">
+                      <span>
+                        {Object.hasOwn(activitySources, item.source)
+                          ? t(activitySources[item.source])
+                          : undefined}
+                      </span>
+                      <span className={'run-item-status ' + tone}>{status}</span>
+                      {!!item.summary?.toolCalls && (
+                        <span>
+                          {t('desktop.chat.toolCalls', {
+                            count: String(item.summary.toolCalls),
+                          })}
+                        </span>
+                      )}
+                      {!!item.summary?.failedToolCalls && (
+                        <span className="run-item-status red">
+                          {t('desktop.activity.failedTools', {
+                            count: String(item.summary.failedToolCalls),
+                          })}
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                </button>
+                {attachments?.map(({ record, pluginId }) => (
+                  <details
+                    key={pluginId}
+                    className="run-history-related"
+                    open={targeted || undefined}
+                  >
+                    <summary>
+                      {t('desktop.activity.linkedRuns', {
+                        count: String(record.children.length),
+                      })}
+                      <Icon name="chevron" />
+                    </summary>
+                    {record.children.map((child) => (
+                      <button
+                        className="chat-run-related"
+                        key={child.id}
+                        type="button"
+                        aria-haspopup="dialog"
+                        onClick={() => {
+                          setDetail({ pluginId, child: child.id });
+                          subscription.current?.refresh();
+                        }}
+                      >
+                        <strong>{child.title}</strong>
+                        <small>{localLabel(child.status)}</small>
+                        <Icon name="chevron" />
+                      </button>
+                    ))}
+                  </details>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+        {displayedRunCount < panelRuns.length && (
+          <ScrollLoader onLoad={() => setVisibleRunCount(displayedRunCount + 30)} />
+        )}
+      </Tabs.Panel>
+    </Tabs>
+  );
   const profileContent = (
     <Tabs
       className="assistant-panel-tabs"
@@ -2708,160 +3215,7 @@ export function ChatView({
             conversationId={chat?.conversationId}
           />
         ) : (
-          <Tabs
-            className="hh-underline-tabs runs-scope-tabs"
-            variant="secondary"
-            selectedKey={runScope}
-            onSelectionChange={(key: string | number) => setAllRuns(key === 'all')}
-          >
-            <Tabs.ListContainer>
-              <Tabs.List aria-label={t('desktop.chat.traceScope')}>
-                <Tabs.Tab id="mine">
-                  <span className="assistant-scope-label">
-                    {t('desktop.chat.humanOnly')}
-                    <Tabs.Indicator />
-                  </span>
-                </Tabs.Tab>
-                <Tabs.Tab id="all">
-                  <span className="assistant-scope-label">
-                    {t('desktop.chat.all')}
-                    <Tabs.Indicator />
-                  </span>
-                </Tabs.Tab>
-              </Tabs.List>
-            </Tabs.ListContainer>
-            <Tabs.Panel className="runs-list" id={runScope} ref={runHistoryList}>
-              {!panelRuns.length && (
-                <UiEmptyState
-                  size="sm"
-                  media={<Icon name="checklist" />}
-                  title={t('desktop.chat.emptyHistory')}
-                  description={t('desktop.chat.emptyHistoryDescription')}
-                />
-              )}
-              {panelRuns.slice(0, displayedRunCount).map((item, i) => {
-                const day = dayLabel(item.at);
-                const attachments =
-                  item.conversationId === chat?.conversationId
-                    ? projections.byRun.get(item.runId)
-                    : undefined;
-                const record = attachments?.[0]?.record;
-                const targeted = record && item.runId === queryTarget?.runId;
-                const held = 'batchId' in item;
-                const selected =
-                  targeted ||
-                  (held
-                    ? heldBatch === item.batchId
-                    : runId === item.runId &&
-                      (runConversation || chat?.conversationId) === item.conversationId);
-                const status = record
-                  ? localLabel(record.label)
-                  : item.summary
-                    ? t(runStatus[item.summary.status].text)
-                    : t(held ? 'desktop.activity.held' : 'desktop.activity.handoff');
-                const tone =
-                  record?.tone ?? (item.summary ? runStatus[item.summary.status].tone : 'grey');
-                return (
-                  <div key={item.conversationId + item.runId}>
-                    {(i === 0 || dayLabel(panelRuns[i - 1]!.at) !== day) && (
-                      <h3 className="runs-day">{day}</h3>
-                    )}
-                    <div
-                      className="run-history-entry"
-                      data-last-in-day={!panelRuns[i + 1] || dayLabel(panelRuns[i + 1]!.at) !== day}
-                    >
-                      <button
-                        ref={targeted ? queryRecord : undefined}
-                        type="button"
-                        aria-current={selected ? 'true' : undefined}
-                        aria-haspopup="dialog"
-                        className="run-item"
-                        data-ui-tooltip={item.detail ?? item.title}
-                        onClick={() =>
-                          'batchId' in item && typeof item.batchId === 'string'
-                            ? setHeldBatch(item.batchId)
-                            : openRun(item.runId, item.conversationId)
-                        }
-                      >
-                        {record?.tone ? (
-                          <span className={'run-icon ' + tone} aria-hidden="true">
-                            <Icon name={record.tone === 'red' ? 'close' : 'clock'} />
-                          </span>
-                        ) : item.summary ? (
-                          <RunStatusIcon status={item.summary.status} />
-                        ) : (
-                          <span className="run-icon" aria-hidden="true">
-                            <Icon name={held ? 'clock' : 'reply'} />
-                          </span>
-                        )}
-                        <span className="run-item-text">
-                          <span className="run-item-heading">
-                            <strong>{item.title}</strong>
-                            <time dateTime={item.at}>{hm(item.at)}</time>
-                          </span>
-                          <span className="run-item-meta">
-                            <span>
-                              {Object.hasOwn(activitySources, item.source)
-                                ? t(activitySources[item.source])
-                                : undefined}
-                            </span>
-                            <span className={'run-item-status ' + tone}>{status}</span>
-                            {!!item.summary?.toolCalls && (
-                              <span>
-                                {t('desktop.chat.toolCalls', {
-                                  count: String(item.summary.toolCalls),
-                                })}
-                              </span>
-                            )}
-                            {!!item.summary?.failedToolCalls && (
-                              <span className="run-item-status red">
-                                {t('desktop.activity.failedTools', {
-                                  count: String(item.summary.failedToolCalls),
-                                })}
-                              </span>
-                            )}
-                          </span>
-                        </span>
-                      </button>
-                      {attachments?.map(({ record, pluginId }) => (
-                        <details
-                          key={pluginId}
-                          className="run-history-related"
-                          open={targeted || undefined}
-                        >
-                          <summary>
-                            {t('desktop.activity.linkedRuns', {
-                              count: String(record.children.length),
-                            })}
-                            <Icon name="chevron" />
-                          </summary>
-                          {record.children.map((child) => (
-                            <button
-                              className="chat-run-related"
-                              key={child.id}
-                              type="button"
-                              aria-haspopup="dialog"
-                              onClick={() => {
-                                setDetail({ pluginId, child: child.id });
-                                subscription.current?.refresh();
-                              }}
-                            >
-                              <strong>{child.title}</strong>
-                              <small>{localLabel(child.status)}</small>
-                              <Icon name="chevron" />
-                            </button>
-                          ))}
-                        </details>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-              {displayedRunCount < panelRuns.length && (
-                <ScrollLoader onLoad={() => setVisibleRunCount(displayedRunCount + 30)} />
-              )}
-            </Tabs.Panel>
-          </Tabs>
+          runHistory
         )}
       </Tabs.Panel>
     </Tabs>
@@ -2939,7 +3293,7 @@ export function ChatView({
       </OverlayPresence>
     </>
   );
-  return (
+  const chatContent = (
     <section
       data-hh-retain={
         initialDraft ||
@@ -2954,7 +3308,6 @@ export function ChatView({
         selectedArtifact ||
         sendPending ||
         submittedMessages.length ||
-        fullConfirm ||
         stopping ||
         pendingInput.current ||
         sessionRefs.preparing ||
@@ -2966,6 +3319,7 @@ export function ChatView({
       className={
         'chat-view' +
         (historyKind ? ' sidechat' : '') +
+        (inlineHistory ? ' with-goal-history' : '') +
         (profileSidebar ? ' with-runs' : '') +
         (selectedArtifact ? ' with-artifact' : '')
       }
@@ -2978,6 +3332,27 @@ export function ChatView({
             : t('desktop.chat.mainChat')
       }
     >
+      {inlineHistory && (
+        <section
+          className="goal-history-panel"
+          id={controlPrefix + 'execution-history'}
+          aria-label={t('desktop.chat.runHistory')}
+        >
+          <header>
+            <button
+              ref={historyBack}
+              type="button"
+              className="workspace-return"
+              onClick={closeRuns}
+            >
+              <Icon name="back" />
+              {t(embedded.backToChat ? 'desktop.goal.backToChat' : 'settings.App.back')}
+            </button>
+            <h3>{t('desktop.chat.runHistory')}</h3>
+          </header>
+          {runHistory}
+        </section>
+      )}
       <div
         className={
           profileSidebar
@@ -2994,7 +3369,7 @@ export function ChatView({
           }
         }}
       >
-        {(!historyKind || profileSidebar) && personaControl}
+        {embedded === undefined && (!historyKind || profileSidebar) && personaControl}
         {profileSidebar && (
           <>
             <button
@@ -3034,9 +3409,7 @@ export function ChatView({
         createPortal(
           <RuntimeConversationModels
             key={chat?.conversationId + ':' + profileId}
-            title={
-              goal ? t('settings.App.goalModelTitle', { title: goal.title }) : t('setup.mainModel')
-            }
+            goalTitle={goal ? t('settings.App.goalModelTitle', { title: goal.title }) : undefined}
             kind={selectedProfile?.kind ?? chat?.kind ?? ''}
             onModelsChanged={() => setCatalogRevision((n) => n + 1)}
             label={modelAccessibleLabel}
@@ -3048,25 +3421,55 @@ export function ChatView({
             error={runtimeError}
             nextRunNote={
               active(chat) || chat?.status === 'queued'
-                ? t(goal ? 'desktop.chat.goalModelAppliesNext' : 'desktop.chat.modelAppliesNext')
+                ? t('desktop.chat.goalModelAppliesNext')
                 : ''
             }
-            onSave={(key) => selectModel(key, reportSettingsError)}
+            onSave={async (key) => {
+              const model = models.find((item) => modelKey(item) === key);
+              return model && model.available !== false
+                ? selectExecution({ profileId, model }, reportSettingsError)
+                : false;
+            }}
           />,
           modelSettingsContainer,
         )}
+      {fork.feedback}
       <div className="chat-header-controls" ref={chatHeader}>
         {historyKind && (
           <div className="sidechat-current-heading">
-            <span>{sidechatDisplayTitle(chat?.title)}</span>
-            <span className="sidechat-runtime-label" aria-label={t('desktop.sidechats.runtime')}>
-              {Object.hasOwn(harnessLabels, historyKind)
-                ? harnessLabels[historyKind as keyof typeof harnessLabels]
-                : historyKind}
-            </span>
+            {(() => {
+              const currentSummary = mainSidechatIndex.find(
+                (s) => s.conversationId === chat?.conversationId,
+              );
+              const projectName = currentSummary?.repo;
+              return (
+                <>
+                  {projectName && (
+                    <>
+                      <span className="sidechat-breadcrumb-project">
+                        <span
+                          className={`project-monogram tone-${projectTone(projectName)}`}
+                          aria-hidden="true"
+                        >
+                          {projectMonogram(projectName)}
+                        </span>
+                        <span>{projectName}</span>
+                      </span>
+                      <span className="sidechat-breadcrumb-sep" aria-hidden="true">
+                        /
+                      </span>
+                    </>
+                  )}
+                  <span className="sidechat-breadcrumb-title">
+                    {sidechatDisplayTitle(chat?.title)}
+                  </span>
+                </>
+              );
+            })()}
           </div>
         )}
         {goal &&
+          embedded === undefined &&
           (onOpenGoal ? (
             <button
               type="button"
@@ -3086,6 +3489,7 @@ export function ChatView({
           ))}
         {chatError && (
           <FeedbackToast
+            {...(typeof error === 'object' && { event: error })}
             tone="danger"
             blocking={!error && Boolean(runtimeError)}
             action={
@@ -3104,11 +3508,13 @@ export function ChatView({
       <ChatMessages
         panelOpen={profileSidebar || Boolean(selectedArtifact)}
         conversationId={chat?.conversationId}
+        initialUnreadId={initialUnreadId}
         turns={turns}
         lastMessageText={rows.at(-1)?.message.text}
         ref={messageList}
         composerActions={composerActions}
         hasEarlier={!!chat?.hasEarlier}
+        petOverlapComposer={desktopMain && !hidden && !attention ? chatFooter : null}
         onReachTop={() => {
           if (!chat) return;
           const loaded = historyLimit.current;
@@ -3131,14 +3537,22 @@ export function ChatView({
           </div>
         )}
         {rows.map(({ message, showSource, goalReply }) => {
-          const submitted = submittedForChat.find(
+          const submitted = submittedMessages.find(
             (item) => item.clientMessageId === message.clientMessageId,
           );
           const isLocal = Boolean(submitted && !persistedMessageIds.has(message.id));
+          // The command can sync to chat before the plugin operation finishes.
+          const status = submitted?.status;
           const sendingStatus =
-            isLocal || message.steering?.receipt.status === 'unknown'
-              ? submitted?.status
-              : undefined;
+            typeof status === 'object' ? (
+              'pluginProgress' in status ? (
+                <LoadingLabel>{t(status.pluginProgress)}</LoadingLabel>
+              ) : (
+                t(status.pluginError)
+              )
+            ) : isLocal && status ? (
+              t(status)
+            ) : undefined;
           const quoteEnabled =
             Boolean(chat && canQuoteMessage(message, chat)) &&
             !isLocal &&
@@ -3159,6 +3573,23 @@ export function ChatView({
               </div>
             );
           }
+          const run = sidechatRunRows.get(message);
+          const feed =
+            message === pendingMessage ? (
+              <PendingSidechatRun startedAt={message.createdAt} />
+            ) : (
+              run && (
+                <ManagedSidechatRunSummary
+                  key={run.runId}
+                  run={run}
+                  events={chat?.events}
+                  replies={replies.get(run.runId)}
+                  waiting={run === currentRun ? composerPlaceholder() : undefined}
+                  conversationId={chat!.conversationId}
+                  loadRun={client.run}
+                />
+              )
+            );
           return message.origin === 'event' ? (
             <div
               key={message.id}
@@ -3173,6 +3604,7 @@ export function ChatView({
               key={message.clientMessageId ? 'submitted:' + message.clientMessageId : message.id}
               className={'message-group ' + message.role}
               data-chat-turn={turnIds.has(message.id) ? message.id : undefined}
+              ref={message.role === 'assistant' ? readMessage : undefined}
               data-chat-message={message.id}
               tabIndex={-1}
             >
@@ -3187,18 +3619,37 @@ export function ChatView({
                     {hm(message.createdAt)}
                   </button>
                 )}
-              {message.runId && sidechatRunRows.get(message.runId) === message && (
-                <button className="message-source" onClick={() => openRun(message.runId!)}>
-                  {t('desktop.chat.viewTrace')}
-                </button>
-              )}
+              {message.role === 'assistant' && feed}
               {message.source?.kind !== 'goal' && (
                 <div className={'bubble ' + message.role}>
+                  {historyKind && message.role === 'assistant' && sidechatAvatar}
                   <QuotableMessage
-                    conversationId={chat?.conversationId}
+                    conversationId={conversationId}
                     message={message}
                     agentName={agentName}
                     enabled={quoteEnabled}
+                    extraAction={
+                      message.canFork &&
+                      selectedProfile?.availability !== 'unavailable' &&
+                      selectedProfile?.capabilities?.actions?.forkConversation?.available !==
+                        false &&
+                      onOpenSidechat &&
+                      chat && (
+                        <button
+                          type="button"
+                          className="quote-icon-button"
+                          disabled={fork.busy}
+                          aria-label={t('desktop.chat.fork')}
+                          aria-description={t('desktop.chat.forkDescription')}
+                          onClick={() => void fork.create(chat.conversationId, message.id)}
+                        >
+                          <ForkIcon />
+                          <UiTooltip className="hh-inline-tooltip" aria-hidden="true">
+                            {t('desktop.chat.fork')}
+                          </UiTooltip>
+                        </button>
+                      )
+                    }
                     footer={
                       message.role === 'assistant' ? (
                         <>
@@ -3208,23 +3659,40 @@ export function ChatView({
                               replyCreatedAt={message.createdAt}
                             />
                           ) : null}
+                          {purpose === 'main' &&
+                          onOpenSidechatById &&
+                          mainSidechatIndex.length > 0 ? (
+                            <SidechatDrilldownLinks
+                              text={message.text}
+                              sidechats={mainSidechatIndex}
+                              onOpen={onOpenSidechatById}
+                            />
+                          ) : null}
                           {queryHints(message.id)}
                         </>
                       ) : undefined
                     }
                     onQuote={quoteMessage}
-                    onAddFile={
-                      chat?.canSend && !attachmentBusy
-                        ? (path) => void addFileFromMessage(path)
-                        : undefined
-                    }
+                    onAddFile={chat?.canSend && !attachmentBusy ? addFileFromMessage : undefined}
                     onJump={(id) => void jumpToQuotedMessage(id)}
                   >
                     {message.role === 'assistant' ? (
                       <MessageMarkdown
+                        key={desktopLanguage()}
                         text={message.text}
-                        conversationId={chat?.fileRoots?.length ? chat.conversationId : undefined}
+                        conversationId={conversationId}
+                        imageSource={
+                          chat && message.inlineFileImages?.length
+                            ? {
+                                conversationId: chat.conversationId,
+                                messageId: message.id,
+                                images: message.inlineFileImages,
+                              }
+                            : undefined
+                        }
                         assistantMessage
+                        messageId={message.id}
+                        onPreview={openArtifact}
                       />
                     ) : message.cardResponse ? (
                       <UserMessageText
@@ -3262,6 +3730,18 @@ export function ChatView({
                   </QuotableMessage>
                 </div>
               )}
+              {message.forkedFromConversationId && onOpenSidechat && (
+                <button
+                  type="button"
+                  className="sidechat-fork-origin"
+                  data-ui-tooltip={t('desktop.chat.openParent')}
+                  disabled={fork.busy}
+                  onClick={() => void fork.openParent(message.forkedFromConversationId!)}
+                >
+                  <ForkIcon />
+                  {t('desktop.chat.forkOrigin')}
+                </button>
+              )}
               {message.role === 'user' && queryHints(message.id)}
               {message.userInputReply && (
                 <span className="steering-status" role="status">
@@ -3270,14 +3750,19 @@ export function ChatView({
                     : t('desktop.chat.answerUnconfirmed')}
                 </span>
               )}
+              {message.preparationTimedOut && (
+                <span className="steering-status danger" role="status">
+                  {t('desktop.chat.preparationTimedOut')}
+                </span>
+              )}
               {(sendingStatus || message.steering) && (
                 <span className="steering-status" role="status">
                   {sendingStatus ?? steeringStatus(message.steering!)}
                 </span>
               )}
-              {artifactRows.has(message.id) && (
+              {conversationId && artifactRows.has(message.id) && (
                 <ArtifactCards
-                  conversationId={chat?.conversationId}
+                  conversationId={conversationId}
                   artifacts={artifactRows.get(message.id)!}
                   onOpen={openArtifact}
                   onQuote={
@@ -3285,16 +3770,22 @@ export function ChatView({
                       ? () => quoteMessage({ mode: 'message', messageId: message.id })
                       : undefined
                   }
-                  onAddFile={
-                    chat?.canSend && !attachmentBusy
-                      ? (path) => void addFileFromMessage(path)
-                      : undefined
-                  }
+                  onAddFile={chat?.canSend && !attachmentBusy ? addFileFromMessage : undefined}
                 />
               )}
+              {message.role === 'user' && feed}
             </div>
           );
         })}
+        {purpose === 'main' && waitingForFirstReply && replyDots}
+        {waitingInSidechat && (
+          <div className="message-group assistant">
+            <div className="bubble assistant sidechat-waiting">
+              {sidechatAvatar}
+              {replyDots}
+            </div>
+          </div>
+        )}
         {openingItem && openingKey && pluginChat && chat && (
           <PluginSurface
             key={openingKey + openingItem.plugin!.activationId + chat.conversationId}
@@ -3316,13 +3807,7 @@ export function ChatView({
             }}
           />
         )}
-        {chat && loadingLabel && !(chat.status === 'queued' && backgroundPause) && (
-          <RunProgressBubble
-            key={JSON.stringify([chat.conversationId, chat.runId, desktopLanguage()])}
-            label={loadingLabel}
-            {...(progressRunId && { onOpen: () => openRun(progressRunId) })}
-          />
-        )}
+
         {chat?.status === 'cancelled' && (
           <div className="execution-stopped" role="status">
             {t('desktop.chat.stopped')}
@@ -3341,23 +3826,47 @@ export function ChatView({
         )}
         {chat &&
           (chat.status === 'failed' || chat.status === 'unknown_outcome') &&
+          !rows.some(
+            ({ message }) => message.id === chat.turnMessageId && message.preparationTimedOut,
+          ) &&
           !(chat.writerBlocked && chat.failureReason === 'runtime_session_busy') && (
             <div className="runtime-progress" role="status">
               <strong>
                 {chat.failureReason
-                  ? Object.hasOwn(failureMessages, chat.failureReason)
-                    ? t(failureMessages[chat.failureReason])
-                    : undefined
+                  ? chat.failureReason === 'model_authorization_failed' && chat.kind === 'kimi'
+                    ? t('desktop.chat.kimiAuthorization')
+                    : Object.hasOwn(failureMessages, chat.failureReason)
+                      ? t(
+                          (chat.kind === 'workbuddy'
+                            ? workBuddyFailures[chat.failureReason]
+                            : undefined) ?? failureMessages[chat.failureReason],
+                        )
+                      : undefined
                   : chat.status === 'failed'
                     ? t('desktop.chat.runFailedHint')
-                    : t(labels.unknown_outcome)}
+                    : t('desktop.chat.incompleteOutcome')}
               </strong>
-              {toolNotice && <span>{toolNotice}</span>}
-              {chat.runId && (
+              {!hasCurrentFeed && toolNotice && <span>{toolNotice}</span>}
+              {!hasCurrentFeed && chat.runId && (
                 <button className="pill" onClick={() => openRun(chat.runId!)}>
                   {t('desktop.chat.viewRunDetails')}
                 </button>
               )}
+              {chat.status === 'failed' &&
+                chat.failureReason === 'model_authorization_failed' &&
+                chat.kind === 'kimi' &&
+                dismissedKimiAuthKey !== (chat.runId ?? chat.conversationId) && (
+                  <FeedbackToast
+                    blocking
+                    action={{
+                      children: t('desktop.chat.openRuntimeSettings'),
+                      onPress: () => onOpenSettings('runtime'),
+                    }}
+                    onDismiss={() => setDismissedKimiAuthKey(chat.runId ?? chat.conversationId)}
+                  >
+                    {t('desktop.chat.kimiAuthorization')}
+                  </FeedbackToast>
+                )}
             </div>
           )}
         {purpose !== 'main' && failedTools > 0 && chat?.runId && chat.status !== 'failed' && (
@@ -3377,12 +3886,17 @@ export function ChatView({
           const computerUseApp = computerUseDetails?.appName;
           return (
             <div
-              className="runtime-approval"
+              className={
+                pending.kind === 'resource'
+                  ? 'runtime-approval resource-approval'
+                  : 'runtime-approval'
+              }
               key={pending.id}
               data-chat-approval={pending.id}
               tabIndex={-1}
             >
               <strong>
+                {pending.kind === 'resource' && <Icon name="shield-alert" />}
                 {computerUseApp
                   ? t('desktop.chat.allowCodexApp', { app: String(computerUseApp) })
                   : {
@@ -3454,13 +3968,6 @@ export function ChatView({
             refresh={() => subscription.current?.refresh()}
           />
         ))}
-        {draft && active(chat) && (
-          <p className="connection-hint">
-            {chat.status === 'starting'
-              ? t('desktop.chat.steerPreparing')
-              : t('desktop.chat.steerRunning')}
-          </p>
-        )}
         {composerAccessory}
         <div className="chat-composer-actions" ref={setComposerActions} />
         {runtimeFailure === missingAssistant && !editingRuntime && !error && !hidden && (
@@ -3509,29 +4016,13 @@ export function ChatView({
               void send();
             }}
           >
-            {attachments.length > 0 && (
-              <div className="attachment-drafts">
-                {attachments.map((file) => (
-                  <span className="attachment-draft" key={file.path}>
-                    {file.kind === 'image' ? (
-                      <ChatImage path={file.path} name={file.name} />
-                    ) : (
-                      <span>{file.name}</span>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={t('desktop.chat.remove') + file.name}
-                      onClick={() =>
-                        setAttachments((items) => items.filter((item) => item.path !== file.path))
-                      }
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-            {attachmentBusy && <p role="status">{t('desktop.chat.attachingFiles')}</p>}
+            <AttachmentDrafts
+              attachments={attachments}
+              attachmentBusy={attachmentBusy}
+              onRemove={(path) =>
+                setAttachments((items) => items.filter((item) => item.path !== path))
+              }
+            />
             {quote && (
               <QuoteBlock
                 quote={quote.preview}
@@ -3548,7 +4039,10 @@ export function ChatView({
                 onPreview={sessionRefs.preview}
                 {...sessionRefs.inputProps}
                 aria-describedby={chat?.writerBlocked ? writerStatusId : undefined}
-                placeholder={chat?.writerBlocked ? t('desktop.chat.waitForCodex') : undefined}
+                placeholder={
+                  composerPlaceholder() ??
+                  (embedded ? t('desktop.goal.chatPrompt', { name: agentName }) : undefined)
+                }
                 onPaste={(event) => {
                   const files = Array.from(event.clipboardData.files);
                   if (!files.length) {
@@ -3607,67 +4101,74 @@ export function ChatView({
               >
                 <Icon name="plus" />
               </button>
-              {chat && ['codex', 'pi', 'claude-code', 'antigravity'].includes(chat.kind) && (
-                <PermissionMenu
-                  label={t('desktop.chat.permission', {
-                    mode: String(
-                      chat.permission
-                        ? t(permissionLabels[chat.permission].name)
-                        : historyKind === 'codex'
-                          ? t('desktop.chat.codexNativePermission')
-                          : t('desktop.chat.runtimeConfiguration'),
-                    ),
-                  })}
-                  icon={chat.permission ? permissionLabels[chat.permission].icon : 'shield'}
-                  danger={chat.permission === 'full'}
-                  busy={switchingPermission}
-                  disabled={selectionLocked}
-                  onOpen={() => setFullConfirm(false)}
-                >
-                  {(close) =>
-                    (chat.kind === 'pi' || chat.kind === 'antigravity'
-                      ? (['ask', 'full'] as const)
-                      : (['ask', 'auto', 'full'] as const)
-                    ).map((level) => (
-                      <button
-                        type="button"
-                        key={level}
-                        role="menuitemradio"
-                        aria-checked={chat.permission === level}
-                        className={level === 'full' ? 'danger' : ''}
-                        onClick={() => {
-                          if (level === chat.permission) return close();
-                          if (level === 'full' && !fullConfirm) return setFullConfirm(true);
-                          close();
-                          void open(profileId, setError, undefined, level);
-                        }}
-                      >
-                        <Icon name={permissionLabels[level].icon} />
-                        <strong>
-                          {level === 'full' && fullConfirm
-                            ? t('desktop.chat.confirmEnable')
-                            : t(permissionLabels[level].name)}
-                        </strong>
-                        <span>
-                          {level === 'full' && fullConfirm
-                            ? t(
-                                chat.kind === 'antigravity'
-                                  ? 'desktop.chat.antigravityFullConfirmHint'
-                                  : 'desktop.chat.fullAccessEnabledHint',
-                              )
-                            : level === 'full' && chat.kind === 'antigravity'
-                              ? t('desktop.chat.antigravityFullHint')
-                              : level === 'ask' && chat.kind === 'antigravity'
-                                ? t('desktop.chat.antigravityAskHint')
-                                : level === 'ask' && chat.kind === 'pi'
-                                  ? t('desktop.chat.askForCommandsAndEdits')
-                                  : t(permissionLabels[level].hint)}
-                        </span>
-                      </button>
-                    ))
-                  }
-                </PermissionMenu>
-              )}
+              {chat &&
+                ([
+                  'codex',
+                  'pi',
+                  'claude-code',
+                  'antigravity',
+                  'gemini',
+                  'qwen-code',
+                  'trae',
+                  'workbuddy',
+                ].includes(chat.kind) ||
+                  (chat.kind === 'opencode' && !!chat.permission)) && (
+                  <PermissionMenu
+                    label={t('desktop.chat.permission', {
+                      mode: String(
+                        chat.permission
+                          ? t(permissions[chat.permission].name)
+                          : historyKind === 'codex'
+                            ? t('desktop.chat.codexNativePermission')
+                            : t('desktop.chat.runtimeConfiguration'),
+                      ),
+                    })}
+                    icon={chat.permission ? permissions[chat.permission].icon : 'shield'}
+                    danger={chat.permission === 'full'}
+                    busy={switchingPermission}
+                    disabled={selectionLocked}
+                    onOpen={() => setFullConfirm(false)}
+                  >
+                    {(close) =>
+                      (chat.kind === 'pi' || chat.kind === 'opencode' || chat.kind === 'trae'
+                        ? (['ask', 'full'] as const)
+                        : (['ask', 'auto', 'full'] as const)
+                      ).map((level) => (
+                        <button
+                          type="button"
+                          key={level}
+                          role="menuitemradio"
+                          aria-checked={chat.permission === level}
+                          className={level === 'full' ? 'danger' : ''}
+                          onClick={() => {
+                            if (level === chat.permission) return close();
+                            if (level === 'full' && !fullConfirm) return setFullConfirm(true);
+                            close();
+                            void open(profileId, setError, undefined, level);
+                          }}
+                        >
+                          <Icon name={permissions[level].icon} />
+                          <strong>
+                            {level === 'full' && fullConfirm
+                              ? t('desktop.chat.confirmEnable')
+                              : t(permissions[level].name)}
+                          </strong>
+                          <span>
+                            {level === 'full' && fullConfirm
+                              ? t(
+                                  chat.kind === 'antigravity'
+                                    ? 'desktop.chat.antigravityFullConfirmHint'
+                                    : 'desktop.chat.fullAccessEnabledHint',
+                                )
+                              : level === 'ask' && chat.kind === 'pi'
+                                ? t('desktop.chat.askForCommandsAndEdits')
+                                : t(permissions[level].hint)}
+                          </span>
+                        </button>
+                      ))
+                    }
+                  </PermissionMenu>
+                )}
               <div className="composer-primary-actions">
                 {!goal && (
                   <div
@@ -3688,21 +4189,14 @@ export function ChatView({
                   onActive={setSpeechActive}
                   onSend={(text) => void send(text)}
                 />
-                {!active(chat) ||
-                draft.trim() ||
-                attachments.length ||
-                sessionRefs.references.length ? (
+                {!canStop || hasVisibleDraft(composer) ? (
                   <button
                     type="submit"
-                    className={active(chat) ? 'pill' : 'send icon-button'}
-                    aria-label={
-                      active(chat) ? t('desktop.chat.addInstructions') : t('desktop.chat.send')
-                    }
+                    className="send icon-button"
+                    aria-label={t('desktop.chat.send')}
                     data-ui-tooltip={
                       canUseModel || packageDraft
-                        ? active(chat)
-                          ? t('desktop.chat.addInstructionsEnter')
-                          : t('desktop.chat.sendEnter')
+                        ? t('desktop.chat.sendEnter')
                         : t('desktop.chat.selectModelFirst')
                     }
                     disabled={
@@ -3721,10 +4215,9 @@ export function ChatView({
                         (Boolean(quote) || !sessionRefs.references.length))
                     }
                   >
-                    {active(chat) ? t('desktop.chat.addInstructions') : <Icon name="arrow" />}
+                    <Icon name="arrow" />
                   </button>
-                ) : null}
-                {active(chat) && (
+                ) : (
                   <button
                     type="button"
                     className="stop-execution icon-button"
@@ -3745,36 +4238,12 @@ export function ChatView({
           </form>
         </div>
       </div>
-      {selectedArtifact && chat && (
-        <aside
-          className="chat-artifact-panel"
-          aria-label={t('desktop.chat.artifactPreview')}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && !event.defaultPrevented) {
-              event.preventDefault();
-              closeArtifact();
-            }
-          }}
-        >
-          <header className="chat-artifact-header">
-            <Icon name="file" />
-            <strong data-ui-tooltip={selectedArtifact.title}>{selectedArtifact.title}</strong>
-            <button
-              ref={artifactClose}
-              type="button"
-              className="icon-button"
-              aria-label={t('desktop.chat.closeArtifactPreview')}
-              onClick={closeArtifact}
-            >
-              <Icon name="close" />
-            </button>
-          </header>
-          <ArtifactPreviewPanel
-            key={chat.conversationId + ':' + selectedArtifact.id}
-            conversationId={chat.conversationId}
-            artifact={selectedArtifact}
-          />
-        </aside>
+      {selectedArtifact && previewSelection && chat && (
+        <PreviewPane
+          selection={previewSelection}
+          onChange={setPreviewSelection}
+          onClose={closeArtifact}
+        />
       )}
       <OverlayPresence>
         {profilePopup && !hidden && (
@@ -3801,4 +4270,5 @@ export function ChatView({
       {!profilePopup && executionDetails}
     </section>
   );
+  return <OpenChatPreview.Provider value={openArtifact}>{chatContent}</OpenChatPreview.Provider>;
 }

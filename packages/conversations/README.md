@@ -40,7 +40,9 @@ After a restart, an unfinished user turn first checks the original run. If the r
 
 统一交付的追加异常经 `onError` 提供失败阶段、交付回执、会话/Run/消息标识及请求追踪标识，原始错误保留为 `cause`，不附带消息正文。诊断增强不改变交付策略：执行控制抛错仍记为 unknown，不自动重发；该回执不等同于确认已经发送，实际是否调用执行器以底层错误说明为准。
 
-准备超时保留 `Conversation preparation timed out` 原因，通过 Error cause 提供超时瞬间的步骤、总预算/总耗时/步骤耗时、会话/Turn/消息/已关联 Run 标识、已解析的运行配置及请求追踪标识。预算覆盖整个准备过程，不能将总耗时都归因于当前步骤；该错误发生在本次执行提交或核对前，不据此推断模型响应超时。诊断不包含消息正文，也不改变原有超时、取消和迟到结果处理。
+准备超时保留 `Conversation preparation timed out` 原因，通过 Error cause 提供超时瞬间的步骤、总预算/总耗时/步骤耗时、会话/Turn/消息/已关联 Run 标识、已解析的运行配置及请求追踪标识。预算覆盖整个准备过程，不能将总耗时都归因于当前步骤；该错误发生在本次执行提交或核对前，不据此推断模型响应超时。诊断不包含消息正文。旁聊用户输入在未冻结请求、未创建 Run 时遇到准备超时，原轮次保持 queued 并记录 sidechat_preparation_retry。下一次调度重新鉴权和编译，首次尝试的迟到结果不提交。重试期间不再按相同期限启动新尝试，取消会结束轮次，暂停调度或关闭服务会保留待处理轮次。已结束的历史输入、交付结果未知的请求均不自动重放。
+
+可信宿主通过 `deliver` 的 `sidechatDispatch` 在入队时记下派发轮次。轮询只取该轮自己的回复，之后的追问不会替换原结果。`sidechatResult` 在主聊保存消息的同一事务中记录接收状态，clientMessageId 固定为 `sidechatResultRef(turnId)`。只有写入主聊的输出在 `evidenceRefs` 中明确引用了该轮，才标记已汇报。`sidechatHandoff` 与旁聊列表读取同一条记录，只表示主聊已接收或已写入汇报，不表示桌面送达或用户已读。升级前派发的旁聊没有该记录，不再按标题推断。
 
 事件交付保留完整材料，不应用普通文本消息的 32K 输入上限；来源权限及 Event 入站校验仍由事件链路负责。交付不改变原 Run 的身份、工具或配置；追加要求需通过原主体、scope 和委托校验，消息保留人类、事件或会话来源。原生已接纳不等于模型已经消费。原生调用在事务和执行 lane 外完成，避免跨会话工具汇报持锁等待。历史 Work / steering / external 记录保持原语义；相同旧命令重投返回原回执，不因升级重新交付。新增交付字段可缺省，不增加 SQLite 表结构或批量重写历史；降级至旧程序的执行语义不作保证。
 
@@ -62,6 +64,8 @@ Run 正文（run、session、events）存于 conversation-run-details，原生�
 
 会话历史与回复投影只提交成功 Run 的最终回答；人工、事件和会话任务触发的回答均保留在所属会话，过程文本保留在 Run 详情。Goal 的最终回答不自动通知主聊，主聊通知由 goals_notify 单独发出。核对恢复的完整回答先持久化，再结清 Run；重复核对不会追加第二条回复或重复过程事件。
 
+桌面端展开旁聊历史时，每次最多读取 200 条原生消息。Pi 会话沿用绑定时的标题。会话服务在本地存储中按账号、主体、委托、会话和版本索引助手链接和图片所在页，保存来源、游标和页大小，不保存正文或授权结果。预览与快照使用相同的历史读取与可见性检查。来自主聊或目标会话的 OpenCode 续聊内容按原会话记录读取，文件沿用原执行目录。常规查找最多读取 8 页。OpenCode 追加消息导致游标失效时，最多从头重试两次，每次最多读取 9 页，以覆盖被新增消息挤到下一页的回复。持续更新导致重试耗尽时返回不可用。桌面文件操作按消息、产物或执行 ID 核验所属会话和原始目录，旁聊本地保存的三类记录均按原执行核验主体与委托。
+
 旁聊快照合并原生历史时，按角色和原生 Run 标识去重，匹配到 hi harness 执行记录的原生消息携带对应 Run 标识，供桌面打开执行详情。
 
 快照补齐旧 Run 的最终回答时使用其完成时间，与已有消息按时间稳定排列；不会把旧回答追加到最新回复之后，同一时间保留原有顺序。
@@ -78,9 +82,9 @@ ChatService.mainConversation 返回同一持久主聊的元数据和已选 Runti
 
 ChatService.get 直接读取历史，不探测原生 Runtime、不编译 Prompt。桌面可先恢复历史，实际发送仍由执行链创建原生 Session；显式打开已有同配置、同主体的 live Session 时跳过重复上下文编译。
 
-ChatService.goalConversation 在调用方校验 Goal 归属后读取或创建其会话元数据；优先返回已选 Runtime，没有显式选择时返回最后实际执行的 Session 所保存的配置。它不写回选择、不打开底层 Session；新建 Goal 会话时复制当前主聊模型到该 Goal 的独立模型记录，存量未保存独立模型的 Goal 回退读取当前 PA 的主聊模型。
+ChatService.goalConversation 在调用方校验 Goal 归属后读取或创建其会话元数据。新建和打开会话不会复制主聊设置。没有已选 Runtime 时，可返回最后实际执行的 Session 的 Profile。读取不写回选择，也不打开底层 Session。
 
-有排队或未结束工作的 Goal，打开同一 Runtime 只恢复现有会话及审批，不新建 Session 或重复执行；配置按显式选择、最后实际 Session、服务默认配置确定，尚未执行的排队 Goal 同样可打开。切换到其他 Runtime 仍需等待队列空闲。
+打开同一 Runtime 的 Goal 只恢复现有会话及审批。运行中或等待审批时可以修改后续执行设置，当前 Run 保留原 Session 与冻结请求。
 
 快照优先显示实际在途执行。最近一轮结果未知并结清时显示错误，暂停目标中较早的排队事件不会遮住它。
 
@@ -94,7 +98,9 @@ ConversationRun 的 starting 保留排队接纳与原生开始的区别；业务
 
 普通消息可保存可选 displayText 作为界面展示文案，text 仍是完整模型输入。投影到 ChatSnapshot 时使用展示文案，执行、恢复上下文和运行中追加仍使用完整输入；幂等核对同时包含展示文案，未提供时保持历史键的指纹不变。
 
-`chat.models(context,profileId)` 读取模型目录；`chat.selectRuntime(context,id,{profileId,model?,permission?})` 按会话更新设置。主聊和 Goal 共用 `agent-runtime-selection/default` 中的执行器（`profileId`）与权限，各 Goal 的模型独立保存在 `goal-runtime-model/<conversationId>`。新建 Goal 会话时复制主聊当前模型作为初值，之后修改主聊模型仅影响主聊、后续新建 Goal 及尚无独立记录的存量 Goal，不覆盖已有 Goal 的独立模型；修改某个 Goal 的模型仅对该 Goal 生效并仅向该 Goal 发布同步事件。切换 PA 执行器时清理旧执行器下的 Goal 独立模型记录，各 Goal 采用新执行器的默认/主聊模型。旁聊独立保存执行器绑定、模型和权限，主聊切换不清理旁聊草稿的归属。省略模型保留同一 Profile 的值，更换 Profile 时重新解析默认模型。旁聊首次补选时，优先匹配原生会话记录的模型及服务方，没有可匹配的模型时取当前执行器的可用默认值。补选只写入仍为空的会话，目录恢复后可再次选择。Codex 权限按当前 PA 和 Profile 分别记忆，切回时恢复上次选择，传入 `permission: null` 恢复该 Profile 的默认策略。明确指定的模型仍按目录验证。旧安装尚无统一记录时，以主聊的旧配置作为初值；读取不写入，首次修改原子保存统一记录。正在执行或已经冻结的请求保持原配置，后续执行采用新设置。`defaultModel` 由可信宿主提供，首次打开和未指定模型的后台派发都可解析真实目录中的可用模型；不会据此伪造原生推理成功。
+主聊和设置维护共享的 `agent-runtime-selection/default`。新 Goal 继承当前执行器、模型、推理强度与权限。用户在 Goal 内显式修改任一项后，`conversation-runtime-selection/<conversationId>` 保存该目标完整的独立选择。主聊变更仅通知并使仍在继承的 Goal 预热失效。Goal 变更只影响自身，后续用户消息、定时检查和事件跟进都读取它的有效选择。旧 `goal-runtime-model/<conversationId>` 在 Profile 匹配时继续覆盖模型，首次显式修改后转为完整选择，切换共享 Profile 时清理仍依赖旧 Profile 的模型记录。
+
+`chat.models(context,profileId)` 读取模型目录。`chat.selectRuntime(context,id,{profileId,model?,permission?})` 校验明确指定的模型和推理强度。省略模型时保留同一 Profile 的值，更换 Profile 时重新解析默认模型。主聊和各 Goal 分别记忆切出 Profile 的权限。Codex 支持 ask、auto、full，Pi 支持 ask、full，其他执行器清除权限。传入 `permission: null` 恢复 Profile 的默认策略。旁聊固定在原 Profile，独立保存模型、推理强度和权限。旁聊首次补选时，优先匹配原生会话记录的模型及服务方，没有可匹配的模型时取当前执行器的可用默认值。补选只写入仍为空的会话，目录恢复后可再次选择。旧安装尚无统一记录时，以主聊的旧配置作为初值；读取不写入，首次修改原子保存统一记录。正在执行或已经冻结的请求保持原配置，后续执行采用新设置。`defaultModel` 由可信宿主提供，首次打开和未指定模型的后台派发都可解析真实目录中的可用模型；不会据此伪造原生推理成功。
 
 可信发行可在队列恢复前调用 `upgradeModels` 一次性更新已有会话的模型选择。模型目录查询在事务外执行，写入前复核本次读取到的选择。新模型、同步事件和完成标记在同一事务提交，权限、会话绑定与已冻结的执行请求保留原记录。
 
@@ -108,7 +114,7 @@ ConversationRun 的 starting 保留排队接纳与原生开始的区别；业务
 
 摘要投影携带同一 tokenUsage。用量与既有 Run 详情共用身份隔离、持久化、同步与重启读取，不新增重复账本。缺失保留 undefined；结果未知及后续核对不清空已有用量。
 
-`onRuntimeSelection(context, runtime)` 在主聊读取已保存选择，以及主聊/Goal 的共享执行器选择持久化后提供只读通知；类型从所选 Profile 解析，未选择或配置已不存在时为空。原生旁聊的独立选择不通知，观察器失败不改变读写结果。
+`onRuntimeSelection(context, runtime)` 在主聊读取已保存选择，以及主聊的共享执行器选择持久化后提供只读通知；类型从所选 Profile 解析，未选择或配置已不存在时为空。Goal 和原生旁聊的独立选择不通知，观察器失败不改变读写结果。
 
 观察者异常不影响业务结果，执行终态与未知语义不变。
 可信 ContextPack 显式要求 ask 时优先于 PA 的统一 full/auto 选择，供受限后台会话保持审批边界；不改写用户的统一选择，其他会话继续使用原配置。验收见 runtime-integration 中的后台权限用例。
@@ -172,7 +178,7 @@ ChatService.sidechats / manageSidechats 管理当前账号和 Agent 的 hi harne
 
 Runtime Debug Trace 在实际队列调度处建立 `conversation.turn`，Context 编译、execution port 和桌面 ChatService 方法记录 metadata-only span；包装保持同步方法、this、返回值和业务异常语义。异步上下文贯通到 Harness 的原有工具观测，不记录方法参数、结果或异常文本；观测失败不能影响或重试业务。
 
-ContextPack.memoryContext 保存该原生上下文已注入记忆的全文哈希，不进入模型正文。成功 Run 接纳冻结哈希；运行中追加可与活动 Run 已发送快照比较。业务上下文差分重建不清除已确认的记忆哈希；context_compacted 和原生会话替换清除它。失败或未知结果不把未确认的输入变成成功基线。
+ContextPack.memoryContext 保存该会话去重窗口内当前活跃记忆的全文哈希，ContextPack.memoryContextWindow 保存对应的滑动窗口状态（当前轮次与每条记忆实际注入时的轮次及时间戳），均不进入模型正文。窗口按会话持久化到 `conversation-memory-context`：同一会话内跨重启、原生会话替换、旁聊 releaseAfterRun 及运行中追加均按最近 6 轮且 30 分钟内去重；命中去重不续期，任一条件超窗后自动恢复可召回。已确认的当前轮追加仅推进活动 Run 的在途基线与 Run 台账（并校验压缩代次），仅在 Run 成功终态时提交到持久窗口；失败、取消或结果未知（含中途追加过的未完成 Run）均不污染持久窗口；context_compacted 同步清空内存与持久窗口，压缩后的迟到追加回执不能恢复压缩前的窗口。
 
 自动注入预算为每个 query 合计不超过 3000 token：最终包装、来源、相对引用和正文一起用 UTF-8 字节保守上界检查，另留32 token框架余量，不冒充模型精确分词。短正文完整展开，长正文只附精简片段，使用 memory_get 的 local/<memoryId> 或 remote/memory/<file>.md 相对引用按需读取。两路合并全文去重后统一取置信度 >0.7 的 Top3，不各取三条。
 

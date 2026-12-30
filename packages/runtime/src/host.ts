@@ -146,7 +146,11 @@ export function createRuntimeHost(
     hostId: p.hostId,
     kind: p.kind,
     modelProtocols: p.modelProtocols ?? [],
+    ...(p.useConversationTranscript && { useConversationTranscript: true }),
     ...(p.hostTools === false ? { hostTools: false } : {}),
+    ...(p.deferSessionCreation && { deferSessionCreation: true }),
+    ...(p.permissionModes && { permissionModes: p.permissionModes }),
+    ...(p.reportsChildSessions && { reportsChildSessions: true }),
     ...(p.defaultPermission ? { defaultPermission: p.defaultPermission } : {}),
   });
   const connectionKey = (context: RequestContext, id: string) =>
@@ -275,9 +279,10 @@ export function createRuntimeHost(
     context: RequestContext,
     profile: RuntimeProfileConfiguration,
     selected?: Awaited<ReturnType<import('./api.js').RuntimeModelRegistry['resolve']>>,
-    nativeSession = false,
+    selection?: { nativeSession?: boolean; nativeSessionId?: string },
     startup?: DesktopDefaultStartup,
   ): Promise<RuntimeConnection> => {
+    const nativeSession = selection?.nativeSession === true;
     const revision = revisions.get(profile.profileId);
     const trusted = structuredClone(context);
     let binding: RuntimeBinding;
@@ -320,6 +325,9 @@ export function createRuntimeHost(
     const resource = await profile.create({
       context: trusted,
       nativeSession,
+      ...(nativeSession && selection.nativeSessionId
+        ? { nativeSessionId: selection.nativeSessionId }
+        : {}),
       ...(startup
         ? { startup: { attemptId: startup.attemptId, startedAt: startup.startedAt } }
         : { extension: await preparing }),
@@ -518,7 +526,7 @@ export function createRuntimeHost(
       await priorCleanup;
       controller.signal.throwIfAborted();
       mark('factory_started');
-      connection = await connect(key, trusted, profile, undefined, false, {
+      connection = await connect(key, trusted, profile, undefined, undefined, {
         attemptId,
         startedAt,
         signal: controller.signal,
@@ -671,7 +679,7 @@ export function createRuntimeHost(
             throw new Error('runtime_session_busy');
           }
           await (current.closing ??= current.close());
-          return connect(key, context, profile, selected, true);
+          return connect(key, context, profile, selected, selection);
         })();
         connection = replacement.catch((error) => {
           if (connections.get(key) === connection) connections.delete(key);
@@ -681,12 +689,10 @@ export function createRuntimeHost(
       }
     }
     if (!connection) {
-      connection = connect(key, context, profile, selected, selection?.nativeSession).catch(
-        (error) => {
-          connections.delete(key);
-          throw error;
-        },
-      );
+      connection = connect(key, context, profile, selected, selection).catch((error) => {
+        connections.delete(key);
+        throw error;
+      });
       connections.set(key, connection);
     }
     return connection;
@@ -740,6 +746,12 @@ export function createRuntimeHost(
           throw error;
         }
       },
+      ...(adapter.canUpdateSessionModel
+        ? {
+            canUpdateSessionModel: (session, model) =>
+              bySession(session.runtimeSessionId).canUpdateSessionModel!(session, model),
+          }
+        : {}),
       ...(adapter.updateSessionModel
         ? {
             updateSessionModel: (session, context) =>
@@ -756,7 +768,7 @@ export function createRuntimeHost(
       async *observe(handle, afterSequence) {
         yield* byRun(handle).observe(handle, afterSequence);
       },
-      steer: (handle, instruction) => byRun(handle).steer(handle, instruction),
+      steer: (handle, instruction, options) => byRun(handle).steer(handle, instruction, options),
       interrupt: (handle) => byRun(handle).interrupt(handle),
       respondUserInput: (handle, id, answers) =>
         byRun(handle).respondUserInput!(handle, id, answers),
@@ -797,6 +809,55 @@ export function createRuntimeHost(
     if (!profile.nativeInference)
       throw new ApplicationError('unavailable', 'graph_native_inference_unsupported');
     return profile.nativeInference;
+  }
+  async function invalidate(
+    kind: RuntimeProfileConfiguration['kind'],
+    source: 'managedEntry' | 'managedCredentials',
+    discoveredIdentity?: string | null,
+  ) {
+    const changed = new Set(
+      [...profiles.values()].filter((p) => p.kind === kind && p[source]).map((p) => p.profileId),
+    );
+    if (discoveredIdentity !== undefined) {
+      const stale = new Set<string>();
+      await Promise.all(
+        [...connections].map(async ([key, pending]) => {
+          const id = JSON.parse(key.split('\n')[0]!)[2] as string;
+          if (!changed.has(id)) return;
+          const connection = await pending.catch(() => undefined);
+          if (connection?.isCurrent() && connection.entryIdentity !== discoveredIdentity)
+            stale.add(id);
+        }),
+      );
+      for (const id of changed) if (!stale.has(id)) changed.delete(id);
+    }
+    for (const id of changed) revisions.set(id, (revisions.get(id) ?? 0) + 1);
+    const affected = (key: string) => changed.has(JSON.parse(key.split('\n')[0]!)[2]);
+    const cleanup: Promise<void>[] = [];
+    for (const [key, reader] of referenceReaders)
+      if (affected(key)) {
+        referenceReaders.delete(key);
+        cleanup.push(reader.dispose());
+      }
+    for (const [key, attempt] of desktopDefaults)
+      if (affected(key) && !attempt.connection) {
+        desktopDefaults.delete(key);
+        cleanup.push(attempt.retire(unavailable()));
+      }
+    for (const [key, pending] of connections)
+      if (affected(key))
+        cleanup.push(
+          pending.then(
+            async (connection) => {
+              if (connections.get(key) !== pending || connection.isCurrent() || !connection.idle())
+                return;
+              await closeCachedConnection(key, connection);
+              if (connections.get(key) === pending) connections.delete(key);
+            },
+            () => {},
+          ),
+        );
+    await Promise.all(cleanup);
   }
   return {
     async runEventDispatch(context, input) {
@@ -986,6 +1047,10 @@ export function createRuntimeHost(
         .filter((profile) => permitted(context, profile) && supportsSidechat(profile))
         .map(({ profileId, kind }) => ({ profileId, kind }));
     },
+    sidechatForkCapabilities(context, profileId) {
+      const profile = authorized(context, profileId);
+      return supportsSidechat(profile) ? profile.sidechatForks : undefined;
+    },
     historySources(context) {
       assertDataScope(context.scope);
       if (closed) throw new Error('runtime_host_closed');
@@ -1002,6 +1067,55 @@ export function createRuntimeHost(
       const { harness } = await historyConnection(context, profile);
       const page = await harness.searchHistory(input);
       return { ...page, items: page.items.map(productHistorySession) };
+    },
+    async forkSidechat(context, session, lastTurnId, beforeDispatch, verifyHistory) {
+      const profile = authorized(context, session.profileId);
+      if (
+        profile.kind !== session.kind ||
+        !supportsSidechat(profile) ||
+        !profile.sidechatForks?.[lastTurnId === undefined ? 'whole' : 'throughTurn'] ||
+        typeof beforeDispatch !== 'function'
+      )
+        throw new ApplicationError('invalid_request', 'This runtime cannot fork side chats');
+      // Unsubscribing alone can leave the fork's writer lock in the app-server.
+      // Own a short-lived connection so neither the shared history reader nor
+      // the source chat needs to be stopped to release the new thread.
+      const connection = await connect(
+        cachePrefix(context, profile.profileId) + 'fork:' + randomUUID(),
+        context,
+        profile,
+        undefined,
+        { nativeSession: true, nativeSessionId: session.nativeSessionId },
+      );
+      try {
+        const { harness } = connection;
+        const { nativeSessionId, nativeSessionVersion } = session;
+        const { inheritedTools } = await harness.describeActions({ nativeSessionId });
+        const branch = await harness.forkConversation(
+          nativeSessionId,
+          {
+            purpose: 'sidechat',
+            toolNames: inheritedTools?.map((tool) => tool.name) ?? [],
+            ...(lastTurnId !== undefined && { lastTurnId }),
+            ...(nativeSessionVersion && { expectedNativeSessionVersion: nativeSessionVersion }),
+          },
+          beforeDispatch,
+          verifyHistory,
+        );
+        // Cleanup cannot undo a confirmed native fork. Preserve its identity for binding.
+        try {
+          await harness.closeSession(branch.id);
+        } catch {
+          startupLog.warn('runtime.sidechat.fork_cleanup_failed', { resource: 'session' });
+        }
+        return branch.nativeId;
+      } finally {
+        try {
+          await connection.close();
+        } catch {
+          startupLog.warn('runtime.sidechat.fork_cleanup_failed', { resource: 'connection' });
+        }
+      }
     },
     async readHistorySession(context, profileId, nativeId, cursor, limit) {
       const profile = historyProfile(context, profileId);
@@ -1032,13 +1146,13 @@ export function createRuntimeHost(
       const { harness } = await (writer ?? historyConnection(context, profile));
       return harness.isHistoryWriteLocked(nativeId);
     },
-    referenceProviders(context) {
+    referenceProviders(context, readTranscript) {
       assertDataScope(context.scope);
       if (closed) throw new Error('runtime_host_closed');
       return [...profiles.values()].flatMap((profile) => {
         if (!permitted(context, profile)) return [];
         if (!profile.referenceSource) return [];
-        const { open, provider, ...source } = profile.referenceSource;
+        const { open, provider, isAvailable, ...source } = profile.referenceSource;
         const resource = async (): Promise<Harness> => {
           authorized(context, profile.profileId);
           const key = cachePrefix(context, profile.profileId);
@@ -1050,7 +1164,7 @@ export function createRuntimeHost(
             await cached.dispose();
             return resource();
           }
-          const reader = await open();
+          const reader = await open(context);
           const existing = referenceReaders.get(key);
           if (key !== cachePrefix(context, profile.profileId)) {
             await reader.dispose();
@@ -1064,10 +1178,24 @@ export function createRuntimeHost(
           referenceReaders.set(key, reader);
           return reader;
         };
-        if (provider) return [provider(resource)];
+        const availability = isAvailable
+          ? { isAvailable: () => isAvailable(context, resource) }
+          : {};
+        if (provider) {
+          const reader = provider(
+            resource,
+            readTranscript &&
+              ((id) => {
+                authorized(context, profile.profileId);
+                return readTranscript(profile.profileId, id);
+              }),
+          );
+          return [isAvailable ? { ...reader, ...availability } : reader];
+        }
         return [
           {
             ...source,
+            ...availability,
             list: async (query: string, cursor?: string) =>
               listReferencePage(await resource(), query, cursor),
             projects: async (input: Omit<SessionReferenceProjectsInput, 'sourceId'>) =>
@@ -1083,57 +1211,9 @@ export function createRuntimeHost(
         ];
       });
     },
-    async invalidateManagedEntry(kind, discoveredIdentity) {
-      const changed = new Set(
-        [...profiles.values()]
-          .filter((p) => p.kind === kind && p.managedEntry)
-          .map((p) => p.profileId),
-      );
-      if (discoveredIdentity !== undefined) {
-        const stale = new Set<string>();
-        await Promise.all(
-          [...connections].map(async ([key, pending]) => {
-            const id = JSON.parse(key.split('\n')[0]!)[2] as string;
-            if (!changed.has(id)) return;
-            const connection = await pending.catch(() => undefined);
-            if (connection?.isCurrent() && connection.entryIdentity !== discoveredIdentity)
-              stale.add(id);
-          }),
-        );
-        for (const id of changed) if (!stale.has(id)) changed.delete(id);
-      }
-      for (const id of changed) revisions.set(id, (revisions.get(id) ?? 0) + 1);
-      const affected = (key: string) => changed.has(JSON.parse(key.split('\n')[0]!)[2]);
-      const cleanup: Promise<void>[] = [];
-      for (const [key, reader] of referenceReaders)
-        if (affected(key)) {
-          referenceReaders.delete(key);
-          cleanup.push(reader.dispose());
-        }
-      for (const [key, attempt] of desktopDefaults)
-        if (affected(key) && !attempt.connection) {
-          desktopDefaults.delete(key);
-          cleanup.push(attempt.retire(unavailable()));
-        }
-      for (const [key, pending] of connections)
-        if (affected(key))
-          cleanup.push(
-            pending.then(
-              async (connection) => {
-                if (
-                  connections.get(key) !== pending ||
-                  connection.isCurrent() ||
-                  !connection.idle()
-                )
-                  return;
-                await closeCachedConnection(key, connection);
-                if (connections.get(key) === pending) connections.delete(key);
-              },
-              () => {},
-            ),
-          );
-      await Promise.all(cleanup);
-    },
+    invalidateManagedEntry: (kind, discoveredIdentity) =>
+      invalidate(kind, 'managedEntry', discoveredIdentity),
+    invalidateManagedCredentials: (kind) => invalidate(kind, 'managedCredentials'),
     defaultEntryPath(context, kind) {
       for (const profile of profiles.values()) {
         if (!profile.managedEntry || profile.kind !== kind || !permitted(context, profile))
@@ -1185,6 +1265,29 @@ export function createRuntimeHost(
       assertDataScope(context.scope);
       if (closed) throw new Error('runtime_host_closed');
       return [...profiles.values()].filter((p) => permitted(context, p)).map(publicProfile);
+    },
+    async quotas(context) {
+      // A preview must never start a CLI, reconnect a failed profile or open a chat.
+      return Promise.all(
+        this.list(context).map(async ({ profileId, kind }) => {
+          const key = defaultKey(context, profileId);
+          const current = connections.get(key);
+          const unavailable = { profileId, kind, limits: [] };
+          if (!current) return unavailable;
+          try {
+            // Only use a connection whose startup promise has already settled.
+            const connection = await Promise.race([current, undefined]);
+            if (!connection || connection.closing || !connection.isCurrent()) return unavailable;
+            const limits = await connection.harness.readRateLimits();
+            if (connections.get(key) !== current || connection.closing || !connection.isCurrent())
+              return unavailable;
+            return { profileId, kind, limits };
+          } catch {
+            // One unavailable provider must not hide other runtimes' balances.
+            return unavailable;
+          }
+        }),
+      );
     },
     async computerUseApps(context) {
       assertDataScope(context.scope);

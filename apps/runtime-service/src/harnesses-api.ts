@@ -12,8 +12,9 @@ import type {
   ConfiguredRuntimeHost,
 } from '@hi-harness/runtime';
 
+type DriverOptions<T> = T extends unknown ? Omit<T, 'bridge'> : never;
 type BuiltDriver<K extends string> = K extends keyof HarnessOptions
-  ? { kind: K; options: Omit<HarnessOptions[K], 'bridge'> }
+  ? { kind: K; options: DriverOptions<HarnessOptions[K]> }
   : never;
 
 /** Trusted distribution settings; raw vendor options never enter Runtime Host. */
@@ -44,7 +45,12 @@ export interface RuntimeProfileConfiguration
       }
     | (BuiltDriver<'pi'> & { historyDirectory?: string })
     | BuiltDriver<'antigravity'>
+    | BuiltDriver<'gemini'>
+    | BuiltDriver<'workbuddy'>
+    | BuiltDriver<'qwen-code'>
+    | BuiltDriver<'trae'>
     | BuiltDriver<'claude-code'>
+    | BuiltDriver<'kimi'>
     | (BuiltDriver<'codex'> & {
         /** Trusted host override for the history reader only. */
         historyHome?: string;
@@ -53,6 +59,8 @@ export interface RuntimeProfileConfiguration
 }
 export interface RuntimeHarnessOptions extends RuntimeHostOptions {
   harnessInstallations?: import('./api.js').RuntimeServiceDependencies['harnessInstallations'];
+  geminiDataRoot?: string;
+  useHostCredentials?: (scope: RequestContext['scope']) => Promise<boolean>;
   profiles: readonly RuntimeProfileConfiguration[];
   shellEnvironment?: (context: RequestContext) => ShellEnvironment;
   completeInference(

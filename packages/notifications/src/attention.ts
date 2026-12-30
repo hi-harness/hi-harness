@@ -6,6 +6,7 @@ import type {
   ConversationView,
   TurnView,
 } from '@hi-harness/contracts';
+import { notificationText } from './notification-text.js';
 
 type View = Pick<ConversationView, 'conversationId' | 'title' | 'goalId' | 'purpose'>;
 type Turn = Pick<TurnView, 'turnId' | 'conversationId' | 'state' | 'runId' | 'updatedAt'> & {
@@ -42,8 +43,11 @@ function summarize(snapshot: AttentionInput): AttentionCheckpoint {
   const runs = new Map(snapshot.runtimeRuns?.map((detail) => [detail.run.runId, detail]));
   const inputs = new Map(snapshot.messages.map((m) => [m.messageId, m]));
   const replies = new Map<string, (typeof snapshot.messages)[number]>();
+  const hiddenReplies = new Set<string>();
   const spoken = new Map<string, (typeof snapshot.messages)[number]>();
   for (const m of snapshot.messages) {
+    if (m.role === 'assistant' && m.originRunId && m.displayText === '')
+      hiddenReplies.add(m.originRunId);
     if (!(m.displayText ?? m.text).trim()) continue;
     if (m.role === 'assistant' && m.originRunId) replies.set(m.originRunId, m);
     if (m.sourceRef?.startsWith('speak:' + m.conversationId + ':')) spoken.set(m.sourceRef, m);
@@ -80,6 +84,8 @@ function summarize(snapshot: AttentionInput): AttentionCheckpoint {
     const speech = spoken.get('speak:' + turn.conversationId + ':' + run.runId);
     if (run.trigger.kind === 'human') {
       const reply = replies.get(run.runId) ?? speech;
+      // Only recover raw text for runs without a persisted reply.
+      if (!reply && hiddenReplies.has(run.runId)) return row;
       const answer = reply
         ? (reply.displayText ?? reply.text)
         : run.messages
@@ -90,7 +96,7 @@ function summarize(snapshot: AttentionInput): AttentionCheckpoint {
         row.result = {
           key: 'result:' + run.runId,
           messageId: reply?.messageId ?? 'assistant-' + run.runId,
-          summary: answer.slice(0, 240),
+          summary: notificationText(answer, 240),
           humanBanner:
             Date.parse(run.endedAt!) - Date.parse(input?.createdAt ?? run.startedAt) >= 30_000,
         };
@@ -109,7 +115,7 @@ function summarize(snapshot: AttentionInput): AttentionCheckpoint {
       row.result = {
         key: 'result:' + (report ? sourceRunId : run.runId),
         messageId: speech.messageId,
-        summary: (speech.displayText ?? speech.text).slice(0, 240),
+        summary: notificationText(speech.displayText ?? speech.text, 240),
         ...(report ? { sourceConversationId: source!.conversationId } : {}),
       };
     }
@@ -153,7 +159,13 @@ export function updateAttention(input: AttentionInput, previous?: AttentionCheck
 }
 
 export function renderAttention(state: AttentionCheckpoint) {
-  const views = new Map(state.conversations.map((v) => [v.conversationId, v]));
+  // Imported conversation titles can also have been truncated before reaching us.
+  const views = new Map(
+    state.conversations.map((v) => {
+      const title = notificationText(v.title);
+      return [v.conversationId, title === v.title ? v : { ...v, title }];
+    }),
+  );
   const turns = state.turns;
   const latest = new Map<string, Turn>();
   for (const t of turns)
@@ -234,7 +246,8 @@ export function renderAttention(state: AttentionCheckpoint) {
       title:
         result.humanBanner !== undefined ? '回复已准备好' : source ? '目标有新进展' : '有新消息',
       ...(source ? { sourceLabel: 'Goal：' + source.title } : {}),
-      summary: result.summary,
+      // A restored checkpoint may predate safe truncation.
+      summary: notificationText(result.summary),
       requiresAction: false,
       systemNotification: result.humanBanner ?? existing?.systemNotification ?? false,
     });

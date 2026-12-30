@@ -73,6 +73,7 @@ function createInMemoryBackend(id, options = {}) {
     account: new Map(),
     account_profile: new Map(),
     account_avatar: new Map(),
+    device_grant: new Map(),
     account_session: new Map(),
     guest_space: new Map(),
     goal: new Map(),
@@ -175,6 +176,14 @@ function createInMemoryBackend(id, options = {}) {
           for (const [k, entry] of [...store.entries()]) {
             if (!matchScope(entry.scope, m.scope)) continue;
             if (m.entityType === 'account_session' && Array.isArray(pKey)) {
+              if (
+                entry.state.tenantId === pKey[0] &&
+                entry.state.accountId === pKey[1] &&
+                (pKey.length < 3 || entry.state.deviceId === pKey[2])
+              ) {
+                store.delete(k);
+              }
+            } else if (m.entityType === 'device_grant' && Array.isArray(pKey)) {
               if (entry.state.tenantId === pKey[0] && entry.state.accountId === pKey[1]) {
                 store.delete(k);
               }
@@ -610,12 +619,45 @@ function createInMemoryBackend(id, options = {}) {
         return entry ? entry.state.dataUrl : null;
       },
       async session(tokenHash, now) {
+        const lookup = await reader.accounts.sessionWithDevice(tokenHash, now);
+        return lookup?.account ?? null;
+      },
+      async sessionWithDevice(tokenHash, now) {
         for (const entry of entities.account_session.values()) {
           if (entry.state.tokenHash === tokenHash && entry.state.expiresAt > now) {
-            return reader.accounts.get(entry.state.tenantId, entry.state.accountId);
+            const account = await reader.accounts.get(entry.state.tenantId, entry.state.accountId);
+            if (!account) return null;
+            if (!entry.state.deviceId) return { account, device: null };
+            const grant = await reader.accounts.getDeviceGrant(
+              entry.state.tenantId,
+              entry.state.accountId,
+              entry.state.deviceId,
+            );
+            if (!grant || grant.revokedAt !== null) return null;
+            return { account, device: grant };
           }
         }
         return null;
+      },
+      async listDeviceGrants(tenantId, accountId) {
+        return [...entities.device_grant.values()]
+          .map((e) => e.state)
+          .filter(
+            (g) => g.tenantId === tenantId && g.accountId === accountId && g.revokedAt === null,
+          )
+          .sort((a, b) =>
+            b.lastSeenAt !== a.lastSeenAt
+              ? b.lastSeenAt < a.lastSeenAt
+                ? -1
+                : 1
+              : a.deviceId < b.deviceId
+                ? -1
+                : 1,
+          );
+      },
+      async getDeviceGrant(tenantId, accountId, deviceId) {
+        const entry = entities.device_grant.get(entityMapKey({ tenantId, accountId }, deviceId));
+        return entry ? entry.state : null;
       },
       async hasLocalData() {
         return Boolean(options.hasLocalData);

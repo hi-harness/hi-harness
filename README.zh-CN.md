@@ -20,13 +20,13 @@
   <a href="mailto:hi.harness.official@gmail.com"><img src="docs/assets/readme/links/email.png" alt="给 hi harness 发邮件" width="85" height="28"></a>
 </p>
 
-<p align="center"><img src="docs/assets/readme/hero-zh.webp" width="900" alt="让你熟悉的 Harness 成为主动工作的个人助手。"></p>
+<p align="center"><img src="docs/assets/readme/hero-zh.webp" width="900" alt="小嗨和可用于主聊的 Harness。"></p>
 
 <p align="center"><a href="https://hi-harness.com/zh/demo/">体验互动演示 →</a></p>
 
 ## 为什么做 hi harness？
 
-Codex、Pi、OpenClaw 等 Harness 已经具备了强大的执行能力，但我们与 AI 的交互方式仍然以对话为主：人发起任务，AI 执行任务，对话结束，工作也随之停止。
+你熟悉的 Harness 已经能处理很多任务。可对话一结束，往往还得你自己留意变化、回忆进度，再提醒它接着做。
 
 我们希望改变这种交互方式。AI 应该能够主动感知信息、持续推进目标、积累对用户的理解，并在真正需要人参与时发起协作。
 
@@ -34,9 +34,9 @@ hi harness 为现有 Harness 提供了这些能力。你无需更换熟悉的工
 
 ## 认识小嗨
 
-小嗨（hi bot）是 hi harness 的桌面伙伴。无需时刻打开对话窗口，你也能了解工作进展、接收重要提醒，并随时参与决策。
+在 macOS 和 Windows 上，点击桌宠就能直接和小嗨聊天，不用打开主窗口。点铃铛可以查看未读消息、待办和任务进展。
 
-https://github.com/user-attachments/assets/8b33a90d-f2cd-44fe-af43-394365571d1f
+<p align="center"><img src="docs/assets/guides/desktop-pet-zh.gif" width="560" alt="在桌面上问小嗨，读书会的 32 人怎么分成 6 组。"></p>
 
 [体验官网互动演示 →](https://hi-harness.com/zh/demo/)
 
@@ -44,11 +44,11 @@ https://github.com/user-attachments/assets/8b33a90d-f2cd-44fe-af43-394365571d1f
 
 ### 主动处理
 
-hi harness 通过渠道插件接入飞书、钉钉和桌面系统通知，通过 Composio 连接 Gmail 等应用。
+比如，你让小嗨跟进周五的发布。授权飞书并关注发布清单后，有人把上线时间改到了周四。小嗨会结合目标和已有进展，判断是否需要调整计划或提醒你。
 
-外部事件不会直接触发 Harness 执行。独立的 Decision Model 结合用户上下文、目标和当前进展，判断事件的相关性与处理时机：立即处理、等待更多信息，或仅作记录。决策层支持多种模型服务，也可以与负责执行的 Harness 分开配置。
+你也可以接入钉钉、桌面系统通知，或通过 Composio 连接 Gmail 等应用。[了解如何连接消息来源](docs/zh/guides/sources.md)
 
-<p align="center"><img src="docs/assets/readme/core/routing-zh.svg" width="840" alt="来自应用、系统通知和 Composio 的事件经过 Decision Model 分流。"></p>
+<p align="center"><img src="docs/assets/readme/core/routing-zh.svg" width="840" alt="小嗨默认用主聊模型结合目标和进展，判断新事件是否需要跟进。"></p>
 
 ### 持续跟进
 
@@ -76,21 +76,27 @@ hi harness 将原始对话、目标状态和长期记忆分开管理。在后台
 
 ## 开放与扩展
 
-- **自选 Harness**：支持 Codex、Pi、OpenClaw 和 OpenCode，沿用各自的工具与权限。
-- **应用连接**：关注已授权的飞书文档。启用事件决策后，相关变化可以触发目标跟进。
-- **灵活部署**：桌面客户端与 Runtime Service 可一体运行，也可独立部署。
-- **开放架构**：通过 Channel Plugin 扩展应用连接与工具，通过 Harness Adapter 接入更多 Harness。
+- **自选 Harness**　主聊支持[八种 Harness](docs/zh/reference/runtimes.md)，包括 Codex、Claude Code、OpenClaw、OpenCode、Pi CLI、Google Antigravity CLI、DeepSeek Harness 和 Gemini CLI。
+- **应用连接**　关注一篇已授权的飞书文档，让小嗨判断文档的修改是否影响目标。
+- **灵活部署**　桌面客户端与 Runtime Service 可一体运行，也可独立部署。
+- **开放架构**　通过 Channel Plugin 扩展应用连接与工具，通过 Harness Adapter 接入更多 Harness。
 
 ## 快速开始
 
 ### 安装
 
-| 平台                                                                                         | 系统要求                 | 安装方式                                                      |
-| -------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------- |
-| <img src="docs/assets/readme/links/apple.svg" width="16" height="16" alt=""> **macOS**       | Apple Silicon，macOS 14+ | [安装指南](docs/zh/guides/install.md)                         |
-| <img src="docs/assets/readme/links/windows11.svg" width="16" height="16" alt=""> **Windows** | x64                      | [从源码构建](docs/zh/developers/source-dev.md#构建独立桌面端) |
+| 平台                | 系统要求                                   | 安装方式及发布状态                                                                                                                                                                              |
+| ------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **macOS**           | Apple 芯片，macOS 14 及以上                | [已签名并公证的 DMG](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-macos-arm64.dmg)                                                                              |
+| **Windows**         | 仅限 Windows 11 x64 测试设备               | [测试版 EXE](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-windows-x64-TEST.exe) 使用自签名证书，安装前请阅读[证书信任范围](docs/zh/guides/install.md#windows)。 |
+| **Android**         | Android 7.0 及以上，ARM64、ARMv7 或 x86_64 | [下载 APK](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-android.apk)                                                                                            |
+| **iOS**             | iPhone 测试版                              | [加入 TestFlight](https://testflight.apple.com/join/NKF5XE3n)                                                                                                                                   |
+| **Web**             | 支持 WebCrypto 和 IndexedDB 的浏览器       | [打开 Web 客户端](https://web.hi-harness.com/)                                                                                                                                                  |
+| **Runtime Service** | macOS 或 Windows                           | 随桌面安装包提供，也可[从源码独立构建](docs/zh/developers/source-dev.md#构建并启动运行服务)。                                                                                                   |
 
-[GitHub Releases](https://github.com/hi-harness/hi-harness/releases)
+校验和安装步骤见[下载和安装](docs/zh/guides/install.md)。要在手机或浏览器上继续电脑里的对话，请按照[多端连接指南](docs/zh/guides/multi-device.md)配对。任务仍在电脑上执行，请保持电脑联网并避免休眠。配对后的 iPhone 还可以[接收目标进展提醒](docs/zh/guides/multi-device.md)。
+
+手机或浏览器能访问电脑的局域网地址或公网 HTTPS 地址时，可用 Direct 直连。无法直达时，可[申请官方 Hub](https://apply.hi-harness.com/zh/) 或[自行部署 Hub](apps/hub/README.zh-CN.md)。
 
 <p align="center"><strong>加入 hi harness 微信交流群</strong><br>和开发团队交流使用体验、反馈问题、讨论新功能。</p>
 
@@ -113,11 +119,7 @@ pnpm install --frozen-lockfile
 
 ### 连接 Harness
 
-在设置中选择并配置你的 Harness，完成连接后即可开始使用。
-
-支持 Codex、Pi CLI、OpenClaw 和 OpenCode。
-
-[Harness 与模型配置指南](docs/zh/guides/runtime-model.md)
+打开 **设置 → Runtime**，在顶部的 **主聊 Runtime** 中选择你常用的 Harness。如需安装或登录，请看 [Harness 与模型配置指南](docs/zh/guides/runtime-model.md)。
 
 ### 创建第一个目标
 
@@ -166,7 +168,10 @@ Windows：
 | [SDK 与协议](docs/zh/reference/sdk.md)           | 客户端接口与集成协议                      |
 | [构建与部署](docs/zh/developers/source-dev.md)   | 桌面客户端与 Runtime Service 的构建及部署 |
 
-## 社区与贡献
+## 开发计划与社区贡献
+
+- [版本计划](https://github.com/hi-harness/hi-harness/milestones)　查看正在开发的版本及计划内容。
+- [贡献指南](CONTRIBUTING.md)　了解如何参与 hi harness 的开发。
 
 我们希望 hi harness 成为一个开放的个人助手基础设施，与社区一起探索 AI 主动工作的更多可能性。
 
@@ -175,7 +180,7 @@ Windows：
 - [报告 Bug](https://github.com/hi-harness/hi-harness/issues/new?template=bug_report.yml)，请附上运行环境与复现步骤。
 - [建议新功能或提出体验改进](https://github.com/hi-harness/hi-harness/issues/new?template=feature_request.yml)。
 - 使用问题可以到[问答区](https://github.com/hi-harness/hi-harness/discussions/categories/q-a)提问，早期想法可以到[想法讨论区](https://github.com/hi-harness/hi-harness/discussions/categories/ideas)交流。
-- 提交 PR 前请阅读[贡献指南](CONTRIBUTING.md)。社区参与约定见[行为准则](CODE_OF_CONDUCT.md)，安全问题请按[安全说明](SECURITY.md)私下报告。
+- 社区参与约定见[行为准则](CODE_OF_CONDUCT.md)，安全问题请按[安全说明](SECURITY.md)私下报告。
 
 欢迎通过以下渠道与我们交流。
 
@@ -188,7 +193,7 @@ Windows：
 
 ## 致谢
 
-感谢以下 Harness 项目开源：[Codex](https://github.com/openai/codex)、[Pi](https://github.com/earendil-works/pi)、[OpenClaw](https://github.com/openclaw/openclaw) 和 [OpenCode](https://github.com/anomalyco/opencode)。
+感谢 [Codex](https://github.com/openai/codex)、Claude Code、[OpenCode](https://github.com/anomalyco/opencode)、[OpenClaw](https://github.com/openclaw/openclaw)、[Pi](https://github.com/earendil-works/pi)、Antigravity、Gemini CLI 和 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的开发团队。
 
 感谢 [Composio](https://composio.dev) 提供事件接入能力。
 

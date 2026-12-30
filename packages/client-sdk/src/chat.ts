@@ -6,6 +6,7 @@ import type {
   ChatProfile,
   RuntimeKind,
   HarnessInstallationStatus,
+  HarnessInstallProgress,
   InstallableHarnessKind,
   ComputerUseAppGrant,
   AgentView,
@@ -37,6 +38,13 @@ import type {
   ChannelConnectResult,
   AuthorizationStatus,
   PluginCatalogEntry,
+  PluginInstallApproval,
+  PluginInstallation,
+  PluginInstallFailure,
+  PluginTrialInput,
+  PluginTrialReview,
+  PluginVersionSwitch,
+  PluginUninstallOptions,
   PluginView,
   PluginUiSnapshot,
   PluginPlatform,
@@ -46,10 +54,11 @@ import type {
   MemoryGenerationModelSelection,
 } from '@hi-harness/contracts';
 import type { SyncConnection, SyncOptions } from './sync.js';
+import { cancelTurnPath } from './client.js';
 import { watchChat, type ChatWatchOptions, type ChatSubscription } from './chat-sync.js';
 export type GoalEditResult<T> = T & {
   notificationWarnings?: string[];
-  notificationUnconfirmed?: ('main' | 'goal')[];
+  notificationUnconfirmed?: ('main' | 'goal' | 'conversation')[];
 };
 /** 任务的编辑入参：时间字段用宿主可展开的 date/time/timezone，而不是已入库的绝对时刻。 */
 export type TaskPatchInput = Omit<TaskPatch, 'checkAt' | 'dueAt'> & {
@@ -73,6 +82,7 @@ export interface ChatSendReceiptOptions {
 /** updatedAt 缺省表示文件尚未写入，text 为默认模板。 */
 export interface MemoryDocument {
   configuredSoul?: string;
+  profileEntries?: Array<{ memoryId: string; title: string; summary: string }>;
   file: 'agent' | 'user';
   text: string;
   updatedAt?: string;
@@ -170,6 +180,21 @@ type MemoryEntryPage<T> = Page<T> & {
   total?: number;
   typeCounts?: Record<MemoryEntry['type'], number>;
 };
+// Embedded images must stay within the Gateway's read-only media routes.
+export function isChatMediaPath(path: string) {
+  return /^\/v1\/(?:chat\/attachments\/[\w-]+\/content|(?:chat\/)?conversations\/[\w-]+\/artifacts\/[\w-]+\/preview)(?:\?[^#\s]*)?$/.test(
+    path,
+  );
+}
+
+export function chatAttachmentUploadPath(name: string): string {
+  return '/v1/chat/attachments?' + new URLSearchParams({ name }).toString();
+}
+
+export function chatAttachmentContentPath(attachmentId: string): string {
+  return '/v1/chat/attachments/' + encodeURIComponent(attachmentId) + '/content';
+}
+
 export function createChatClient(transport: ChatTransport, options?: { includeEvents?: boolean }) {
   const subscriptions = new Set<ChatSubscription>();
   let closed = false;
@@ -199,7 +224,9 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       if (before.nativeCursor) query.set('nativeCursor', before.nativeCursor);
       if (before.source) query.set('source', before.source);
     }
-    return request<ChatSnapshot>(path(id) + (query.size ? '?' + query : ''));
+    // Expo's URLSearchParams serializes correctly but has no size getter.
+    const suffix = query.toString();
+    return request<ChatSnapshot>(path(id) + (suffix ? '?' + suffix : ''));
   };
   function send(
     id: string,
@@ -209,6 +236,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     references?: import('@hi-harness/contracts').MessageReference[],
     quote?: import('@hi-harness/contracts').MessageQuoteInput,
     eventReference?: import('@hi-harness/contracts').MessageEventReference,
+    attachmentIds?: string[],
   ): Promise<ChatSendReceipt>;
   function send(
     id: string,
@@ -218,6 +246,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     references?: import('@hi-harness/contracts').MessageReference[],
     quote?: import('@hi-harness/contracts').MessageQuoteInput,
     eventReference?: import('@hi-harness/contracts').MessageEventReference,
+    attachmentIds?: string[],
   ): Promise<ChatSnapshot>;
   function send(
     id: string,
@@ -227,6 +256,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     references?: import('@hi-harness/contracts').MessageReference[],
     quote?: import('@hi-harness/contracts').MessageQuoteInput,
     eventReference?: import('@hi-harness/contracts').MessageEventReference,
+    attachmentIds?: string[],
   ) {
     const receipt = display !== null && typeof display === 'object';
     const displayText = receipt ? display.displayText : display;
@@ -240,6 +270,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         ...(eventReference === undefined ? {} : { eventReference }),
         ...(references === undefined ? {} : { references }),
         ...(quote ? { quote } : {}),
+        ...(attachmentIds?.length ? { attachmentIds } : {}),
       },
     );
   }
@@ -287,6 +318,12 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         '/v1/model-usage/prompts/' + encodeURIComponent(id),
       ),
     listDebugTraces: () => request<unknown>('/v1/debug/traces'),
+    previewMessageFile: (conversationId: string, messageId: string, offset: number) =>
+      request<import('@hi-harness/contracts').ArtifactPreview>(
+        path(conversationId) + '/preview-file',
+        'POST',
+        { messageId, offset },
+      ),
     previewArtifact: (conversationId: string, artifactId: string) =>
       request<import('@hi-harness/contracts').ArtifactPreview>(
         `/v1/conversations/${encodeURIComponent(conversationId)}/artifacts/${encodeURIComponent(artifactId)}/preview`,
@@ -345,6 +382,55 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         'POST',
         input,
       ),
+    voiceCallProviders: () =>
+      request<readonly import('@hi-harness/contracts').VoiceCallProviderDescriptor[]>(
+        '/v1/notifications/voice-call/providers',
+      ),
+    voiceCallSettings: () =>
+      request<import('@hi-harness/contracts').VoiceCallSettings>(
+        '/v1/notifications/voice-call/settings',
+      ),
+    saveVoiceCallSettings: (input: import('@hi-harness/contracts').VoiceCallSettingsUpdate) =>
+      request<import('@hi-harness/contracts').VoiceCallSettings>(
+        '/v1/notifications/voice-call/settings',
+        'POST',
+        input,
+      ),
+    startVoiceCallVerification: () =>
+      request<import('@hi-harness/contracts').VoiceCallVerificationStartResult>(
+        '/v1/notifications/voice-call/verify/start',
+        'POST',
+        {},
+      ),
+    confirmVoiceCallVerification: (code: string) =>
+      request<import('@hi-harness/contracts').VoiceCallSettings>(
+        '/v1/notifications/voice-call/verify/confirm',
+        'POST',
+        { code },
+      ),
+    sendVoiceCallTest: () =>
+      request<import('@hi-harness/contracts').VoiceCallRecord>(
+        '/v1/notifications/voice-call/test',
+        'POST',
+        {},
+      ),
+    voiceCallRecords: (query?: import('@hi-harness/contracts').VoiceCallListQuery) => {
+      const params = new URLSearchParams();
+      if (query?.state) params.set('state', query.state);
+      if (query?.conversationId) params.set('conversationId', query.conversationId);
+      if (query?.limit !== undefined) params.set('limit', String(query.limit));
+      if (query?.cursor) params.set('cursor', query.cursor);
+      const suffix = params.size ? `?${params.toString()}` : '';
+      return request<
+        import('@hi-harness/contracts').Page<import('@hi-harness/contracts').VoiceCallRecord>
+      >(`/v1/notifications/voice-call/records${suffix}`);
+    },
+    cancelVoiceCall: (callId: string) =>
+      request<import('@hi-harness/contracts').VoiceCallRecord>(
+        `/v1/notifications/voice-call/records/${encodeURIComponent(callId)}/cancel`,
+        'POST',
+        {},
+      ),
     decisionSettings: () =>
       request<import('@hi-harness/contracts').DecisionModelConfiguration>('/v1/decision-settings'),
     decisionProviders: () =>
@@ -373,6 +459,12 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       ),
     discoverGptModels: (credential: import('@hi-harness/contracts').ModelCatalogCredential) =>
       request<string[]>('/v1/model-configurations/discover-gpt', 'POST', credential),
+    discoverModelCatalog: (credential: import('@hi-harness/contracts').ModelCatalogCredential) =>
+      request<import('@hi-harness/contracts').ModelCatalogEntry[]>(
+        '/v1/model-configurations/discover-gpt',
+        'POST',
+        { ...credential, includeNames: true },
+      ),
     importGptModels: (
       credential: import('@hi-harness/contracts').GptImportCredential,
       models: string[],
@@ -423,17 +515,25 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         'POST',
         input,
       ),
-    sidechats: (page?: { limit: number; before?: string; onlyId?: string }) => {
+    sidechats: (page?: { limit: number; before?: string; onlyId?: string; archived?: boolean }) => {
       const query = new URLSearchParams();
       if (page) {
         query.set('limit', String(page.limit));
         if (page.before) query.set('before', page.before);
         if (page.onlyId) query.set('id', page.onlyId);
+        if (page.archived) query.set('archived', '1');
       }
       return request<import('@hi-harness/contracts').SidechatWorkspace>(
         '/v1/chat/sidechats' + (page ? '?' + query : ''),
       );
     },
+    markNotificationsRead: (conversationId: string, messageIds: readonly string[]) =>
+      request<{ ok: boolean }>('/v1/notifications/read', 'POST', {
+        conversationId,
+        messageIds: [...messageIds],
+      }),
+    forkSidechat: (input: Omit<import('@hi-harness/contracts').ForkSidechatInput, 'action'>) =>
+      request<ChatSnapshot>('/v1/chat/sidechats', 'POST', { ...input, action: 'fork' }),
     manageSidechats: (command: import('@hi-harness/contracts').SidechatCommand) =>
       request<void>('/v1/chat/sidechats', 'POST', command),
     historySources: () =>
@@ -445,7 +545,8 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       if (kind) query.set('kind', kind);
       if (desktopMain) query.set('view', desktopMain === 'selection' ? 'selection' : 'main');
       if (profileId) query.set('profileId', profileId);
-      return request<ChatProfile[]>('/v1/runtime-profiles' + (query.size ? '?' + query : ''));
+      const suffix = query.toString();
+      return request<ChatProfile[]>('/v1/runtime-profiles' + (suffix ? '?' + suffix : ''));
     },
     codexInstallation: (selectedOnly = false) =>
       request<import('@hi-harness/contracts').CodexInstallationStatus>(
@@ -464,11 +565,52 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       request<HarnessInstallationStatus & { canManage: boolean }>(
         '/v1/harness-installations' + (kind ? '/' + kind + '/status' : ''),
       ),
+    harnessInstallProgress: () =>
+      request<HarnessInstallProgress[]>('/v1/harness-installations/progress'),
+    cancelHarnessInstall: (kind: InstallableHarnessKind, attemptId: string) =>
+      request<void>('/v1/harness-installations/' + kind + '/install/cancel', 'POST', { attemptId }),
     installHarness: (kind: InstallableHarnessKind) =>
       request<{ version: string }>('/v1/harness-installations/' + kind + '/install', 'POST', {}),
-    harnessSetupStatus: (kind: 'dsh') =>
+    openCodeSetup: () =>
+      request<import('@hi-harness/contracts').OpenCodeSetupStatus>(
+        '/v1/harness-installations/opencode/setup',
+      ),
+    harnessSetupStatus: (kind: 'workbuddy' | 'kimi' | 'dsh' | 'gemini' | 'antigravity') =>
       request<import('@hi-harness/contracts').NativeCliSetupStatus>(
         '/v1/harness-installations/' + kind + '/setup',
+      ),
+    configureGemini: (
+      input: { apiKey?: string; clear?: boolean },
+      kind: 'gemini' | 'antigravity' = 'gemini',
+    ) =>
+      request<import('@hi-harness/contracts').NativeCliActionResult>(
+        '/v1/harness-installations/' + kind + '/configure',
+        'POST',
+        input,
+      ),
+    startWorkBuddyLogin: () =>
+      request<import('@hi-harness/contracts').NativeCliActionResult>(
+        '/v1/harness-installations/workbuddy/configure',
+        'POST',
+        {},
+      ),
+    cancelWorkBuddyLogin: () =>
+      request<import('@hi-harness/contracts').NativeCliActionResult>(
+        '/v1/harness-installations/workbuddy/configure/cancel',
+        'POST',
+        {},
+      ),
+    startKimiLogin: (options?: { region?: import('@hi-harness/contracts').KimiLoginRegion }) =>
+      request<import('@hi-harness/contracts').NativeCliActionResult>(
+        '/v1/harness-installations/kimi/configure',
+        'POST',
+        options?.region ? { region: options.region } : {},
+      ),
+    cancelKimiLogin: () =>
+      request<import('@hi-harness/contracts').NativeCliActionResult>(
+        '/v1/harness-installations/kimi/configure/cancel',
+        'POST',
+        {},
       ),
     startDshConfigure: () =>
       request<import('@hi-harness/contracts').NativeCliActionResult>(
@@ -545,6 +687,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       return request<Page<GoalUpdate>>('/v1/goal-updates' + (search ? '?' + search : ''));
     },
     goalUpdatesFeedV2: (options?: {
+      goalId?: string;
       cursor?: string;
       timezone?: string;
       days?: number;
@@ -553,6 +696,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     }) => {
       const query = new URLSearchParams();
       if (options?.cursor) query.set('cursor', options.cursor);
+      if (options?.goalId !== undefined) query.set('goalId', options.goalId);
       if (options?.timezone) query.set('tz', options.timezone);
       if (options?.days !== undefined) query.set('days', String(options.days));
       if (options?.limit !== undefined) query.set('limit', String(options.limit));
@@ -596,10 +740,55 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       );
     },
     installPlugin: (spec: string, allow?: string[]) =>
-      request<import('@hi-harness/contracts').PluginInstallation>('/v1/plugins/install', 'POST', {
+      request<PluginInstallation>('/v1/plugins/install', 'POST', {
         spec,
         ...(allow && { allow }),
       }),
+    installPluginWithReview: (spec: string, allow?: string[], installationId?: string | null) =>
+      request<PluginInstallation | PluginInstallApproval | PluginInstallFailure>(
+        '/v1/plugins/install',
+        'POST',
+        {
+          spec,
+          reviewPermissions: true,
+          ...(installationId !== undefined && { installationId }),
+          ...(allow && { allow }),
+        },
+      ),
+    inspectPluginTrial: (trial: PluginTrialInput) =>
+      request<PluginTrialReview>('/v1/plugins/install', 'POST', { trial, inspect: true }),
+    startPluginTrial: (trial: PluginTrialInput) =>
+      request<PluginInstallation>('/v1/plugins/install', 'POST', { trial }),
+    stopPluginTrial: async (trialId: string, installationId?: string) => {
+      await request('/v1/plugins/uninstall', 'POST', {
+        trialId,
+        ...(installationId !== undefined && { installationId }),
+      });
+    },
+    reapprovePlugin: (id: string, installationId: string, permissions: string[]) =>
+      request<PluginView>('/v1/plugins/update', 'POST', {
+        reapprove: id,
+        installationId,
+        permissions,
+      }),
+    revokePluginPermissions: (id: string, permissions: string[], installationId?: string) =>
+      request<PluginView>('/v1/plugins/update', 'POST', {
+        revoke: id,
+        permissions,
+        ...(installationId !== undefined && { installationId }),
+      }),
+    rollbackPlugin: (name: string, version: string, allow?: string[], installationId?: string) =>
+      request<PluginVersionSwitch | PluginInstallApproval | PluginInstallFailure>(
+        '/v1/plugins/install',
+        'POST',
+        {
+          spec: name + '@' + version,
+          rollback: true,
+          ...(installationId !== undefined && { installationId }),
+          reviewPermissions: true,
+          ...(allow && { allow }),
+        },
+      ),
     updatePlugins: (options: import('@hi-harness/contracts').PluginUpdateOptions = {}) =>
       request<import('@hi-harness/contracts').PluginUpdateResult[]>(
         '/v1/plugins/update',
@@ -614,33 +803,57 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       await request('/v1/plugins/install', 'POST', { conversationId, text, clientMessageId });
       return get(conversationId);
     },
-    uninstallPlugin: (target: string) =>
+    uninstallPlugin: (target: string, options: PluginUninstallOptions = {}) =>
       request<import('@hi-harness/contracts').PluginUninstallResult>(
         '/v1/plugins/uninstall',
         'POST',
-        {
-          target,
-        },
+        { target, ...options },
       ),
     async uninstallPluginFromChat(conversationId: string, text: string, clientMessageId: string) {
       await request('/v1/plugins/uninstall', 'POST', { conversationId, text, clientMessageId });
       return get(conversationId);
     },
     pluginCatalog: () => request<readonly PluginCatalogEntry[]>('/v1/plugins/catalog'),
+    themes: (currentOnly = false) =>
+      request<import('@hi-harness/contracts').ThemeCatalog>(
+        currentOnly ? '/v1/themes/current' : '/v1/themes',
+      ),
+    applyTheme: (id: string, contentDigest: string, failedDigest?: string) =>
+      request('/v1/themes/apply', 'POST', {
+        id,
+        contentDigest,
+        ...(failedDigest !== undefined ? { failedDigest } : {}),
+      }),
+    deleteTheme: (id: string, contentDigest: string) =>
+      request('/v1/themes/' + encodeURIComponent(id) + '/delete', 'POST', { contentDigest }),
     pets: () => request<import('@hi-harness/contracts').PetCatalog>('/v1/pets?petApiVersion=1'),
     deletePet: (id: string, contentDigest: string) =>
       request('/v1/pets/' + encodeURIComponent(id) + '/delete', 'POST', { contentDigest }),
     plugins: () => request<{ items: readonly PluginView[] }>('/v1/plugins'),
-    configurePlugin: (id: string, config: Record<string, JsonValue>) =>
-      request<PluginView>('/v1/plugins/' + encodeURIComponent(id) + '/config', 'POST', { config }),
-    setPluginEnabled: (id: string, enabled: boolean) =>
+    configurePlugin: (id: string, config: Record<string, JsonValue>, installationId?: string) =>
+      request<PluginView>('/v1/plugins/' + encodeURIComponent(id) + '/config', 'POST', {
+        config,
+        ...(installationId !== undefined && { installationId }),
+      }),
+    setPluginEnabled: (id: string, enabled: boolean, installationId?: string) =>
       request<PluginView>(
         '/v1/plugins/' + encodeURIComponent(id) + (enabled ? '/enable' : '/disable'),
         'POST',
-        {},
+        installationId === undefined ? {} : { installationId },
       ),
     pluginUi: (platform: PluginPlatform) =>
       request<PluginUiSnapshot>('/v1/plugins/ui?platform=' + platform + '&uiApiVersion=1'),
+    previewIdea: (
+      idea: Pick<import('@hi-harness/contracts').IdeaView, 'pluginId' | 'id' | 'activationId'>,
+      requestId: string,
+      selection: JsonValue,
+      locale: IdeaLocale,
+    ) =>
+      request<{ draft: string }>(
+        `/v1/plugins/${encodeURIComponent(idea.pluginId)}/ideas/${encodeURIComponent(idea.id)}/start`,
+        'POST',
+        { activationId: idea.activationId, requestId, selection, locale, previewOnly: true },
+      ),
     startIdea: (
       idea: Pick<import('@hi-harness/contracts').IdeaView, 'pluginId' | 'id' | 'activationId'>,
       requestId: string,
@@ -670,13 +883,20 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         body,
       );
     },
-    channelApplications: (query: ChannelCatalogQuery = {}) =>
-      request<ChannelApplicationPage & { unavailable: string[] }>(
-        '/v1/channel-applications' +
-          (query && Object.values(query).some(Boolean)
-            ? '?' +
-              new URLSearchParams(Object.entries(query).filter(([, value]) => !!value)).toString()
-            : ''),
+    channelApplications: ({ logos, ...filters }: ChannelCatalogQuery = {}) => {
+      const params = new URLSearchParams();
+      if (logos) params.set('logos', logos);
+      for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
+      return request<ChannelApplicationPage & { unavailable: string[] }>(
+        '/v1/channel-applications' + (params.size ? '?' + params : ''),
+      );
+    },
+    channelApplicationLogo: (pluginId: string, key: string) =>
+      request<{ logo: string }>(
+        '/v1/channel-applications/' +
+          encodeURIComponent(pluginId) +
+          '/logos/' +
+          encodeURIComponent(key),
       ),
     addChannel: (application: ChannelApplication, identity?: ChannelIdentity) =>
       request<ChannelConnection>('/v1/connections', 'POST', {
@@ -717,6 +937,9 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       ),
     channelAuthorization: (flowId: string) =>
       request<{ status: AuthorizationStatus }>('/v1/authorization/' + encodeURIComponent(flowId)),
+    conversations: () => request<{ items: ConversationView[] }>('/v1/conversations'),
+    notifications: () =>
+      request<import('@hi-harness/contracts').AttentionSnapshot>('/v1/notifications'),
     agents: () => request<{ items: AgentView[] }>('/v1/agents'),
     createAgent: (name: string, clientAgentId: string) =>
       request<AgentView>('/v1/agents', 'POST', { name, clientAgentId }),
@@ -764,6 +987,8 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     ) => request<ChatSnapshot>(path(id) + '/user-input', 'POST', { runId, requestId, answers }),
     steer: (id: string, runId: string, text: string, clientMessageId: string) =>
       request<ChatSnapshot>(path(id) + '/steer', 'POST', { runId, text, clientMessageId }),
+    cancelTurn: (id: string, turnId: string) =>
+      request<import('@hi-harness/contracts').TurnView>(cancelTurnPath(id, turnId), 'POST', {}),
     interrupt: async (id: string) => {
       await request(path(id) + '/interrupt', 'POST', {});
     },
@@ -796,11 +1021,26 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         '/v1/goals?limit=' + limit + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
       ),
     followGoal: (input: FollowGoalInput) => request<Goal>('/v1/goals', 'POST', input),
+    editGoal: (
+      goalId: string,
+      details: Pick<Goal, 'title' | 'description' | 'rules'>,
+      expectedRevision: number,
+    ) =>
+      request<GoalEditResult<Goal>>(goalPath(goalId) + '/edit', 'POST', {
+        title: details.title,
+        description: details.description,
+        rules: details.rules,
+        expectedRevision,
+      }),
     setGoalState: (
       goalId: string,
       state: 'active' | 'paused' | 'cancelled',
       expectedRevision: number,
-    ) => request<Goal>(goalPath(goalId) + '/state', 'POST', { state, expectedRevision }),
+    ) =>
+      request<GoalEditResult<Goal>>(goalPath(goalId) + '/state', 'POST', {
+        state,
+        expectedRevision,
+      }),
     addGoalRule: (goalId: string, text: string, expectedRevision: number) =>
       request<GoalEditResult<Goal>>(goalPath(goalId) + '/rules', 'POST', {
         append: true,
@@ -848,11 +1088,40 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         text,
         expectedRevision,
       }),
+    goalScheduleRuns: (scheduleId: string, cursor?: string) =>
+      request<Page<import('@hi-harness/contracts').GoalScheduleRun>>(
+        '/v1/schedules/' +
+          encodeURIComponent(scheduleId) +
+          '/runs' +
+          (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''),
+      ),
     schedules: (cursor?: string, goalId?: string) =>
       request<Page<Schedule>>(
         '/v1/schedules?limit=100' +
           (cursor ? '&cursor=' + encodeURIComponent(cursor) : '') +
           (goalId ? '&goalId=' + encodeURIComponent(goalId) : ''),
+      ),
+    previewGoalSchedule: (
+      id: string,
+      expectedVersion: number,
+      preview: Pick<Schedule, 'rule' | 'timezone'>,
+    ) =>
+      request<{ upcoming: string[] }>('/v1/schedules/' + encodeURIComponent(id) + '/edit', 'POST', {
+        expectedVersion,
+        preview,
+      }),
+    editGoalSchedule: (
+      id: string,
+      expectedVersion: number,
+      patch: Pick<
+        import('@hi-harness/contracts').SchedulePatch,
+        'rule' | 'instruction' | 'state' | 'timezone'
+      >,
+    ) =>
+      request<GoalEditResult<Schedule>>(
+        '/v1/schedules/' + encodeURIComponent(id) + '/edit',
+        'POST',
+        { expectedVersion, patch },
       ),
     pendingConfirmations: (cursor?: string) =>
       transport.request(
@@ -878,13 +1147,19 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       cursor?: string,
       limit = 100,
       filter: 'all' | 'needs_me' | 'human' | 'agent' = 'all',
-      group?: 'open' | 'done' | 'closed',
+      group?: 'open' | 'done' | 'closed' | { state: Task['state'] },
     ) =>
       request<Page<Task & { groupCount?: number }> & { version?: string }>(
         '/v1/tasks?limit=' +
           limit +
           (filter === 'needs_me' ? '&view=needs_me' : filter === 'all' ? '' : '&worker=' + filter) +
-          (group === 'open' ? '&section=unfinished' : group ? '&section=' + group : '') +
+          (typeof group === 'object'
+            ? '&state=' + group.state
+            : group === 'open'
+              ? '&section=unfinished'
+              : group
+                ? '&section=' + group
+                : '') +
           (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
       ),
     agentTasks: (cursor?: string, limit = 100) =>

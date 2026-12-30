@@ -1,5 +1,11 @@
 # @hi-harness/gateway
 
+`POST /v1/plugins/install` 的 `reviewPermissions: true` 请求返回受限的审批或失败信息，不返回 npm 输出或插件异常。`POST /v1/plugins/uninstall` 接受 `{ target, by?, purge? }`，其中 `by` 可为 `id` 或 `package`。两个入口都要求插件管理和 Runtime 安装权限。
+
+桌面针对 npm 插件和试装的配置保存、启停，以及安装、升级、回退、撤权、结束试装和卸载确认均附带 `installationId`。首次安装传 `null`，过期目标返回 HTTP 409。重新授权使用 `POST /v1/plugins/update` 的独立命令 `{ reapprove, installationId, permissions }`，仅对匹配的实例和完整撤权集合生效。
+
+同一安装入口接受 `{ spec, rollback: true, reviewPermissions: true, allow? }` 回退历史版本，或 `{ trial, inspect?: true }` 检查与试装本地包。检查时不执行插件。试装请求体上限 12 MiB，文件解码后及解压后各限 8 MiB、512 项。卸载入口接受 `{ trialId }` 结束当前会话的桌面试装。`POST /v1/plugins/update` 接受 `{ revoke, permissions }` 撤销指定插件权限并停用。上述操作均复用安装授权。
+
 `GET /v1/background-budget` 返回当前账号跨 Agent 的本机预算快照；`POST` 接受 `{limit?, timezone?}`（limit 为 1/2/5/10 亿或 null），不接受客户端指定主体。复用账号鉴权；原生工具专用凭据不可访问。配置校验和周期策略由后台预算服务负责，不受历史统计日期过滤影响。
 
 成功登录或恢复已验证的桌面账号会话后，通知 Runtime Service 后台预热当前 PA 的技能目录。登录、会话响应和鉴权不等待预热。
@@ -48,12 +54,16 @@ AccountController 提供本机注册、登录、退出与登录状态；注册�
 
 插件 UI 发现 `/v1/plugins/ui` 和版本化资源路由沿普通账号认证，独立于管理授权；仅当前 Agent 已启用项可下发资源，清单路径白名单、SHA-256 与 activationId 共同控制有效资源。协议见 [插件装载与 UI](../../docs/api/plugin-loading-ui.md)。
 
+POST /v1/goals/:goalId/edit 接受 title、description、完整 rules 数组和 expectedRevision，一次保存进行中或已暂停的目标，空数组清空规则。冲突或目标已结束返回 409。保存成功后若 notificationUnconfirmed 非空，保留新版本并提示对应会话尚未确认收到变更。
+
 POST /v1/goals/:goalId/state 接受 state（active/paused）和 expectedRevision，复用 goals_edit 的主体归属、版本及状态流转校验。直接暂停／恢复，不创建会话或调用模型；不存在返回 404，版本冲突和非法流转返回 409。暂停不终止在途执行。
 
 POST /v1/goals 只接受 title、description、rules，复用绑定当前主体和主聊的 goals_create，直接保存 ongoing Goal，不调用模型或创建执行。拒绝客户端指定归属或类型；未知结果不得直接重试。
 
 Computer Use 应用授权的列表与撤销接口在完整应用和独立功能服务中均经当前账号认证接入；不提供直接创建授权的 HTTP 接口。相关回归见[persistent-grants.integration.test.mjs](../../tests/policy/persistent-grants.integration.test.mjs)。
 目标动态通过 GET /v1/goal-updates 查询，沿普通账号和 PA 鉴权。动态没有客户端写入接口。
+
+`GET /v1/chat/conversations/:id/approvals?runId=…` 只返回当前身份在该会话、该执行中尚未处理的审批。向同一路径 POST 决定时可附带 `runId`，执行已变化时返回 409。
 
 GET /v1/notifications 在账号与 PA 认证后，通过 Notifications 包从已提交的会话变化更新提醒投影，包含持久游标、运行／排队数和提醒候选；不发送通知、不审批或重试。桌面以同作用域 WS 变化刷新它，通知权限、静音和原生交付属于桌面宿主。
 
@@ -101,6 +111,10 @@ GET /v1/chat/sidechats 与 POST /v1/chat/sidechats 使用既有账号/Agent 认�
 `POST /v1/memory-store/maintenance` 发起一次 Memory 图谱整理并返回 202；`GET /v1/memory-store/maintenance` 返回最近一次的状态，`trigger` 区分手动请求和新事实入库后的每日自动整理。
 `GET /v1/me/workspace` 按已认证的当前 Agent 返回其定义中的绝对 workspace，供本机原生附件桥保存及读取文件；不接受客户端指定目录或作用域。未配置 Agent 定义服务时明确不可用，不影响原有 `/v1/me` 身份接口。
 
+`GET /v1/chat/conversations/:id/file-roots` 供桌面宿主核验目录。打开、定位、下载文件或添加到聊天时，从 `messageId`、`artifactId` 和 `runId` 中只传一个。执行详情使用 `runId`。服务端按来源检查归属，找不到可信目录时返回空列表。无参数请求仍返回会话目录。设备直连无权访问。
+
+`POST /v1/chat/conversations/:id/preview-file` 供桌面预览助手回复中的文件。请求仅接受 `messageId` 与可见 Markdown 中链接起点的 UTF-16 偏移量 `offset`，沿用产物预览响应，拒绝设备直连和客户端自选路径。
+
 `GET /v1/conversations/:id/artifacts` 读取会话产物，`GET /v1/conversations/:id/artifacts/:artifactId/preview` 读取受权预览；沿用账号/Agent 认证，不接受原生工具专用凭据。预览按 ID 解析保存记录，不接受客户端任意路径。
 
 `GET /v1/events/:eventId/request?batchId=...` 可读取指定判断的原文。服务检查批次包含该事件且属于当前账号/Agent；没有匹配原文返回 null，缺省 batchId 读取最新判断。
@@ -134,6 +148,8 @@ GET /v1/tasks/:taskId 按认证范围读取单条 Task，未找到或无权查�
 本机桌面宿主持配置凭据读取登录方式时也能取得当前未登录空间的标识。邮箱认证提交 transferGuest 表示主动转入，网关重新核实设备凭据；匿名注册、其他账号会话及公网部署均不能凭空间标识认领本机数据。
 
 `POST /v1/plugins/install` 要求账号认证、插件管理及 Runtime 安装权限。接收 `{spec, allow?}` 或主聊的 `{conversationId, clientMessageId, text}`。本机桌面可用独立设备凭据授权安装，目标账号和助手始终由会话认证确定。原生工具凭据不能安装代码。
+
+桌面安装请求可加 `reviewPermissions: true`。需要新增权限时返回 `{state: "approval_required", version, requiredPermissions}`，确认后用精确版本和 `allow` 重试。普通安装请求继续通过 HTTP 403 报告缺少权限。更新确认使用 `POST /v1/plugins/update` 的 `{name, version, allow}`，保留插件的启停状态。两个入口都要求调用者原有的管理权限。
 
 `POST /v1/plugins/update` 使用相同权限，接收 `{name?, checkOnly?, allow?}` 或相同格式的主聊请求。空对象更新当前助手的全部 npm 插件，`checkOnly: true` 只检查。主聊文本必须匹配更新命令。
 

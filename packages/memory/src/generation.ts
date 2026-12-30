@@ -1,6 +1,11 @@
 export type * from './generation-api.js';
+export type { MemoryRecallC4cTrace } from './ports.js';
 export { inputSchema, manualSchema } from './generation-api.js';
-export { createMemoryService } from './generation-service.js';
+export {
+  createMemoryService,
+  extractPreRecallClauses,
+  roundRobinMergeIds,
+} from './generation-service.js';
 export { prepareMemoryBatches, cleanMemoryText } from './prepare.js';
 export { maxInputTokens, memoryGenerationPrompt } from './generation-request.js';
 export { createCodexMemoryModel } from './model.js';

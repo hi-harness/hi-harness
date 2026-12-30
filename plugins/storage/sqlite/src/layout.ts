@@ -13,10 +13,13 @@ import {
 } from '@hi-harness/fs';
 import {
   configureSqliteConnection,
+  DEVICE_GRANTS_INDEX_STATEMENTS,
+  DEVICE_GRANTS_TABLE_SQL,
   PA_EVENTS_SCHEMA_SQL,
   PA_MAIN_RUNTIME_INDEX_STATEMENTS,
   PA_MAIN_SCHEMA_SQL,
   ORIGINAL_CONVERSATION_INDEX_SQL,
+  RECORDS_CHAT_MESSAGE_DECISION_MIGRATION_SQL,
   PA_MEMORY_SCHEMA_SQL,
   SHARED_SCHEMA_SQL,
   SQLITE_V2_SCHEMA_VERSION,
@@ -163,7 +166,62 @@ function isSchemaInitialized(db: DatabaseSync, domain: SlotDomain): boolean {
   return tableRow !== undefined;
 }
 
-function initializeSchemaAtomically(rw: DatabaseSync, schemaSql: string): void {
+function hasTable(db: DatabaseSync, tableName: string): boolean {
+  return (
+    db
+      .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1")
+      .get(tableName) !== undefined
+  );
+}
+
+function hasColumn(db: DatabaseSync, tableName: string, columnName: string): boolean {
+  const rows = db.prepare(`PRAGMA table_info(${tableName})`).all() as { name?: unknown }[];
+  return rows.some((row) => row.name === columnName);
+}
+
+function upgradeSharedV1ToV2(rw: DatabaseSync): void {
+  rw.exec(DEVICE_GRANTS_TABLE_SQL);
+  if (!hasColumn(rw, 'account_sessions', 'device_id')) {
+    rw.exec(
+      'ALTER TABLE account_sessions ADD COLUMN device_id TEXT REFERENCES device_grants(device_id);',
+    );
+  }
+  for (const statement of DEVICE_GRANTS_INDEX_STATEMENTS) {
+    rw.exec(statement);
+  }
+}
+
+function ensureDecisionMessageIndex(rw: DatabaseSync): void {
+  const row = rw
+    .prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'records_chat_message_decision'",
+    )
+    .get() as { sql?: unknown } | undefined;
+  if (typeof row?.sql === 'string' && row.sql.includes("'task-created:*'")) {
+    return;
+  }
+  rw.exec('BEGIN IMMEDIATE;');
+  try {
+    const recheck = rw
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'records_chat_message_decision'",
+      )
+      .get() as { sql?: unknown } | undefined;
+    if (!(typeof recheck?.sql === 'string' && recheck.sql.includes("'task-created:*'"))) {
+      rw.exec(RECORDS_CHAT_MESSAGE_DECISION_MIGRATION_SQL);
+    }
+    rw.exec('COMMIT;');
+  } catch (error) {
+    try {
+      rw.exec('ROLLBACK;');
+    } catch {
+      // Best-effort rollback if SQLite already aborted the transaction.
+    }
+    throw error;
+  }
+}
+
+function initializeSchemaAtomically(rw: DatabaseSync, domain: SlotDomain, schemaSql: string): void {
   const versionRow = rw.prepare('PRAGMA user_version').get();
   if (Number(versionRow?.['user_version'] ?? 0) >= SQLITE_V2_SCHEMA_VERSION) {
     return;
@@ -171,8 +229,14 @@ function initializeSchemaAtomically(rw: DatabaseSync, schemaSql: string): void {
   rw.exec('BEGIN IMMEDIATE;');
   try {
     const recheck = rw.prepare('PRAGMA user_version').get();
-    if (Number(recheck?.['user_version'] ?? 0) < SQLITE_V2_SCHEMA_VERSION) {
-      rw.exec(schemaSql);
+    const currentVersion = Number(recheck?.['user_version'] ?? 0);
+    if (currentVersion < SQLITE_V2_SCHEMA_VERSION) {
+      const sentinel = SCHEMA_SENTINEL_TABLES[domain];
+      if (!hasTable(rw, sentinel)) {
+        rw.exec(schemaSql);
+      } else if (domain === 'shared') {
+        upgradeSharedV1ToV2(rw);
+      }
       rw.exec(`PRAGMA user_version = ${SQLITE_V2_SCHEMA_VERSION};`);
     }
     rw.exec('COMMIT;');
@@ -362,7 +426,7 @@ export class SqliteV2Layout {
           synchronous: this.synchronous,
           busyTimeoutMs: this.busyTimeoutMs,
         });
-        initializeSchemaAtomically(rw, slot.schemaSql);
+        initializeSchemaAtomically(rw, 'shared', slot.schemaSql);
       } catch (error) {
         closeQuietly(rw);
         throw error;
@@ -460,11 +524,12 @@ export class SqliteV2Layout {
           synchronous: this.synchronous,
           busyTimeoutMs: this.busyTimeoutMs,
         });
-        initializeSchemaAtomically(rw, slot.schemaSql);
+        initializeSchemaAtomically(rw, physicalDomain, slot.schemaSql);
         // Existing split databases already have the current table layout.
         if (physicalDomain === 'memory') rw.exec(ORIGINAL_CONVERSATION_INDEX_SQL);
         if (physicalDomain === 'main') {
           for (const sql of PA_MAIN_RUNTIME_INDEX_STATEMENTS) rw.exec(sql);
+          ensureDecisionMessageIndex(rw);
         }
       } catch (error) {
         closeQuietly(rw);

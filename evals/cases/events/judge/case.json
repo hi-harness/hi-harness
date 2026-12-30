@@ -1,0 +1,23 @@
+{
+  "id": "events.judge",
+  "revision": 1,
+  "suites": ["events", "routing", "live"],
+  "scope": "stage",
+  "adapter": "event-judge",
+  "environment": "./environment.json",
+  "dataset": {
+    "id": "release-v1",
+    "revision": 1,
+    "inputs": "./inputs.jsonl",
+    "labels": "./labels.jsonl",
+    "shared": "release-v1"
+  },
+  "grader": {
+    "ref": "event-judge",
+    "revision": 1
+  },
+  "window": {
+    "deadlineMs": 60000,
+    "observeUntilMs": 60000
+  }
+}

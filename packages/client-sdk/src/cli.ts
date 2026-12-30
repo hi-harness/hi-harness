@@ -7,21 +7,43 @@ import {
   pluginUninstallOptions,
   pluginUpdateCommand,
   pluginUpdateOptions,
+  type AccountLoginResult,
+  type DirectAccessSettingsUpdate,
+  type PluginView,
   type RecallMode,
 } from '@hi-harness/contracts';
 import { createChatClient } from './chat.js';
 import { createGatewayClient, GatewayClientError } from './client.js';
+import { createDeviceClient } from './device.js';
 import { createMemoryClient } from './memory.js';
 
+const uninstallUsage = 'hh uninstall <target> [--id|--package] [--purge]';
 const usage = `Usage
+  hh plugin create <name>                                  Create a new local extension project (name or @scope/name)
+  hh plugin list                                           List plugins for the selected assistant
+  hh plugin info <id>                                      Inspect a plugin by manifest ID
+  hh plugin enable <id>                                    Enable a plugin by manifest ID
+  hh plugin disable <id>                                   Disable a plugin by manifest ID
+  hh plugin validate [directory|file.tgz]                   Check a built plugin offline (default: current directory)
   hh install <package>[@version] [--allow=permission,...]    Install and enable a trusted npm plugin
   hh update [package] [--check] [--allow=permission,...]     Grant new permissions only for a named update
-  hh uninstall <package|pluginId>                            Uninstall a user-installed npm plugin
+  ${uninstallUsage}           Uninstall by plugin ID or package name
+                                                            Keep plugin-owned local data unless --purge is set
   hh memory generate --profile ID --text TEXT [--request-id ID] [--wait-seconds SECONDS]
   hh memory recall --query TEXT [--mode hybrid|keyword|vector|graph] [--top-k COUNT]
   hh chat send --text TEXT [--profile ID | --conversation ID] [--request-id ID] [--wait-seconds SECONDS]
+  hh account register --username EMAIL --password-stdin [--transfer-guest]
+  hh account login --username EMAIL --password-stdin
+  hh device status
+  hh device enable [--host IP] [--port PORT] [--endpoint HTTPS_ORIGIN]...
+  hh device disable
+  hh device pair [--endpoint HTTPS_ORIGIN]
+  hh device clear-pairing
+  hh device list
+  hh device revoke <deviceId>
 
 Set HH_URL and HH_API_TOKEN to connect. Set HH_AGENT_ID to select an Agent.
+For multi-device commands, set HH_ACCOUNT_TOKEN for the formal account session and HH_API_TOKEN for the host credential.
 Commands print JSON. Set --wait-seconds 0 to return after message acceptance.`;
 
 function required(value: string | undefined, name: string): string {
@@ -201,9 +223,256 @@ async function send(args: string[]) {
   };
 }
 
+async function readPasswordFromStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+  }
+  const password = Buffer.concat(chunks)
+    .toString('utf8')
+    .replace(/\r?\n$/, '');
+  if (!password) throw new Error('Password on stdin is required');
+  return password;
+}
+
+async function rawGatewayJson<T>(
+  baseUrlInput: string,
+  method: 'GET' | 'POST',
+  path: string,
+  body?: unknown,
+  headers?: Readonly<Record<string, string>>,
+): Promise<T> {
+  const base = new URL(baseUrlInput);
+  if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) {
+    throw new Error('Expected HTTP service URL');
+  }
+  const response = await fetch(base.origin + path, {
+    method,
+    headers: {
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...headers,
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const result = (await response.json()) as {
+    error?: { code?: string; message?: string; requestId?: string };
+  };
+  if (!response.ok) {
+    throw new GatewayClientError(
+      response.status,
+      result.error?.code ?? 'http_error',
+      result.error?.message ?? 'Request failed',
+      result.error?.requestId ?? '',
+    );
+  }
+  return result as T;
+}
+
+function deviceClient(options: { requireAccountToken?: boolean; requireHostCredential?: boolean }) {
+  const baseUrl = required(process.env.HH_URL, 'HH_URL');
+  const accountToken = process.env.HH_ACCOUNT_TOKEN?.trim();
+  const hostToken = process.env.HH_API_TOKEN?.trim();
+  const bearer = options.requireAccountToken
+    ? required(accountToken, 'HH_ACCOUNT_TOKEN')
+    : required(accountToken || hostToken, 'HH_ACCOUNT_TOKEN or HH_API_TOKEN');
+  if (options.requireHostCredential) required(hostToken, 'HH_API_TOKEN');
+  const gateway = createGatewayClient({ baseUrl, token: bearer });
+  const extraHeaders = hostToken ? { 'X-HH-Host-Credential': hostToken } : undefined;
+  return createDeviceClient({
+    request: (path, method = 'GET', body) =>
+      gateway.request(method, path, body, undefined, extraHeaders),
+  });
+}
+
+async function accountRegister(args: string[]) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      username: stringOption,
+      'password-stdin': { type: 'boolean' },
+      'transfer-guest': { type: 'boolean' },
+    },
+  });
+  const username = required(values.username, '--username');
+  if (!values['password-stdin']) throw new Error('--password-stdin is required');
+  const password = await readPasswordFromStdin();
+  const baseUrl = required(process.env.HH_URL, 'HH_URL');
+  const hostToken = process.env.HH_API_TOKEN?.trim();
+  let transferGuest: string | undefined;
+  if (values['transfer-guest']) {
+    const token = required(hostToken, 'HH_API_TOKEN (required for --transfer-guest)');
+    const providers = await rawGatewayJson<{ transferGuest?: string }>(
+      baseUrl,
+      'GET',
+      '/v1/auth/providers',
+      undefined,
+      { Authorization: 'Bearer ' + token },
+    );
+    if (!providers.transferGuest) {
+      throw new Error('No local guest space available to transfer');
+    }
+    transferGuest = providers.transferGuest;
+  }
+  return rawGatewayJson<AccountLoginResult>(
+    baseUrl,
+    'POST',
+    '/v1/auth/register',
+    { username, password, ...(transferGuest ? { transferGuest } : {}) },
+    transferGuest && hostToken ? { Authorization: 'Bearer ' + hostToken } : undefined,
+  );
+}
+
+async function accountLogin(args: string[]) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      username: stringOption,
+      'password-stdin': { type: 'boolean' },
+    },
+  });
+  const username = required(values.username, '--username');
+  if (!values['password-stdin']) throw new Error('--password-stdin is required');
+  const password = await readPasswordFromStdin();
+  const baseUrl = required(process.env.HH_URL, 'HH_URL');
+  return rawGatewayJson<AccountLoginResult>(baseUrl, 'POST', '/v1/auth/login', {
+    username,
+    password,
+  });
+}
+
+async function deviceCommand(command: string | undefined, args: string[]) {
+  if (command === 'status') {
+    return deviceClient({ requireHostCredential: false }).directAccessStatus();
+  }
+  if (command === 'enable') {
+    const { values } = parseArgs({
+      args,
+      options: {
+        host: stringOption,
+        port: stringOption,
+        endpoint: { type: 'string', multiple: true },
+      },
+    });
+    const update: DirectAccessSettingsUpdate = {
+      enabled: true,
+      ...(values.host ? { host: values.host } : {}),
+      ...(values.port !== undefined ? { port: count(values.port, '--port', 0, 65535) } : {}),
+      ...(values.endpoint && values.endpoint.length > 0
+        ? { customEndpoints: values.endpoint }
+        : {}),
+    };
+    return deviceClient({ requireHostCredential: true }).updateDirectAccess(update);
+  }
+  if (command === 'disable') {
+    return deviceClient({ requireHostCredential: true }).updateDirectAccess({ enabled: false });
+  }
+  if (command === 'pair') {
+    const { values } = parseArgs({
+      args,
+      options: { endpoint: stringOption },
+    });
+    return deviceClient({ requireAccountToken: true, requireHostCredential: true }).createPairing(
+      values.endpoint ? { endpoint: values.endpoint } : undefined,
+    );
+  }
+  if (command === 'clear-pairing') {
+    return deviceClient({ requireAccountToken: true, requireHostCredential: true }).clearPairing();
+  }
+  if (command === 'list') {
+    return deviceClient({ requireAccountToken: true }).listDevices();
+  }
+  if (command === 'revoke') {
+    const deviceId = required(args[0], '<deviceId>');
+    return deviceClient({ requireAccountToken: true, requireHostCredential: true }).revokeDevice(
+      deviceId,
+    );
+  }
+  throw new Error('Unknown device command. Run hh --help for usage.');
+}
+
+// Project only user-facing metadata. Runtime views also contain private configuration.
+function pluginSummary(view: PluginView) {
+  const { id, name, kind, version } = view.manifest;
+  return {
+    id,
+    name,
+    kind,
+    version,
+    state: view.state,
+    desiredEnabled: view.desiredEnabled,
+    source: view.developmentTrial ? 'trial' : view.packageName ? 'npm' : 'bundled',
+    packageName: view.packageName,
+  };
+}
+
+async function pluginCommand(command: string | undefined, args: string[]) {
+  if (command === 'validate') {
+    if (args.length > 1 || args[0]?.startsWith('-') || args[0] === '')
+      throw new Error('Usage: hh plugin validate [directory|file.tgz]');
+    const { validatePluginPackage } = await import('@hi-harness/plugin-sdk/validate');
+    return validatePluginPackage(args[0] ?? '.');
+  }
+  if (command === 'create') {
+    if (args.length !== 1 || !args[0]) throw new Error('Usage: hh plugin create <name>');
+    const { createPluginProject } = await import('@hi-harness/plugin-sdk/validate');
+    return createPluginProject(args[0]);
+  }
+  if (command === 'list') {
+    if (args.length) throw new Error('Usage: hh plugin list');
+    return (await clients().chat.plugins()).items.map(pluginSummary);
+  }
+  if (command !== 'info' && command !== 'enable' && command !== 'disable')
+    throw new Error('Unknown plugin command. Run hh --help for usage.');
+  const [id] = args;
+  if (args.length !== 1 || !id || !/^[a-z][a-z0-9-]{0,63}$/.test(id))
+    throw new Error('Usage: hh plugin ' + command + ' <id>');
+  const { chat } = clients();
+  if (command !== 'info')
+    return pluginSummary(await chat.setPluginEnabled(id, command === 'enable'));
+  const view = (await chat.plugins()).items.find((item) => item.manifest.id === id);
+  if (!view) throw new Error('Plugin not found: ' + id);
+  const { details } = view;
+  return {
+    ...pluginSummary(view),
+    description: view.manifest.description,
+    capabilities: view.manifest.capabilities ?? [],
+    configurationSource: view.configurationSource,
+    grants: view.grants,
+    storageCollections: view.storageCollections,
+    author: details?.author,
+    runtimeApi: details?.runtimeApi,
+    history: details?.history,
+    permissions: details?.permissions,
+    revoked: details?.revoked,
+    addedPermissions: details?.addedPermissions,
+    removedPermissions: details?.removedPermissions,
+    activationMs: details?.activationMs,
+    diagnostics: details?.diagnostics.map(({ at, event, code }) => ({ at, event, code })),
+  };
+}
+
 async function main([group, command, ...args]: string[]) {
   if (group === undefined || [group, command, ...args].includes('--help')) {
     console.log(usage);
+    return;
+  }
+  if (group === 'account') {
+    if (command === 'register') {
+      console.log(JSON.stringify(await accountRegister(args)));
+      return;
+    }
+    if (command === 'login') {
+      console.log(JSON.stringify(await accountLogin(args)));
+      return;
+    }
+    throw new Error('Unknown account command. Run hh --help for usage.');
+  }
+  if (group === 'device') {
+    console.log(JSON.stringify(await deviceCommand(command, args)));
+    return;
+  }
+  if (group === 'plugin') {
+    console.log(JSON.stringify(await pluginCommand(command, args)));
     return;
   }
   if (group === 'update') {
@@ -215,9 +484,10 @@ async function main([group, command, ...args]: string[]) {
     return;
   }
   if (group === 'uninstall') {
-    const input = command && args.length === 0 ? pluginUninstallOptions([command]) : undefined;
-    if (!input) throw new Error('Usage: hh uninstall <package|pluginId>');
-    console.log(JSON.stringify(await clients().chat.uninstallPlugin(input.target)));
+    const input = command && pluginUninstallOptions([command, ...args]);
+    if (!input) throw new Error('Usage: ' + uninstallUsage);
+    const { target, ...options } = input;
+    console.log(JSON.stringify(await clients().chat.uninstallPlugin(target, options)));
     return;
   }
   if (group === 'install') {

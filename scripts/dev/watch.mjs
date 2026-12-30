@@ -161,14 +161,17 @@ export const runtimeSource = (file) =>
     file.split(sep).join('/'),
   );
 
-export function watchSources(directories, changed, accept = () => true) {
+export function watchSources(directories, changed, accept = () => true, includeDist = false) {
   const watchers = directories.map((directory) =>
     watch(directory, { recursive: true }, (_, name) => {
       if (
         !name ||
         name
           .split(/[\\/]/)
-          .some((part) => part === 'node_modules' || part === 'dist' || part.startsWith('.'))
+          .some(
+            (part) =>
+              part === 'node_modules' || (!includeDist && part === 'dist') || part.startsWith('.'),
+          )
       )
         return;
       const filename = join(directory, name);

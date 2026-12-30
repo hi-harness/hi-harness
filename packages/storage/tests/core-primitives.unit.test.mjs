@@ -92,12 +92,14 @@ describe('stream-key routing (1+3N)', () => {
 
 describe('mutations (4 primitives, serialization, byte estimation)', () => {
   it('defines exhaustive logical entity types mapped to 1+3N domains', () => {
-    assert.equal(LOGICAL_ENTITY_TYPES.length, 26);
+    assert.equal(LOGICAL_ENTITY_TYPES.length, 27);
     assert.equal(isLogicalEntityType('goal'), true);
+    assert.equal(isLogicalEntityType('device_grant'), true);
     assert.equal(isLogicalEntityType('memory_chunk'), true);
     assert.equal(isLogicalEntityType('not_a_real_entity'), false);
 
     assert.equal(resolveEntityStreamDomain('account'), 'shared');
+    assert.equal(resolveEntityStreamDomain('device_grant'), 'shared');
     assert.equal(resolveEntityStreamDomain('guest_space'), 'shared');
     assert.equal(resolveEntityStreamDomain('outbox', ''), 'shared');
     assert.equal(resolveEntityStreamDomain('outbox', 'agent-a'), 'main');

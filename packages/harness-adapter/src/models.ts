@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import type { CustomModel, HarnessModel, ModelSelection } from './api.js';
 
+export class ModelSwitchBusyError extends Error {
+  constructor() {
+    super('Session busy. Wait for the current turn to finish before switching models.');
+    this.name = 'ModelSwitchBusyError';
+  }
+}
+
 const identifier = z
   .string()
   .min(1)

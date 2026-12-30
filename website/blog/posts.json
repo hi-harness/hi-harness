@@ -1,5 +1,31 @@
 [
   {
+    "slug": "proactive-agent-architecture",
+    "zh": {
+      "title": "如何构建一个 Proactive Agent：hi-harness 架构解析与实践",
+      "summary": "当多个 Agent 可以并行执行任务时，个人效率越来越取决于需要投入多少精力来协调这些任务。对 Proactive Agent 而言，判断何时继续执行，与判断何时需要人介入，同样重要。",
+      "cover": "/assets/blog/proactive-agent-architecture/zh-00.png"
+    },
+    "en": {
+      "title": "How We Built a Proactive Agent with hi harness",
+      "summary": "We manage goal state independently of individual runs and separate the decision to resume work from the decision to notify the user.",
+      "cover": "/assets/blog/proactive-agent-architecture/en-00.png"
+    }
+  },
+  {
+    "slug": "personal-agent-year-one",
+    "en": {
+      "title": "The Year of Personal AI Agents: What China and the US Are Building",
+      "summary": "Microsoft gives its agent a mailbox. WeChat lets readers call on an agent mid-article. We looked at dozens of products to see how each design shapes the work an assistant can do.",
+      "cover": "/assets/blog/personal-agent-year-one/cover-en.png"
+    },
+    "zh": {
+      "title": "Personal Agent 元年研究笔记",
+      "summary": "微软给助手分配独立邮箱，微信让用户读文章时就能唤起助手。我们调研了数十款产品，看看中美团队如何让 AI 持续跟进一件事。",
+      "cover": "/assets/blog/personal-agent-year-one/cover-zh.jpg"
+    }
+  },
+  {
     "slug": "personal-agent-delegation",
     "en": {
       "title": "How personal agents follow through on long-term goals",

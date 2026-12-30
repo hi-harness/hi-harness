@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["HhDirectTlsModule"]
+  },
+  "android": {
+    "modules": ["com.hiharness.directtls.HhDirectTlsModule"]
+  }
+}

@@ -1,0 +1,1 @@
+{"id":"create","checks":[{"stage":"goal-create","unitId":"release","predicate":"created","expected":true},{"stage":"task","unitId":"release","predicate":"completed","expected":true}]}

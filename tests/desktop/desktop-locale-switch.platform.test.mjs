@@ -24,6 +24,7 @@ test('desktop Tasks, Runtime, and Skills resolve product copy in the active app 
     format: 'esm',
     outfile: join(dir, 'check.js'),
     jsx: 'automatic',
+    loader: { '.svg': 'dataurl' },
     define: {
       'process.env.NODE_ENV': '"development"',
       __HH_DEFAULT_PET__: await readFile('apps/desktop/public/hh-default-pet/pet.json', 'utf8'),
@@ -31,9 +32,9 @@ test('desktop Tasks, Runtime, and Skills resolve product copy in the active app 
   });
   await writeFile(
     join(dir, 'index.html'),
-    `<!doctype html><meta charset="utf-8">
+    `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <div id="root"></div><pre id="result"></pre><script>
-localStorage.setItem('hh.desktop.language', 'zh-CN');
+localStorage.setItem('hh.desktop.language', document.documentElement.lang);
 onerror = message => { document.querySelector('#result').textContent = message };
 onunhandledrejection = e => { document.querySelector('#result').textContent = String(e.reason) };
 </script><script type="module" src="check.js"></script>`,
@@ -41,14 +42,40 @@ onunhandledrejection = e => { document.querySelector('#result').textContent = St
   for (const [screen, mode] of [
     ['tasks', 'empty'],
     ['tasks', 'data'],
+    ['tasks', 'edit'],
+    ['runs', 'completion'],
     ['tasks', 'toast'],
     ['tasks', 'confirmation'],
     ['runtime', 'error'],
+    ['runtime', 'windows-codex-local'],
+    ['runtime', 'windows-codex-external'],
+    ['runtime', 'antigravity'],
+    ['runtime', 'workbuddy'],
+    ['onboarding', 'workbuddy'],
+    ['runtime', 'claude-code'],
+    ['onboarding', 'claude-code'],
+    ['onboarding', 'kimi-only'],
+    ['onboarding', 'kimi-missing'],
+    ['onboarding', 'kimi-auth'],
+    ['runtime', 'kimi-only'],
+    ['runtime', 'kimi-missing'],
+    ['runtime', 'kimi-auth'],
+    ['kimi-chat', 'selection'],
+    ['chat', 'antigravity'],
+    ['chat', 'workbuddy'],
+    ['runtime', 'opencode-missing'],
+    ['runtime', 'opencode-unsupported'],
+    ['runtime', 'opencode-acp'],
+    ['runtime', 'opencode-acp-login'],
+    ['runtime', 'opencode-acp-retry'],
+    ['runtime', 'opencode-http'],
+    ['opencode-chat', 'selection'],
     ['runtime', 'acp'],
     ['runtime', 'acp-member'],
     ['runtime', 'acp-profiles'],
     ['runtime', 'acp-setup'],
     ['runtime', 'acp-setup-remote'],
+    ['preview', 'main'],
     ['references', 'main'],
     ['references', 'history'],
     ['skills', 'skills'],

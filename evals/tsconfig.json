@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "allowJs": true,
+    "checkJs": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": [
+    "run.mjs",
+    "core/**/*.mjs",
+    "adapters/**/*.mjs",
+    "environments/**/*.mjs",
+    "graders/**/*.mjs",
+    "trajectories/**/*.mjs"
+  ]
+}

@@ -3,6 +3,7 @@ import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { escape, fill } from './template.mjs';
 import { buildBlog } from './blog/build.mjs';
 import { controls } from './controls/render.mjs';
+import assetNames from '../scripts/release/asset-names.json' with { type: 'json' };
 
 const source = new URL('./', import.meta.url);
 const output = new URL('../dist/site/', source);
@@ -31,7 +32,11 @@ const html = await layout('index.html'),
   blogPage = await layout('blog/layout.html');
 const copy = JSON.parse(await readFile(new URL('copy.json', source), 'utf8'));
 const demo = JSON.parse(await readFile(new URL('./demo.json', source), 'utf8'));
+const privacy = JSON.parse(
+  await readFile(new URL('../apps/mobile/src/i18n/mobile-privacy.json', source), 'utf8'),
+);
 const reportScript = await readFile(new URL('weekly-reports.json', source), 'utf8');
+const downloads = 'https://github.com/hi-harness/hi-harness/releases/latest/download/';
 for (const locale of ['en', 'zh']) {
   const zh = locale === 'zh';
   const dir = zh ? new URL('zh/', output) : output;
@@ -40,6 +45,7 @@ for (const locale of ['en', 'zh']) {
   );
   const story = Object.fromEntries(Object.entries(demo).map(([key, pair]) => [key, pair[locale]]));
   const weeks = JSON.parse(reportScript, (_, value) => value?.[locale] ?? value);
+  const docsUrl = zh ? '/docs/zh/' : '/docs/';
   const values = {
     ...text,
     ...Object.fromEntries(Object.entries(story).map(([key, value]) => [key, escape(value)])),
@@ -49,7 +55,10 @@ for (const locale of ['en', 'zh']) {
     blogCurrent: '',
     contributorsUrl: zh ? '/zh/contributors/' : '/contributors/',
     peopleCurrent: '',
-    docsUrl: zh ? '/docs/zh/' : '/docs/',
+    docsUrl,
+    macUrl: downloads + assetNames.mac,
+    windowsUrl: downloads + assetNames.windows,
+    androidUrl: downloads + assetNames.android,
     artDir: zh ? 'zh/' : '',
     homeUrl: zh ? '/zh/' : '/',
     icpNotice:
@@ -69,6 +78,29 @@ for (const locale of ['en', 'zh']) {
       ...values,
       peopleCurrent: 'aria-current="page"',
       controls: controls({ english: '/contributors/', chinese: '/zh/contributors/', zh }),
+    }),
+  );
+  const policy = privacy[values.lang];
+  const english = '/mobile/privacy/';
+  const chinese = '/zh/mobile/privacy/';
+  const privacyDir = new URL('mobile/privacy/', dir);
+  const title = escape(policy.title);
+  const summary = escape(policy.intro);
+  const sections = Object.values(policy.sections)
+    .map(({ title, body }) => `<h2>${escape(title)}</h2><p>${escape(body)}</p>`)
+    .join('');
+  await mkdir(privacyDir, { recursive: true });
+  await writeFile(
+    new URL('index.html', privacyDir),
+    fill(blogPage, {
+      ...values,
+      title,
+      summary,
+      english,
+      chinese,
+      pageClass: 'blog-article',
+      controls: controls({ english, chinese, zh }),
+      content: `<article><h1>${title}</h1><div class="blog-prose"><p>${summary}</p>${sections}</div></article>`,
     }),
   );
   const demoDir = new URL('demo/', dir);

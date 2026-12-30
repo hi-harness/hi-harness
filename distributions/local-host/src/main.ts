@@ -1,5 +1,6 @@
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
+import type { HarnessInstallationStatus } from '@hi-harness/contracts';
 import { createRuntimeSecretStore } from '@hi-harness/credentials';
 import { readLocalConfigText } from '@hi-harness/fs';
 import { configureLogging, createLogger } from '@hi-harness/observability';
@@ -48,22 +49,40 @@ async function main(
   const [command, directory, resources, nonce, port] = process.argv.slice(2);
   if (!directory || !resources) throw new Error('desktop_host_arguments_required');
   if (command === 'inspect-onboarding-harnesses') {
-    const { createHarnessInstallations, harnessKinds } = await import(
-      '@hi-harness/runtime-service/harness-installations'
-    );
+    const {
+      claudeCodeLoginCommand,
+      createHarnessInstallations,
+      harnessKinds,
+      kimiLoginCommand,
+      qwenCodeSignInCommand,
+      traeLoginStatus,
+      traeModelStatus,
+      traeSignInCommand,
+    } = await import('@hi-harness/runtime-service/harness-installations');
     const installations = createHarnessInstallations(directory, resources);
-    const kinds = harnessKinds.filter(
-      (kind) =>
-        kind === 'pi' ||
-        kind === 'openclaw' ||
-        kind === 'opencode' ||
-        kind === 'dsh' ||
-        kind === 'claude-code',
+    // Codex has its own parallel account scan. All other rows use the same
+    // discovery and download estimates as the Runtime settings page.
+    const kinds = harnessKinds.filter((kind) => kind !== 'codex');
+    const status: HarnessInstallationStatus = { installPlans: installations.installPlans() };
+    await Promise.all(
+      kinds.map(async (kind) => {
+        const entry = await installations.discover(kind, true);
+        status[kind] = Boolean(entry && !entry.unsupportedOpenCode);
+        if (entry?.unsupportedOpenCode) status.unsupportedOpenCode = entry.unsupportedOpenCode;
+        if (kind === 'claude-code' && entry)
+          status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
+        if (kind === 'qwen-code' && entry)
+          status.qwenCodeSignInCommand = qwenCodeSignInCommand(entry);
+        if (kind === 'trae' && entry) {
+          status.traeSignInCommand = traeSignInCommand(entry);
+          status.traeLoginStatus = await traeLoginStatus(entry);
+          status.traeModelStatus =
+            status.traeLoginStatus === 'signed_in' ? await traeModelStatus(entry) : 'unknown';
+        }
+        if (kind === 'kimi' && entry) status.kimiLoginCommand = kimiLoginCommand(entry);
+      }),
     );
-    const found = await Promise.all(
-      kinds.map(async (kind) => [kind, Boolean(await installations.discover(kind, true))] as const),
-    );
-    process.stdout.write(JSON.stringify(Object.fromEntries(found)));
+    process.stdout.write(JSON.stringify(status));
     return;
   }
   if (command === 'inspect-onboarding-codex') {

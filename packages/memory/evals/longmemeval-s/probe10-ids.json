@@ -1,0 +1,149 @@
+{
+  "seed": 42,
+  "allocation": {
+    "single-session-user": 1,
+    "single-session-assistant": 1,
+    "single-session-preference": 1,
+    "multi-session": 2,
+    "temporal-reasoning": 2,
+    "knowledge-update": 2,
+    "abstention": 1
+  },
+  "items": [
+    {
+      "question_id": "3d86fd0a",
+      "question_type": "single-session-user",
+      "is_abstention": false,
+      "question_date": "2023/05/30 (Tue) 11:59",
+      "question": "Where did I meet Sophia?",
+      "answer": "a coffee shop in the city",
+      "sessions": 55,
+      "turns": 526,
+      "chars": 481737,
+      "o200k_tokens": 102993,
+      "answer_session_ids": ["answer_19c24c11"]
+    },
+    {
+      "question_id": "1568498a",
+      "question_type": "single-session-assistant",
+      "is_abstention": false,
+      "question_date": "2023/05/30 (Tue) 23:35",
+      "question": "I'm looking back at our previous chess game and I was wondering, what was the move you made after 27. Kg2 Bd5+?",
+      "answer": "28. Kg3",
+      "sessions": 47,
+      "turns": 478,
+      "chars": 483415,
+      "o200k_tokens": 101451,
+      "answer_session_ids": ["answer_sharegpt_d6JJiqH_76"]
+    },
+    {
+      "question_id": "afdc33df",
+      "question_type": "single-session-preference",
+      "is_abstention": false,
+      "question_date": "2023/05/30 (Tue) 19:03",
+      "question": "My kitchen's becoming a bit of a mess again. Any tips for keeping it clean?",
+      "answer": "The user would prefer responses that acknowledge and build upon their existing efforts to organize their kitchen, such as utilizing their new utensil holder to keep countertops clutter-free. They would also appreciate tips that address their concern for maintaining their granite surface, particularly around the sink area. Preferred responses would provide practical and actionable steps to maintain cleanliness, leveraging the user's current tools and setup. They might not prefer generic or vague suggestions that do not take into account their specific kitchen setup or concerns.",
+      "sessions": 46,
+      "turns": 502,
+      "chars": 508323,
+      "o200k_tokens": 104669,
+      "answer_session_ids": ["answer_8549e5e0"]
+    },
+    {
+      "question_id": "55241a1f",
+      "question_type": "multi-session",
+      "is_abstention": false,
+      "question_date": "2023/05/30 (Tue) 21:57",
+      "question": "What is the total number of comments on my recent Facebook Live session and my most popular YouTube video?",
+      "answer": "33",
+      "sessions": 49,
+      "turns": 514,
+      "chars": 495857,
+      "o200k_tokens": 103600,
+      "answer_session_ids": ["answer_fa08bf49_1", "answer_fa08bf49_2"]
+    },
+    {
+      "question_id": "4bc144e2",
+      "question_type": "multi-session",
+      "is_abstention": false,
+      "question_date": "2023/05/30 (Tue) 22:46",
+      "question": "How much did I spend on car wash and parking ticket?",
+      "answer": "$65",
+      "sessions": 48,
+      "turns": 530,
+      "chars": 495958,
+      "o200k_tokens": 102790,
+      "answer_session_ids": ["answer_9ef115d4_1", "answer_9ef115d4_2"]
+    },
+    {
+      "question_id": "b46e15ed",
+      "question_type": "temporal-reasoning",
+      "is_abstention": false,
+      "question_date": "2023/04/18 (Tue) 03:31",
+      "question": "How many months have passed since I participated in two charity events in a row, on consecutive days?",
+      "answer": 2,
+      "sessions": 46,
+      "turns": 478,
+      "chars": 498166,
+      "o200k_tokens": 104168,
+      "answer_session_ids": [
+        "answer_4bfcc250_4",
+        "answer_4bfcc250_3",
+        "answer_4bfcc250_2",
+        "answer_4bfcc250_1"
+      ]
+    },
+    {
+      "question_id": "71017277",
+      "question_type": "temporal-reasoning",
+      "is_abstention": false,
+      "question_date": "2023/03/09 (Thu) 15:47",
+      "question": "I received a piece of jewelry last Saturday from whom?",
+      "answer": "my aunt",
+      "sessions": 51,
+      "turns": 493,
+      "chars": 500024,
+      "o200k_tokens": 103574,
+      "answer_session_ids": ["answer_0b4a8adc_1"]
+    },
+    {
+      "question_id": "1cea1afa",
+      "question_type": "knowledge-update",
+      "is_abstention": false,
+      "question_date": "2023/06/14 (Wed) 13:43",
+      "question": "How many Instagram followers do I currently have?",
+      "answer": "600",
+      "sessions": 49,
+      "turns": 485,
+      "chars": 497489,
+      "o200k_tokens": 103774,
+      "answer_session_ids": ["answer_79c395a9_1", "answer_79c395a9_2"]
+    },
+    {
+      "question_id": "ed4ddc30",
+      "question_type": "knowledge-update",
+      "is_abstention": false,
+      "question_date": "2023/03/16 (Thu) 14:24",
+      "question": "How many dozen eggs do we currently have stocked up in our refrigerator?",
+      "answer": "20",
+      "sessions": 46,
+      "turns": 543,
+      "chars": 489076,
+      "o200k_tokens": 102435,
+      "answer_session_ids": ["answer_babbaccb_1", "answer_babbaccb_2"]
+    },
+    {
+      "question_id": "09ba9854_abs",
+      "question_type": "multi-session",
+      "is_abstention": true,
+      "question_date": "2023/05/30 (Tue) 22:56",
+      "question": "How much will I save by taking the bus from the airport to my hotel instead of a taxi?",
+      "answer": "The information provided is not enough. You did not mention how much will the bus take.",
+      "sessions": 50,
+      "turns": 513,
+      "chars": 495807,
+      "o200k_tokens": 102796,
+      "answer_session_ids": ["answer_96c743d0_abs_1", "answer_96c743d0_abs_2"]
+    }
+  ]
+}

@@ -42,6 +42,10 @@
   min-width: 0;
   min-height: 0;
 }
+/* Keep the macOS pet button clear of text when fullscreen removes the title bar. */
+:root[data-native-titlebar='true'] .chat-messages-viewport[data-pet-dock] {
+  margin-top: max(0px, 32px - var(--hh-native-titlebar-inset));
+}
 .chat-composer-actions {
   position: relative;
 }

@@ -271,11 +271,25 @@ test('createManagedHarnesses registerSaved gates waitUntilReady until startSaved
     join(root, 'desktop-harnesses.json'),
     JSON.stringify([{ kind: 'opencode', scope, port }]),
   );
+  const original = process.env;
+  t.after(() => {
+    process.env = original;
+  });
+  const configFile = join(root, 'user.json');
+  const configDirectory = join(root, 'user-config');
+  const configTrace = join(root, 'opencode-paths.json');
+  process.env = { ...original, OPENCODE_CONFIG: configFile, OPENCODE_CONFIG_DIR: configDirectory };
+  await writeFile(configFile, '{"model":"user/model"}');
   const fakeServer = join(root, 'fake-opencode.mjs');
   await writeFile(
     fakeServer,
     [
       "import { createServer } from 'node:http';",
+      "import { writeFileSync } from 'node:fs';",
+      `writeFileSync(${JSON.stringify(configTrace)}, JSON.stringify({`,
+      '  file: process.env.OPENCODE_CONFIG, directory: process.env.OPENCODE_CONFIG_DIR,',
+      '  retries: process.env.npm_config_fetch_retries, timeout: process.env.npm_config_fetch_timeout,',
+      '}));',
       "const port = Number(process.argv[process.argv.indexOf('--port') + 1]);",
       'const server = createServer((req, res) => {',
       "  res.writeHead(200, { 'content-type': 'application/json' });",
@@ -289,6 +303,7 @@ test('createManagedHarnesses registerSaved gates waitUntilReady until startSaved
   const registered = [];
   const control = {
     register: (profile) => registered.push(profile),
+    useHostOpenCode: async () => true,
     connection: async () => connFile,
   };
   const harnesses = createManagedHarnesses(root, root, {
@@ -312,6 +327,18 @@ test('createManagedHarnesses registerSaved gates waitUntilReady until startSaved
   await readyPromise;
   assert.equal(readyResolved, true);
   assert.equal(registered[0].isStarting(), false);
+  assert.deepEqual(JSON.parse(await readFile(configTrace, 'utf8')), {
+    file: configFile,
+    directory: configDirectory,
+    retries: '0',
+    timeout: '15000',
+  });
+  const { directory, writeProviders } = registered[0].driver.options;
+  await writeProviders({ 'hh-local': { name: 'Local' } });
+  const overlay = JSON.parse(await readFile(join(directory, '..', 'opencode.json'), 'utf8'));
+  assert.equal(overlay.provider['hh-local'].name, 'Local');
+  assert.equal(overlay.plugin.length, 1);
+  assert.equal(await readFile(configFile, 'utf8'), '{"model":"user/model"}');
   harnesses.close();
 
   // 2) Abort path: beginClose rejects pending waitUntilReady with harness_start_aborted.
@@ -323,6 +350,7 @@ test('createManagedHarnesses registerSaved gates waitUntilReady until startSaved
 
   await abortedHarnesses.registerSaved({
     register: (profile) => abortedRegistered.push(profile),
+    useHostOpenCode: async () => false,
     connection: async () => connFile,
   });
   assert.equal(abortedRegistered[0].isStarting(), true);

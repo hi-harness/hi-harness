@@ -27,6 +27,7 @@ import type {
   GraphExtractor,
   KnownMemoryEntity,
   MemoryConfiguration,
+  MemoryRecallC4cTrace,
   MemoryReranker,
 } from './ports.js';
 import { chunkMemory } from './chunking.js';
@@ -69,6 +70,7 @@ export interface CreateMemoryServiceOptions {
   authorizeGoal?: (context: RequestContext, goalId: string) => Promise<void>;
   recentMemory?: Pick<RecentMemoryService, 'recall'>;
   onError?: (error: unknown) => void;
+  onRecallTrace?: (trace: MemoryRecallC4cTrace) => void;
 }
 export interface ManagedMemoryService extends MemoryService {
   replaceEmbedding(selection: MemoryEmbeddingSelection): Promise<void>;
@@ -151,11 +153,16 @@ export async function createMemoryService(
   function memoryIndexes(selection: MemoryEmbeddingSelection) {
     const embedding = selection.provider;
     // A graph's fact vectors and document vectors must use the same embedding profile.
+    const withEmbedding = (key: string) =>
+      embedding ? hash(key + '\u0000' + embedding.profile) : key;
     const profile =
       extractor &&
-      (embedding ? hash(extractor.profile + '\u0000' + embedding.profile) : extractor.profile);
+      (extractor.legacyProfile && embedding
+        ? extractor.profile + ':' + hash(embedding.profile)
+        : withEmbedding(extractor.profile));
     const graph: GraphExtractor | undefined = extractor && {
       profile: profile!,
+      ...(extractor.legacyProfile ? { legacyProfile: withEmbedding(extractor.legacyProfile) } : {}),
       request: (context, prompt, signal) => extractor.request(context, prompt, signal),
       async extract(job) {
         const facts = await extractor.extract(job, {
@@ -221,6 +228,7 @@ export async function createMemoryService(
     return storage.configureProfiles({
       vector: next.embedding?.profile ?? null,
       graph: next.graph?.profile ?? null,
+      ...(next.graph?.legacyProfile ? { legacyGraph: next.graph.legacyProfile } : {}),
     });
   }
   await configureProfiles(indexes);
@@ -276,8 +284,8 @@ export async function createMemoryService(
               ),
             }
           : { graph: await graph!.extract(job) };
-      await storage.completeJob(job, result);
-      if ('graph' in result && result.graph.length)
+      const published = await storage.completeJob(job, result);
+      if (published && 'graph' in result && result.graph.length)
         grownGraphs.set(agentKey(job.context.scope), job.context);
     } catch (error) {
       await recordJobFailure([job], error);
@@ -332,8 +340,8 @@ export async function createMemoryService(
         if (!result) throw new ApplicationError('unavailable', 'graph_invalid_batch_response');
         const facts = await embedGraphFacts(active.embedding, job.context, result);
         if (stopped) return;
-        await storage.completeJob(job, { graph: facts });
-        if (facts.length) grownGraphs.set(agentKey(job.context.scope), job.context);
+        const published = await storage.completeJob(job, { graph: facts });
+        if (published && facts.length) grownGraphs.set(agentKey(job.context.scope), job.context);
       } catch (error) {
         await recordJobFailure([job], error);
       }
@@ -589,6 +597,8 @@ export async function createMemoryService(
         ...(input.filter?.excludeSourceKinds
           ? { excludeSourceKinds: input.filter.excludeSourceKinds }
           : {}),
+        ...(input.filter?.sourceIds ? { sourceIds: input.filter.sourceIds } : {}),
+        ...(input.filter?.conversationIds ? { conversationIds: input.filter.conversationIds } : {}),
         ...(input.filter?.tags ? { tags: input.filter.tags } : {}),
         ...(input.goalId ? { goalId: input.goalId } : {}),
       };
@@ -625,11 +635,14 @@ export async function createMemoryService(
       if (!graph || !(await graphEnabled(context)))
         return { enabled: false, nodes: [], edges: [], facts: [], hasMore: false };
       const filter = {
+        includePreviousGraph: true,
         ...(input.filter?.types ? { types: input.filter.types } : {}),
         ...(input.filter?.sourceKinds ? { sourceKinds: input.filter.sourceKinds } : {}),
         ...(input.filter?.excludeSourceKinds
           ? { excludeSourceKinds: input.filter.excludeSourceKinds }
           : {}),
+        ...(input.filter?.sourceIds ? { sourceIds: input.filter.sourceIds } : {}),
+        ...(input.filter?.conversationIds ? { conversationIds: input.filter.conversationIds } : {}),
         ...(input.filter?.tags ? { tags: input.filter.tags } : {}),
         ...(input.goalId ? { goalId: input.goalId } : {}),
       };
@@ -726,6 +739,7 @@ export async function createMemoryService(
               rerankEnabled,
               rerankUnavailableReason: rerankReason,
               ...(options.authorizeGoal ? { authorizeGoal: options.authorizeGoal } : {}),
+              ...(options.onRecallTrace ? { onRecallTrace: options.onRecallTrace } : {}),
             },
             context,
             input,

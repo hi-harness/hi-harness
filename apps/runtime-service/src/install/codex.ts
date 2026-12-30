@@ -1,5 +1,5 @@
 import type { CodexLoginStatus } from '@hi-harness/contracts';
-import { execFile, spawn } from 'node:child_process';
+import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { once } from 'node:events';
@@ -89,8 +89,9 @@ const cachedReleaseSchema = z
 type Release = z.infer<typeof cachedReleaseSchema>;
 class CodexReleaseInstallError extends Error {}
 
-type CodexUpdateProgress =
-  | { phase: 'checking' | 'verifying' | 'installing' }
+type ReportProgress = (progress: CodexUpdateProgress, transfer?: ChildProcess) => void;
+export type CodexUpdateProgress =
+  | { phase: 'preparing' | 'checking' | 'verifying' | 'installing' }
   | { phase: 'downloading'; receivedBytes: number; totalBytes: number };
 
 async function fetchRelease(
@@ -317,6 +318,7 @@ async function matchesManagedTarget(command: string) {
 
 export async function versionForStatus(path: string, timeout = probeTimeout) {
   try {
+    if (windows && !(await isCodexExe(path))) return null;
     if (!(await matchesManagedTarget(path))) return null;
     return await codexVersion(path, timeout);
   } catch (error) {
@@ -329,20 +331,37 @@ export async function versionForStatus(path: string, timeout = probeTimeout) {
   }
 }
 
-/** Discover a CLI independently of the helper checks reported in Settings. */
-export async function findWindowsCodex(configured: string, searchPath?: string) {
-  const candidates = (searchPath ?? process.env.PATH ?? '')
-    .split(';')
-    .map((part) => part.trim().replace(/^"(.*)"$/, '$1'))
-    .filter((dir) => /^[a-z]:[\\/]/i.test(dir))
-    .map((dir) => join(dir, 'codex.exe'));
-  for (const path of new Set([configured, ...candidates])) {
-    if (!isAbsolute(path) || !path.toLowerCase().endsWith('.exe')) continue;
-    if ((await isLocalExecutableFile(path)) && typeof (await versionForStatus(path)) === 'string')
-      return path;
+export async function isCodexExe(path: string) {
+  const valid = (file: string) =>
+    isAbsolute(file) && (!windows || /^[a-z]:[\\/]/i.test(file)) && /\.exe$/i.test(file);
+  if (!valid(path)) return false;
+  const target = await resolveLocalExecutableFile(path);
+  return !!target && valid(target);
+}
+
+/** npm may install the platform dependency under the CLI or hoist it to the prefix. */
+export function* windowsNpmCodexCommands(
+  directories: Iterable<string>,
+  env: NodeJS.ProcessEnv = process.env,
+  cpu = process.arch,
+) {
+  if (cpu !== 'x64' && cpu !== 'arm64') return;
+  const target = (cpu === 'arm64' ? 'aarch64' : 'x86_64') + '-pc-windows-msvc';
+  const platform = '@openai/codex-win32-' + cpu;
+  const prefixes = new Set(directories);
+  if (env.npm_config_prefix) prefixes.add(env.npm_config_prefix);
+  if (env.APPDATA) prefixes.add(join(env.APPDATA, 'npm'));
+  for (const prefix of prefixes) {
+    if (!isAbsolute(prefix)) continue;
+    const modules = join(prefix, 'node_modules');
+    const cli = join(modules, '@openai/codex');
+    for (const root of [join(cli, 'node_modules', platform), join(modules, platform), cli]) {
+      for (const bin of ['bin', 'codex']) yield join(root, 'vendor', target, bin, 'codex.exe');
+    }
   }
-  // Explicit search paths also serve callers that validate a single selected executable.
-  if (!windows || searchPath !== undefined) return '';
+}
+
+export async function windowsAppxCodexCommands() {
   let locations: string;
   try {
     const { stdout } = await exec(
@@ -358,15 +377,13 @@ export async function findWindowsCodex(configured: string, searchPath?: string) 
     locations = stdout;
   } catch {
     // AppX package discovery is optional on Windows systems without a working AppX provider.
-    return '';
+    return [];
   }
-  for (const directory of locations.split(/\r?\n/).map((line) => line.trim())) {
-    if (!isAbsolute(directory)) continue;
-    const path = join(directory, 'app', 'resources', 'codex.exe');
-    if ((await isLocalExecutableFile(path)) && typeof (await versionForStatus(path)) === 'string')
-      return path;
-  }
-  return '';
+  return locations
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(isAbsolute)
+    .map((directory) => join(directory, 'app', 'resources', 'codex.exe'));
 }
 
 export async function isUsableCodex(
@@ -506,10 +523,10 @@ export function validateCodexUpdate(expectedVersion: string | null) {
 export async function selectCodexRelease(
   directory: string,
   expectedVersion: string | null,
-  onProgress?: (progress: CodexUpdateProgress) => void,
+  onProgress?: ReportProgress,
   installed?: { codexPath: string; localCandidates: string[] },
 ) {
-  onProgress?.({ phase: 'checking' });
+  onProgress?.({ phase: 'preparing' });
   let command: string | undefined;
   let foundRelease = false;
   let failure: Error = new Error('desktop_codex_release_unavailable');
@@ -549,7 +566,7 @@ export async function selectCodexRelease(
     } catch (error) {
       if (!(error instanceof CodexReleaseInstallError)) throw error;
       failure = error;
-      onProgress?.({ phase: 'checking' });
+      onProgress?.({ phase: 'preparing' });
     }
   }
   if (!command && expectedVersion === null && installed)
@@ -562,9 +579,8 @@ async function transferArchive(
   url: string,
   archive: string,
   totalBytes: number,
-  onProgress?: (progress: CodexUpdateProgress) => void,
+  onProgress?: ReportProgress,
 ) {
-  onProgress?.({ phase: 'downloading', receivedBytes: 0, totalBytes });
   const output = await createPrivateFile(archive);
   // The Runtime owns the archive writer. An orphaned curl cannot keep writing after it exits.
   try {
@@ -595,6 +611,7 @@ async function transferArchive(
         stdio: ['ignore', 'pipe', 'ignore'],
       },
     );
+    onProgress?.({ phase: 'downloading', receivedBytes: 0, totalBytes }, child);
     const exited = once(child, 'close').then(([code]) => {
       if (code !== 0) throw new Error('curl exited with ' + code);
     });
@@ -609,9 +626,11 @@ async function transferArchive(
           lastReport = performance.now();
         }
       }
+      return receivedBytes;
     };
     try {
-      await Promise.all([write(), exited]);
+      const [receivedBytes] = await Promise.all([write(), exited]);
+      onProgress?.({ phase: 'downloading', receivedBytes, totalBytes });
     } finally {
       child.kill();
     }
@@ -625,7 +644,7 @@ async function transferArchive(
 async function installRelease(
   directory: string,
   release: Release,
-  onProgress?: (progress: CodexUpdateProgress) => void,
+  onProgress?: ReportProgress,
   archiveURL?: string,
   verifiedArchive?: string,
 ) {
@@ -638,7 +657,6 @@ async function installRelease(
       installPrivateDirectory(target, async (stage, scratch) => {
         if ((await localFileSize(archive)) !== totalBytes)
           throw new CodexReleaseInstallError('desktop_codex_update_integrity');
-        onProgress?.({ phase: 'downloading', receivedBytes: totalBytes, totalBytes });
         onProgress?.({ phase: 'verifying' });
         if ((await hashLocalFile(archive, 'sha256', 'hex')) !== release.sha256)
           throw new CodexReleaseInstallError('desktop_codex_update_integrity');
@@ -648,6 +666,7 @@ async function installRelease(
           timeout: windows ? 120_000 : 30_000,
           windowsHide: true,
         });
+        onProgress?.({ phase: 'checking' });
         if (targetScoped && (await packagedCodexVersion(stage)) !== release.version)
           throw new CodexReleaseInstallError('desktop_codex_update_target_mismatch');
         const staged = join(stage, 'bin', binaryName);
@@ -713,7 +732,7 @@ export async function provisionBundledCodex(directory: string, resources: string
 export async function distributionCodex(
   directory: string,
   resources: string,
-  onProgress?: (progress: CodexUpdateProgress) => void,
+  onProgress?: ReportProgress,
 ) {
   const distribution = await distributionPolicy(resources);
   if (distribution?.mode !== 'download') return null;
@@ -724,7 +743,7 @@ export async function distributionCodex(
     ? [distribution.downloadURL, ...(distribution.fallbackURLs ?? [])]
     : [];
   for (const url of urls) {
-    onProgress?.({ phase: 'checking' });
+    onProgress?.({ phase: 'preparing' });
     try {
       const sha256 =
         distribution.sha256 ??

@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '@hi-harness/contracts';
-import type { AccountStore, StoredAccount, StoredLoginSession } from '../api.js';
+import type {
+  AccountStore,
+  StoredAccount,
+  StoredDeviceGrant,
+  StoredLoginSession,
+  StoredSessionLookup,
+} from '../api.js';
 import type { LogicalMutation, LogicalMutationBatch } from '../core/mutations.js';
 import type { MultiWriteExecutor } from '../core/multi-write-executor.js';
 import type { PrimaryReadGateway } from '../core/read-gateway.js';
@@ -30,10 +36,24 @@ function toAccountState(account: StoredAccount): Readonly<Record<string, unknown
   };
 }
 
+function toDeviceGrantState(grant: StoredDeviceGrant): Readonly<Record<string, unknown>> {
+  return {
+    deviceId: grant.deviceId,
+    tenantId: grant.tenantId,
+    accountId: grant.accountId,
+    platform: grant.platform,
+    deviceName: grant.deviceName,
+    grantSource: grant.grantSource,
+    createdAt: grant.createdAt,
+    lastSeenAt: grant.lastSeenAt,
+    revokedAt: grant.revokedAt,
+  };
+}
+
 /**
  * Pure-TS deterministic command planner for `AccountStore` on `StreamLock('shared')`.
  * Emits final-state `entity.put` / `entity.delete` mutations for:
- * `account`, `account_profile`, `account_avatar`, `account_session`, `guest_space`.
+ * `account`, `account_profile`, `account_avatar`, `device_grant`, `account_session`, `guest_space`.
  */
 export function createAccountsPlanner(deps: AccountsPlannerDeps): AccountStore {
   const { readGateway, locks, multiWrite, topology } = deps;
@@ -89,6 +109,22 @@ export function createAccountsPlanner(deps: AccountsPlannerDeps): AccountStore {
       return readGateway.reader.accounts.session(tokenHash, now);
     },
 
+    sessionWithDevice(tokenHash: string, now: string): Promise<StoredSessionLookup | null> {
+      return readGateway.reader.accounts.sessionWithDevice(tokenHash, now);
+    },
+
+    listDeviceGrants(tenantId: string, accountId: string): Promise<StoredDeviceGrant[]> {
+      return readGateway.reader.accounts.listDeviceGrants(tenantId, accountId);
+    },
+
+    getDeviceGrant(
+      tenantId: string,
+      accountId: string,
+      deviceId: string,
+    ): Promise<StoredDeviceGrant | null> {
+      return readGateway.reader.accounts.getDeviceGrant(tenantId, accountId, deviceId);
+    },
+
     async claimGuest(
       account: StoredAccount,
       guest: { tenantId: string; accountId: string },
@@ -139,6 +175,12 @@ export function createAccountsPlanner(deps: AccountsPlannerDeps): AccountStore {
             mutations.push({
               op: 'entity.delete',
               entityType: 'account_session',
+              scope: { tenantId: account.tenantId, accountId: account.accountId },
+              target: { kind: 'parent', parentKey: [account.tenantId, account.accountId] },
+            });
+            mutations.push({
+              op: 'entity.delete',
+              entityType: 'device_grant',
               scope: { tenantId: account.tenantId, accountId: account.accountId },
               target: { kind: 'parent', parentKey: [account.tenantId, account.accountId] },
             });
@@ -288,6 +330,17 @@ export function createAccountsPlanner(deps: AccountsPlannerDeps): AccountStore {
         if (!account || account.passwordHash !== passwordHash) {
           return false;
         }
+        const deviceId = session.deviceId ?? null;
+        if (deviceId !== null) {
+          const grant = await readGateway.reader.accounts.getDeviceGrant(
+            session.tenantId,
+            session.accountId,
+            deviceId,
+          );
+          if (!grant || grant.revokedAt !== null) {
+            return false;
+          }
+        }
         await commitShared([
           {
             op: 'entity.delete',
@@ -305,10 +358,84 @@ export function createAccountsPlanner(deps: AccountsPlannerDeps): AccountStore {
               tenantId: session.tenantId,
               accountId: session.accountId,
               expiresAt: session.expiresAt,
+              deviceId,
             },
           },
         ]);
         return true;
+      });
+    },
+
+    async createDeviceSession(input: {
+      grant: Omit<StoredDeviceGrant, 'deviceId' | 'revokedAt'> & { deviceId?: string };
+      session: Omit<StoredLoginSession, 'deviceId'>;
+      now: string;
+      expectedPasswordHash?: string | null;
+    }): Promise<StoredDeviceGrant | null> {
+      return locks.runExclusive(SHARED_STREAM, async () => {
+        const { grant, session, now, expectedPasswordHash } = input;
+        if (grant.tenantId !== session.tenantId || grant.accountId !== session.accountId) {
+          return null;
+        }
+        const reader = readGateway.reader.accounts;
+        const account = await reader.get(session.tenantId, session.accountId);
+        if (!account) {
+          return null;
+        }
+        if (expectedPasswordHash !== undefined && account.passwordHash !== expectedPasswordHash) {
+          return null;
+        }
+        const existing = grant.deviceId
+          ? await reader.getDeviceGrant(grant.tenantId, grant.accountId, grant.deviceId)
+          : null;
+        const effectiveGrant: StoredDeviceGrant =
+          existing && existing.revokedAt === null
+            ? {
+                ...existing,
+                platform: grant.platform,
+                deviceName: grant.deviceName,
+                lastSeenAt: grant.lastSeenAt,
+              }
+            : {
+                deviceId: randomUUID(),
+                tenantId: grant.tenantId,
+                accountId: grant.accountId,
+                platform: grant.platform,
+                deviceName: grant.deviceName,
+                grantSource: grant.grantSource,
+                createdAt: grant.createdAt,
+                lastSeenAt: grant.lastSeenAt,
+                revokedAt: null,
+              };
+        await commitShared([
+          {
+            op: 'entity.delete',
+            entityType: 'account_session',
+            scope: {},
+            target: { kind: 'before', field: 'expiresAt', cutoff: now },
+          },
+          {
+            op: 'entity.put',
+            entityType: 'device_grant',
+            scope: { tenantId: effectiveGrant.tenantId, accountId: effectiveGrant.accountId },
+            key: effectiveGrant.deviceId,
+            state: toDeviceGrantState(effectiveGrant),
+          },
+          {
+            op: 'entity.put',
+            entityType: 'account_session',
+            scope: { tenantId: session.tenantId, accountId: session.accountId },
+            key: session.tokenHash,
+            state: {
+              tokenHash: session.tokenHash,
+              tenantId: session.tenantId,
+              accountId: session.accountId,
+              expiresAt: session.expiresAt,
+              deviceId: effectiveGrant.deviceId,
+            },
+          },
+        ]);
+        return effectiveGrant;
       });
     },
 
@@ -327,6 +454,17 @@ export function createAccountsPlanner(deps: AccountsPlannerDeps): AccountStore {
           existing.passwordHash !== expectedPasswordHash
         ) {
           return false;
+        }
+        const deviceId = session.deviceId ?? null;
+        if (deviceId !== null) {
+          const grant = await readGateway.reader.accounts.getDeviceGrant(
+            session.tenantId,
+            session.accountId,
+            deviceId,
+          );
+          if (!grant || grant.revokedAt !== null) {
+            return false;
+          }
         }
 
         const updatedAccount: StoredAccount = {
@@ -363,6 +501,7 @@ export function createAccountsPlanner(deps: AccountsPlannerDeps): AccountStore {
               tenantId: session.tenantId,
               accountId: session.accountId,
               expiresAt: session.expiresAt,
+              deviceId,
             },
           },
         ]);
@@ -380,6 +519,67 @@ export function createAccountsPlanner(deps: AccountsPlannerDeps): AccountStore {
             target: { kind: 'key', key: tokenHash },
           },
         ]);
+      });
+    },
+
+    async touchDeviceGrant(
+      tenantId: string,
+      accountId: string,
+      deviceId: string,
+      lastSeenAt: string,
+    ): Promise<void> {
+      await locks.runExclusive(SHARED_STREAM, async () => {
+        const existing = await readGateway.reader.accounts.getDeviceGrant(
+          tenantId,
+          accountId,
+          deviceId,
+        );
+        if (!existing || existing.revokedAt !== null || existing.lastSeenAt >= lastSeenAt) {
+          return;
+        }
+        await commitShared([
+          {
+            op: 'entity.put',
+            entityType: 'device_grant',
+            scope: { tenantId, accountId },
+            key: deviceId,
+            state: toDeviceGrantState({ ...existing, lastSeenAt }),
+          },
+        ]);
+      });
+    },
+
+    async revokeDeviceGrant(
+      tenantId: string,
+      accountId: string,
+      deviceId: string,
+      revokedAt: string,
+    ): Promise<boolean> {
+      return locks.runExclusive(SHARED_STREAM, async () => {
+        const existing = await readGateway.reader.accounts.getDeviceGrant(
+          tenantId,
+          accountId,
+          deviceId,
+        );
+        if (!existing || existing.revokedAt !== null) {
+          return false;
+        }
+        await commitShared([
+          {
+            op: 'entity.put',
+            entityType: 'device_grant',
+            scope: { tenantId, accountId },
+            key: deviceId,
+            state: toDeviceGrantState({ ...existing, revokedAt }),
+          },
+          {
+            op: 'entity.delete',
+            entityType: 'account_session',
+            scope: { tenantId, accountId },
+            target: { kind: 'parent', parentKey: [tenantId, accountId, deviceId] },
+          },
+        ]);
+        return true;
       });
     },
   };

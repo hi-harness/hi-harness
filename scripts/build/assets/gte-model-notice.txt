@@ -1,13 +1,13 @@
-Bundled local embedding model: GTE-small-zh (ONNX q8)
+Bundled local embedding model: multilingual-e5-small (ONNX q8)
 
-Original model: thenlper/gte-small-zh (GTE, trained by Alibaba DAMO Academy)
-Original model source: https://huggingface.co/thenlper/gte-small-zh/tree/af7bd46fbb00b3a6963c8dd7f1786ddfbfbe973a
-ONNX conversion: towing/gte-small-zh
-ONNX source revision: 1c3bfeb9cff22ec8ae2cd6c3f689e52c1f25aeac
-ONNX source: https://huggingface.co/towing/gte-small-zh/tree/1c3bfeb9cff22ec8ae2cd6c3f689e52c1f25aeac
+Original model: intfloat/multilingual-e5-small (Microsoft)
+Original model source: https://huggingface.co/intfloat/multilingual-e5-small
+ONNX conversion: Xenova/multilingual-e5-small
+ONNX source revision: 761b726dd34fb83930e26aab4e9ac3899aa1fa78
+ONNX source: https://huggingface.co/Xenova/multilingual-e5-small/tree/761b726dd34fb83930e26aab4e9ac3899aa1fa78
 License declared by the model repositories: MIT (SPDX-License-Identifier: MIT)
-The tokenizer.json and vocab.txt files are byte-identical to the original repository.
-The original repository declares MIT on its model card and ships no separate license file;
+The tokenizer and model files are byte-identical to the pinned repository revision.
+The original repository declares MIT on its model card;
 the standard MIT license text follows.
 
 MIT License

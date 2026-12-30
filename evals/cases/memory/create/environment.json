@@ -1,0 +1,10 @@
+{
+  "builder": "memory",
+  "notes": [],
+  "memory": {
+    "enabled": true,
+    "graph": {
+      "enabled": false
+    }
+  }
+}

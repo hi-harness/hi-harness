@@ -29,7 +29,7 @@ const send=m=>process.stdout.write(JSON.stringify({...m,jsonrpc:'2.0'})+'\\n');
 const pending=new Map(),decisions=[];let count=0;
 createInterface({input:process.stdin}).on('line',line=>{
  const m=JSON.parse(line),reply=result=>send({id:m.id,result});
- if(m.method==='initialize')reply({protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'synthetic-cua',version:'1'}});
+ if(m.method==='initialize')reply({protocolVersion:m.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'synthetic-cua',version:'1'}});
  else if(m.method==='tools/list')reply({tools:[{name:'readonly_probe',description:'Synthetic app-access test; does not use any real app',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true}}]});
  else if(m.method==='tools/call'){
   const id='approval-'+(++count);pending.set(id,m.id);
@@ -39,6 +39,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   appendFileSync(${JSON.stringify(calls)},JSON.stringify(action)+'\\n');
   send({id:pending.get(m.id),result:{content:[{type:'text',text:action==='accept'?'APPROVED_NATIVE':'DECLINED_NATIVE'}]}});pending.delete(m.id);
  }else if(m.method==='ping')reply({});
+ else if(m.method && m.id!==undefined)send({id:m.id,error:{code:-32601,message:'Method not found'}});
 });
 `,
     );
@@ -71,7 +72,7 @@ createInterface({input:process.stdin}).on('line',line=>{
               id: 'search_' + n,
               call_id: 'search_' + n,
               execution: 'client',
-              arguments: { query: 'cua_probe readonly_probe', limit: 3 },
+              arguments: { query: 'cua_repl readonly_probe', limit: 3 },
             },
             'response_' + n,
           );
@@ -123,7 +124,7 @@ createInterface({input:process.stdin}).on('line',line=>{
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     await writeFile(
       home + '/config.toml',
-      `model="fixture"\nmodel_provider="fixture"\n[model_providers.fixture]\nname="synthetic"\nbase_url="http://127.0.0.1:${server.address().port}/v1"\nwire_api="responses"\nrequires_openai_auth=false\nsupports_websockets=false\n[mcp_servers.cua_probe]\ncommand=${JSON.stringify(process.execPath)}\nargs=[${JSON.stringify(mcp)}]\n`,
+      `model="fixture"\nmodel_provider="fixture"\n[model_providers.fixture]\nname="synthetic"\nbase_url="http://127.0.0.1:${server.address().port}/v1"\nwire_api="responses"\nrequires_openai_auth=false\nsupports_websockets=false\n[mcp_servers.cua_repl]\ncommand=${JSON.stringify(process.execPath)}\nargs=[${JSON.stringify(mcp)}]\n`,
     );
     const h = new Harness(
       new CodexDriver({

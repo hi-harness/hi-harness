@@ -27,6 +27,8 @@ export interface ConversationView {
     cwd?: string;
     /** True when the native source lists summaries only and cannot read transcripts. */
     summaryOnly?: true;
+    /** A fork has a complete local display history. Native echoes can contain compiled prompts. */
+    localTranscript?: true;
   };
   goalId?: string;
   runtimeProfileId?: string;
@@ -42,11 +44,17 @@ export interface MessageView {
   text: string;
   /** Optional UI label; text remains the complete model input. */
   displayText?: string;
+  /** Host-handled command or receipt, visible in chat but excluded from model context. */
+  transcriptOnly?: true;
   references?: import('./session-reference.js').MessageReference[];
   quote?: import('./message-quote.js').MessageQuote;
   eventReference?: import('./event.js').MessageEventReference;
   createdAt: string;
   originRunId?: string;
+  /** Groups inherited questions and replies by their original run, never a live run binding. */
+  forkSourceRunId?: string;
+  /** Only the final inherited reply links to the immediate parent side chat. */
+  forkedFromConversationId?: string;
   /** Trigger source persisted at enqueue time, before a Run exists. */
   origin?: 'event' | 'session' | 'platform';
   sourceRef?: string;
@@ -138,6 +146,7 @@ export type SyncClientMessage =
   | { type: 'auth'; token: string; agentId?: string; cursor?: string; mode?: 'invalidate' }
   | { type: 'ping' };
 export type SyncServerMessage =
+  | import('./theme.js').ThemeCatalogEvent
   | { type: 'ready'; protocolVersion: 1; accountId: string; agentId: string }
   | { type: 'snapshot'; snapshot: ConversationSnapshot }
   | { type: 'change'; change: ConversationChange }

@@ -5,6 +5,7 @@ import type {
   ContextPack,
   RuntimeEvent,
   RuntimeControlReceipt,
+  RuntimeSteerOptions,
 } from '@hi-harness/contracts';
 
 export interface SubmitRunInput {
@@ -23,6 +24,7 @@ export interface ExecutionService {
     context: RequestContext,
     runId: string,
     instruction: string,
+    options?: RuntimeSteerOptions,
   ): Promise<RuntimeControlReceipt>;
   canSteerCurrent(context: RequestContext, runId: string): Promise<boolean>;
   /** profileId is supplied from the stored Conversation Session for legacy Run records. */

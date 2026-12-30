@@ -253,6 +253,9 @@ export function assembleIngestion(
       await scoped.write('key', secret);
       return secret;
     },
+    async deleteIngressKey(context, id) {
+      await createScopedSecretStore(secrets, context, 'channel-ingress', id).delete('key');
+    },
     channels: options.channels,
     ...(options.deployments ? { deployments: options.deployments } : {}),
     ...(typeof registry !== 'undefined' ? { registry } : {}),

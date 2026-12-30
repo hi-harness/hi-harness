@@ -81,8 +81,32 @@ const COVERAGE_TOP = 10;
 const COVERAGE_LIFT = 0.3;
 /** Below this many search terms a query is a follow-up that needs its conversation context. */
 const SHORT_QUERY_TERMS = 8;
-const GTE_HYBRID_VECTOR_FLOOR = 0.75;
-const GTE_HYBRID_KEYWORD_FLOOR = 0.03;
+/** Minimum background sample count required before applying dynamic Z-score gating. */
+const VECTOR_ZSCORE_MIN_SAMPLES = 6;
+/** Standard deviations above the trimmed background mean required to pass vector gating. */
+const VECTOR_ZSCORE_K = 1.5;
+const LOCAL_ONNX_HYBRID_VECTOR_FLOOR = 0.75;
+const LOCAL_ONNX_HYBRID_KEYWORD_FLOOR = 0.03;
+
+/**
+ * Estimates the irrelevant background similarity floor from the lower 90% of scores
+ * so any embedding model or corpus scale self-calibrates without a hardcoded constant.
+ */
+export function computeDynamicVectorFloor(scores: readonly number[], k = VECTOR_ZSCORE_K): number {
+  if (scores.length < VECTOR_ZSCORE_MIN_SAMPLES) return 0;
+  const sorted = [...scores].sort((a, b) => a - b);
+  const bgCount = Math.max(4, Math.floor(sorted.length * 0.9));
+  let sum = 0;
+  for (let i = 0; i < bgCount; i++) sum += sorted[i]!;
+  const mean = sum / bgCount;
+  let sq = 0;
+  for (let i = 0; i < bgCount; i++) {
+    const diff = sorted[i]! - mean;
+    sq += diff * diff;
+  }
+  const std = Math.sqrt(sq / bgCount);
+  return mean + k * std;
+}
 
 /** Latin words and codes as written, so case still tells an acronym from an ordinary word. */
 const writtenWords =
@@ -163,6 +187,10 @@ export async function recallMemory(
     ...(input.filter?.excludeSourceKinds === undefined
       ? {}
       : { excludeSourceKinds: input.filter.excludeSourceKinds }),
+    ...(input.filter?.sourceIds === undefined ? {} : { sourceIds: input.filter.sourceIds }),
+    ...(input.filter?.conversationIds === undefined
+      ? {}
+      : { conversationIds: input.filter.conversationIds }),
     ...(input.filter?.tags === undefined ? {} : { tags: input.filter.tags }),
   };
   const candidateLimit = Math.min(
@@ -183,16 +211,17 @@ export async function recallMemory(
   const queryTerms = searchText === input.query ? ownTerms : tokenizeMemoryText(searchText);
   const configuredVectorFloor = input.minVectorScore ?? options.config.retrieval.minVectorScore;
   const model = options.config.embedding;
-  const useGteHybridDefaults =
+  const useLocalOnnxHybridDefaults =
     input.mode === 'hybrid' &&
-    options.embedding?.model === 'towing/gte-small-zh' &&
     model?.provider === 'local-onnx' &&
     model.dtype === 'q8' &&
-    model.dimensions === 512;
+    ((options.embedding?.model === 'towing/gte-small-zh' && model.dimensions === 512) ||
+      (options.embedding?.model === 'Xenova/multilingual-e5-small' && model.dimensions === 384));
+  const useDynamicVectorGate = configuredVectorFloor === undefined;
   const minVectorScore =
-    configuredVectorFloor ?? (useGteHybridDefaults ? GTE_HYBRID_VECTOR_FLOOR : 0);
+    configuredVectorFloor ?? (useLocalOnnxHybridDefaults ? LOCAL_ONNX_HYBRID_VECTOR_FLOOR : 0);
   const minKeywordCoverage =
-    input.minKeywordCoverage ?? (useGteHybridDefaults ? GTE_HYBRID_KEYWORD_FLOOR : 0);
+    input.minKeywordCoverage ?? (useLocalOnnxHybridDefaults ? LOCAL_ONNX_HYBRID_KEYWORD_FLOOR : 0);
   const graphExpected =
     input.mode === 'graph' ||
     (input.mode === 'hybrid' &&
@@ -237,7 +266,12 @@ export async function recallMemory(
   const readFacts = () =>
     (factRead ??= graphProfile
       ? Promise.all([
-          options.storage.graphCandidates(context.scope, graphProfile, filter, 5000),
+          options.storage.graphCandidates(
+            context.scope,
+            graphProfile,
+            { ...filter, includePreviousGraph: true },
+            5000,
+          ),
           options.storage.memoryLinks(context.scope, graphProfile),
         ]).then(([hits, links]) => applyGroundedGraphLinks(hits, links))
       : Promise.resolve([]));
@@ -358,15 +392,18 @@ export async function recallMemory(
           // Only fuse once the entire scan succeeds. Periodically discard the tail using the same ordering
           // as the final ranking. A later, better segment can re-enter for its chunk.
           const best = new Map<string, { hit: StoredMemoryHit; score: number }>();
+          const scannedScores: number[] = [];
           const top = () =>
             [...best.values()]
               .sort((a, b) => b.score - a.score || hitKey(a.hit).localeCompare(hitKey(b.hit)))
               .slice(0, readLimit);
           const visit = (hit: StoredMemoryVectorHit) => {
+            if (classify(hit) === 'empty') return;
             const score = bestQuerySimilarity(vectors, hit.vector);
+            if (useDynamicVectorGate) scannedScores.push(score);
             if (!(score > minVectorScore)) return;
             const key = hitKey(hit);
-            if ((best.get(key)?.score ?? -Infinity) >= score || classify(hit) === 'empty') return;
+            if ((best.get(key)?.score ?? -Infinity) >= score) return;
             best.set(key, { hit, score });
             if (best.size >= 2 * readLimit) {
               const keep = top();
@@ -383,9 +420,14 @@ export async function recallMemory(
             visit,
           );
           for (const hit of hits) visit(hit);
+          const effectiveVectorFloor = useDynamicVectorGate
+            ? Math.max(minVectorScore, computeDynamicVectorFloor(scannedScores))
+            : minVectorScore;
           fuse(
             channel,
-            top().map((entry) => entry.hit),
+            top()
+              .filter((entry) => entry.score > effectiveVectorFloor)
+              .map((entry) => entry.hit),
           );
         } else if (channel === 'graph') {
           paths = (await rankGraph()).paths;
@@ -438,6 +480,8 @@ export async function recallMemory(
 
   // Model calls yield between the initial read and packing. Recheck current authority after them.
   const now = input.now ? Date.parse(input.now) : Date.now();
+  const rerankExpected = options.rerankEnabled === true && input.rerank !== false;
+  const rerankerConfigured = rerankExpected && Boolean(options.reranker);
   async function discardStale() {
     const weights = new Map<string, number | null>();
     for (const [key, rank] of ranked) {
@@ -449,7 +493,9 @@ export async function recallMemory(
         if (latest?.status === 'active' && latest.revision === rank.hit.revision) {
           const { type, source } = readStoredDocument(rank.hit.document);
           weight =
-            !options.config.retrieval.disableAgeWeight && usesRecallAgeWeight(type)
+            !rerankerConfigured &&
+            !options.config.retrieval.disableAgeWeight &&
+            usesRecallAgeWeight(type)
               ? recallAgeWeight(source.factOccurredAt ?? source.occurredAt ?? latest.createdAt, now)
               : 1;
         }
@@ -460,7 +506,9 @@ export async function recallMemory(
     }
   }
   await discardStale();
-  for (const rank of ranked.values()) rank.score *= rank.ageWeight;
+  if (!rerankerConfigured) {
+    for (const rank of ranked.values()) rank.score *= rank.ageWeight;
+  }
   // Vector-only callers skip hybrid window and term-coverage lifts.
   if (input.mode !== 'vector') {
     // Bounded time adjustments after fusion (Hindsight caps each at about ±10%): fresher sources
@@ -470,7 +518,11 @@ export async function recallMemory(
       const { type, source } = readStoredDocument(rank.hit.document);
       const occurred = localDate(source.factOccurredAt ?? source.occurredAt);
       if (!occurred) continue;
-      if (!options.config.retrieval.disableAgeWeight && !usesRecallAgeWeight(type)) {
+      if (
+        !rerankerConfigured &&
+        !options.config.retrieval.disableAgeWeight &&
+        !usesRecallAgeWeight(type)
+      ) {
         const age = Math.max(0, (Date.parse(anchor) - Date.parse(occurred)) / 86_400_000);
         rank.score *= 1 + (analysis.current ? 0.2 : 0.1) * (Math.max(0, 1 - age / 30) - 0.5);
       }
@@ -624,7 +676,6 @@ export async function recallMemory(
   }
   candidates.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
   let selectedCandidates = candidates;
-  const rerankExpected = options.rerankEnabled === true && input.rerank !== false;
   let rerank: NonNullable<MemoryRecallResult['rerank']> = { state: 'not_requested' };
   if (input.rerank === true && !options.rerankEnabled)
     rerank = { state: 'disabled', reason: 'configured_off' };
@@ -705,7 +756,8 @@ export async function recallMemory(
         }
         if (new Set(ids).size !== ids.length || ids.some((id) => !byId.has(id)))
           throw new ApplicationError('unavailable', 'rerank_invalid_selection');
-        const selected = assessments.map(({ id, confidence }, index) => {
+        // Keep the reranker's selection, order, and confidence directly (reranker receives timestamps and handles recency).
+        selectedCandidates = assessments.map(({ id, confidence }) => {
           const candidate = byId.get(id)!;
           const hits = 'hit' in candidate ? [candidate.hit] : candidate.path.hits;
           for (const hit of hits) {
@@ -713,13 +765,8 @@ export async function recallMemory(
             if (rank && confidence !== undefined)
               rank.confidence = Math.max(rank.confidence ?? 0, confidence);
           }
-          // Keep the judge's selection and confidence. Apply age to its order as well as RRF.
-          const ageWeight = Math.min(...hits.map((hit) => ranked.get(hitKey(hit))!.ageWeight));
-          return { candidate, score: ageWeight / (RRF_K + index + 1) };
+          return candidate;
         });
-        selectedCandidates = selected
-          .sort((a, b) => b.score - a.score)
-          .map(({ candidate }) => candidate);
         rerank = { state: 'used', candidateCount: pool.length, selectedCount: ids.length };
       } catch (error) {
         rerank = {

@@ -8,6 +8,7 @@ import type {
   Task,
   DecidedEventsBatch,
   ContextPack,
+  MemoryContextWindow,
   DataScope,
   ConversationBinding,
   ConversationView,
@@ -18,6 +19,7 @@ import type {
   ConversationRunDetail,
   ConversationSession,
   RuntimeControlReceipt,
+  RuntimeSteerOptions,
   RuntimeModelSelection,
 } from '@hi-harness/contracts';
 import type { StorageService } from '@hi-harness/storage';
@@ -26,6 +28,8 @@ export interface ConversationRunRequest {
   requestKey: string;
   owner: { kind: 'conversation'; conversationId: string };
   triggerMessageId: string;
+  /** Visible user inputs held for this dispatch, frozen with its history snapshot. */
+  heldMessageSeqs?: readonly number[];
   triggerText?: string;
   context: ContextPack;
   runtimeProfileId: string;
@@ -60,6 +64,7 @@ export interface ConversationExecutionPort {
     instruction: string,
     /** Compiled input whose sent-state baseline may advance only after a current-turn receipt. */
     pack?: ContextPack,
+    options?: RuntimeSteerOptions,
   ): Promise<RuntimeControlReceipt>;
   respondUserInput?(
     context: RequestContext,
@@ -107,6 +112,8 @@ export interface ConversationContextPort {
       previousGoalContextSnapshot?: GoalContextSnapshot;
       previousContextSnapshot?: ContextPack['contextSnapshot'];
       previousMemoryContext?: readonly string[];
+      /** Persisted conversation-level sliding window of recently injected memories. */
+      previousMemoryContextWindow?: MemoryContextWindow;
       /** A brief steering notice was already accepted into this Run's current native context. */
       steeringNoticeSent?: boolean;
       /** Last confirmed budget feedback state within the active Run; absent after context loss. */
@@ -118,6 +125,10 @@ export interface ConversationContextPort {
       /** Trusted rules selected for the current user request only. */
       scopedPreferences?: readonly string[];
       eventBatch?: DecidedEventsBatch;
+      /** True only when this profile exposes the paged events_search schema. */
+      eventPaging?: boolean;
+      /** Rendered together with held deliveries; the original batch remains available to host services. */
+      eventBatchText?: string;
       runTrigger?: RunTrigger;
       /** Trusted source of the newly arriving input, independent of the active Run. */
       inputTrigger?: RunTrigger;

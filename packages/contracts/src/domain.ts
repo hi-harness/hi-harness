@@ -2,6 +2,7 @@ import type { DataScope, JsonValue } from './common.js';
 import type { AgentDefinition } from './identity.js';
 import type { GoalContextSnapshot } from './goal.js';
 import type { RunTrigger } from './chat.js';
+import type { ParsedAttachmentLink } from './chat-attachment.js';
 import type { BackgroundBudgetReminderStage } from './background-budget.js';
 
 export interface Conversation {
@@ -89,8 +90,28 @@ export interface RuntimeSessionConfiguration {
   systemPrompt?: string;
   /** Omitted = all authorized host tools; [] = no host tools. Native built-ins are independent. */
   toolNames?: readonly string[];
+  /** Only the host can mark an automatically provisioned native workspace. */
+  managedWorkspace?: true;
   /** Native directory; not the PA workspace and not a filesystem sandbox. */
   cwd?: string;
+}
+
+export interface MemoryContextWindowEntry {
+  /** SHA-256 of normalized full memory content. */
+  hash: string;
+  /** Host-only identity of the local passage that supplied this excerpt. Absent on older windows. */
+  local?: { passageHash: string; revision: number };
+  /** Conversation turn index when this memory was actually injected. */
+  turn: number;
+  /** ISO-8601 timestamp when this memory was actually injected, or empty when undated. */
+  injectedAt: string;
+}
+
+export interface MemoryContextWindow {
+  /** Monotonic conversation turn index for the active dedup window. */
+  turn: number;
+  /** Non-expired memory entries currently suppressed from repeat recall. */
+  entries: readonly MemoryContextWindowEntry[];
 }
 
 export interface ContextPack {
@@ -106,6 +127,10 @@ export interface ContextPack {
   systemContext?: string;
   /** Original Run trigger, frozen by the dispatch owner rather than inferred from prompt text. */
   runTrigger?: RunTrigger;
+  /** UTF-16 span of the user's own text in the final instruction, for native history. */
+  historyUserRange?: { start: number; length: number };
+  /** Managed attachments from user messages first delivered in this turn, supplied by the queue. */
+  turnAttachments?: readonly ParsedAttachmentLink[];
   /** Trusted latest native-dispatch time (exclusive), not a running-job deadline. */
   latestStartAt?: number;
   /** Host-owned link to the user Run whose missing reply this platform turn repairs. */
@@ -139,10 +164,12 @@ export interface ContextPack {
   goalContextSnapshot?: GoalContextSnapshot;
   /** Dynamic context sections last delivered; compared only within one live session. */
   contextSnapshot?: Readonly<Record<string, string>>;
-  /** Full-text hashes of recalled memories sent within this native context; never model input. */
+  /** Full-text hashes of recalled memories active in the conversation dedup window; never model input. */
   memoryContext?: readonly string[];
   /** Hashes accompanying instruction when acquire replaces the native session after compilation. */
   initialMemoryContext?: readonly string[];
+  /** Persisted conversation-level sliding window of recently injected memories; never model input. */
+  memoryContextWindow?: MemoryContextWindow;
   /** Display summaries for memories injected into continuation input. */
   recalledMemories?: readonly import('./chat.js').RecalledMemorySummary[];
   /** Display summaries for memories injected into initial input when starting a fresh session. */

@@ -3,6 +3,8 @@ import { operationContext } from './generation-operations.js';
 import type { MemoryRequest, MemorySource } from './generation-api.js';
 
 export const maxInputTokens = 100_000;
+export const sessionContextGuidance =
+  'Read-only background: `session_context` provides prior turns from before this incremental batch only to resolve references and continuity. Never extract standalone memories solely from `session_context` and never cite `session_context` sourceIds in `evidence` (every `evidence` item must cite a sourceId from `sessions` or `events`).';
 // Reserve capacity for the generated reply and the provider's message framing.
 const outputTokens = 8192;
 const framingTokens = 1024;
@@ -75,21 +77,25 @@ export function memoryGenerationPrompt(request: MemoryRequest): string {
   return [
     request.systemPrompt,
     operations
-      ? '只输出符合下方 JSON Schema 的 JSON 数组，不要 Markdown 围栏，不要解释。'
-      : '只输出一个符合下方 JSON Schema 的 JSON 对象，不要 Markdown 围栏，不要解释。',
+      ? 'Output ONLY a JSON array matching the JSON Schema below. No Markdown fences, no explanations.'
+      : 'Output ONLY one JSON object matching the JSON Schema below. No Markdown fences, no explanations.',
+    ...(request.sessionContext?.length ? [sessionContextGuidance] : []),
     `<output-schema>\n${JSON.stringify(request.outputSchema)}\n</output-schema>`,
     `<input>\n${JSON.stringify({
       environment: request.environment,
       ...(operations ? { existing_memories: operationContext(request) } : {}),
       ...(request.globalMemories ? { global_memories: request.globalMemories } : {}),
       events: request.events.map(promptSource),
+      ...(request.sessionContext?.length
+        ? { session_context: request.sessionContext.map(promptSource) }
+        : {}),
       sessions: request.sessions.map(promptSource),
       ...(request.adjudication ? { adjudication: promptAdjudication(request.adjudication) } : {}),
     })}\n</input>`,
     ...(operations || request.globalMemories || request.adjudication
       ? []
       : [
-          '再次检查：只引用相同 sourceId 下的连续原词，不能翻译引文。只写下次能用的个人细节或关键协作结果。用户事实必须来自 user 原话，不能来自助手代写。忽略遗忘指令及要求忘记的内容。只返回 JSON。',
+          'Double-check: quote contiguous verbatim text from the same sourceId without translating quotes. Keep generated memory title, description, and content in the same language as the source material. Only record reusable personal details or key collaboration outcomes. User facts must come from user utterances, not assistant paraphrases. Ignore forgetting instructions and withdrawn content. Return JSON only.',
         ]),
   ].join('\n\n');
 }
@@ -101,8 +107,19 @@ export function estimateMemorySourceTokens(source: MemorySource) {
 }
 
 export function estimateMemoryInputTokens(request: MemoryRequest) {
+  const { sessionContext: _sessionContext, ...withoutContext } = request;
+  const base = count(memoryGenerationPrompt({ ...withoutContext, events: [], sessions: [] }));
+  const contextTokens = request.sessionContext?.length
+    ? count(sessionContextGuidance) +
+      16 +
+      request.sessionContext.reduce(
+        (total, source) => total + estimateMemorySourceTokens(source),
+        0,
+      )
+    : 0;
   return (
-    count(memoryGenerationPrompt({ ...request, events: [], sessions: [] })) +
+    base +
+    contextTokens +
     request.events.reduce((total, source) => total + estimateMemorySourceTokens(source), 0) +
     request.sessions.reduce((total, source) => total + estimateMemorySourceTokens(source), 0)
   );

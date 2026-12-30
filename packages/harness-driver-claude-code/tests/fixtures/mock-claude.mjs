@@ -248,6 +248,9 @@ async function handleUserTurn(message) {
   }
 
   let extra = '';
+  if (text.includes('TRIGGER_INLINE_IMAGE')) {
+    extra = `Before\n\n![Diagram](<${process.cwd().replaceAll('\\', '/')}/inline diagram.png>)\n\nAfter`;
+  }
 
   const envMatch = /TRIGGER_ENV:([A-Z0-9_]+)/.exec(text);
   if (envMatch) {

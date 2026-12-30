@@ -20,12 +20,49 @@ import type {
 import type { ConversationRunUpdate } from './ports.js';
 
 export interface ExternalMessageInput {
+  /** Host-only reservation check. Runs atomically with a new external message, never on replay. */
+  beforeCommit?: (tx: import('@hi-harness/storage').StorageTransaction) => Promise<void>;
   conversationId: string;
   messageKey: string;
   text: string;
   sourceRef: string;
+  transcriptOnly?: true;
+  /** Evidence cited by a Main Chat output. Results named here are marked as reported. */
+  evidenceRefs?: readonly string[];
+}
+export interface ConditionalExternalMessageOptions {
+  /**
+   * Re-validate caller preconditions inside the same storage transaction before appending.
+   * Return `null` to skip appending without mutating conversation messages.
+   */
+  prepare(
+    tx: import('@hi-harness/storage').StorageTransaction,
+  ): Promise<ExternalMessageInput | null>;
+  /**
+   * Optional follow-up state update committed atomically in the same storage transaction
+   * after the external message is appended (or idempotently matched).
+   */
+  onAppended?(
+    tx: import('@hi-harness/storage').StorageTransaction,
+    message: MessageView,
+  ): Promise<void>;
 }
 export interface DeliverMessageInput {
+  /** Trusted host operations that neither wake nor steer the model. */
+  transcriptOnly?: true;
+  /** Host-only. Identify the external receipt of a command stored before transcriptOnly. */
+  legacyTranscriptReceipt?: (
+    messageId: string,
+  ) => Pick<ExternalMessageInput, 'messageKey' | 'sourceRef'>;
+  /** Host-only. Commit attachment ownership in the message transaction, before dispatch. */
+  bindAttachments?: (tx: import('@hi-harness/storage').StorageTransaction) => Promise<void>;
+  /** Host-only. Track this new worker turn together with its queue admission. */
+  sidechatDispatch?: true;
+  /**
+   * Host-only. The finished sidechat turn whose result this message carries. Its receipt is saved
+   * with the message, and clientMessageId must be `sidechatResultRef(turnId)`.
+   */
+  sidechatResult?: { conversationId: string; turnId: string };
   /** Trusted Event receiver's admission token, revalidated atomically before enqueuing. */
   eventAdmission?: { runId: string | null };
   /** 仅控制聊天展示：省略显示 text，非空替换文案，空串隐藏无引用消息；模型仍使用 text。 */
@@ -67,7 +104,7 @@ export interface ConversationModelUpgrade {
 export interface ConversationService {
   sidechatConversations(
     context: RequestContext,
-    page?: { limit: number; before?: string; onlyId?: string },
+    page?: { limit: number; before?: string; onlyId?: string; archived?: boolean },
   ): Promise<ConversationView[]>;
   setSidechatOrigin(
     context: RequestContext,
@@ -77,6 +114,12 @@ export interface ConversationService {
   sidechatFolders(
     context: RequestContext,
   ): Promise<import('@hi-harness/contracts').SidechatFolder[]>;
+  saveSidechatFork(
+    context: RequestContext,
+    input: import('@hi-harness/contracts').ForkSidechatInput & { messageId: string },
+    creationKey: string,
+    nativeSessionId: string,
+  ): Promise<string>;
   manageSidechats(
     context: RequestContext,
     command: import('@hi-harness/contracts').SidechatCommand,
@@ -103,7 +146,25 @@ export interface ConversationService {
     context: RequestContext,
     input: import('@hi-harness/contracts').CardResponse & { conversationId: string },
   ): Promise<DeliveryReceipt>;
-  deliver(context: RequestContext, input: DeliverMessageInput): Promise<DeliveryReceipt>;
+  deliver(
+    context: RequestContext,
+    input: DeliverMessageInput,
+    dispatchPermission?: import('@hi-harness/contracts').RuntimePermission | null,
+  ): Promise<DeliveryReceipt>;
+  /** Read the dispatched turn and its own final answer in one snapshot. */
+  dispatchedSidechatResult(
+    context: RequestContext,
+    conversationId: string,
+  ): Promise<{
+    turnId: string;
+    status: string;
+    replyText: string;
+  } | null>;
+  /** Undefined when the sidechat was not dispatched from Main Chat. */
+  sidechatHandoff(
+    context: RequestContext,
+    conversationId: string,
+  ): Promise<import('@hi-harness/contracts').SidechatHandoff | undefined>;
   /** Atomically returns/creates the unique main conversation of the selected Agent. */
   main(context: RequestContext): Promise<ConversationView>;
   goal(
@@ -125,6 +186,7 @@ export interface ConversationService {
       clientConversationId: string;
       title: string;
       historyProfileId?: string;
+      dispatchPermission?: import('@hi-harness/contracts').RuntimePermission | null;
       prepareHistoryModel?: () => Promise<import('@hi-harness/contracts').RuntimeModelSelection>;
     },
   ): Promise<ConversationView>;
@@ -201,6 +263,16 @@ export interface ConversationService {
     },
   ): Promise<MessageView>;
   steer(context: RequestContext, input: SendMessageInput & { runId: string }): Promise<MessageView>;
+  applySteerReceipt?(
+    context: RequestContext,
+    input: {
+      conversationId: string;
+      runId: string;
+      inputId: string;
+      attemptId?: string;
+      receipt: import('@hi-harness/contracts').RuntimeControlReceipt;
+    },
+  ): Promise<void>;
   /** Consistent notification facts: all on a cold read, affected turns on an available cursor. */
   attentionInput(
     context: RequestContext,
@@ -265,7 +337,12 @@ export interface ConversationService {
   changes(context: RequestContext, cursor: string, limit?: number): Promise<ConversationChanges>;
   getRun(context: RequestContext, runId: string): Promise<TurnView>;
   cancelTurn(context: RequestContext, conversationId: string, turnId: string): Promise<TurnView>;
-  reconcileTurn(context: RequestContext, conversationId: string, turnId: string): Promise<TurnView>;
+  /** Without a turn ID, reconcile the latest unresolved outcome in this conversation. */
+  reconcileTurn(
+    context: RequestContext,
+    conversationId: string,
+    turnId?: string,
+  ): Promise<TurnView>;
   acceptRunResult(
     context: RequestContext,
     turnId: string,
@@ -280,6 +357,10 @@ export interface ConversationService {
     context: RequestContext,
     input: ExternalMessageInput,
   ): Promise<MessageView & { speakBudget?: { last2h: number; sinceHuman: number } }>;
+  appendExternalMessageIf(
+    context: RequestContext,
+    options: ConditionalExternalMessageOptions,
+  ): Promise<(MessageView & { speakBudget?: { last2h: number; sinceHuman: number } }) | null>;
   resume(context: RequestContext): Promise<void>;
   /** Pause queue dispatch only if the service is still idle after pending dispatches settle. */
   tryPauseDispatch(isIdle: () => boolean): Promise<boolean>;

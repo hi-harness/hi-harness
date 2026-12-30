@@ -1,0 +1,27 @@
+{
+  "id": "memory.recall",
+  "revision": 1,
+  "suites": ["memory", "gateway"],
+  "scope": "stage",
+  "adapter": "memory-recall",
+  "environment": "./environment.json",
+  "dataset": {
+    "id": "notes",
+    "revision": 1,
+    "inputs": "./inputs.jsonl",
+    "labels": "./labels.jsonl",
+    "shared": "notes-v1",
+    "sharedLabels": true
+  },
+  "grader": {
+    "ref": "memory-recall",
+    "revision": 1,
+    "params": {
+      "k": 1
+    }
+  },
+  "window": {
+    "deadlineMs": 15000,
+    "observeUntilMs": 15000
+  }
+}

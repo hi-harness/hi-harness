@@ -1,3 +1,4 @@
+import type { Task, TaskTimeInput } from '@hi-harness/contracts';
 import { t } from '../../i18n/locale.js';
 
 /**
@@ -45,16 +46,14 @@ export function taskDueLabel(
   return relative(task.checkAt, now, 'reminder');
 }
 
-export type TaskUrgencyTone = 'blue' | 'green' | 'orange' | 'red';
+export type TaskUrgencyTone = 'muted' | 'blue' | 'orange' | 'red';
 
-/**
- * 列表用小灯而不是文字表达时间：蓝＝无时间约束或更远，绿＝3 日内，
- * 橙＝今天或已到警戒，红＝已逾期。文字只留在 title/aria 里。
- */
+/** An empty label hides the time cue in both task lists and the detail panel. */
 export function taskUrgency(
-  task: { checkAt: string | null; dueAt: string | null },
+  task: Pick<Task, 'state' | 'checkAt' | 'dueAt'>,
   now = Date.now(),
 ): { tone: TaskUrgencyTone; label: string } {
+  if (task.state === 'done' || task.state === 'closed') return { tone: 'muted', label: '' };
   const label = taskDueLabel(task, now) ?? '';
   const due = task.dueAt === null ? null : Date.parse(task.dueAt);
   const check = task.checkAt === null ? null : Date.parse(task.checkAt);
@@ -70,7 +69,37 @@ export function taskUrgency(
     );
   });
   if (isToday || (check !== null && check <= now)) return { tone: 'orange', label };
-  const next = [due, check].filter((at): at is number => at !== null).sort((a, b) => a - b)[0];
-  if (next === undefined) return { tone: 'blue', label: '' };
-  return { tone: next - now <= 3 * 86_400_000 ? 'green' : 'blue', label };
+  const next = Math.min(due ?? Infinity, check ?? Infinity);
+  return { tone: next - now <= 3 * dayMs ? 'blue' : 'muted', label };
+}
+
+export function taskTimeParts(iso: string | null): { date: string; time: string } {
+  if (!iso) return { date: '', time: '' };
+  const value = new Date(iso);
+  const pad = (part: number) => String(part).padStart(2, '0');
+  return {
+    date: `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`,
+    time: `${pad(value.getHours())}:${pad(value.getMinutes())}`,
+  };
+}
+
+export function taskTimeChanges(
+  original: Pick<Task, 'checkAt' | 'dueAt'> | undefined,
+  fields: Record<'checkAt' | 'dueAt', ReturnType<typeof taskTimeParts>>,
+) {
+  const patch: Partial<Record<'checkAt' | 'dueAt', TaskTimeInput | null>> = {};
+  for (const key of ['dueAt', 'checkAt'] as const) {
+    const { date, time } = fields[key];
+    const previous = taskTimeParts(original?.[key] ?? null);
+    // Unchanged instants can have seconds or an offset that the minute picker cannot represent.
+    if (date === previous.date && (!date || time === previous.time)) continue;
+    patch[key] = date
+      ? {
+          date,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          ...(time ? { time } : {}),
+        }
+      : null;
+  }
+  return patch;
 }

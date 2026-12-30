@@ -8,7 +8,12 @@ export const runtimeKinds = [
   'opencode',
   'claude-code',
   'antigravity',
+  'gemini',
+  'workbuddy',
   'dsh',
+  'qwen-code',
+  'trae',
+  'kimi',
 ] as const;
 export const installableHarnessKinds = [
   'codex',
@@ -17,15 +22,89 @@ export const installableHarnessKinds = [
   'opencode',
   'claude-code',
   'antigravity',
+  'gemini',
+  'workbuddy',
   'dsh',
+  'qwen-code',
+  'trae',
+  'kimi',
 ] as const;
 export type InstallableHarnessKind = (typeof installableHarnessKinds)[number];
-export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, boolean>>;
+/** Latest in-memory snapshot for one managed install or update on the Runtime host. */
+export interface HarnessInstallProgress {
+  kind: InstallableHarnessKind;
+  /** Changes on a new attempt, including a user-initiated retry. */
+  attemptId: string;
+  phase:
+    | 'preparing'
+    | 'downloading'
+    | 'installing'
+    | 'checking'
+    | 'succeeded'
+    | 'failed'
+    | 'cancelled';
+  cancellable?: boolean;
+  activity?:
+    | 'npm'
+    | 'node'
+    | 'package'
+    | 'dependencies'
+    | 'verifying'
+    | 'extracting'
+    | 'scripts'
+    | 'retrying';
+  /** Bytes for the current download only. A runtime dependency may download during preparation. */
+  download?: {
+    receivedBytes: number;
+    totalBytes?: number;
+    totalKind: 'exact' | 'estimated' | 'unknown';
+    bytesPerSecond?: number;
+  };
+  /** Sanitized failure code. Never include a command, URL or raw process output. */
+  errorCode?: string;
+}
+export interface OpenCodeSetupStatus {
+  hasCredentials: boolean;
+  /** Run on the Runtime host in the same OpenCode environment as the managed CLI. */
+  command: string;
+}
+export interface HarnessInstallPlan {
+  /** May be a version range when the installer resolves a release on demand. */
+  version?: string;
+  /** Application and dependencies only. A private Node runtime downloads separately. */
+  estimatedBytes?: number;
+  privateNode?: boolean;
+}
+export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, boolean>> & {
+  /** Managed installation defaults on this host, returned by the full administrator query. */
+  installPlans?: Partial<Record<InstallableHarnessKind, HarnessInstallPlan>>;
+  /** Only administrators receive the login command, which can include a private host path. */
+  claudeCodeLoginCommand?: string;
+  /** Shell command that launches Qwen Code on the Runtime host for /auth sign-in. */
+  qwenCodeSignInCommand?: string;
+  /** Shell command that runs Kimi Code CLI device-code login on the Runtime host. */
+  kimiLoginCommand?: string;
+  /** Shell command that signs in to TRAE CLI on the Runtime host. */
+  traeSignInCommand?: string;
+  /** Local TRAE CLI login state on the Runtime host. */
+  traeLoginStatus?: 'signed_in' | 'signed_out' | 'unknown';
+  /** Whether the signed-in TRAE CLI account exposes at least one model. */
+  traeModelStatus?: 'available' | 'unavailable' | 'unknown';
+  /** Usable default on the Runtime host, across supported transports. */
+  openCodeVersion?: string;
+  /** Version of a local OpenCode CLI with a verified ACP connection. */
+  openCodeAcpVersion?: string;
+  /** Only present when OpenCode was found but no CLI compatible with the local driver was found. */
+  unsupportedOpenCode?: { version: string; managedVersion: string };
+};
+export type KimiLoginRegion = 'mainland-cn' | 'global';
 export interface NativeCliSetupStatus {
-  kind: 'dsh';
+  kind: 'workbuddy' | 'kimi' | 'dsh' | 'gemini' | 'antigravity';
   installed: boolean;
-  /** For DSH: whether provider/credentials are configured in the Runtime environment. */
+  /** Whether provider/credentials are configured in the Runtime environment. */
   providerConfigured?: boolean;
+  /** Gemini key accepted by the model catalog. Absent when no check was possible. */
+  apiKeyVerified?: boolean;
   /** True while a local interactive sign-in or configuration flow is running. */
   actionPending?: boolean;
   modelReady: boolean;
@@ -33,13 +112,25 @@ export interface NativeCliSetupStatus {
   user: string;
   /** Environment home directory (e.g. DSH_HOME) used by the Runtime Service, for administrators. */
   configHome?: string;
+  /** Safe masked representation of a saved credential (never the raw secret). */
+  maskedCredential?: string;
+  /** The saved key could not be decoded. An administrator can explicitly reset it. */
+  savedCredentialUnreadable?: boolean;
   /** Safe setup or sign-in command hint for the Runtime host. */
   commandHint?: string;
+  /** Active device-code verification URL parsed from local CLI stderr while sign-in is pending. */
+  verificationUrl?: string;
+  /** Active device-code user verification code parsed from local CLI stderr while sign-in is pending. */
+  userCode?: string;
+  /** Active or detected Kimi login region (mainland-cn for kimi.com, global for kimi.ai). */
+  region?: KimiLoginRegion;
   canManage: boolean;
   localRuntime: boolean;
 }
 export interface NativeCliActionResult {
   status: 'completed' | 'cancelled' | 'started' | 'failed';
+  /** One-time sign-in URL, returned only to the administrator initiating login. */
+  authorizationUrl?: string;
   setup: NativeCliSetupStatus;
 }
 export function isInstallableHarnessKind(
@@ -166,14 +257,17 @@ export type RuntimeFailureReason =
   | 'runtime_timeout'
   | 'runtime_wake_interrupted'
   | 'runtime_connection_lost'
+  | 'image_input_unavailable'
+  | 'image_input_limit'
   | 'image_input_unsupported';
 
 /** Observed model usage; cache/reasoning counts are subsets, not extra tokens. */
 export interface RuntimeTokenUsage {
   inputTokens: number;
-  cachedInputTokens: number;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
   outputTokens: number;
-  reasoningOutputTokens: number;
+  reasoningOutputTokens?: number;
   totalTokens: number;
 }
 
@@ -205,6 +299,12 @@ export type RuntimeEvent = {
   | { type: 'approval_required'; approvalRef: string; request: RuntimeApproval }
   | { type: 'approval_resolved'; approvalRef: string; decision: 'allow' | 'deny' | 'expired' }
   | {
+      type: 'steer_updated';
+      inputId: string;
+      attemptId?: string;
+      receipt: RuntimeControlReceipt;
+    }
+  | {
       type: 'terminal';
       state: 'succeeded' | 'failed' | 'cancelled' | 'unknown_outcome';
       failureReason?: RuntimeFailureReason;
@@ -221,6 +321,11 @@ export type RuntimeControlReceipt = {
   nativeInputId?: string;
   reason?: string;
 };
+
+export interface RuntimeSteerOptions {
+  inputId?: string;
+  attemptId?: string;
+}
 
 export type RuntimeApprovalDecision = 'allow' | 'deny' | 'allow-always';
 export interface ComputerUseAppGrant {
@@ -294,13 +399,22 @@ export interface RuntimeAdapter {
   /** With a run handle, query the connection executing that run. */
   capabilities(handle?: RuntimeRunHandle): Promise<RuntimeCapabilities>;
   createSession(input: CreateRuntimeSessionInput): Promise<RuntimeSession>;
+  /** Check an immediate model switch. False requires a new session; omission preserves next-turn updates. */
+  canUpdateSessionModel?(
+    session: RuntimeSession,
+    model?: import('./model.js').RuntimeModelSelection,
+  ): boolean;
   /** Change only the model of an idle native session; preserve its history and identity. */
   updateSessionModel?(session: RuntimeSession, context: ContextPack): Promise<void>;
   /** Change only system instructions of an idle native session and preserve history. */
   updateSessionSystemPrompt?(session: RuntimeSession, context: ContextPack): Promise<void>;
   send(input: RuntimeRunInput): Promise<RuntimeRunHandle>;
   observe(handle: RuntimeRunHandle, afterSequence?: number): AsyncIterable<RuntimeEvent>;
-  steer(handle: RuntimeRunHandle, instruction: string): Promise<RuntimeControlReceipt>;
+  steer(
+    handle: RuntimeRunHandle,
+    instruction: string,
+    options?: RuntimeSteerOptions,
+  ): Promise<RuntimeControlReceipt>;
   interrupt(handle: RuntimeRunHandle): Promise<RuntimeControlReceipt>;
   respondUserInput?(
     handle: RuntimeRunHandle,
@@ -335,6 +449,7 @@ export function runtimeSessionConfigurationKey(
   return JSON.stringify([
     ...(includeSystemPrompt ? [value?.systemPrompt ?? ''] : []),
     value?.cwd ?? null,
+    ...(value?.managedWorkspace ? [{ managedWorkspace: true }] : []),
     value?.toolNames === undefined ? null : [...value.toolNames].sort(),
     ...(includeModel && value?.model ? [value.model.provider ?? null, value.model.id] : []),
     ...(includeModel && value?.model?.reasoningEffort

@@ -212,3 +212,111 @@ test('lost acknowledgement finishes observation as unknown, locks session and ne
   assert.deepEqual(calls, [['run']]);
   await h.dispose();
 });
+
+test('tracked steer isolates attempts, preserves early confirmation over late unknown, and rejects void fallback', async () => {
+  const done = Promise.withResolvers();
+  const sent = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let sends = 0;
+  let steerMode = 'void';
+  let execRef;
+  const { h, driver } = setup(async (_id, _input, _invoke, _signal, execution) => {
+    execRef = execution;
+    execution.started('one');
+    await done.promise;
+    return { nativeId: 'one', status: 'completed', text: 'ok' };
+  });
+  driver.steer = async (_sid, _rid, _input, options) => {
+    sends++;
+    if (steerMode === 'void') {
+      sent.resolve();
+      await release.promise;
+      return undefined;
+    }
+    execRef.emit({
+      type: 'steer.updated',
+      inputId: options.inputId,
+      attemptId: options.attemptId,
+      receipt: { status: 'accepted' },
+    });
+    // Late unknown return must not overwrite earlier accepted event.
+    return { status: 'unknown' };
+  };
+
+  const session = await h.createConversation();
+  const handle = h.startRun(session.id, 'hello');
+  await handle.accepted;
+
+  // Void driver on tracked path must NOT default to accepted.
+  const first = h.steer(handle.id, 'm1', { inputId: 'msg-1', attemptId: 'att-1' });
+  await sent.promise;
+  assert.deepEqual(await h.steer(handle.id, 'm1', { inputId: 'msg-1', attemptId: 'att-1' }), {
+    status: 'unknown',
+  });
+  release.resolve();
+  assert.deepEqual(await first, { status: 'unknown' });
+  assert.deepEqual(await h.steer(handle.id, 'm1', { inputId: 'msg-1', attemptId: 'retry' }), {
+    status: 'unknown',
+  });
+  assert.equal(sends, 1);
+
+  // Wrong attemptId event is ignored; matching attemptId event wins over late unknown return.
+  steerMode = 'early-event';
+  execRef.emit({
+    type: 'steer.updated',
+    inputId: 'msg-1',
+    attemptId: 'stale-attempt',
+    receipt: { status: 'not_supported', disposition: 'next-turn', reason: 'stale' },
+  });
+  assert.deepEqual(await h.steer(handle.id, 'm2', { inputId: 'msg-2', attemptId: 'att-2' }), {
+    status: 'accepted',
+  });
+  assert.equal(sends, 2);
+
+  // Duplicate retry of same confirmed inputId returns confirmed receipt without re-calling driver.
+  assert.deepEqual(await h.steer(handle.id, 'm2', { inputId: 'msg-2', attemptId: 'att-2' }), {
+    status: 'accepted',
+  });
+
+  done.resolve();
+  await handle.result;
+  for (const [inputId, attemptId, status] of [
+    ['msg-1', 'att-1', 'unknown'],
+    ['msg-2', 'att-2', 'accepted'],
+  ]) {
+    assert.deepEqual(
+      await h.steer(handle.id, inputId === 'msg-1' ? 'm1' : 'm2', { inputId, attemptId }),
+      { status },
+    );
+  }
+  assert.equal(sends, 2);
+  h.releaseRun(handle.id);
+  await h.dispose();
+});
+
+test('replaying a rejected attempt after a second rejection never sends it again', async (t) => {
+  const done = Promise.withResolvers();
+  const { h, driver } = setup(async (_id, _input, _invoke, _signal, execution) => {
+    execution.started('one');
+    await done.promise;
+    return { nativeId: 'one', status: 'completed', text: 'ok' };
+  });
+  t.after(async () => {
+    done.resolve();
+    await handle.result;
+    await h.dispose();
+  });
+  const attempts = [];
+  driver.steer = async (_sid, _rid, _input, { attemptId }) => {
+    attempts.push(attemptId);
+    return { status: 'not_supported', disposition: 'next-turn', reason: attemptId };
+  };
+  const session = await h.createConversation();
+  const handle = h.startRun(session.id, 'hello');
+  await handle.accepted;
+  for (const attemptId of ['first', 'second', 'first']) {
+    const receipt = await h.steer(handle.id, 'correct', { inputId: 'msg', attemptId });
+    assert.equal(receipt.reason, attemptId);
+  }
+  assert.deepEqual(attempts, ['first', 'second']);
+});

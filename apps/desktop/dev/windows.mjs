@@ -24,10 +24,20 @@ import {
   runtimeSource,
   watchSources,
 } from '../../../scripts/dev/watch.mjs';
+import {
+  localPluginChildEnv,
+  parseLocalPluginArgs,
+  watchLocalPlugins,
+} from '../../../scripts/dev/local-plugins.mjs';
 import { waitForReady } from './windows-ready.mjs';
 
 if (process.platform !== 'win32' || process.arch !== 'x64')
   throw new Error('Windows 11 x64 is required.');
+
+const { directories: localPlugins } = parseLocalPluginArgs(process.argv.slice(2), process.env);
+// Keep production desktop.js helpers clean; pass local plugins only to the dev worker wrapper.
+delete process.env.HH_DEV_LOCAL_PLUGINS;
+delete process.env.HH_DEV_TRIAL_SOURCES;
 
 const desktop = fileURLToPath(new URL('../', import.meta.url));
 const root = resolve(desktop, '../..');
@@ -37,9 +47,10 @@ const executable = join(
   'bin/Debug/net10.0-windows10.0.19041.0/win-x64/HH.Desktop.Windows.exe',
 );
 
-function start(command, args, piped = false) {
+function start(command, args, piped = false, env) {
   const child = spawn(command, args, {
     cwd: root,
+    ...(env ? { env } : {}),
     stdio: [piped ? 'pipe' : 'ignore', 'inherit', 'inherit'],
   });
   const done = once(child, 'close').then(([code]) => code ?? 1);
@@ -53,13 +64,16 @@ async function run(command, args) {
 }
 
 const entry = join(distributionRoot, 'dist/desktop.js');
+const workerEntry = localPlugins.length
+  ? join(root, 'scripts/dev/desktop-local-plugins/desktop.mjs')
+  : entry;
 const external = process.env.HH_DESKTOP_CONNECTION_FILE;
 const scope = external
   ? await realpath(external)
   : resolve(root, process.env.HH_DATA_DIR || process.env.HH_CONFIG || '.');
 const profile = createHash('sha256').update(scope).digest('hex');
 const lock = createLock((socket) => socket.destroy());
-let runtime, server, window, loop, unwatch;
+let runtime, server, window, loop, unwatch, unwatchLocal;
 const finished = Promise.withResolvers();
 let stopping = false;
 function finish(code = 0) {
@@ -97,12 +111,13 @@ async function startRuntime(data, resources) {
         '--dev-worker',
         process.execPath,
         join(desktop, 'dev/windows-worker-gate.mjs'),
-        entry,
+        workerEntry,
         data,
         resources,
         nonce,
       ],
       true,
+      localPlugins.length ? { ...process.env, ...localPluginChildEnv(localPlugins) } : undefined,
     );
     const worker = runtime;
     const ready = await Promise.race([worker.done, waitForReady(data, nonce, worker.child)]);
@@ -156,6 +171,8 @@ try {
     ...(existsSync(edition) ? ['-p:HHWindowsEditionFile=' + edition] : []),
   ]);
   if (external) {
+    if (localPlugins.length)
+      throw new Error('Local plugins require a locally managed development Runtime.');
     process.env.HH_DESKTOP_CONNECTION_FILE = scope;
     if (!stopping) await startDesktop();
   } else {
@@ -192,6 +209,7 @@ try {
         else finish(code || 1);
       },
     });
+    unwatchLocal = await watchLocalPlugins(localPlugins, () => loop.request());
     unwatch = watchSources(packages, () => loop.request(), runtimeSource);
     if (!stopping) loop.request();
   }
@@ -199,6 +217,7 @@ try {
 } finally {
   stopping = true;
   unwatch?.();
+  unwatchLocal?.();
   window?.child.stdin.end();
   runtime?.child.stdin.end();
   try {

@@ -103,6 +103,7 @@ const schema = z.strictObject({
       maxChunksPerMemory: z.number().int().min(1).max(50).default(3),
       noiseFilter: z.boolean().default(true),
       minVectorScore: z.number().min(0).max(1).optional(),
+      disableAgeWeight: z.boolean().optional(),
     })
     .optional(),
 });

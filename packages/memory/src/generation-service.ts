@@ -10,8 +10,10 @@ import { createLogger } from '@hi-harness/observability';
 import { createPromptService } from '@hi-harness/prompts';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, relative, resolve as resolvePath, sep } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import type { StorageService, StorageTransaction, StoredRecord } from '@hi-harness/storage';
+import { tokenizeMemoryText } from './chunking.js';
 import {
   manualSchema,
   adjudicationResultSchema,
@@ -23,6 +25,8 @@ import {
   type MemoryDocument,
   type MemoryCandidate,
   type MemoryEmbeddingConfig,
+  type MemoryGenerationC4bTargetTrace,
+  type MemoryGenerationTraceEvent,
   type MemoryManualInput,
   type MemoryModel,
   type MemoryPatch,
@@ -46,9 +50,12 @@ import {
 } from './preference-policy.js';
 import {
   conflictDeletionThreshold,
+  globalPromotionMinConfidence,
+  meetsGlobalPromotionThreshold,
   initialConfidence,
   updateConfidence,
   independentSources,
+  untrustedMaxConfidence,
 } from './confidence.js';
 import { parseOperations, planOperation, wikiFileName } from './generation-operations.js';
 import { forgetSubject, planForgetting } from './generation-forget.js';
@@ -71,6 +78,8 @@ interface MemoryState {
   promotedIds: string[];
   // Global eligibility is independent of which links fit in the last published index.
   residentIds?: string[];
+  // Previously visible entries taken over by a full-document edit. Keep them searchable.
+  customizedIds?: string[];
   globalIndexDirty?: boolean;
   globalIndexAttemptAt?: number;
   scopedPreferenceIds?: string[];
@@ -81,7 +90,13 @@ interface MemoryState {
   attentionSources?: MemorySource[];
   retiredPreferenceEvidence?: string[];
   retiredPreferenceSources?: string[];
-  pending?: { batchId: string; file: string; before: string; after: string };
+  pending?: {
+    batchId: string;
+    file: string;
+    before: string;
+    after: string;
+    previousIds?: string[];
+  };
 }
 const emptyState = (): MemoryState => ({
   superseded: {},
@@ -120,6 +135,24 @@ const globalIndexIntervalMs = 12 * 60 * 60 * 1000;
 const managedCharacterBudget = 5000;
 function residentIds(state: MemoryState) {
   return state.residentIds ?? state.promotedIds;
+}
+function reconcileProfile(next: MemoryState, previous: MemoryState, text: string) {
+  const block = previous.managedText;
+  const intact =
+    !!block &&
+    text.includes(block) &&
+    text.indexOf(begin) === text.lastIndexOf(begin) &&
+    text.indexOf(end) === text.lastIndexOf(end);
+  // A full-document edit takes ownership of the visible snapshot. Keep
+  // eligible IDs searchable without reinserting deleted lines on rerank.
+  const customized = new Set(next.customizedIds);
+  if (block && !intact) for (const id of residentIds(previous)) customized.add(id);
+  next.customizedIds = next.promotedIds.filter((id) => customized.has(id));
+  next.managedText = intact ? block : '';
+  if (!intact) {
+    next.residentIds = [];
+  }
+  return customized;
 }
 const manualMetadataSchema = candidateSchema
   .pick({ certainty: true, applicability: true, uncertainty: true })
@@ -161,12 +194,19 @@ function followupSource(
   now: number,
   direct: (source: MemorySource) => boolean,
 ) {
+  const reliableConfirmed =
+    memory.certainty === 'confirmed' &&
+    (memory.confidence === undefined || memory.confidence >= 0.8);
+  const reliableEventObservation =
+    memory.type === 'observation' &&
+    memory.certainty === 'reported' &&
+    memory.confidence !== undefined &&
+    memory.confidence >= untrustedMaxConfidence;
   if (
     (memory.type !== 'observation' && memory.type !== 'user') ||
     memory.origin !== 'memory-compress' ||
     memory.applicability !== 'user' ||
-    memory.certainty !== 'confirmed' ||
-    (memory.confidence !== undefined && memory.confidence < 0.8) ||
+    (!reliableConfirmed && !reliableEventObservation) ||
     memory.uncertainty ||
     (memory.validFrom && Date.parse(memory.validFrom) > now) ||
     (memory.validTo && Date.parse(memory.validTo) <= now) ||
@@ -195,53 +235,30 @@ function followupSource(
   return last;
 }
 
-function compactExistingContext(
-  existing: MemoryExistingContext,
-  input: unknown,
-  resident: readonly string[],
-) {
-  if (Buffer.byteLength(JSON.stringify(existing), 'utf8') <= existingContextMaxBytes)
-    return existing;
-  const query = JSON.stringify(input).toLocaleLowerCase();
-  const terms = new Set(query.match(/[\p{L}\p{N}_-]{2,}/gu) ?? []);
-  const scored = existing.memories
-    .map((memory, index) => {
-      const text = `${memory.title}\n${memory.content}`.toLocaleLowerCase();
-      let score = 0;
-      for (const term of terms) if (text.includes(term)) score++;
-      return { memory, index, score };
-    })
-    .sort(
-      (a, b) =>
-        b.score - a.score ||
-        b.memory.createdAt.localeCompare(a.memory.createdAt) ||
-        a.index - b.index,
-    );
-  // Only resident links have priority. The global pool can grow beyond the context budget.
-  const memories: MemoryDocument[] = existing.memories.filter((m) => resident.includes(m.memoryId));
-  for (const candidate of scored) {
-    if (resident.includes(candidate.memory.memoryId)) continue;
-    const next = [...memories, candidate.memory];
-    const selected = new Set(next.map((memory) => memory.memoryId));
-    const filtered: MemoryExistingContext = {
-      memories: next,
-      superseded: Object.fromEntries(
-        Object.entries(existing.superseded).filter(
-          ([id, replacement]) => selected.has(id) && selected.has(replacement),
-        ),
-      ),
-      conflicts: existing.conflicts.filter((conflict) =>
-        conflict.memoryIds.every((id) => selected.has(id)),
-      ),
-      promotedIds: existing.promotedIds.filter((id) => selected.has(id)),
-      user: existing.user,
-      promotionEnabled: existing.promotionEnabled,
-      attentionSources: existing.attentionSources ?? [],
-      ignoreSources: existing.ignoreSources ?? [],
+function extractInputQueryText(input: unknown): string {
+  if (input && typeof input === 'object') {
+    const record = input as {
+      events?: { text?: unknown }[];
+      sessions?: { messages?: { text?: unknown }[] }[];
     };
-    if (Buffer.byteLength(JSON.stringify(filtered), 'utf8') > existingContextMaxBytes) break;
-    memories.push(candidate.memory);
+    const parts: string[] = [];
+    for (const session of record.sessions ?? []) {
+      for (const message of session.messages ?? []) {
+        if (typeof message.text === 'string' && message.text.trim()) parts.push(message.text);
+      }
+    }
+    for (const event of record.events ?? []) {
+      if (typeof event.text === 'string' && event.text.trim()) parts.push(event.text);
+    }
+    if (parts.length > 0) return parts.join('\n');
   }
+  return JSON.stringify(input);
+}
+
+function buildFilteredExistingContext(
+  existing: MemoryExistingContext,
+  memories: MemoryDocument[],
+): MemoryExistingContext {
   const selected = new Set(memories.map((memory) => memory.memoryId));
   return {
     memories,
@@ -257,7 +274,217 @@ function compactExistingContext(
     user: existing.user,
     promotionEnabled: existing.promotionEnabled,
     attentionSources: existing.attentionSources ?? [],
-  } satisfies MemoryExistingContext;
+    ignoreSources: existing.ignoreSources ?? [],
+  };
+}
+
+function compactExistingContextWithStats(
+  existing: MemoryExistingContext,
+  input: unknown,
+  resident: readonly string[],
+  relatedIds: readonly string[] = [],
+) {
+  const startedAt = performance.now();
+  const initialBytes = Buffer.byteLength(JSON.stringify(existing), 'utf8');
+  if (initialBytes <= existingContextMaxBytes) {
+    return {
+      context: existing,
+      compactedBytes: initialBytes,
+      elapsedMs: performance.now() - startedAt,
+      droppedCount: 0,
+    };
+  }
+  const terms = new Set(tokenizeMemoryText(extractInputQueryText(input)));
+  const relatedRank = new Map(relatedIds.map((id, rank) => [id, rank]));
+  const scored = existing.memories
+    .map((memory, index) => {
+      const docTerms = new Set(tokenizeMemoryText(`${memory.title}\n${memory.content}`));
+      let matches = 0;
+      for (const term of terms) if (docTerms.has(term)) matches++;
+      const lexicalScore = terms.size > 0 ? matches / Math.sqrt(Math.max(1, docTerms.size)) : 0;
+      const rank = relatedRank.get(memory.memoryId);
+      const relatedScore = rank !== undefined ? 1000 / (10 + rank) : 0;
+      return { memory, index, score: relatedScore + lexicalScore };
+    })
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.memory.createdAt.localeCompare(a.memory.createdAt) ||
+        a.index - b.index,
+    );
+  const residentSet = new Set(resident);
+  // Only resident links have priority. The global pool can grow beyond the context budget.
+  const memories: MemoryDocument[] = existing.memories.filter((m) => residentSet.has(m.memoryId));
+  const memoryBytes = new Map(
+    existing.memories.map((m) => [m.memoryId, Buffer.byteLength(JSON.stringify(m), 'utf8') + 1]),
+  );
+  let approxBytes =
+    Buffer.byteLength(JSON.stringify(buildFilteredExistingContext(existing, [])), 'utf8') +
+    memories.reduce((sum, m) => sum + (memoryBytes.get(m.memoryId) ?? 0), 0);
+  // Reserve headroom for relational metadata unlocked as memories are added, verifying exact size near the limit.
+  const relationalSlack = 512;
+  for (const candidate of scored) {
+    if (residentSet.has(candidate.memory.memoryId)) continue;
+    const itemBytes = memoryBytes.get(candidate.memory.memoryId) ?? 0;
+    if (approxBytes + itemBytes + relationalSlack <= existingContextMaxBytes) {
+      memories.push(candidate.memory);
+      approxBytes += itemBytes;
+      continue;
+    }
+    const next = [...memories, candidate.memory];
+    const exactBytes = Buffer.byteLength(
+      JSON.stringify(buildFilteredExistingContext(existing, next)),
+      'utf8',
+    );
+    if (exactBytes > existingContextMaxBytes) {
+      if (existingContextMaxBytes - approxBytes < 200) break;
+      continue;
+    }
+    memories.push(candidate.memory);
+    approxBytes = exactBytes;
+  }
+  const context = buildFilteredExistingContext(existing, memories);
+  const compactedBytes = Buffer.byteLength(JSON.stringify(context), 'utf8');
+  return {
+    context,
+    compactedBytes,
+    elapsedMs: performance.now() - startedAt,
+    droppedCount: Math.max(0, existing.memories.length - memories.length),
+  };
+}
+
+function splitPreRecallClauses(text: string): string[] {
+  const seen = new Set<string>();
+  const clauses: string[] = [];
+  const parts = text
+    .split(/\r?\n+|(?<=[.!?。！？])\s+/)
+    .map((part) => Array.from(part.trim()).slice(0, 360).join(''))
+    .filter((part) => part.length >= 3);
+  for (const part of parts) {
+    if (seen.has(part)) continue;
+    seen.add(part);
+    clauses.push(part);
+  }
+  return clauses;
+}
+
+/** Pick evenly-spaced items across [0, items.length - 1], preserving first and last. */
+function pickEvenly<T>(items: readonly T[], limit: number): T[] {
+  if (limit <= 0 || items.length === 0) return [];
+  if (items.length <= limit) return [...items];
+  if (limit === 1) return [items[items.length - 1]!];
+  const picked: T[] = [];
+  for (let i = 0; i < limit; i++) {
+    const idx = Math.round((i * (items.length - 1)) / (limit - 1));
+    picked.push(items[idx]!);
+  }
+  return picked;
+}
+
+/** Interleave per-group clause lists round-robin up to limit with global deduplication. */
+function interleaveClauses(lists: readonly (readonly string[])[], limit: number): string[] {
+  if (limit <= 0 || lists.length === 0) return [];
+  const selected = lists.length > limit ? pickEvenly(lists, limit) : lists;
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  const maxLen = Math.max(0, ...selected.map((list) => list.length));
+  for (let rank = 0; rank < maxLen && merged.length < limit; rank++) {
+    for (const list of selected) {
+      const clause = list[rank];
+      if (!clause || seen.has(clause)) continue;
+      seen.add(clause);
+      merged.push(clause);
+      if (merged.length >= limit) break;
+    }
+  }
+  return merged;
+}
+
+function groupBatchSessions(
+  messages: readonly MemorySource[],
+  contextMessages?: readonly MemorySource[],
+): { messages: MemorySource[]; contextMessages?: MemorySource[] }[] {
+  const byConversation = new Map<string, MemorySource[]>();
+  for (const message of messages) {
+    const key = message.conversationId ?? '';
+    const list = byConversation.get(key) ?? [];
+    list.push(message);
+    byConversation.set(key, list);
+  }
+  const contextByConversation = new Map<string, MemorySource[]>();
+  for (const message of contextMessages ?? []) {
+    const key = message.conversationId ?? '';
+    const list = contextByConversation.get(key) ?? [];
+    list.push(message);
+    contextByConversation.set(key, list);
+  }
+  return [...byConversation.entries()].map(([key, group]) => {
+    const ctx = contextByConversation.get(key);
+    return ctx?.length ? { messages: group, contextMessages: ctx } : { messages: group };
+  });
+}
+
+/** Split all incremental user turns and admitted events into balanced clauses for per-clause pre-recall. */
+export function extractPreRecallClauses(
+  sessions: readonly { messages: readonly MemorySource[] }[],
+  events: readonly MemorySource[],
+  maxClauses = 24,
+): string[] {
+  if (maxClauses <= 0) return [];
+  const rawSessionTurnLists: string[][][] = [];
+  for (const session of sessions) {
+    const turnLists = session.messages
+      .filter(({ role }) => role === 'user')
+      .map((message) => splitPreRecallClauses(message.text))
+      .filter((clauses) => clauses.length > 0);
+    if (turnLists.length > 0) rawSessionTurnLists.push(turnLists);
+  }
+  const eventGroups = events
+    .map((event) => splitPreRecallClauses(event.text))
+    .filter((clauses) => clauses.length > 0);
+  const totalGroups = rawSessionTurnLists.length + eventGroups.length;
+  if (totalGroups === 0) return [];
+
+  const perGroupShare = Math.max(1, Math.ceil(maxClauses / totalGroups));
+  const sessionGroups = rawSessionTurnLists.map((turnLists) => {
+    const bounded = turnLists.length > maxClauses ? pickEvenly(turnLists, maxClauses) : turnLists;
+    if (bounded.length <= perGroupShare) {
+      return interleaveClauses(bounded, maxClauses);
+    }
+    const prioritized = pickEvenly(bounded, perGroupShare);
+    const prioritizedSet = new Set(prioritized);
+    const ordered = [...prioritized, ...bounded.filter((list) => !prioritizedSet.has(list))];
+    return interleaveClauses(ordered, maxClauses);
+  });
+
+  return interleaveClauses([...sessionGroups, ...eventGroups], maxClauses);
+}
+
+/** Interleave per-clause recall lists round-robin so no single noisy clause crowds out others. */
+export function roundRobinMergeIds(lists: readonly (readonly string[])[], limit: number): string[] {
+  if (limit <= 0 || lists.length === 0) return [];
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  const maxLen = Math.max(0, ...lists.map((list) => list.length));
+  for (let rank = 0; rank < maxLen && merged.length < limit; rank++) {
+    for (const list of lists) {
+      const id = list[rank];
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      merged.push(id);
+      if (merged.length >= limit) break;
+    }
+  }
+  return merged;
+}
+
+export function compactExistingContext(
+  existing: MemoryExistingContext,
+  input: unknown,
+  resident: readonly string[],
+  relatedIds: readonly string[] = [],
+): MemoryExistingContext {
+  return compactExistingContextWithStats(existing, input, resident, relatedIds).context;
 }
 function importanceValue(relevance: number, usefulness: number): number {
   return Math.round(((relevance + usefulness) * 100) / 80);
@@ -365,10 +592,17 @@ export function createMemoryService(
     localEmbedding?: boolean;
     usage?: Pick<ModelUsageService, 'observe'>;
     recallProjection?: MemoryGenerationProjection;
+    preRecallMode?: 'keyword' | 'hybrid';
+    preRecallLimit?: number;
+    now?: () => number;
+    onTrace?: (event: MemoryGenerationTraceEvent) => void;
   } = {},
 ): MemoryService {
   const log = createLogger('memory-service');
   const projection = options.recallProjection;
+  const preRecallMode = options.preRecallMode ?? 'hybrid';
+  const preRecallLimit = options.preRecallLimit ?? 12;
+  const nowMs = options.now ?? Date.now;
   const embedder: MemoryEmbedder | null = projection
     ? null
     : options.embedding
@@ -570,26 +804,21 @@ export function createMemoryService(
 
   /**
    * 依据 promotedIds 重算 USER.md 自动维护区并登记两阶段投影。
-   * entryOf 提供各晋升条目的当前记录；baseManaged 是上一版维护区原文。
+   * Use the previous snapshot to identify exactly which entries the user edited.
    */
   function projectUserFile(
     next: MemoryState,
     baseUser: string,
-    baseManaged: string,
+    previous: MemoryState,
     entryOf: (id: string) => MemoryDocument | undefined,
     pendingBatchId: string,
     candidates = next.promotedIds,
   ) {
-    const oldManaged = baseManaged;
-    if (
-      oldManaged
-        ? !baseUser.includes(oldManaged) ||
-          baseUser.indexOf(begin) !== baseUser.lastIndexOf(begin) ||
-          baseUser.indexOf(end) !== baseUser.lastIndexOf(end)
-        : baseUser.includes(begin) || baseUser.includes(end)
-    )
-      throw new Error('memory_user_section_changed');
+    const customized = reconcileProfile(next, previous, baseUser);
+    const oldManaged = next.managedText;
+    const previousIds = oldManaged ? residentIds(previous) : [];
     const entries = candidates.flatMap((id) => {
+      if (customized.has(id)) return [];
       const entry = entryOf(id);
       const text = corePreferenceText(entry);
       return text && entry ? [{ id, text, entry }] : [];
@@ -637,10 +866,13 @@ export function createMemoryService(
     );
     // Count delimiters, escaped wiki paths and separators. Never truncate a link or
     // reject an otherwise valid memory because the resident context is full.
-    const prefix = baseUser && !baseUser.endsWith('\n') ? '\n' : '';
+    const manual = oldManaged
+      ? baseUser
+      : baseUser.replace(/<!-- hh-memory:(?:start|end) -->/g, '');
+    const prefix = manual && !manual.endsWith('\n') ? '\n' : '';
     const available = oldManaged
       ? 8000 - (baseUser.length - oldManaged.length)
-      : 8000 - baseUser.length - prefix.length - 1;
+      : 8000 - manual.length - prefix.length - 1;
     let managed = '';
     let currentSection = '';
     next.residentIds = [];
@@ -662,14 +894,15 @@ export function createMemoryService(
     const after = oldManaged
       ? baseUser.replace(oldManaged, () => managed)
       : managed
-        ? baseUser + prefix + managed + '\n'
-        : baseUser;
+        ? manual + prefix + managed + '\n'
+        : manual;
     next.managedText = managed;
     if (after === baseUser) return;
     next.pending = {
       batchId: pendingBatchId,
       file: options.userFile!,
       before: baseUser,
+      previousIds,
       after,
     };
   }
@@ -680,7 +913,7 @@ export function createMemoryService(
       const record = await tx.get<MemoryState>('memory-state', 'current');
       if (!record || record.value.pending) return;
       const state = record.value;
-      const now = Date.now();
+      const now = nowMs();
       const oversizedLegacyIndex = Array.from(state.managedText).length > managedCharacterBudget;
       if (
         (!state.globalIndexDirty && !oversizedLegacyIndex) ||
@@ -713,13 +946,7 @@ export function createMemoryService(
       // Never restore a preference deleted while the model was working.
       if (!current || current.revision !== job.revision) return;
       const next = { ...current.value, promotedIds: ordered, globalIndexDirty: false };
-      projectUserFile(
-        next,
-        user,
-        current.value.managedText,
-        (id) => job.docs.get(id),
-        randomUUID(),
-      );
+      projectUserFile(next, user, current.value, (id) => job.docs.get(id), randomUUID());
       await tx.put('memory-state', {
         id: 'current',
         value: next,
@@ -734,7 +961,7 @@ export function createMemoryService(
       tx.get<MemoryState>('memory-state', 'current'),
     );
     if (!record?.value.pending) return;
-    const pending = record.value.pending;
+    let pending = record.value.pending;
     if (pending.file !== options.userFile) throw new Error('memory_projection_path_changed');
     let stillPending = true;
     await updatePrivateTextFile(pending.file, async (current) => {
@@ -753,12 +980,46 @@ export function createMemoryService(
       const after = pending.after.match(managed)?.[0];
       const liveBlock = text.match(managed)?.[0];
       if (liveBlock === after && after !== before) return text;
-      if (liveBlock !== before) throw new Error('memory_user_file_conflict');
       const rebased = liveBlock
         ? text.replace(liveBlock, () => after ?? '')
         : `${text}${text && !text.endsWith('\n') ? '\n' : ''}${after ?? ''}\n`;
-      if (rebased.length > 8000) throw new Error('memory_user_file_conflict');
-      return rebased;
+      if (liveBlock === before && rebased.length <= 8000) return rebased;
+
+      // The user saved between reservation and publication, or their notes
+      // no longer leave room. Replan whole entries under the file lock and
+      // persist the new intent first so crash recovery stays idempotent.
+      return storage.transaction(context, async (tx) => {
+        const current = await tx.get<MemoryState>('memory-state', 'current');
+        if (!current || current.revision !== live?.revision) {
+          stillPending = false;
+          return text;
+        }
+        const { pending: _pending, ...next } = current.value;
+        const ids = residentIds(next);
+        const docs = new Map<string, MemoryDocument>();
+        for (const id of ids) {
+          const doc = await tx.get<MemoryDocument>('memory-documents', id);
+          if (doc) docs.set(id, doc.value);
+        }
+        const previous = {
+          ...next,
+          managedText: before ?? '',
+          residentIds: pending.previousIds ?? ids,
+        };
+        const plan: MemoryState = next;
+        projectUserFile(plan, text, previous, (id) => docs.get(id), pending.batchId, ids);
+        await tx.put('memory-state', {
+          id: 'current',
+          value: plan,
+          expectedRevision: current.revision,
+        });
+        if (!plan.pending) {
+          stillPending = false;
+          return text;
+        }
+        pending = plan.pending;
+        return pending.after;
+      });
     });
     if (!stillPending) return;
     await storage.transaction(context, async (tx) => {
@@ -873,6 +1134,67 @@ export function createMemoryService(
     return { ...saved, user, existingContext };
   }
   return {
+    async saveUserProfile(context, write) {
+      if (!options.userFile) throw new Error('memory_user_file_missing');
+      // A previous publisher may have crashed after writing the file but
+      // before acknowledging it. Settle that snapshot before the host CAS.
+      await publish(context);
+      await write();
+      // A successful file write is authoritative. The next projection also
+      // reconciles the file if this bookkeeping is interrupted.
+      try {
+        const record = await storage.transaction(context, (tx) =>
+          tx.get<MemoryState>('memory-state', 'current'),
+        );
+        if (!record?.value.managedText || record.value.pending) return;
+        const text = (await readOptionalTextFile(options.userFile)) ?? '';
+        const next = { ...record.value };
+        reconcileProfile(next, record.value, text);
+        if (next.managedText) return;
+        await storage.transaction(context, async (tx) => {
+          const current = await tx.get<MemoryState>('memory-state', 'current');
+          if (current?.revision !== record.revision) return;
+          await tx.put('memory-state', {
+            id: 'current',
+            value: next,
+            expectedRevision: record.revision,
+          });
+        });
+      } catch {
+        log.warn('memory_profile.reconciliation_deferred', {});
+      }
+    },
+    async profileEntries(context, profile) {
+      const block = profile.match(/<!-- hh-memory:start -->[\s\S]*?<!-- hh-memory:end -->/)?.[0];
+      if (!block) return [];
+      return storage.transaction(context, async (tx) => {
+        const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value;
+        // Never attach edit actions to a stale or externally replaced projection.
+        if (!state || state.pending || state.managedText !== block) return [];
+        const entries = [];
+        for (const memoryId of residentIds(state)) {
+          const record = await tx.get<MemoryDocument>('memory-documents', memoryId);
+          if (
+            !record ||
+            state.removed[memoryId] ||
+            state.superseded[memoryId] ||
+            !isMemoryRecallEligible(record.value)
+          )
+            return [];
+          const entry = record.value;
+          const text = corePreferenceText(entry) ?? '';
+          const note = entry.type === 'reflection' ? '（推断）' : '';
+          entries.push({
+            memoryId,
+            title: entry.title,
+            summary: entry.global
+              ? (entry.description ?? text) + note
+              : (text.split(/\r?\n/, 1)[0] ?? ''),
+          });
+        }
+        return entries;
+      });
+    },
     async flushProfileProjections(context, allowOrganization = true) {
       try {
         await publish(context);
@@ -1018,29 +1340,96 @@ export function createMemoryService(
       await flushProjection(context);
       signal?.throwIfAborted();
       const parsedInput = inputSchema.parse(input);
-      const newest = parsedInput.sessions
-        .flatMap(({ messages }) => messages)
-        .filter(({ role }) => role === 'user')
-        .slice(-4);
-      const query = (newest.length ? newest : parsedInput.events.slice(-2))
-        .map(({ text }) => Array.from(text).slice(0, 180).join(''))
-        .join('\n');
       const goalIds = new Set(
         parsedInput.sessions.flatMap(({ messages }) =>
           messages.flatMap(({ goalId }) => (goalId ? [goalId] : [])),
         ),
       );
       const goalId = goalIds.size === 1 ? [...goalIds][0] : undefined;
-      const related =
-        projection && query.trim()
-          ? await projection.recallIds(context, query, 12, 'keyword', undefined, goalId)
-          : [];
+      const recallForSources = async (
+        sessions: readonly {
+          messages: readonly MemorySource[];
+          contextMessages?: readonly MemorySource[] | undefined;
+        }[],
+        events: readonly MemorySource[],
+      ) => {
+        const primaryClauses = extractPreRecallClauses(sessions, events);
+        const primarySet = new Set(primaryClauses);
+        const recentContextSessions = sessions
+          .map((session) => ({
+            messages: (session.contextMessages ?? [])
+              .filter(({ role }) => role === 'user')
+              .slice(-4),
+          }))
+          .filter((session) => session.messages.length > 0);
+        const contextClauses = extractPreRecallClauses(recentContextSessions, [], 4).filter(
+          (clause) => !primarySet.has(clause),
+        );
+        const queryText = [...primaryClauses, ...contextClauses].join('\n');
+        if (!projection || (primaryClauses.length === 0 && contextClauses.length === 0)) {
+          return { query: queryText, related: [] as string[], effectiveLimit: preRecallLimit };
+        }
+        const runClauseRecall = async (clauses: readonly string[], limit: number) => {
+          if (clauses.length === 0 || limit <= 0) return [] as string[];
+          if (clauses.length === 1) {
+            return projection.recallIds(
+              context,
+              clauses[0]!,
+              limit,
+              preRecallMode,
+              undefined,
+              goalId,
+            );
+          }
+          const perClauseLimit = Math.max(3, Math.ceil(limit / clauses.length) + 1);
+          const lists = await Promise.all(
+            clauses.map((clause) =>
+              projection.recallIds(
+                context,
+                clause,
+                perClauseLimit,
+                preRecallMode,
+                undefined,
+                goalId,
+              ),
+            ),
+          );
+          return roundRobinMergeIds(lists, limit);
+        };
+        const primaryLimit =
+          primaryClauses.length <= 1
+            ? preRecallLimit
+            : Math.min(48, Math.max(preRecallLimit, primaryClauses.length * 2));
+        const primaryRelated = await runClauseRecall(primaryClauses, primaryLimit);
+        if (contextClauses.length === 0) {
+          return { query: queryText, related: primaryRelated, effectiveLimit: primaryLimit };
+        }
+        const totalLimit = Math.min(48, Math.max(primaryLimit, primaryRelated.length + 6));
+        const remaining = totalLimit - primaryRelated.length;
+        if (remaining <= 0) {
+          return { query: queryText, related: primaryRelated, effectiveLimit: totalLimit };
+        }
+        const secondaryRelated = await runClauseRecall(contextClauses, Math.min(remaining, 8));
+        const merged = [...primaryRelated];
+        const seen = new Set(primaryRelated);
+        for (const id of secondaryRelated) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          merged.push(id);
+          if (merged.length >= totalLimit) break;
+        }
+        return { query: queryText, related: merged, effectiveLimit: totalLimit };
+      };
+      const initialRecall = await recallForSources(parsedInput.sessions, parsedInput.events);
+      const related = initialRecall.related;
       const initial = await snapshot(context, related);
-      const boundedContext = compactExistingContext(
+      const compactedInitial = compactExistingContextWithStats(
         initial.existingContext,
         input,
         residentIds(initial.state),
+        related,
       );
+      const boundedContext = compactedInitial.context;
       const { batches, filtered } = await prepareMemoryBatches(input, model, boundedContext);
       log.info('memory_generation.started', {
         eventCount: parsedInput.events?.length ?? 0,
@@ -1078,14 +1467,31 @@ export function createMemoryService(
             .map((s) => ({ ...s, conversationId: session.conversationId })),
         );
         const hasForgetting = originals.some((s) => forgetSubject(s));
-        const base = await snapshot(context, related, hasForgetting);
+        const batchRecall =
+          batches.length > 1
+            ? await recallForSources(
+                groupBatchSessions(batch.request.sessions, batch.request.sessionContext),
+                batch.request.events,
+              )
+            : initialRecall;
+        const batchQuery = batchRecall.query;
+        const batchRelated = batchRecall.related;
+        const batchPreRecallLimit = batchRecall.effectiveLimit;
+        const base = await snapshot(context, batchRelated, hasForgetting);
+        const batchCompacted = compactExistingContextWithStats(
+          base.existingContext,
+          batches.length > 1
+            ? {
+                events: batch.request.events,
+                sessions: [{ conversationId: 'batch', messages: batch.request.sessions }],
+              }
+            : input,
+          residentIds(base.state),
+          batchRelated,
+        );
         const refreshedRequest = {
           ...batch.request,
-          existingContext: compactExistingContext(
-            base.existingContext,
-            input,
-            residentIds(base.state),
-          ),
+          existingContext: batchCompacted.context,
         };
         const refreshedTokens =
           estimateMemoryInputTokens(refreshedRequest) + (model.inputTokenReserve ?? 0);
@@ -1097,6 +1503,28 @@ export function createMemoryService(
         const inputTokenUpperBound = useRefreshedContext
           ? refreshedTokens
           : batch.inputTokenUpperBound;
+        options.onTrace?.({
+          stage: 'C4a',
+          batchId: batch.batchId,
+          preRecallMode,
+          preRecallLimit: batchPreRecallLimit,
+          query: batchQuery,
+          preRecallIds: batchRelated,
+          snapshotPoolSize: base.memories.length,
+          snapshotMemoryIds: base.memories.map((m) => m.memoryId),
+          compactedMemoryIds: (request.existingContext?.memories ?? []).map((m) => m.memoryId),
+          compactedBytes: useRefreshedContext
+            ? batchCompacted.compactedBytes
+            : compactedInitial.compactedBytes,
+          compactedElapsedMs: useRefreshedContext
+            ? batchCompacted.elapsedMs
+            : compactedInitial.elapsedMs,
+          droppedByBudgetCount: useRefreshedContext
+            ? batchCompacted.droppedCount
+            : compactedInitial.droppedCount,
+          hasForgetting,
+          sourceIds: batch.sources.map((source) => source.sourceId),
+        });
         log.info('memory_generation.model_started', {
           batchId: batch.batchId,
           sourceCount: batch.sources.length,
@@ -1144,8 +1572,27 @@ export function createMemoryService(
             (m) => !base.state.removed[m.memoryId] && !base.state.superseded[m.memoryId],
           ),
           operations?.suggested ?? new Map(),
+          operations?.visibleIds,
         );
         const deletedIds = new Set(forgottenIds);
+        if (options.onTrace && forgottenIds.size > 0) {
+          options.onTrace({
+            stage: 'C4b',
+            batchId: batch.batchId,
+            candidateKey: 'forget',
+            opType: 'delete',
+            targetResults: [...forgottenIds].map((id) => ({
+              targetMemoryId: id,
+              relation: 'forget',
+              priorConfidence: all.get(id)?.confidence ?? null,
+              afterConfidence: 0,
+              deletedByThreshold: true,
+              isNewer: true,
+              obsolete: false,
+            })),
+            deletedIds: [...forgottenIds],
+          });
+        }
         const conflictDeletes = new Map<string, number>();
         const currentIds = new Set(batch.sources.map(({ sourceId }) => sourceId));
         const fullSources = [
@@ -1183,9 +1630,18 @@ export function createMemoryService(
           }
           if (proposalKeys.has(key) || ungrounded.has(key) || all.has(key))
             throw new Error('memory_duplicate_key');
+          const rejectCandidate = () => {
+            skipped++;
+            operations?.byKey.delete(key);
+          };
           if (memory.type === 'experience') {
-            if (memory.certainty === 'inferred')
+            if (memory.certainty === 'inferred') {
+              if (operations) {
+                rejectCandidate();
+                continue;
+              }
               throw new Error('memory_experience_must_not_be_inferred');
+            }
             if (
               !memory.evidence.some((ref) =>
                 batch.request.sessions.some(
@@ -1195,26 +1651,65 @@ export function createMemoryService(
                     (source.origin === undefined || source.origin === 'session'),
                 ),
               )
-            )
+            ) {
+              if (operations) {
+                rejectCandidate();
+                continue;
+              }
               throw new Error('memory_experience_requires_session_evidence');
+            }
           }
-          if (memory.type === 'reflection' && memory.certainty !== 'inferred')
+          if (memory.type === 'reflection' && memory.certainty !== 'inferred') {
+            if (operations) {
+              rejectCandidate();
+              continue;
+            }
             throw new Error('memory_reflection_must_be_inferred');
+          }
           if (
             memory.validFrom &&
             memory.validTo &&
             Date.parse(memory.validFrom) > Date.parse(memory.validTo)
-          )
+          ) {
+            if (operations) {
+              rejectCandidate();
+              continue;
+            }
             throw new Error('memory_invalid_time_interval');
-          const evidence: { sourceId: string; quote: string }[] = [];
-          const cited = memory.evidence.every((ref) =>
-            evidenceSources.some((source) => {
-              if (source.sourceId !== ref.sourceId) return false;
-              const quotes = groundQuote(ref.quote, source.text);
-              for (const quote of quotes ?? []) evidence.push({ sourceId: ref.sourceId, quote });
-              return Boolean(quotes);
-            }),
-          );
+          }
+          let evidence: { sourceId: string; quote: string }[] = [];
+          const cited = operations
+            ? memory.evidence
+                .map((ref) => {
+                  for (const source of evidenceSources) {
+                    if (source.sourceId !== ref.sourceId) continue;
+                    const quotes = groundQuote(ref.quote, source.text);
+                    if (quotes) {
+                      for (const quote of quotes)
+                        evidence.push({ sourceId: source.sourceId, quote });
+                      return true;
+                    }
+                  }
+                  for (const source of evidenceSources) {
+                    const quotes = groundQuote(ref.quote, source.text);
+                    if (quotes) {
+                      for (const quote of quotes)
+                        evidence.push({ sourceId: source.sourceId, quote });
+                      return true;
+                    }
+                  }
+                  return false;
+                })
+                .some(Boolean) && evidence.length > 0
+            : memory.evidence.every((ref) =>
+                evidenceSources.some((source) => {
+                  if (source.sourceId !== ref.sourceId) return false;
+                  const quotes = groundQuote(ref.quote, source.text);
+                  for (const quote of quotes ?? [])
+                    evidence.push({ sourceId: ref.sourceId, quote });
+                  return Boolean(quotes);
+                }),
+              );
           if (!cited) {
             ungrounded.add(key);
             skipped++;
@@ -1227,24 +1722,42 @@ export function createMemoryService(
             continue;
           }
           grounded++;
-          const usesHistory = memory.evidence.some(
+          const usesHistory = evidence.some(
             (ref) => !batch.sources.some((s) => s.sourceId === ref.sourceId),
           );
           if (usesHistory || memory.type === 'user') {
-            if (memory.type !== 'reflection' && memory.type !== 'user')
+            if (memory.type !== 'reflection' && memory.type !== 'user') {
+              if (operations) {
+                rejectCandidate();
+                continue;
+              }
               throw new Error('memory_history_requires_synthesis');
-            if (
-              !memory.evidence.some((ref) => batch.sources.some((s) => s.sourceId === ref.sourceId))
-            )
+            }
+            if (!evidence.some((ref) => batch.sources.some((s) => s.sourceId === ref.sourceId))) {
+              if (operations) {
+                rejectCandidate();
+                continue;
+              }
               throw new Error('memory_synthesis_requires_new_evidence');
-            if (
-              evidenceSources.some(
-                (s) =>
-                  memory.evidence.some((ref) => ref.sourceId === s.sourceId) &&
-                  (s.role !== 'user' || (s.origin !== undefined && s.origin !== 'session')),
-              )
-            )
-              throw new Error('memory_synthesis_requires_user_evidence');
+            }
+            const userSessionIds = new Set(
+              evidenceSources
+                .filter(
+                  (s) => s.role === 'user' && (s.origin === undefined || s.origin === 'session'),
+                )
+                .map((s) => s.sourceId),
+            );
+            if (evidence.some((ref) => !userSessionIds.has(ref.sourceId))) {
+              if (operations) {
+                evidence = evidence.filter((ref) => userSessionIds.has(ref.sourceId));
+                if (evidence.length === 0) {
+                  rejectCandidate();
+                  continue;
+                }
+              } else {
+                throw new Error('memory_synthesis_requires_user_evidence');
+              }
+            }
           }
           const retired = (ref: (typeof evidence)[number]) =>
             base.state.retiredPreferenceSources?.includes(ref.sourceId) ||
@@ -1279,8 +1792,9 @@ export function createMemoryService(
             confidence: operations ? proposal.confidence! : initialConfidence(proposal),
           });
         }
-        // A batch with no citable candidate is a broken answer; retry it as a whole.
-        if (ungrounded.size && !grounded) throw new Error('memory_invalid_evidence');
+        // A batch with no citable candidate is a broken answer on legacy paths;
+        // in operations mode, drop invalid candidates per-item instead of failing the batch.
+        if (!operations && ungrounded.size && !grounded) throw new Error('memory_invalid_evidence');
 
         const accepted: (MemoryCandidate & { key: string; importance?: MemoryImportance })[] = [];
         const assessments: {
@@ -1489,14 +2003,11 @@ export function createMemoryService(
               prior,
               batch.sources.filter((s) => proposal.evidence.some((e) => e.sourceId === s.sourceId)),
             );
+            const targetResults: MemoryGenerationC4bTargetTrace[] = [];
             if (cited.length) {
               const supporting = relation === 'support';
-              const confidence = updateConfidence(
-                prior.confidence ?? initialConfidence(prior),
-                proposal,
-                strength,
-                relation,
-              );
+              const priorConf = prior.confidence ?? initialConfidence(prior);
+              const confidence = updateConfidence(priorConf, proposal, strength, relation);
               const updated: MemoryDocument = {
                 ...prior,
                 updatedAt: createdAt,
@@ -1516,21 +2027,42 @@ export function createMemoryService(
               const isCurrent =
                 Math.max(...cited.map((s) => Date.parse(s.sourceTime))) >=
                 Math.max(...prior.sources.map((s) => Date.parse(s.sourceTime)));
-              if (
-                !supporting &&
-                isCurrent &&
-                strength > 0 &&
-                confidence < conflictDeletionThreshold
-              ) {
+              const deletedByThreshold =
+                !supporting && isCurrent && strength > 0 && confidence < conflictDeletionThreshold;
+              if (deletedByThreshold) {
                 deletedIds.add(prior.memoryId);
                 conflictDeletes.set(prior.memoryId, confidence);
               } else if (supporting || isCurrent) {
                 all.set(updated.memoryId, updated);
                 mergedById.set(updated.memoryId, updated);
               }
+              targetResults.push({
+                targetMemoryId: prior.memoryId,
+                relation,
+                priorConfidence: priorConf,
+                afterConfidence: confidence,
+                deletedByThreshold,
+                isNewer: isCurrent,
+                obsolete: !isCurrent,
+              });
               if (supporting)
                 merges.push({ previousId: prior.memoryId, candidateKey: proposal.key });
             }
+            options.onTrace?.({
+              stage: 'C4b',
+              batchId: batch.batchId,
+              candidateKey: proposal.key,
+              opType: adjudication.decision,
+              memoryType: proposal.type,
+              title: proposal.title,
+              content: proposal.content,
+              evidence: proposal.evidence,
+              editTarget: adjudication.previousId,
+              targetResults,
+              deletedIds: targetResults
+                .filter((t) => t.deletedByThreshold)
+                .map((t) => t.targetMemoryId),
+            });
             if (relation === 'support') continue;
           }
           if (proposal.type === 'user' && adjudication.preference) {
@@ -1728,6 +2260,7 @@ export function createMemoryService(
         const active = new Set([...next.promotedIds, ...(next.scopedPreferenceIds ?? [])]);
         const automaticMerges = new Set<string>();
         const retiredLinks = new Map<string, string[]>();
+        const visible = new Set(residentIds(base.state));
         let globalChanged = false;
         const retire = (id: string) => {
           const document = all.get(id)!;
@@ -1760,7 +2293,7 @@ export function createMemoryService(
               memory.evidence.some((ref) => ref.sourceId === s.sourceId),
             );
             const id = batch.batchId + ':' + String(index).padStart(4, '0');
-            const { changes, removals, addition } = planOperation(
+            const { changes, removals, addition, targetDetails } = planOperation(
               op,
               memory,
               cited,
@@ -1771,6 +2304,23 @@ export function createMemoryService(
               deletedIds,
               new Set(next.promotedIds),
             );
+            options.onTrace?.({
+              stage: 'C4b',
+              batchId: batch.batchId,
+              candidateKey: key,
+              opType: op.type,
+              memoryType: memory.type,
+              title: memory.title,
+              content: memory.content,
+              evidence: memory.evidence,
+              editTarget: op.edit_target ?? null,
+              createdMemoryId: addition?.memoryId ?? null,
+              targetResults: targetDetails,
+              deletedIds: removals.map((r) => r.memoryId),
+            });
+            if (addition?.global && removals.some(({ memoryId }) => visible.has(memoryId))) {
+              visible.add(addition.memoryId);
+            }
             for (const { memoryId, confidence } of removals) {
               conflictDeletes.set(memoryId, confidence);
               deletedIds.add(memoryId);
@@ -1903,9 +2453,26 @@ export function createMemoryService(
               origin: target?.origin ?? 'memory-compress',
             };
             const wasGlobal = next.promotedIds.includes(newId);
-            if (rule.policy.scope === 'general' || wasGlobal) {
-              if (rule.policy.scope !== 'general')
-                next.promotedIds = next.promotedIds.filter((id) => id !== newId);
+            // Legacy adjudicated preferences also write promotedIds directly.
+            const general = rule.policy.scope === 'general';
+            let promote = false;
+            if (general) {
+              const incoming = memory.confidence ?? initialConfidence(memory);
+              const prior =
+                target && !replace ? (target.confidence ?? initialConfidence(target)) : 0;
+              const fresh = !target || independentSources(target, rule.sources).length > 0;
+              document.confidence = fresh ? prior + incoming * (1 - prior) : prior;
+              promote = fresh
+                ? meetsGlobalPromotionThreshold(document.sources, document.confidence) ||
+                  (wasGlobal && replace && incoming >= globalPromotionMinConfidence)
+                : wasGlobal;
+              if (!promote) {
+                document.preferenceScope = 'situational';
+                delete document.automaticPreference;
+              }
+            }
+            if (promote || wasGlobal) {
+              if (!promote) next.promotedIds = next.promotedIds.filter((id) => id !== newId);
               else if (!wasGlobal) next.promotedIds.push(newId);
               globalChanged = true;
             }
@@ -1917,7 +2484,7 @@ export function createMemoryService(
                 retiredLinks.set(source.sourceId, ids);
               }
             }
-            if (rule.policy.scope !== 'general') {
+            if (!general) {
               next.scopedPreferenceIds = [...new Set([...(next.scopedPreferenceIds ?? []), newId])];
             }
             active.add(newId);
@@ -1952,11 +2519,11 @@ export function createMemoryService(
           projectUserFile(
             next,
             base.user,
-            base.state.managedText,
+            base.state,
             (id) => all.get(id),
             batch.batchId,
             operations
-              ? residentIds(base.state).filter((id) => next.promotedIds.includes(id))
+              ? [...visible].filter((id) => next.promotedIds.includes(id))
               : next.promotedIds,
           );
         }
@@ -2429,7 +2996,7 @@ export function createMemoryService(
           projectUserFile(
             nextState,
             user,
-            state.managedText,
+            state,
             (id) => byId.get(id),
             memoryId,
             residentIds(state).filter((id) => nextState.promotedIds.includes(id)),
@@ -2497,7 +3064,7 @@ export function createMemoryService(
           projectUserFile(
             next,
             user,
-            state.managedText,
+            state,
             (id) => byId.get(id),
             memoryId,
             residentIds(state).filter((id) => next.promotedIds.includes(id)),
@@ -2541,7 +3108,7 @@ export function createMemoryService(
               !live.removed[record.memoryId] &&
               (!type || record.type === type),
           ),
-        Date.now(),
+        nowMs(),
       );
       log.info('memory_recall.similar_finished', {
         queryBytes: Buffer.byteLength(text, 'utf8'),

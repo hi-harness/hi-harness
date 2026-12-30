@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { readConfig, startRuntimeService } from '../../../apps/runtime-service/dist/index.js';
+import { prepareLocalLaunch } from '../dist/launch.js';
 import { writeLaunchConfiguration } from '../dist/settings.js';
 
 async function setupResources(t) {
@@ -30,6 +31,30 @@ async function setupResources(t) {
   return { dir, resources };
 }
 
+test('installed desktop forwards push settings to the Runtime launch input', async (t) => {
+  const { dir, resources } = await setupResources(t);
+  const origin = 'https://push.example.org';
+  const env = {
+    HH_PUSH_SERVICE_URL: origin,
+    HH_PUSH_AUTO_DELIVERY: '1',
+    HH_PUSH_SERVICE_TOKEN: 'not-forwarded',
+  };
+  for (const [name, value] of Object.entries(env)) {
+    const previous = process.env[name];
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+    process.env[name] = value;
+  }
+  const { input } = await prepareLocalLaunch(dir, resources, 'test', false, undefined);
+  assert.equal(input.env.HH_PUSH_SERVICE_TOKEN, undefined);
+  assert.deepEqual(readConfig(input.env, input.file, { cwd: dir }).iosPush, {
+    origin,
+    automatic: true,
+  });
+});
+
 test('writeLaunchConfiguration registers default Antigravity profile in a clean installed directory and exposes it via Runtime profiles API', async (t) => {
   const { dir, resources } = await setupResources(t);
   await writeLaunchConfiguration(dir, resources, false);
@@ -45,6 +70,12 @@ test('writeLaunchConfiguration registers default Antigravity profile in a clean 
   assert.deepEqual(claudeCode, {
     profileId: 'claude-code',
     kind: 'claude-code',
+    cwd: join(dir, 'runtime-workspace'),
+  });
+  const gemini = written.profiles.find((profile) => profile.profileId === 'gemini');
+  assert.deepEqual(gemini, {
+    profileId: 'gemini',
+    kind: 'gemini',
     cwd: join(dir, 'runtime-workspace'),
   });
 
@@ -87,6 +118,16 @@ test('writeLaunchConfiguration registers default Antigravity profile in a clean 
     claudeProfiles.some((p) => p.profileId === 'claude-code' && p.kind === 'claude-code'),
     true,
   );
+
+  const geminiRes = await fetch(service.url + '/v1/runtime-profiles?kind=gemini', {
+    headers: { authorization: 'Bearer test-token-value-123456' },
+  });
+  assert.equal(geminiRes.status, 200);
+  const geminiProfiles = await geminiRes.json();
+  assert.equal(
+    geminiProfiles.some((p) => p.profileId === 'gemini' && p.kind === 'gemini'),
+    true,
+  );
 });
 
 test('writeLaunchConfiguration adds Antigravity alongside existing Codex/Pi profiles and preserves user Antigravity customization', async (t) => {
@@ -115,6 +156,12 @@ test('writeLaunchConfiguration adds Antigravity alongside existing Codex/Pi prof
     ),
     true,
   );
+  assert.equal(
+    upgraded.profiles.some(
+      (profile) => profile.profileId === 'gemini' && profile.kind === 'gemini',
+    ),
+    true,
+  );
 
   const customProfile = {
     profileId: 'antigravity',
@@ -130,6 +177,13 @@ test('writeLaunchConfiguration adds Antigravity alongside existing Codex/Pi prof
     command: '/opt/custom/claude',
     model: 'sonnet',
   };
+  const customGeminiProfile = {
+    profileId: 'gemini',
+    kind: 'gemini',
+    cwd: join(dir, 'custom-gemini-cwd'),
+    command: '/opt/custom/gemini',
+    model: 'gemini-2.5-pro',
+  };
   await writeFile(
     join(dir, 'runtime-profiles.json'),
     JSON.stringify({
@@ -138,6 +192,7 @@ test('writeLaunchConfiguration adds Antigravity alongside existing Codex/Pi prof
         { profileId: 'pi', kind: 'pi', cwd: join(dir, 'runtime-workspace') },
         customProfile,
         customClaudeProfile,
+        customGeminiProfile,
       ],
     }),
   );
@@ -150,5 +205,9 @@ test('writeLaunchConfiguration adds Antigravity alongside existing Codex/Pi prof
   assert.deepEqual(
     preserved.profiles.filter((profile) => profile.kind === 'claude-code'),
     [customClaudeProfile],
+  );
+  assert.deepEqual(
+    preserved.profiles.filter((profile) => profile.kind === 'gemini'),
+    [customGeminiProfile],
   );
 });
