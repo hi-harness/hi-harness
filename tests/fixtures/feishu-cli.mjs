@@ -106,18 +106,55 @@ if (service === 'whoami') {
   if (scenario.dropReceipt) process.exit(1);
   ok({ message_id: service === 'im' ? 'om_release' : 'sent1' });
 } else if (service === 'im' && action === '+chat-list') {
-  ok({
-    chats: [
-      { chat_id: 'oc_handoff', chat_mode: 'group', name: '交接群' },
-      { chat_id: 'oc_noise', chat_mode: 'group', name: '静默群' },
-      { chat_id: 'oc_alert', chat_mode: 'group', name: '发布群' },
-      { chat_id: 'oc_group', chat_mode: 'group', name: '测试项目组' },
-    ],
-    has_more: false,
-  });
+  if (scenario.chatListFailure) {
+    if (args.includes('--page-token')) fail('api', 'unavailable');
+    ok({
+      chats: [{ chat_id: 'oc_small', chat_mode: 'group', name: '小群' }],
+      has_more: true,
+      page_token: scenario.chatListFailure === 'missing token' ? undefined : 'list-page-2',
+    });
+  } else if (scenario.chatListLoop) {
+    const loop = scenario.chatListLoop.map(String);
+    const current = args.includes('--page-token') ? flag('--page-token') : undefined;
+    let nextToken;
+    if (!current) nextToken = loop[0];
+    else {
+      const position = loop.indexOf(current);
+      if (position < 0) throw Error('unexpected chat list loop token');
+      nextToken = loop[(position + 1) % loop.length];
+    }
+    const chats = [{ chat_id: 'oc_group', chat_mode: 'group', name: '测试项目组' }];
+    if (scenario.smallChat) chats.push({ chat_id: 'oc_small', chat_mode: 'group', name: '小群' });
+    ok({ chats, has_more: true, page_token: nextToken });
+  } else if (scenario.chatListRepeatAt) {
+    const current = args.includes('--page-token') ? String(flag('--page-token')) : undefined;
+    const index = current ? Number(current.replace('list-page-', '')) : 1;
+    if (!Number.isInteger(index) || index < 1) throw Error('unexpected chat list page token');
+    const nextToken =
+      index === scenario.chatListRepeatAt ? (current ?? 'list-page-1') : 'list-page-' + (index + 1);
+    const chats = [{ chat_id: 'oc_group', chat_mode: 'group', name: '测试项目组' }];
+    ok({ chats, has_more: true, page_token: nextToken });
+  } else if (scenario.rootPages) {
+    const chats = [{ chat_id: 'oc_group', chat_mode: 'group', name: '测试项目组' }];
+    for (let i = 2; i <= 1 + (scenario.extraGroups ?? 0); i++)
+      chats.push({ chat_id: 'oc_group_' + i, chat_mode: 'group', name: '项目组' + i });
+    if (scenario.smallChat) chats.push({ chat_id: 'oc_small', chat_mode: 'group', name: '小群' });
+    ok({ chats, has_more: false });
+  } else
+    ok({
+      chats: [
+        { chat_id: 'oc_handoff', chat_mode: 'group', name: '交接群' },
+        { chat_id: 'oc_noise', chat_mode: 'group', name: '静默群' },
+        { chat_id: 'oc_alert', chat_mode: 'group', name: '发布群' },
+        { chat_id: 'oc_group', chat_mode: 'group', name: '测试项目组' },
+      ],
+      has_more: false,
+    });
 } else if (path === '/open-apis/im/v1/messages') {
   const params = JSON.parse(flag('--params'));
   if (params.with_sender_name !== true) throw Error('sender names absent');
+  if (params.start_time && scenario.unavailableChats?.includes(params.container_id))
+    fail('api', 'unavailable');
   const old = {
     message_id: 'om_parent',
     msg_type: 'text',
@@ -126,7 +163,12 @@ if (service === 'whoami') {
     sender: { id: 'ou_peer', sender_name: '王芳' },
     body: { content: '{"text":"原定周四交付"}' },
   };
-  if (params.container_id_type === 'chat' && params.container_id !== 'oc_group') {
+  const isBigGroup =
+    params.container_id_type === 'chat' &&
+    (params.container_id === 'oc_group' || /^oc_group_\d+$/.test(params.container_id));
+  if (params.start_time && scenario.invalidChats?.includes(params.container_id)) {
+    ok({ items: 'invalid', has_more: false });
+  } else if (params.container_id_type === 'chat' && !isBigGroup) {
     const chatMessages = {
       oc_handoff: scenario.handoffTailAt
         ? [['om_handoff_3', '最后核对签收']]
@@ -143,6 +185,7 @@ if (service === 'whoami') {
         ['om_release_1', '准备发布窗口'],
         ['om_release_2', '现在开闸', 'ou_lead'],
       ],
+      oc_small: [['om_small', '小群新消息', 'ou_peer', true]],
     };
     const rows = chatMessages[params.container_id];
     const sentAt =
@@ -162,24 +205,257 @@ if (service === 'whoami') {
       has_more: false,
     });
   } else if (params.container_id_type === 'chat') {
-    const rows = [old];
-    if (scenario.at && !scenario.failPage)
-      rows.push(
-        {
-          message_id: 'om_system',
-          create_time: String(scenario.at),
-          msg_type: 'system',
-          body: { content: JSON.stringify({ template: '群设置已更新' }) },
-        },
-        {
-          message_id: 'om_merged',
-          create_time: String(scenario.at),
-          msg_type: 'merge_forward',
-          sender: { sender_type: 'app' },
-          body: { content: '[Merged forward]' },
-        },
-      );
-    ok({ items: rows, has_more: false });
+    if (scenario.rootPages) {
+      if (params.start_time) {
+        if (scenario.incrementalLoop) {
+          const loop = scenario.incrementalLoop;
+          const current = params.page_token ? String(params.page_token) : undefined;
+          let nextToken;
+          if (!current) nextToken = loop[0];
+          else {
+            const position = loop.indexOf(current);
+            if (position < 0) throw Error('unexpected incremental loop token');
+            nextToken = loop[(position + 1) % loop.length];
+          }
+          ok({ items: [], has_more: true, page_token: nextToken });
+        } else {
+          const items = scenario.at
+            ? [
+                {
+                  message_id:
+                    params.container_id === 'oc_group'
+                      ? 'om_latest'
+                      : 'om_latest_' + params.container_id,
+                  msg_type: 'text',
+                  create_time: String(scenario.at),
+                  sender: { id: 'ou_peer', sender_name: '王芳' },
+                  body: { content: JSON.stringify({ text: '增量消息 @_user_1' }) },
+                  mentions: [{ id: { open_id: 'ou_self' }, key: '@_user_1', name: '小李' }],
+                },
+              ]
+            : [];
+          if (scenario.newChatAt)
+            items.push({
+              message_id: scenario.newChatId ?? 'om_chat_new',
+              msg_type: 'text',
+              create_time: String(scenario.newChatAt),
+              thread_id: scenario.newChatThreadId,
+              sender: { id: 'ou_peer', sender_name: '王芳' },
+              body: { content: JSON.stringify({ text: scenario.newChatText ?? '普通新消息' }) },
+              ...(scenario.newChatMention
+                ? { mentions: [{ id: { open_id: 'ou_self' }, key: '@_user_1', name: '小李' }] }
+                : {}),
+            });
+          if (scenario.incrementalThreadIds)
+            for (const [i, threadId] of scenario.incrementalThreadIds.entries())
+              items.push({
+                message_id: 'om_incremental_root_' + i,
+                msg_type: 'text',
+                create_time: String((scenario.at ?? Date.now()) + i),
+                thread_id: threadId,
+                sender: { id: 'ou_peer', sender_name: '王芳' },
+                body: { content: JSON.stringify({ text: '增量话题根消息 ' + (i + 1) }) },
+              });
+          ok({ items, has_more: false });
+        }
+      } else {
+        const total = scenario.rootPages;
+        const index = params.page_token
+          ? Number(String(params.page_token).replace('root-page-', ''))
+          : 1;
+        if (!Number.isInteger(index) || index < 1 || index > total)
+          throw Error('unexpected root page token');
+        if (scenario.rootUnauthorized) fail('authentication', 'user_unauthorized');
+        if (scenario.rootUnavailable) fail('api', 'unavailable');
+        if (scenario.failRootAt === index) fail('api', 'unavailable');
+        if (index === total) {
+          const rootOld =
+            params.container_id === 'oc_group'
+              ? old
+              : {
+                  message_id: 'om_parent_' + params.container_id,
+                  msg_type: 'text',
+                  create_time: '1000',
+                  sender: { id: 'ou_peer', sender_name: '王芳' },
+                  body: old.body,
+                };
+          const second =
+            scenario.secondThread && params.container_id === 'oc_group'
+              ? {
+                  message_id: 'om_second_parent',
+                  msg_type: 'text',
+                  create_time: '1000',
+                  thread_id: 'omt_second',
+                  sender: { id: 'ou_peer', sender_name: '王芳' },
+                  body: { content: JSON.stringify({ text: '第二个旧话题' }) },
+                }
+              : undefined;
+          const locked = scenario.lockedThread
+            ? {
+                message_id: 'om_locked_parent',
+                msg_type: 'text',
+                create_time: '1000',
+                thread_id: 'omt_locked',
+                sender: { id: 'ou_peer', sender_name: '王芳' },
+                body: { content: JSON.stringify({ text: '锁定的旧话题' }) },
+              }
+            : undefined;
+          ok({
+            items: [rootOld, ...(second ? [second] : []), ...(locked ? [locked] : [])],
+            has_more: false,
+          });
+        } else
+          ok({
+            items: [
+              {
+                message_id: 'om_root_' + index,
+                msg_type: 'text',
+                create_time: String(1000 + (total - index) * 1000),
+                sender: { id: 'ou_peer', sender_name: '王芳' },
+                body: { content: JSON.stringify({ text: '历史根消息 ' + index }) },
+              },
+            ],
+            has_more: true,
+            page_token:
+              index === scenario.rootRepeatAt
+                ? (params.page_token ?? 'root-page-' + index)
+                : 'root-page-' + (index + 1),
+          });
+      }
+    } else {
+      const rows = [old];
+      if (scenario.at && !scenario.failPage)
+        rows.push(
+          {
+            message_id: 'om_system',
+            create_time: String(scenario.at),
+            msg_type: 'system',
+            body: { content: JSON.stringify({ template: '群设置已更新' }) },
+          },
+          {
+            message_id: 'om_merged',
+            create_time: String(scenario.at),
+            msg_type: 'merge_forward',
+            sender: { sender_type: 'app' },
+            body: { content: '[Merged forward]' },
+          },
+        );
+      ok({ items: rows, has_more: false });
+    }
+  } else if (scenario.rootPages) {
+    if (
+      scenario.threadUnavailable === params.container_id ||
+      scenario.unavailableThreads?.includes(params.container_id)
+    )
+      fail('api', 'unavailable');
+    if (scenario.threadInaccessible === params.container_id) {
+      if (scenario.threadInaccessibleAfter) {
+        const file = new URL('./counters.json', import.meta.url);
+        const counters = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+        const key = 'inaccessible:' + params.container_id;
+        counters[key] = (counters[key] ?? 0) + 1;
+        writeFileSync(file, JSON.stringify(counters));
+        if (counters[key] > scenario.threadInaccessibleAfter)
+          fail('authorization', 'permission_denied');
+      } else fail('authorization', 'permission_denied');
+    }
+    if (scenario.lockedThread && params.container_id === 'omt_locked')
+      fail('authorization', 'permission_denied');
+    if (params.container_id === 'omt_locked') {
+      ok({ items: [], has_more: false });
+    } else if (params.container_id === 'omt_topic' && scenario.threadLoop) {
+      const loop = scenario.threadLoop.map(String);
+      const current = params.page_token ? String(params.page_token) : undefined;
+      let nextToken;
+      if (!current) nextToken = loop[0];
+      else {
+        const position = loop.indexOf(current);
+        if (position < 0) throw Error('unexpected thread loop token');
+        nextToken = loop[(position + 1) % loop.length];
+      }
+      ok({ items: [], has_more: true, page_token: nextToken });
+    } else if (params.container_id === 'omt_second') {
+      ok({
+        items: scenario.at
+          ? [
+              {
+                message_id: 'om_second_reply',
+                msg_type: 'text',
+                create_time: String(scenario.at),
+                thread_id: 'omt_second',
+                parent_id: 'om_parent',
+                sender: { id: 'ou_peer', sender_name: '王芳' },
+                body: { content: JSON.stringify({ text: '第二话题回复 @_user_1' }) },
+                mentions: [{ id: { open_id: 'ou_self' }, key: '@_user_1', name: '小李' }],
+              },
+            ]
+          : [],
+        has_more: false,
+      });
+    } else if (scenario.manyRefs) {
+      const total = scenario.manyRefs;
+      ok({
+        items: scenario.at
+          ? Array.from({ length: total }, (_, i) => ({
+              message_id: 'om_many_' + (i + 1),
+              msg_type: 'text',
+              create_time: String(scenario.at + i + 1),
+              thread_id: 'omt_topic',
+              parent_id: 'om_ref_' + (i + 1),
+              sender: { id: 'ou_peer', sender_name: '王芳' },
+              body: { content: JSON.stringify({ text: '引用回复 ' + (i + 1) }) },
+              mentions: [{ id: { open_id: 'ou_self' }, name: '小李' }],
+            }))
+          : [],
+        has_more: false,
+      });
+    } else if (scenario.threadPages && scenario.threadPages > 1) {
+      const total = scenario.threadPages;
+      const repeated = params.page_token === 'thread-loop';
+      const index = repeated
+        ? (scenario.threadRepeatAt ?? 1)
+        : params.page_token
+          ? Number(String(params.page_token).replace('thread-page-', ''))
+          : 1;
+      if (!Number.isInteger(index) || index < 1 || index > total)
+        throw Error('unexpected thread page token');
+      if (scenario.failThreadPageAt === index) fail('api', 'unavailable');
+      const reply = {
+        ...old,
+        message_id: 'om_retry_' + index,
+        create_time: String(scenario.at + index),
+        parent_id: 'om_parent',
+        body: { content: JSON.stringify({ text: '重试第' + index + '页 @_user_1 同步' }) },
+        mentions: [{ id: { open_id: 'ou_self' }, key: '@_user_1', name: '小李' }],
+      };
+      if (scenario.threadRepeatAt === index)
+        ok({ items: [reply], has_more: true, page_token: 'thread-loop' });
+      else if (index === total) ok({ items: [reply], has_more: false });
+      else ok({ items: [reply], has_more: true, page_token: 'thread-page-' + (index + 1) });
+    } else {
+      ok({
+        items: scenario.at
+          ? [
+              {
+                ...old,
+                message_id: 'om_new',
+                create_time: String(scenario.at),
+                parent_id: 'om_parent',
+                body: {
+                  content: JSON.stringify({
+                    text: '@_user_10，改到周五 18:00，请 @_user_1 同步测试。',
+                  }),
+                },
+                mentions: [
+                  { id: { open_id: 'ou_self' }, key: '@_user_1', name: '小李' },
+                  { id: 'ou_peer', key: '@_user_10', name: '王芳' },
+                ],
+              },
+            ]
+          : [],
+        has_more: false,
+      });
+    }
   } else if (!scenario.at) ok({ items: [], has_more: false });
   else if (!params.page_token) {
     ok({
@@ -230,6 +506,19 @@ if (service === 'whoami') {
       has_more: false,
     });
   }
+} else if (/^\/open-apis\/im\/v1\/messages\/om_ref_\d+$/.test(path)) {
+  const ref = String(path.split('/').pop());
+  ok({
+    items: [
+      {
+        message_id: ref,
+        msg_type: 'text',
+        create_time: '1000',
+        sender: { id: 'ou_peer', sender_name: '王芳' },
+        body: { content: JSON.stringify({ text: '原消息 ' + ref.replace('om_ref_', '') }) },
+      },
+    ],
+  });
 } else if (path === '/open-apis/im/v1/messages/om_parent') {
   ok({
     items: [
