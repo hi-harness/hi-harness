@@ -20,6 +20,8 @@ pnpm dev
 
 On macOS, the desktop reloads the main or setup page if its WebKit process stops. If the reload fails or the process stops again within 30 seconds, choose **Reload Page**. The Runtime keeps running. If you open a result from the desktop pet during recovery, the app keeps the latest request even if the page stops again while opening a side chat or goal. Retrying opens the conversation without sending the message again.
 
+When testing a packaged Mac build, drag the app from the disk image into Applications before launching it. If another copy is using your data, choose **Switch to running app** to reopen its window. Recovery checks the storage folder that blocked this launch, including a custom folder. **Recover and retry** is available only for a verified leftover service whose app has exited. Recovery can interrupt unfinished tasks. If ownership cannot be verified, quit the other copy and retry or open the runtime log.
+
 To work on the service alone, use:
 
 ```sh

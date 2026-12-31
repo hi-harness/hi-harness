@@ -591,6 +591,19 @@ export function storageFileLockPath(filePath: string): string {
   return join(dirname(normalized), `.${basename(normalized)}.storage.lock`);
 }
 
+/** Only actual SQLite contention on the data-root lock identifies a recoverable
+ * location. Keep local paths out of error text and enumerable log fields. */
+export class StorageRootBusyError extends Error {
+  readonly #root: string;
+  constructor(root: string, cause: unknown) {
+    super('storage_in_use', { cause });
+    this.#root = root;
+  }
+  get dataRoot(): string {
+    return this.#root;
+  }
+}
+
 async function acquireExclusiveLockFile(
   lockDir: string,
   lockFileName: string,
@@ -600,9 +613,10 @@ async function acquireExclusiveLockFile(
   await mkdir(canonicalDir, { recursive: true, mode: 0o700 });
 
   const lockPath = join(canonicalDir, safeFileName);
-  const releaseKernelLock = await acquireKernelExclusiveLock(
-    lockPath,
-    (cause) => new Error('storage_in_use', cause ? { cause } : undefined),
+  const releaseKernelLock = await acquireKernelExclusiveLock(lockPath, (cause) =>
+    cause && safeFileName === STORAGE_PROCESS_LOCK_FILENAME
+      ? new StorageRootBusyError(canonicalDir, cause)
+      : new Error('storage_in_use', cause ? { cause } : undefined),
   );
 
   const token = randomUUID();

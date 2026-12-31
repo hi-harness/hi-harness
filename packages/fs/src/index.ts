@@ -43,6 +43,7 @@ export {
   acquireDirectoryMigrationLock,
   acquireStorageFileLock,
   acquireStorageProcessLock,
+  StorageRootBusyError,
   retainPrivateSnapshot,
   expirePrivateSnapshot,
   ensurePrivateDirectory,

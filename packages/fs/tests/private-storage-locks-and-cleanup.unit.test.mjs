@@ -6,6 +6,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   stat,
   symlink,
@@ -17,6 +18,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 import {
   STORAGE_PROCESS_LOCK_FILENAME,
+  StorageRootBusyError,
   acquireDirectoryMigrationLock,
   acquireStorageFileLock,
   acquireStorageProcessLock,
@@ -231,6 +233,36 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
       assert.equal(removed, true);
       assert.equal(await pathExists(orphanedStaged), false);
       assert.equal(await pathExists(path.join(unrelatedStaged, 'other.sqlite')), true);
+    });
+  });
+
+  it('only actual SQLite contention exposes the canonical data root, never in logs', async () => {
+    await withTempDir(async (root) => {
+      const storage = path.join(root, 'custom');
+      await mkdir(storage);
+      const canonical = await realpath(storage);
+      const lock = new DatabaseSync(path.join(storage, STORAGE_PROCESS_LOCK_FILENAME + '.sqlite'));
+      try {
+        lock.exec('BEGIN EXCLUSIVE');
+        await assert.rejects(acquireStorageProcessLock(storage), (error) => {
+          assert.ok(error instanceof StorageRootBusyError);
+          assert.equal(error.dataRoot, canonical);
+          assert.equal(error.message, 'storage_in_use');
+          assert.ok(!JSON.stringify(error).includes(canonical));
+          return true;
+        });
+      } finally {
+        lock.close();
+      }
+      const release = await acquireStorageProcessLock(storage);
+      try {
+        await assert.rejects(
+          acquireStorageProcessLock(storage),
+          (error) => error.message === 'storage_in_use' && !(error instanceof StorageRootBusyError),
+        );
+      } finally {
+        await release();
+      }
     });
   });
 
