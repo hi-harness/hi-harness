@@ -54,6 +54,7 @@ test('connection discovery shows GitHub logins or a generic account label', asyn
     },
     ca_slack: { toolkit: 'slack', alias: 'Team workspace', label: 'Team workspace' },
   };
+  let offline = false;
   const profileRequests = [];
   const triggerRequests = [];
   t.mock.method(globalThis, 'fetch', async (input, options) => {
@@ -68,6 +69,7 @@ test('connection discovery shows GitHub logins or a generic account label', asyn
     }
     if (path.startsWith('/api/v3.1/connected_accounts/')) {
       const id = path.split('/').at(-1);
+      if (offline && id === 'ca_work') return Response.json({}, { status: 503 });
       const { toolkit, alias } = accounts[id];
       return Response.json({
         id,
@@ -102,17 +104,20 @@ test('connection discovery shows GitHub logins or a generic account label', asyn
   });
 
   const deployment = await channelPlugin.configure({}, { dataDirectory: root });
-  const host = createChannelHost({ storage, channels: [], deployments: [deployment] });
+  const makeHost = () => createChannelHost({ storage, channels: [], deployments: [deployment] });
+  let host = makeHost();
   t.after(async () => {
     await host.close();
     await storage.close();
     await rm(root, { recursive: true, force: true });
   });
 
+  let workId;
   const expectedLabels = {};
   const expectedRequests = [];
   for (const [account, { toolkit, label }] of Object.entries(accounts)) {
     const { connectionId } = await host.add(context, 'composio', toolkit);
+    if (account === 'ca_work') workId = connectionId;
     await writePrivateTextFile(
       join(directory, 'accounts', connectionId + '.json'),
       JSON.stringify({ project: 'project', account }),
@@ -144,4 +149,24 @@ test('connection discovery shows GitHub logins or a generic account label', asyn
   );
   assert.deepEqual(profileRequests, expectedRequests);
   assert.deepEqual(triggerRequests, Object.keys(accounts));
+
+  await t.test(
+    'a saved GitHub binding survives an unavailable startup and recovers on restart',
+    async () => {
+      const restart = async () => {
+        await host.close();
+        host = makeHost();
+        await host.restore(context);
+        return (await host.list(context)).find((row) => row.connectionId === workId);
+      };
+      offline = true;
+      const failed = await restart();
+      assert.equal(failed.state, 'disconnected');
+      assert.equal(failed.lastError, 'unavailable');
+      offline = false;
+      const recovered = await restart();
+      assert.equal(recovered.state, 'connected');
+      assert.equal(recovered.lastError, undefined);
+    },
+  );
 });

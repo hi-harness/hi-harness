@@ -186,6 +186,10 @@ export const channelPlugin: ChannelPluginFactory = {
         return {
           connectionId,
           prepareConnection: access.prepareConnection,
+          async hasSavedAccount() {
+            const project = await readProject(directory);
+            return !!project && !!(await account(project.id));
+          },
           authorization: {
             async choices() {
               const bound = await readProject(directory);
