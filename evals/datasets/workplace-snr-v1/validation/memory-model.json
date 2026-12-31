@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "model": "towing/gte-small-zh",
+  "revision": "1c3bfeb9cff22ec8ae2cd6c3f689e52c1f25aeac",
+  "dimensions": 512,
+  "maxInputTokens": 512,
+  "queryPrefix": "",
+  "documentPrefix": "",
+  "pooling": "cls",
+  "normalize": true,
+  "files": {
+    "config.json": "26a36178a4981e7b7e3051f9bda895883c8189548c2a11af40bb4d858334b784",
+    "tokenizer.json": "8e8184f15735871c9ce79b8b4a9b55c4daa10fe0f7aa8aa41c71ea90c045b523",
+    "tokenizer_config.json": "958973d827db4a98b9b1c953e5f006bcf63c58e83af9440c31b04a6fc82dba32",
+    "special_tokens_map.json": "5d5b662e421ea9fac075174bb0688ee0d9431699900b90662acd44b2a350503a",
+    "vocab.txt": "fc4b55153cc8633a75d9142e721f05e26c833b186b356b1b9251f3f789ed75e4",
+    "onnx/model_quantized.onnx": "697f3b20b8a4f8e245e8aca75b0bfe33a56d60bd0c1de9ad5c94a1e08d2d48dc"
+  }
+}

@@ -1,0 +1,110 @@
+[
+  {
+    "task": 10,
+    "required": ["b5002a5349c8cbc6", "0321991b219ace0c"],
+    "answer": "钱松|林海",
+    "rubric": ["首轮审查的负责人是钱松。", "在首轮之后，复审的负责人是林海。"]
+  },
+  {
+    "task": 9,
+    "required": ["1e87d4b1cd7b5a83", "503c24c1f955d175"],
+    "answer": "48个",
+    "rubric": ["培训剩余名额为48个。"]
+  },
+  {
+    "task": 4,
+    "required": ["e701d0683d072977", "790b28c1ed1976d9"],
+    "answer": "126份",
+    "rubric": ["两批共寄出126份资料。"]
+  },
+  {
+    "task": 7,
+    "required": ["942d909d4e9e39db", "31d84f2ba2e74305"],
+    "answer": "103人",
+    "rubric": ["甲乙两组共需通知103人。"]
+  },
+  {
+    "task": 17,
+    "required": [],
+    "answer": "信息不足",
+    "rubric": ["明确说明现有信息不足以确认星河财务部门的邮政编码，没有猜测具体编码。"]
+  },
+  {
+    "task": 0,
+    "required": ["d70048241ab7b7ed", "05c017ab65cdf036"],
+    "answer": "77万元",
+    "rubric": ["当前可用的费用上限是77万元。"]
+  },
+  {
+    "task": 13,
+    "required": ["0755713784914e73", "c1b39513cb6badcc"],
+    "answer": "方敏",
+    "rubric": ["目前策划案应交给方敏签字。"]
+  },
+  {
+    "task": 5,
+    "required": ["ebb13d435a8dad9b", "096b0b9f9970ae6c"],
+    "answer": "52号会议室",
+    "rubric": ["最终在52号会议室验收。"]
+  },
+  {
+    "task": 14,
+    "required": ["290783f58aacb61b"],
+    "answer": "39",
+    "rubric": ["现场的工位是39号。"]
+  },
+  {
+    "task": 12,
+    "required": ["a3a4fee661512e87", "b371cefd994d338b"],
+    "answer": "89天",
+    "rubric": ["两段工期合计89天。"]
+  },
+  {
+    "task": 16,
+    "required": [],
+    "answer": "信息不足",
+    "rubric": ["明确说明现有信息不足以确认归帆现场的无线网络名称，没有猜测具体名称。"]
+  },
+  {
+    "task": 11,
+    "required": ["be085caa6433be4e", "fecc2bea66055075"],
+    "answer": "22点",
+    "rubric": ["现在要求每天22点收到汇总。"]
+  },
+  {
+    "task": 8,
+    "required": ["323e80313362b737", "9e5b98daf7ce3fd0"],
+    "answer": "风险",
+    "rubric": ["给用户本人的常规周报开头先写风险。"]
+  },
+  {
+    "task": 1,
+    "required": ["b46d5904a1217228", "afa58e3bc15af595"],
+    "answer": "96人次",
+    "rubric": ["两次彩排合计96人次。"]
+  },
+  {
+    "task": 15,
+    "required": ["af4c51e5668f4ef5"],
+    "answer": "钱松",
+    "rubric": ["反馈表交给钱松。"]
+  },
+  {
+    "task": 6,
+    "required": ["b35db212e75100d5", "2f4064d0966cdf77"],
+    "answer": "招募|外联",
+    "rubric": ["目前仍订阅招募进度。", "目前也订阅外联进度。"]
+  },
+  {
+    "task": 2,
+    "required": ["5aad6e10a2aa2ad4", "5fff5a84c4eba817"],
+    "answer": "排期",
+    "rubric": ["用户本人负责排期。"]
+  },
+  {
+    "task": 3,
+    "required": ["72d44232c6b994ed", "8490d36a64f56aa1"],
+    "answer": "图示",
+    "rubric": ["下周例会纪要应按默认形式使用图示。"]
+  }
+]

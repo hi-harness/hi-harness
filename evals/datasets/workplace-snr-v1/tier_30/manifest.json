@@ -1,0 +1,14 @@
+{
+  "tier": "tier_30",
+  "total_turns": 30,
+  "core_turns": 30,
+  "background_turns": 0,
+  "signal_ratio": 1.0,
+  "probe_count": 18,
+  "checkpoints": {
+    "30": {
+      "total_turns": 30,
+      "probes_active": 18
+    }
+  }
+}
