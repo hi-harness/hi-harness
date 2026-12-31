@@ -1,5 +1,11 @@
 # @hi-harness/client-sdk
 
+`hh` 是独立的 Node.js 命令行入口。用 `hh status` 查看当前账号、Agent 和主聊选择，用 `hh setup` 做交互配置，或在运行中通过 `runtime`、`model`、`connection`、`event`、`goal`、`task` 和 `chat` 操作同一服务。完整参数见 `hh --help`，示例见[从源码运行](../../docs/zh/developers/source-dev.md)。
+
+`hh chat send` 默认最多等待 300 秒。标准输入、标准输出和标准错误都连接终端时，助手消息以文本写入标准输出，工具调用状态和用时写入标准错误。加上 `--json` 或任一路未连接终端时，只输出一份 JSON 结果。用 `--wait-seconds 0` 可在提交后立即取得 JSON 回执。
+
+客户端超时后，服务端继续执行。用 `hh chat history` 按回执核对消息和运行编号，用 `hh chat run RUN_ID` 查看工具调用结果。两者默认查询主聊，支持 `--goal ID` 和 `--conversation ID`。
+
 `hh plugin create @example/hello-harness` 在当前目录新建 `hello-harness/`。也可省略 npm 作用域。目录名和插件 ID 相同，支持小写字母开头、最多 64 位的小写字母、数字和连字符。路径已存在时拒绝写入。生成的扩展包含可配置的问候语、双语设置页和测试，无需安装依赖或连接 Runtime。
 
 ```sh
@@ -26,6 +32,8 @@ hh plugin validate example-hello-harness-0.1.0.tgz
 浏览器通过 `get(id, limit, { paged: true })` 与 `watch(..., { paged: true })` 按窗口读取会话。旧页沿用服务端返回的消息序号或原生游标。混合旁聊也可通过 `source: "conversation" | "native"` 单独读取会话记录或原生助手回复。只展示聊天的客户端可设置 `includeEvents: false`，此时初次读取及订阅刷新的 `events` 均返回空数组。
 
 `createChatClient(...).pets()` 读取版本化的可用 Pet 目录；应用本机选择属于桌面原生桥，不是账号 API。
+
+`respondApproval(conversationId, approvalId, decision, runId?)` 可传入用户看到的运行 ID。若当前运行已改变，服务会拒绝过期审批。省略最后一项时保持原有请求格式。
 
 `respondUserInput(conversationId,runId,requestId,answers)` 回答或跳过原生提问，返回 ChatSnapshot；不发送普通聊天、不自动重试。交付状态以 userInputReply.receipt 为准。
 

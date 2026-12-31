@@ -14,6 +14,8 @@ export interface RuntimeProfile {
   profileId: string;
   kind: RuntimeKind;
   hostId: string;
+  /** This profile resolves its executable through the host's CLI discovery. */
+  usesHostInstallation?: boolean;
   /** Set to false when the native protocol has no hi harness tool bridge. */
   hostTools?: boolean;
 

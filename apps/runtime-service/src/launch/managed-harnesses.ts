@@ -214,6 +214,7 @@ export function createManagedHarnesses(
     const common = {
       profileId: id,
       hostId: 'local',
+      usesHostInstallation: true,
       scope: harness.scope,
       waitUntilReady: () => pendingStarts.get(id)?.promise ?? starting.get(id) ?? Promise.resolve(),
       isStarting: () => pendingStarts.has(id) || starting.has(id),

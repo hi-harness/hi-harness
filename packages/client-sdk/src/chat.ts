@@ -927,7 +927,10 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
           '/logos/' +
           encodeURIComponent(key),
       ),
-    addChannel: (application: ChannelApplication, identity?: ChannelIdentity) =>
+    addChannel: (
+      application: ChannelApplication | Pick<ChannelApplication, 'pluginId' | 'applicationId'>,
+      identity?: ChannelIdentity,
+    ) =>
       request<ChannelConnection>('/v1/connections', 'POST', {
         pluginId: application.pluginId,
         applicationId: application.applicationId,
@@ -1026,8 +1029,14 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       id: string,
       approvalId: string,
       decision: 'allow' | 'deny' | 'allow-always',
+      runId?: string,
     ) => {
-      await request(path(id) + '/approvals', 'POST', { approvalId, decision });
+      // A native executor may reuse approval IDs on a subsequent run.
+      await request(path(id) + '/approvals', 'POST', {
+        approvalId,
+        decision,
+        ...(runId !== undefined && { runId }),
+      });
     },
     event: (id: string) =>
       request<import('@hi-harness/contracts').EventRecord>('/v1/events/' + encodeURIComponent(id)),

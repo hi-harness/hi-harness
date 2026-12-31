@@ -3,22 +3,29 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import {
   pluginInstallOptions,
-  pluginUninstallCommand,
   pluginUninstallOptions,
-  pluginUpdateCommand,
   pluginUpdateOptions,
   type AccountLoginResult,
   type DirectAccessSettingsUpdate,
   type PluginView,
   type RecallMode,
 } from '@hi-harness/contracts';
-import { createChatClient } from './chat.js';
+import { clients, count, required, stringOption } from './cli/common.js';
+import { chatHistory, chatPending, chatRun } from './cli/chat.js';
+import { defaultChatWaitSeconds, send } from './cli/chat-send.js';
+import { connectionCommand, connectionUsage } from './cli/connections.js';
+import { runtimeCommand, runtimeUsage } from './cli/runtime.js';
+import { planningCommand, planningUsage } from './cli/planning.js';
+import { status } from './cli/status.js';
 import { createGatewayClient, GatewayClientError } from './client.js';
 import { createDeviceClient } from './device.js';
-import { createMemoryClient } from './memory.js';
 
 const uninstallUsage = 'hh uninstall <target> [--id|--package] [--purge]';
 const usage = `Usage
+  hh status                                                Show current identity, main runtime and work counts
+${runtimeUsage}
+${planningUsage}
+${connectionUsage}
   hh plugin create <name>                                  Create a new local extension project (name or @scope/name)
   hh plugin list                                           List plugins for the selected assistant
   hh plugin info <id>                                      Inspect a plugin by manifest ID
@@ -31,7 +38,12 @@ const usage = `Usage
                                                             Keep plugin-owned local data unless --purge is set
   hh memory generate --profile ID --text TEXT [--request-id ID] [--wait-seconds SECONDS]
   hh memory recall --query TEXT [--mode hybrid|keyword|vector|graph] [--top-k COUNT]
-  hh chat send --text TEXT [--profile ID | --conversation ID] [--request-id ID] [--wait-seconds SECONDS]
+  hh chat send --text TEXT [--json] [--profile ID | --conversation ID | --goal ID] [--request-id ID] [--wait-seconds SECONDS]
+      Terminal progress and text reply by default. Pipes and --json return one JSON result.
+      Waits up to ${defaultChatWaitSeconds} seconds by default. Use --wait-seconds 0 for an immediate JSON receipt.
+  hh chat history [--conversation ID | --goal ID] [--limit N] [--before SEQ]
+  hh chat run RUN_ID [--conversation ID | --goal ID]
+  hh chat pending [--conversation ID | --goal ID] [--respond]
   hh account register --username EMAIL --password-stdin [--transfer-guest]
   hh account login --username EMAIL --password-stdin
   hh device status
@@ -44,19 +56,8 @@ const usage = `Usage
 
 Set HH_URL and HH_API_TOKEN to connect. Set HH_AGENT_ID to select an Agent.
 For multi-device commands, set HH_ACCOUNT_TOKEN for the formal account session and HH_API_TOKEN for the host credential.
-Commands print JSON. Set --wait-seconds 0 to return after message acceptance.`;
-
-function required(value: string | undefined, name: string): string {
-  if (!value?.trim()) throw new Error(name + ' is required');
-  return value;
-}
-
-function count(value: string, name: string, min: number, max: number): number {
-  const number = Number(value);
-  if (!/^\d+$/.test(value) || !Number.isSafeInteger(number) || number < min || number > max)
-    throw new Error(name + ' must be an integer between ' + min + ' and ' + max);
-  return number;
-}
+Other commands print JSON. Set --wait-seconds 0 to return after message acceptance.
+Use chat history to match your request and chat run for tool results. chat pending shows the latest run only.`;
 
 async function poll<T>(
   deadline: number,
@@ -70,20 +71,6 @@ async function poll<T>(
   }
 }
 
-function clients() {
-  const gateway = createGatewayClient({
-    baseUrl: required(process.env.HH_URL, 'HH_URL'),
-    token: required(process.env.HH_API_TOKEN, 'HH_API_TOKEN'),
-    ...(process.env.HH_AGENT_ID ? { agentId: process.env.HH_AGENT_ID } : {}),
-  });
-  const transport = {
-    request: (path: string, method: 'GET' | 'POST' = 'GET', body?: unknown) =>
-      gateway.request(method, path, body),
-  };
-  return { chat: createChatClient(transport), memory: createMemoryClient(transport) };
-}
-
-const stringOption = { type: 'string' } as const;
 const sourceOptions = {
   text: stringOption,
   'request-id': stringOption,
@@ -142,85 +129,6 @@ async function recall(args: string[]) {
   const mode = recallMode(values.mode ?? 'hybrid');
   const topK = values['top-k'] === undefined ? undefined : count(values['top-k'], '--top-k', 1, 50);
   return clients().memory.recall({ query, mode, ...(topK === undefined ? {} : { topK }) });
-}
-
-async function send(args: string[]) {
-  const { values } = parseArgs({
-    args,
-    options: { ...sourceOptions, profile: stringOption, conversation: stringOption },
-  });
-  if (values.profile !== undefined && values.conversation !== undefined)
-    throw new Error('Use either --profile or --conversation');
-  const text = required(values.text, '--text');
-  const requestId = required(values['request-id'] ?? randomUUID(), '--request-id');
-  const waitSeconds = count(values['wait-seconds'] ?? '120', '--wait-seconds', 0, 3600);
-  const { chat } = clients();
-
-  const conversationId =
-    values.conversation !== undefined
-      ? required(values.conversation, '--conversation')
-      : values.profile === undefined
-        ? (await chat.mainConversation()).conversationId
-        : (await chat.main(required(values.profile, '--profile'))).conversationId;
-  const update = pluginUpdateCommand(text);
-  const uninstall = pluginUninstallCommand(text);
-  if (update || uninstall || pluginInstallOptions(text)) {
-    const result = update
-      ? await chat.updatePluginsFromChat(conversationId, text, requestId)
-      : uninstall
-        ? await chat.uninstallPluginFromChat(conversationId, text, requestId)
-        : await chat.installPluginFromChat(conversationId, text, requestId);
-    const message = result.messages.find((item) => item.clientMessageId === requestId);
-    return { status: 'accepted', conversationId, requestId, messageId: message?.id };
-  }
-  const accepted = await chat.send(conversationId, text, requestId);
-  const message = accepted.messages.find(
-    (item) => item.role === 'user' && item.clientMessageId === requestId,
-  );
-  const receipt = { conversationId, requestId, messageId: message?.id };
-  if (!waitSeconds) return { status: 'accepted', ...receipt };
-  if (!message) return { status: 'source_unconfirmed', ...receipt };
-
-  const deadline = Date.now() + waitSeconds * 1000;
-  let snapshot = accepted;
-  const run = await poll(deadline, async () => {
-    const active = snapshot.runs
-      ?.filter(({ trigger }) => trigger.kind === 'human' && trigger.messageId === message.id)
-      .at(-1);
-    if (active && active.status !== 'starting' && active.status !== 'running') return active;
-    if (active && snapshot.userInputRequests?.some(({ runId }) => runId === active.runId))
-      return { ...active, status: 'awaiting_input' as const };
-    snapshot = await chat.get(conversationId);
-  });
-  if (!run) return { status: 'timed_out', ...receipt };
-  const runReceipt = { ...receipt, runId: run.runId };
-  if (run.status === 'awaiting_input') return { status: run.status, ...runReceipt };
-
-  const detail = await chat.run(conversationId, run.runId);
-  const reply =
-    snapshot.messages
-      .filter(
-        (item) =>
-          item.role === 'assistant' &&
-          !item.userInputRequest &&
-          (item.runId === run.runId ||
-            (item.source?.kind === 'speak' && item.source.runId === run.runId)),
-      )
-      .map((item) => item.text)
-      .filter(Boolean)
-      .join('\n') ||
-    detail.messages
-      .filter((item) => item.role === 'assistant' && item.phase !== 'commentary')
-      .flatMap(({ content }) =>
-        content.flatMap((part) => (part.type === 'text' ? [part.text] : [])),
-      )
-      .join('\n');
-  return {
-    status: detail.status,
-    ...runReceipt,
-    ...(detail.failureReason ? { failureReason: detail.failureReason } : {}),
-    reply,
-  };
 }
 
 async function readPasswordFromStdin(): Promise<string> {
@@ -456,6 +364,28 @@ async function main([group, command, ...args]: string[]) {
     console.log(usage);
     return;
   }
+  if (group === 'status') {
+    if (command !== undefined) throw new Error('Usage: hh status');
+    console.log(JSON.stringify(await status()));
+    return;
+  }
+  if (group === 'runtime' || group === 'model' || group === 'setup') {
+    console.log(JSON.stringify(await runtimeCommand(group, command, args)));
+    return;
+  }
+  if (group === 'connection' || group === 'event') {
+    console.log(JSON.stringify(await connectionCommand(group, command, args)));
+    return;
+  }
+  if (group === 'goal' || group === 'task') {
+    console.log(JSON.stringify(await planningCommand(group, command, args)));
+    return;
+  }
+  if (group === 'chat' && (command === 'pending' || command === 'history' || command === 'run')) {
+    const read = { pending: chatPending, history: chatHistory, run: chatRun };
+    console.log(JSON.stringify(await read[command](args)));
+    return;
+  }
   if (group === 'account') {
     if (command === 'register') {
       console.log(JSON.stringify(await accountRegister(args)));
@@ -506,16 +436,25 @@ async function main([group, command, ...args]: string[]) {
     console.log(JSON.stringify(await recall(args)));
     return;
   }
-  let result;
-  if (group === 'memory' && command === 'generate') result = await generate(args);
-  else if (group === 'chat' && command === 'send') result = await send(args);
-  else throw new Error('Unknown command. Run hh --help for usage.');
-
-  console.log(JSON.stringify(result));
-  if (!['accepted', 'generated', 'succeeded'].includes(result.status)) process.exitCode = 1;
+  if (group === 'memory' && command === 'generate') {
+    const result = await generate(args);
+    console.log(JSON.stringify(result));
+    if (!['accepted', 'generated'].includes(result.status)) process.exitCode = 1;
+    return;
+  }
+  if (group === 'chat' && command === 'send') {
+    const { result, progress } = await send(args);
+    if (progress) progress.finish(result);
+    else console.log(JSON.stringify(result));
+    if (!['accepted', 'succeeded'].includes(result.status)) process.exitCode = 1;
+    return;
+  }
+  throw new Error('Unknown command. Run hh --help for usage.');
 }
 
 void main(process.argv.slice(2)).catch((error: unknown) => {
+  if (error instanceof GatewayClientError && error.code === 'model_switch_busy')
+    console.error('Runtime busy. Check hh chat pending or wait for the current turn to finish.');
   const message =
     error instanceof GatewayClientError
       ? `${['install', 'update', 'uninstall'].includes(process.argv[2] ?? '') ? error.message + ' ' : ''}Gateway request failed (${error.status} ${error.code})${error.requestId ? ' request ' + error.requestId : ''}`

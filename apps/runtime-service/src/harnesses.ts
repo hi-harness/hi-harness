@@ -79,6 +79,23 @@ function configureRuntimeProfile(
     configured.kind === 'opencode' && configured.options.transport === 'acp'
       ? configured.options
       : undefined;
+  // Use the same executable selection for the public profile and the actual launch.
+  const cli =
+    configured.kind === 'opencode'
+      ? openCodeAcp
+      : configured.kind === 'openclaw' || configured.kind === 'registered'
+        ? undefined
+        : configured.options;
+  const installations =
+    cli &&
+    (!cli.command ||
+      cli.command === configured.kind ||
+      (configured.kind === 'antigravity' && cli.command === 'agy') ||
+      (configured.kind === 'claude-code' && cli.command === 'claude') ||
+      (configured.kind === 'qwen-code' && cli.command === 'qwen') ||
+      (configured.kind === 'trae' && cli.command === 'traecli'))
+      ? options.harnessInstallations
+      : undefined;
   function piSessionDir(context: import('@hi-harness/contracts').RequestContext) {
     if (configured.kind !== 'pi' || !configured.historyDirectory)
       throw new Error('pi_history_directory_required');
@@ -119,20 +136,6 @@ function configureRuntimeProfile(
     cliVersion?: string;
     cliSource?: string;
   }> {
-    const commandAlias =
-      kind === 'antigravity'
-        ? 'agy'
-        : kind === 'claude-code'
-          ? 'claude'
-          : kind === 'qwen-code'
-            ? 'qwen'
-            : kind === 'trae'
-              ? 'traecli'
-              : kind;
-    const installations =
-      native.command && native.command !== kind && native.command !== commandAlias
-        ? undefined
-        : options.harnessInstallations;
     const googleCli = kind === 'gemini' || kind === 'antigravity';
     const [baseEnv, selected, savedGeminiKey] = await Promise.all([
       localHarnessEnvironment(kind === 'workbuddy' ? workBuddyEnvironment(native.env) : native.env),
@@ -191,25 +194,8 @@ function configureRuntimeProfile(
       configured.kind === 'workbuddy' ||
       configured.kind === 'kimi' ||
       (!!geminiRoot && (configured.kind === 'antigravity' || configured.kind === 'gemini')),
-    managedEntry:
-      !!options.harnessInstallations &&
-      (openCodeAcp
-        ? !openCodeAcp.command || openCodeAcp.command === 'opencode'
-        : (configured.kind === 'codex' ||
-            configured.kind === 'antigravity' ||
-            configured.kind === 'gemini' ||
-            configured.kind === 'workbuddy' ||
-            configured.kind === 'qwen-code' ||
-            configured.kind === 'trae' ||
-            configured.kind === 'claude-code' ||
-            configured.kind === 'dsh' ||
-            configured.kind === 'kimi') &&
-          (!configured.options.command ||
-            configured.options.command === configured.kind ||
-            (configured.kind === 'antigravity' && configured.options.command === 'agy') ||
-            (configured.kind === 'claude-code' && configured.options.command === 'claude') ||
-            (configured.kind === 'qwen-code' && configured.options.command === 'qwen') ||
-            (configured.kind === 'trae' && configured.options.command === 'traecli'))),
+    usesHostInstallation: base.usesHostInstallation || !!installations,
+    managedEntry: !!installations && configured.kind !== 'pi',
     ...((configured.kind === 'dsh' ||
       configured.kind === 'gemini' ||
       configured.kind === 'qwen-code' ||

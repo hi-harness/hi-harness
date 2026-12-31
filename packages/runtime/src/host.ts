@@ -146,6 +146,7 @@ export function createRuntimeHost(
     hostId: p.hostId,
     kind: p.kind,
     modelProtocols: p.modelProtocols ?? [],
+    ...(p.usesHostInstallation !== undefined && { usesHostInstallation: p.usesHostInstallation }),
     ...(p.useConversationTranscript && { useConversationTranscript: true }),
     ...(p.hostTools === false ? { hostTools: false } : {}),
     ...(p.deferSessionCreation && { deferSessionCreation: true }),

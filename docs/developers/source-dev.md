@@ -212,6 +212,98 @@ On macOS, the Runtime Service appends absolute tool directories from its user’
 
 With the Runtime Service running, set `HH_URL` to its HTTP(S) URL and `HH_API_TOKEN` to an account token. Set `HH_AGENT_ID` to select an Agent. Run `./hh` from the Runtime product directory on macOS or `hh.cmd` on Windows. From the repository root, run `pnpm exec tsc --build packages/client-sdk` once and use `pnpm hh` in place of `./hh`.
 
+### Choose a runtime and send a message
+
+For the default local development service, start `pnpm runtime:dev` in one terminal. Run the following in a second terminal at the repository root. Set the client token only in this second terminal. Use your own URL and account token for a custom service.
+
+```sh
+pnpm exec tsc --build packages/client-sdk
+export HH_URL=http://127.0.0.1:4317
+HH_API_TOKEN="$(cat .data/gateway-token)"
+export HH_API_TOKEN
+pnpm --silent hh status
+pnpm --silent hh runtime list
+pnpm --silent hh setup
+pnpm --silent hh chat send --text "Hello"
+```
+
+`setup` is optional. It uses the same service operations as the individual commands. For a signed-in runtime, find its `profileId` in `runtime list`, inspect `runtime models PROFILE_ID`, then run `runtime use PROFILE_ID --model MODEL_ID`. For managed OpenCode or OpenClaw, use the profile ID returned by `runtime connect opencode` or `runtime connect openclaw`.
+
+An external endpoint or a profile with its own executable can work even when the service host has no matching managed installation. Select the profile in `setup` to check it directly. For WorkBuddy, `runtime install workbuddy` checks for the latest release even if an earlier version is installed.
+
+The remaining examples use the Runtime product's `./hh` and `jq`. To use a Responses model with the default Pi profile, set `BASE_URL`, `MODEL_ID` and `KEY_FILE` to your endpoint, upstream model ID and private single-line key file. If the configuration already exists, take its ID from `./hh model list` and skip creation.
+
+```sh
+./hh runtime install pi
+CFG=$(./hh model add --name Release --protocol responses \
+  --base-url "$BASE_URL" --model "$MODEL_ID" --api-key-stdin < "$KEY_FILE" | jq -er '.id')
+./hh runtime models pi
+./hh runtime use pi --configuration "$CFG"
+./hh status
+```
+
+`runtime use` updates main chat and goals that inherit its selection. After `model edit`, select the configuration again to use the new revision. If the runtime is busy, check `./hh chat pending` or wait for the turn to finish. Add `--respond` in a terminal to answer a question or review a tool approval.
+
+For a local single-account service, use the `url` and `token` fields in the service data directory’s `desktop-connection.json` for `HH_URL` and `HH_API_TOKEN`. Keep that file private. If the port changes after a restart, read the address again. Check the service process’s PATH if an installed executable such as `agy` is missing. The installation list can show `unchecked` until you check a profile. Use `runtime models PROFILE_ID` to see native models. The `model list` command lists custom configurations only.
+
+### Check a reply and its tool calls
+
+In an interactive terminal, `chat send` shows the assistant’s interim replies and the name and status of each tool call in the current run. Assistant messages go to standard output as plain text. Tool status and elapsed time go to standard error. The command waits up to 300 seconds by default. Use `--wait-seconds 600` to wait up to ten minutes, or `--wait-seconds 0` to get a JSON receipt immediately after submission.
+
+For scripts, add `--json` to get a single JSON result without progress messages. The command automatically uses this format if any of the three standard streams is disconnected from the terminal, for example when piping output to `jq`.
+
+For main and goal chats, `reply` contains the visible messages from this run in order, separated by newlines. A run can succeed before a reply reaches the conversation. If `reply` is empty, check `chat history` before sending again.
+
+```sh
+RUN_ID=$(./hh chat send --json --text "Reply with just Ready." | jq -er '.runId') &&
+  ./hh chat run "$RUN_ID"
+./hh chat history --limit 20
+```
+
+If the receipt has no `runId` yet, find the message in `chat history` and use the matching run ID. To read an older page, pass its `nextBefore` value to `history --before`. A page can contain only internal records and still have an earlier page. Add `--goal "$G"` or `--conversation "$C"` to both queries for other conversations.
+
+A successful run can contain failed tool calls. Check the steps and the saved result. When a message joins an existing run, `steering.receipt.status` describes delivery and `runStatus` describes that run. An accepted addition does not confirm execution of the new request.
+
+The service continues working after a client timeout. If the command times out or delivery is uncertain, match the request or message ID in history before retrying. `chat pending` shows the latest run, which can have a different trigger.
+
+### Track a goal and your tasks
+
+In [Track your first goal](../guides/first-goal.md), ask in main chat with `./hh chat send --text "Track Friday’s release. Create a goal named Friday release and add a task to verify the installer checksum."` Find its ID with `./hh goal list`. Check the task with `./hh task list --goal "$G"`. Take `GOAL_RUN_ID` from `./hh chat history --goal "$G"` and inspect the creation steps with `./hh chat run "$GOAL_RUN_ID" --goal "$G"`. Ask for an update in the goal chat, then check `./hh goal progress "$G"`.
+
+`goal progress` includes updates linked to tasks and read-only legacy entries. Use `--scope goal_only` for goal-wide updates only. Keep the same scope when passing a cursor.
+
+For a separate exercise, create the records explicitly. Skip the creation commands if you already asked the assistant to create these records.
+
+```sh
+G=$(./hh goal create --title "Friday release" --description "Track release readiness" | jq -er '.goalId')
+T=$(./hh task add --goal "$G" --worker human --title "Verify checksum" \
+  --description "Compare the installer with the release manifest" | jq -er '.taskId')
+./hh task list
+./hh task list --view all
+./hh task list --goal "$G"
+./hh chat send --goal "$G" --text "Post a progress update that the checksum still needs review."
+./hh goal progress "$G"
+./hh task show "$T"
+```
+
+`task list` defaults to **Needs me**. After checking the installer, run `./hh task done "$T"`. The completed task stays under the goal. You can add and edit goal tasks. You can also inspect, complete and confirm tasks from ordinary chats. For a proposal, review `task show` and use `task confirm TASK_ID --decision approve` or `--decision revise --feedback TEXT`. Scripts must supply the reviewed `--confirmation` and `--revision`.
+
+### Connect a source and check events
+
+```sh
+./hh connection list
+./hh connection discover --search webhook
+CID=$(./hh connection add webhook webhook --name Release | jq -er '.connectionId')
+./hh connection status "$CID"
+./hh event list --limit 10
+```
+
+Add a Webhook only once. Its receiving URL contains a secret. Use `./hh connection webhook-url "$CID" --reveal` only in a private terminal. After sending a test event to that URL, run `./hh event list` and `./hh event show EVENT_ID` to check the body and delivery.
+
+For a source requiring authorization, run `./hh connection connect "$CID" --no-open` in a terminal to show the link without opening a browser. Use `connection status "$CID" --flow FLOW_ID` to follow up. `connection disconnect "$CID"` stops collection for the current Agent and keeps the authorization. Run `./hh --help` for the full command list.
+
+### Generate and recall a memory
+
 ```sh
 ./hh memory generate --profile codex --text "Project Cedarviolet uses checklist R17 for each release."
 ./hh memory recall --query "Cedarviolet checklist" --mode keyword
@@ -220,7 +312,7 @@ With the Runtime Service running, set `HH_URL` to its HTTP(S) URL and `HH_API_TO
 
 Generation opens a sidechat and waits for background extraction to produce a record citing the submitted message. The service can decide that a source does not warrant a memory. Configure a working generation model and enable the Memory Store. With the Memory Store enabled, main chats, sidechats, and Goal chats automatically retrieve the same relevant account-scoped local memories during conversation; memory is not isolated by Goal.
 
-Commands print JSON. Recall includes the server's partial-result status. Generation waits up to 20 minutes by default and Chat waits up to 2 minutes. Use `--wait-seconds 0` to return after submission, or pass `--request-id` to reuse the same submission identity on a retry. Timing out leaves the server-side work running.
+Both memory commands print JSON. Recall includes the server's partial-result status. Generation waits up to 20 minutes by default. Use `--wait-seconds 0` to return after submission, or pass `--request-id` to reuse the same submission identity on a retry. Timing out leaves the server-side work running.
 
 ## Package a macOS disk image
 

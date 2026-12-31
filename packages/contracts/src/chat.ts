@@ -6,6 +6,8 @@ export interface ChatProfile {
   modelProtocols?: readonly import('./model.js').RuntimeModelProtocol[];
   kind: RuntimeKind;
   availability: 'ready' | 'unavailable';
+  /** Host CLI discovery applies to this profile. Omitted by older services. */
+  usesHostInstallation?: boolean;
   /** This desktop directory entry supports a targeted connection retry. */
   desktopDefaultConnection?: true;
   connectionFailure?:

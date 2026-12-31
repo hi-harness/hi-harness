@@ -212,6 +212,98 @@ Windows Runtime 会查找 npm 全局安装中的原生 `codex.exe`，包括 `@op
 
 启动 Runtime Service 后，将 `HH_URL` 设为服务的 HTTP(S) 地址，将 `HH_API_TOKEN` 设为账号令牌。可通过 `HH_AGENT_ID` 选择 Agent。在 Runtime 产物目录中运行 macOS 的 `./hh` 或 Windows 的 `hh.cmd`。从源码运行时，在仓库根目录先执行一次 `pnpm exec tsc --build packages/client-sdk`，再用 `pnpm hh` 代替 `./hh`。
 
+### 选择运行时并发送第一条消息
+
+使用默认本地开发配置时，先在一个终端运行 `pnpm runtime:dev`。在仓库根目录打开第二个终端执行以下命令。只在第二个终端设置客户端令牌。自定义服务请换成对应的地址和账号令牌。
+
+```sh
+pnpm exec tsc --build packages/client-sdk
+export HH_URL=http://127.0.0.1:4317
+HH_API_TOKEN="$(cat .data/gateway-token)"
+export HH_API_TOKEN
+pnpm --silent hh status
+pnpm --silent hh runtime list
+pnpm --silent hh setup
+pnpm --silent hh chat send --text "Hello"
+```
+
+`setup` 是可选向导，和下面的独立命令调用同一组服务接口。如果执行器已登录，从 `runtime list` 取 `profileId`，用 `runtime models PROFILE_ID` 查看目录，再用 `runtime use PROFILE_ID --model MODEL_ID` 选择模型。使用托管的 OpenCode 或 OpenClaw 时，先用 `runtime connect opencode` 或 `runtime connect openclaw` 取得实际的配置档 ID。
+
+即使服务主机没有安装对应的托管程序，使用外部端点或指定了可执行文件路径的配置档仍可能可用。在 `setup` 中选择该配置档即可直接检查。对于 WorkBuddy，即使已经安装了旧版本，执行 `runtime install workbuddy` 也会检查最新版本。
+
+以下示例使用产物目录里的 `./hh` 和 `jq`。给默认 Pi 配置档添加兼容 Responses 的模型时，将 `BASE_URL`、`MODEL_ID` 和 `KEY_FILE` 分别设为服务地址、上游模型 ID 和只含一行密钥的私有文件路径。已有配置可以从 `./hh model list` 取得 ID，跳过创建步骤。
+
+```sh
+./hh runtime install pi
+CFG=$(./hh model add --name Release --protocol responses \
+  --base-url "$BASE_URL" --model "$MODEL_ID" --api-key-stdin < "$KEY_FILE" | jq -er '.id')
+./hh runtime models pi
+./hh runtime use pi --configuration "$CFG"
+./hh status
+```
+
+`runtime use` 会更新主聊选择，继承主聊配置的目标也会使用新选择。`model edit` 后重新按配置 ID 选择，确保使用最新版本。如果执行器繁忙，可先用 `./hh chat pending` 查看待处理请求，或等待本轮结束。在交互终端加 `--respond` 可回答问题或审批工具调用。
+
+本机单账号服务可以从数据目录的 `desktop-connection.json` 读取 `url` 和 `token`，分别设置 `HH_URL` 和 `HH_API_TOKEN`。请妥善保管该文件。重启服务后若端口变化，重新读取地址。若未找到已安装的 `agy` 等执行器，检查服务进程的 PATH。`runtime list` 的 `unchecked` 表示尚未探测该配置档。用 `runtime models PROFILE_ID` 查看原生模型，`model list` 只列自定义配置。
+
+### 查看回复和执行步骤
+
+在交互终端运行 `chat send` 时，可以看到助手的阶段性回复和本轮调用的工具名称及状态。助手的消息以纯文本写入标准输出，工具状态和用时写入标准错误。默认最多等待 300 秒。用 `--wait-seconds 600` 可将等待上限改为 10 分钟，用 `--wait-seconds 0` 则在提交后立即返回 JSON 回执。
+
+在脚本中加上 `--json`，命令只输出一份 JSON 结果，不显示进度。只要标准输入、标准输出或标准错误有任意一个未连接终端，例如通过管道把输出交给 `jq`，命令就会自动采用这种格式。
+
+在主聊和目标会话中，`reply` 按顺序包含本轮的可见回复，多条消息用换行分隔。运行成功时，回复可能还没送达。如果 `reply` 为空，请先用 `chat history` 核对，再决定是否重发。
+
+```sh
+RUN_ID=$(./hh chat send --json --text "请只回复：就绪" | jq -er '.runId') &&
+  ./hh chat run "$RUN_ID"
+./hh chat history --limit 20
+```
+
+如果回执里还没有 `runId`，先用 `chat history` 找到这条消息，再取对应的运行编号。将 `nextBefore` 的值传给 `history --before` 可以往前翻页。当前页只有内部记录时，消息列表可能为空，仍可继续翻页。两条查询命令都可以加 `--goal "$G"` 或 `--conversation "$C"` 指定会话。
+
+运行成功时仍可能有工具调用失败，请核对步骤和实际结果。消息追加到已有运行时，`steering.receipt.status` 表示追加交付状态，`runStatus` 表示原运行的状态。接纳追加后，还要核实新要求是否执行。
+
+客户端超时后，服务端继续执行。超时或交付不确定时，先按请求或消息编号核对历史再决定是否重发。`chat pending` 只显示会话的最近运行，可能由另一条消息触发。
+
+### 跟进目标和待办
+
+按[跟进第一个目标](../guides/first-goal.md)练习时，在主聊执行 `./hh chat send --text "帮我跟进周五发布。创建一个名为 Friday release 的目标，添加一项任务：核对安装包校验值。"`。用 `./hh goal list` 找到目标编号，再用 `./hh task list --goal "$G"` 查看待办。从 `./hh chat history --goal "$G"` 取得目标会话的运行编号 `GOAL_RUN_ID`，用 `./hh chat run "$GOAL_RUN_ID" --goal "$G"` 核对创建步骤。在目标会话里让助手发布进展后，用 `./hh goal progress "$G"` 回查。
+
+`goal progress` 默认包含关联待办的进展和只读历史记录。只看目标整体进展时加 `--scope goal_only`。用游标翻页时保持查询范围不变。
+
+也可以按以下示例手动创建。已请助手创建的目标和待办无需再次创建。
+
+```sh
+G=$(./hh goal create --title "Friday release" --description "跟进周五发布准备" | jq -er '.goalId')
+T=$(./hh task add --goal "$G" --worker human --title "核对校验值" \
+  --description "对照发布清单核对安装包摘要" | jq -er '.taskId')
+./hh task list
+./hh task list --view all
+./hh task list --goal "$G"
+./hh chat send --goal "$G" --text "请发布一条进展，说明校验值还待我核对。"
+./hh goal progress "$G"
+./hh task show "$T"
+```
+
+`task list` 默认显示**需我处理**的事项。核对安装包后执行 `./hh task done "$T"`，已完成的待办仍可在目标下查看。新增和编辑适用于目标待办，普通会话中的待办也能查看、完成和确认。收到待确认方案时，先用 `task show` 查看，再用 `task confirm TASK_ID --decision approve` 同意，或用 `--decision revise --feedback TEXT` 要求修改。脚本必须传入已审阅的 `--confirmation` 和 `--revision`。
+
+### 接入消息来源并核对事件
+
+```sh
+./hh connection list
+./hh connection discover --search webhook
+CID=$(./hh connection add webhook webhook --name Release | jq -er '.connectionId')
+./hh connection status "$CID"
+./hh event list --limit 10
+```
+
+同一 Webhook 只需添加一次。接收地址含密钥，请只在私密终端执行 `./hh connection webhook-url "$CID" --reveal`。向该地址发送测试事件后，执行 `./hh event list` 和 `./hh event show EVENT_ID` 核对正文和投递情况。
+
+对于需要授权的来源，在交互终端执行 `./hh connection connect "$CID" --no-open` 可以显示授权链接并手动打开。退出后用 `connection status "$CID" --flow FLOW_ID` 查看进度。`connection disconnect "$CID"` 停止当前 Agent 的采集并保留授权。完整命令见 `./hh --help`。
+
+### 生成和召回记忆
+
 ```sh
 ./hh memory generate --profile codex --text "Cedarviolet 项目每次发布使用 R17 检查清单。"
 ./hh memory recall --query "Cedarviolet 检查清单" --mode keyword
@@ -220,7 +312,7 @@ Windows Runtime 会查找 npm 全局安装中的原生 `codex.exe`，包括 `@op
 
 生成命令打开旁聊，等待后台提炼出引用该消息的记忆。服务可能判断一条消息没有长期记忆价值。请配置可用的生成模型并启用 Memory Store。启用后，主聊、旁聊和 Goal 会话在对话中自动检索相同的账号范围本地记忆；记忆不再按 Goal 隔离。
 
-命令以 JSON 输出结果。召回保留服务端的部分结果状态。生成默认最多等待 20 分钟，Chat 默认最多等待 2 分钟。使用 `--wait-seconds 0` 可在提交后立即返回，重试时可通过 `--request-id` 复用同一提交标识。客户端超时后，服务端继续执行。
+两条记忆命令都以 JSON 输出结果。召回保留服务端的部分结果状态。生成默认最多等待 20 分钟。使用 `--wait-seconds 0` 可在提交后立即返回，重试时可通过 `--request-id` 复用同一提交标识。客户端超时后，服务端继续执行。
 
 ## 制作 macOS 安装包
 
