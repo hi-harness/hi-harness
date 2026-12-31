@@ -180,6 +180,12 @@ macOS 在账号偏好加载前禁用回复详情开关。Windows 发送中隐藏
 
 编辑器按原始文件内容检查冲突，运行服务保留显式沟通语言。后续可追加新记忆，旧条目不会自动写回。自动整理区与记忆记录匹配时，接口仍通过 `profileEntries` 返回对应条目。查看来源、更正或删除原始记录请使用记忆库。
 
+## 验证发现页和市场链接
+
+桌面端默认读取 `https://market.hi-harness.com/registry/v1/`。如需更换 v1 市场，在启动 Vite 或构建渲染器前设置 `VITE_HH_MARKET_REGISTRY_URL`，例如本地门户的 `http://localhost:8000/registry/v1/`。打开「发现」或「设置 → 宠物 → 宠物市场」，搜索、修改每页数量并前后翻页。安装插件前核对包名和权限。导入点子会打开已注册的表单或填入待发送草稿。主题会将浅色和深色配色导入本机。
+
+在 macOS 上使用样例市场测试 `hiharness://market/import?kind=theme&id=theme%2Fthemes%2Fsea-glass&source=http%3A%2F%2Flocalhost%3A8000%2Fregistry%2Fv1%2Fcurrent.json`。来源可填写 HTTPS 或本机回环地址的市场根目录或 v1 目录指针。检查应用是否切到前台并打开「发现」，显示目标和来源，等待用户确认。取消后检查没有导入内容。门户的 v1 `market/open` 链接使用已配置的市场地址。
+
 ## 桌面端使用统计
 
 生产构建启动时初始化 Mixpanel，事件发往欧盟接收地址。客户端在本地保存随机设备标识，同一设备上的多个账号共用该标识。统计不关联登录账号，关闭自动页面统计、自动采集、会话回放和基于 IP 的定位。

@@ -130,6 +130,9 @@ import { desktopIdentity } from '../host/account-client.js';
 import { PluginsPanel } from '../pages/plugins/plugins.js';
 import { usePluginUpdates } from '../pages/plugins/plugin-updates.js';
 import { PetsPanel } from '../pages/pets/pets.js';
+import { DiscoverPage } from '../pages/discover/discover.js';
+import { parseMarketLink, type MarketLink } from '../pages/discover/market.js';
+import { registry } from '../pages/discover/catalog.js';
 import { PetAvatar as Avatar } from '../pages/pets/pet-avatar.js';
 import { SkillsPanel } from '../pages/skills/skills.js';
 import { DecisionSettingsPanel } from '../pages/settings/decisions/decision-settings.js';
@@ -153,6 +156,7 @@ const navigation = [
   ['goals', 'settings.App.goals', 'goals'],
   ['updates', 'settings.App.progress', 'progress-feed'],
   ['todo', 'settings.App.tasks', 'rail-items'],
+  ['discover', 'discover.title', 'globe'],
   ...settingsNavigation,
 ] as const;
 type Page = string;
@@ -1419,6 +1423,8 @@ function PersonalAgentApp({
   const [goalUpdating, setGoalUpdating] = useState(false);
   const goalUpdatePending = useRef(false);
   const goalsLoaded = !goalPage.loading;
+  const [marketLink, setMarketLink] = useState<{ target: MarketLink; sequence: number }>();
+  const importedIdeas = useMemo(() => new Set<string>(), [connectionScope]);
   const [selectedPage, setPage] = useState<Page>(() => {
     const initialPage = pageFromHash();
     return initialPage === 'memory' || isSettingsPage(initialPage) ? 'chat' : initialPage;
@@ -1881,6 +1887,7 @@ function PersonalAgentApp({
     }
     setSettingsPage(null);
     setPage(next);
+    if (next !== 'discover') setMarketLink(undefined);
     if (next === 'todo') setItemsOpened(true);
     history.replaceState(null, '', '#' + next);
     setDrawerOverride(undefined);
@@ -2159,6 +2166,21 @@ function PersonalAgentApp({
       setGoalUpdating(false);
     }
   }
+  useEffect(() => {
+    const openMarket = (event: Event) => {
+      const { detail } = event as CustomEvent<string | { link: string; deliveryId: string }>;
+      if (!detail) return;
+      const { link, deliveryId } = typeof detail === 'string' ? { link: detail } : detail;
+      openSettings(deliveryId, () => {
+        const target = parseMarketLink(link, registry);
+        if (!target) return;
+        setMarketLink((previous) => ({ target, sequence: (previous?.sequence ?? 0) + 1 }));
+        navigate('discover');
+      });
+    };
+    window.addEventListener('hh-open-market', openMarket);
+    return () => window.removeEventListener('hh-open-market', openMarket);
+  }, []);
   useEffect(() => {
     const native = desktopBridge();
     if (!native && !windowsHost()) return;
@@ -2731,6 +2753,17 @@ function PersonalAgentApp({
           actions={goalActions}
           onIdeas={() => navigate('ideas')}
           starters={ideaChoices('starters')}
+        />
+      )}
+      {page === 'discover' && (
+        <DiscoverPage
+          key={marketLink?.sequence}
+          link={marketLink?.target}
+          ideas={{
+            compose: composeMainDraft,
+            open: (idea) => setSelectedIdea({ idea, scope: connectionScope }),
+            imported: importedIdeas,
+          }}
         />
       )}
       {page === 'ideas' && (

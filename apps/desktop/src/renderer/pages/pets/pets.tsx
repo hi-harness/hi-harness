@@ -17,6 +17,9 @@ import { PetFrame } from './pet-sprite.js';
 import { PetPreview } from './pet-preview.js';
 import { usePetLibraryTools } from './pet-library-tools.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
+import { UiSearchField } from '../../ui/ui-search-field.js';
+import { MarketList } from '../discover/discover.js';
+import { usePagination } from '../discover/pagination.js';
 
 export function PetsPanel() {
   const language = useDesktopLanguage();
@@ -27,6 +30,9 @@ export function PetsPanel() {
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
+  const [market, setMarket] = useState(false);
+  const [marketBusy, setMarketBusy] = useState(false);
+  const [query, setQuery] = useState('');
   const alive = useRef(true),
     generation = useRef(0);
   const native = petBridge();
@@ -62,13 +68,27 @@ export function PetsPanel() {
   }
   useEffect(() => {
     alive.current = true;
+    const showLibrary = () => {
+      setMarket(false);
+      setMarketBusy(false);
+    };
+    window.addEventListener('hh-open-pets', showLibrary);
     void refresh();
     return () => {
+      window.removeEventListener('hh-open-pets', showLibrary);
       alive.current = false;
       generation.current++;
     };
   }, []);
   const items = state?.catalog?.items;
+  const results = usePagination(
+    (items ?? []).filter((item) =>
+      [petText(item, language).name, item.id]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+    ),
+  );
   const selected = items?.find((item) => item.id === selectedId);
   const selectedText = selected && petText(selected, language);
   const library = usePetLibraryTools({
@@ -123,12 +143,27 @@ export function PetsPanel() {
       if (alive.current) setApplying(false);
     }
   }
+  if (market)
+    return (
+      <section className="pets-panel" aria-label={t('settings.pets.petSettings')}>
+        <div className="pet-intro">
+          <span>{t('discover.petMarket')}</span>
+          <button className="pill" disabled={marketBusy} onClick={() => setMarket(false)}>
+            {t('settings.pets.myPets')}
+          </button>
+        </div>
+        <MarketList kind="pet" onBusy={setMarketBusy} onPetImported={() => void refresh()} />
+      </section>
+    );
   return (
     <section className="pets-panel" aria-label={t('settings.pets.petSettings')}>
       <div className="pet-intro">
         <div>
           <span>{t('settings.pets.previewACompanionAndSelect')}</span>
         </div>
+        <button className="pill" onClick={() => setMarket(true)}>
+          {t('discover.petMarket')}
+        </button>
       </div>
       {library.feedback}
       {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
@@ -151,13 +186,23 @@ export function PetsPanel() {
           {library.dragging && (
             <div className="pet-drop-hint">{t('settings.pets.dropToImportAPet')}</div>
           )}
+          <UiSearchField
+            value={query}
+            ariaLabel={t('discover.searchPets')}
+            placeholder={t('discover.searchPets')}
+            onChange={(value) => {
+              setQuery(value);
+              results.reset();
+            }}
+          />
           <div
             className="pet-list"
             role="group"
             aria-label={t('settings.pets.installedPets')}
             tabIndex={0}
           >
-            {items?.map((item) => (
+            {query && !results.items.length && <p role="status">{t('discover.noResults')}</p>}
+            {results.items.map((item) => (
               <div className="pet-card-row" key={item.id}>
                 <button
                   type="button"
@@ -209,6 +254,7 @@ export function PetsPanel() {
               </div>
             ))}
           </div>
+          {results.controls}
         </div>
         {selected && selectedText && (
           <article className="pet-detail">

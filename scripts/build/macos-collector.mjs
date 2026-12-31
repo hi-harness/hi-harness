@@ -12,7 +12,7 @@ import { distribution } from '../dev/distribution.mjs';
 import {
   analyticsInfoPlist,
   macOSAppIdentity,
-  nativeBuild,
+  desktopInfoPlist,
   editionSource,
   nativeChannels,
 } from './macos-distribution.mjs';
@@ -94,7 +94,7 @@ await writeFile(
 <key>CFBundleExecutable</key><string>HHCollector</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string><key>LSUIElement</key><true/>
 <key>CFBundleIconFile</key><string>HH</string>
-${nativeBuild?.infoPlist(true) ?? ''}
+${desktopInfoPlist(true)}
 ${devServer ? '' : analyticsInfoPlist}
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>NSMicrophoneUsageDescription</key><string>Record speech for dictation and live transcription when you start voice input.</string>
@@ -125,6 +125,7 @@ const sources = [
   'apps/desktop/native/PetDefinition.swift',
   'apps/desktop/native/DesktopPets.swift',
   'apps/desktop/native/PetAppLink.swift',
+  'apps/desktop/native/MarketAppLink.swift',
   'apps/desktop/native/DesktopIdentity.swift',
   'apps/desktop/native/DesktopGateways.swift',
   'apps/desktop/native/DesktopAccounts.swift',

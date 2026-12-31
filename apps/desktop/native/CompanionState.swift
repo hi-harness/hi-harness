@@ -185,6 +185,7 @@ struct CompanionNavigation {
     enum Target {
         case attention(CompanionItem?)
         case petSettings
+        case market(String)
         case budget
     }
 

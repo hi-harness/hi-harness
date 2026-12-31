@@ -180,6 +180,12 @@ Open the user profile in the desktop archive with a test account that has a lear
 
 The editor saves against the original file text. The Runtime preserves the communication language. New memories can be appended without restoring the previous entries. The profile response still includes `profileEntries` for a matching generated section. Use the memory library to inspect sources, correct a record or delete it.
 
+## Verify Discover and market links
+
+The desktop reads `https://market.hi-harness.com/registry/v1/` by default. To use another v1 registry, set `VITE_HH_MARKET_REGISTRY_URL` before starting Vite or building the renderer. For example, use `http://localhost:8000/registry/v1/` for a local portal. Open **Discover** or **Settings → Pets → Pet market**. Search, change the page size and move between pages. Check the package and permissions before installing a plugin. Importing an idea opens a registered form or adds an unsent draft. A theme imports its light and dark palette on this device.
+
+On macOS, test `hiharness://market/import?kind=theme&id=theme%2Fthemes%2Fsea-glass&source=http%3A%2F%2Flocalhost%3A8000%2Fregistry%2Fv1%2Fcurrent.json` with the sample registry. The source can be an HTTPS or loopback registry root or its v1 catalog pointer. Verify that the app focuses Discover, shows the target and source, and waits for confirmation. Cancel and check that nothing was imported. The portal’s v1 `market/open` route uses the configured registry.
+
 ## Desktop analytics
 
 Public production builds initialize Mixpanel on launch and send events to the EU endpoint. The desktop uses a random device ID stored locally. A second account on the same device shares that ID. The app never associates it with a signed-in account. It disables automatic page views, autocapture, session replay and IP-based geolocation.

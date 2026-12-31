@@ -25,7 +25,7 @@ import { trimPackagedDependencies } from './trim-packaged-dependencies.mjs';
 import { installUniversalNode } from './macos-universal-node.mjs';
 import { signMacOSCode } from './macos-sign.mjs';
 import { installComputerUseDriver } from './macos-computer-use.mjs';
-import { analyticsInfoPlist, macOSAppIdentity, nativeBuild } from './macos-distribution.mjs';
+import { analyticsInfoPlist, macOSAppIdentity, desktopInfoPlist } from './macos-distribution.mjs';
 
 // A production dependency deployment, never a copy of the checkout or a user's data directory.
 const args = process.argv.slice(2);
@@ -176,7 +176,7 @@ ${distribution.package === '@hi-harness/distribution-public' ? '' : `<key>CFBund
 <key>CFBundleExecutable</key><string>HHCollector</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>${build}</string><key>CFBundleShortVersionString</key><string>${shortVersion}</string>
 <key>CFBundleGetInfoString</key><string>${displayVersion}</string>
-${nativeBuild?.infoPlist(Boolean(testVersion)) ?? ''}
+${desktopInfoPlist(Boolean(testVersion))}
 ${analyticsInfoPlist}
 <key>HHSupportsInAppUpdates</key>${identity === '-' || manualUpdates ? '<false/>' : '<true/>'}
 <key>CFBundleIconFile</key><string>HH</string><key>LSMinimumSystemVersion</key><string>14.0</string>
