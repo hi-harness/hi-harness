@@ -853,6 +853,7 @@ export function ConnectionsPanel({
       (onboarding &&
         (['dingtalk', 'feishu'].includes(item.pluginId) || notificationDevice(item))) ||
       item.state !== 'disconnected' ||
+      (item.identity && item.presentation.userCreated && item.presentation.setupBeforeConnect) ||
       (authorization.error && authorization.errorId === item.connectionId) ||
       item.account ||
       authorization.busyId === item.connectionId ||
@@ -1294,7 +1295,11 @@ export function ConnectionsPanel({
             }
             onChoose={(app, record) => {
               if (!onboarding) setError('');
-              if (app.presentation.userCreated && record?.state !== 'connected') {
+              if (
+                app.presentation.userCreated &&
+                record?.state !== 'connected' &&
+                !(record?.identity && app.presentation.setupBeforeConnect)
+              ) {
                 setWebhookForm({ app });
                 return true;
               }
@@ -1404,7 +1409,7 @@ export function ConnectionsPanel({
       )}
       <OverlayPresence>
         {selected &&
-          (connectedApp && channelApp ? (
+          (connectedApp && channelApp && selected.canCopyIngressUrl ? (
             <WebhookDetail
               key={selected.connectionId}
               item={selected}
@@ -1467,7 +1472,7 @@ export function ConnectionsPanel({
                         logo(selected)
                       )}
                       <div className={isFeishuDetail ? 'feishu-detail-title' : undefined}>
-                        <h2>{selected.presentation.name}</h2>
+                        <h2>{selected.identity?.name ?? selected.presentation.name}</h2>
                         {isFeishuDetail && (
                           <Chip size="sm" variant="soft" color={feishuStatusColor} role="status">
                             <Chip.Label>{label(selected)}</Chip.Label>
@@ -1866,6 +1871,14 @@ export function ConnectionsPanel({
                       </button>
                     ) : (
                       connectButton(selected)
+                    )}
+                    {!confirmDisconnect && channelApp && connectedApp && (
+                      <button
+                        disabled={busy}
+                        onClick={() => setWebhookForm({ app: channelApp, editing: selected })}
+                      >
+                        {t('desktop.action.edit')}
+                      </button>
                     )}
                     {!confirmDisconnect && expired && !management && connectButton(selected)}
                     {!confirmDisconnect &&
