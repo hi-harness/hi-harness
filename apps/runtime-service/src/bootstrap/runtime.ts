@@ -22,7 +22,7 @@ import {
   readLocalCodexLogin,
 } from '@hi-harness/credentials';
 import { randomBytes, generateKeyPairSync, createHash, randomUUID } from 'node:crypto';
-import { delimiter, join, dirname, resolve } from 'node:path';
+import { delimiter, isAbsolute, join, dirname, resolve } from 'node:path';
 import { openCodePaths } from '../install/opencode-setup.js';
 import { homedir } from 'node:os';
 import { z } from 'zod';
@@ -1384,6 +1384,26 @@ export async function assembleRuntime(
   ) {
     return previewArtifactFile(root, filename, generatedImages(session));
   }
+  function sidechatWorkspaceRoots(context: RequestContext): string[] {
+    const permitted = new Set(
+      (runtimes.sidechatSources?.(context) ?? []).map((source) => source.profileId),
+    );
+    const roots = new Set<string>();
+    for (const profile of profiles) {
+      if (!permitted.has(profile.profileId)) continue;
+      const driver = profile.driver;
+      const cwd =
+        driver.kind === 'opencode'
+          ? driver.options.transport === 'acp'
+            ? driver.options.directory
+            : undefined
+          : driver.kind !== 'registered' && 'cwd' in driver.options
+            ? driver.options.cwd
+            : undefined;
+      if (typeof cwd === 'string' && isAbsolute(cwd)) roots.add(cwd);
+    }
+    return [...roots];
+  }
   const chatInlineImages = createChatInlineImages(
     bundle.chatImageSource,
     async (request, source) => {
@@ -1401,6 +1421,7 @@ export async function assembleRuntime(
       }
       const workspace = await integration?.workspace?.(request);
       const generated = generatedImages(session);
+      const sidechatRoots = sidechatWorkspaceRoots(request);
       // Only managed workspaces can reconstruct roots for older runs. The saved
       // historySession.cwd may have come from a client resuming a conversation.
       const root =
@@ -1414,6 +1435,14 @@ export async function assembleRuntime(
         ...(root && { root }),
         ...(workspace && { workspace }),
         ...(generated && { generated }),
+        ...(sidechatRoots.length && { sidechatRoots }),
+        goals: {
+          root: goalsRoot,
+          isOwned: async (goalId) => {
+            const goal = await storage.goals.get(request.scope, goalId);
+            return Boolean(goal && goal.ownerPrincipalId === request.principalId);
+          },
+        },
       };
     },
   );
