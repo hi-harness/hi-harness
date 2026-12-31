@@ -34,8 +34,9 @@ export class PiRpc {
   onFailure?: (error: PiTransportError) => void;
   private failure?: PiTransportError;
   private closing?: Promise<void>;
+  private drainTimer?: ReturnType<typeof setTimeout>;
   get alive() {
-    return !this.failure;
+    return !this.failure && this.child.exitCode === null && this.child.signalCode === null;
   }
 
   private constructor(
@@ -47,12 +48,17 @@ export class PiRpc {
     const fail = () => this.disconnect(new PiTransportError('runtime_connection_lost'));
     child.once('error', fail);
     child.once('close', fail);
+    child.once('exit', () => {
+      // The CLI cannot accept commands after exit. Give buffered results time
+      // to drain even if a descendant inherited stdout and prevents EOF.
+      if (!this.failure) this.drainTimer = setTimeout(fail, 250);
+    });
     child.stdin.once('error', fail);
     child.stderr.resume();
     const parts: Buffer[] = [];
     let size = 0;
     child.stdout.on('data', (chunk: Buffer) => {
-      while (chunk.length && this.alive) {
+      while (chunk.length && !this.failure) {
         const nl = chunk.indexOf(10);
         const part = nl < 0 ? chunk : chunk.subarray(0, nl);
         size += part.length;
@@ -95,6 +101,7 @@ export class PiRpc {
   private disconnect(error: PiTransportError) {
     if (this.failure) return;
     this.failure = error;
+    clearTimeout(this.drainTimer);
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
     this.onFailure?.(error);
@@ -117,6 +124,9 @@ export class PiRpc {
         }
       }
     } finally {
+      this.child.stdin.destroy();
+      this.child.stdout.destroy();
+      this.child.stderr.destroy();
       try {
         await cleanup;
       } finally {
@@ -266,6 +276,7 @@ export class PiRpc {
     timeout = this.timeoutMs,
   ): Promise<Data<T>> {
     if (this.failure) throw this.failure;
+    if (!this.alive) throw new PiTransportError('runtime_connection_lost');
     const id = randomUUID();
     return new Promise<Data<T>>((resolve, reject) => {
       const timer = setTimeout(

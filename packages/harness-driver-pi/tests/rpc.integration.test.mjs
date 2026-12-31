@@ -69,6 +69,8 @@ test('a persistent Pi peer without native branching still offers resume', async 
 
 for (const mode of [
   'exit-before-ack',
+  'exit-inherited-output',
+  'partial-inherited-output',
   'exit-after-ack',
   'prompt-timeout',
   'silent-turn',
@@ -175,4 +177,53 @@ test('Pi gives an interactive approval its own wait and resumes the native timeo
     },
   });
   assert.equal(result.status, 'completed');
+});
+
+test('Pi drains a completed turn before releasing inherited output pipes', async (t) => {
+  const { driver, create, commands, clean } = await fixture(t, 'finish-inherited-output');
+  const id = await create();
+  const result = await driver.run(id, 'once', async () => assert.fail('no tools'));
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'done');
+  await clean();
+  await driver.close(id);
+  assert.equal((await commands()).filter((c) => c === 'prompt').length, 1);
+});
+
+test('Pi drains a split terminal message when steering cannot be confirmed after exit', async (t) => {
+  const { driver, create, commands, clean } = await fixture(t, 'steer-inherited-output');
+  const id = await create();
+  const { child } = driver.sessions.get(id).rpc;
+  const write = child.stdin.write;
+  const lateWrites = [];
+  t.mock.method(child.stdin, 'write', function (line, ...args) {
+    const { type } = JSON.parse(line);
+    if (child.exitCode !== null) lateWrites.push(type);
+    // Hold the receipt and the following multi-chunk reply until the CLI exits.
+    if (type === 'steer') child.stdout.pause();
+    return write.call(this, line, ...args);
+  });
+  let chunks = 0;
+  child.once('exit', () => {
+    child.stdout.on('data', () => chunks++);
+    child.stdout.resume();
+  });
+  let receipt;
+  const result = await driver.run(id, 'once', async () => assert.fail('no tools'), undefined, {
+    admitted() {},
+    emit() {},
+    started(runId) {
+      receipt = driver.steer(id, runId, 'more');
+    },
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'x'.repeat(70000) + '-done');
+  assert.deepEqual(await receipt, { status: 'unknown' });
+  assert.ok(chunks > 1, 'the reply must span multiple reads after exit');
+  assert.deepEqual(lateWrites, []);
+  assert.deepEqual(
+    (await commands()).filter((c) => c === 'prompt' || c === 'steer'),
+    ['prompt', 'steer'],
+  );
+  await clean();
 });

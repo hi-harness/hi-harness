@@ -811,10 +811,7 @@ export class PiDriver implements DriverPort {
         const reply = await state.rpc.request({ type: 'steer', message: input });
         acknowledged = true;
         if (reply.disposition === 'handled') return { status: 'accepted' };
-        if (reply.disposition !== 'queued') {
-          await state.rpc.stop();
-          return { status: 'unknown' };
-        }
+        if (reply.disposition !== 'queued') throw new Error('Invalid Pi steering disposition');
         for (;;) {
           const changed = new Promise<void>((resolve) => {
             run.queueChanged = resolve;
@@ -835,7 +832,8 @@ export class PiDriver implements DriverPort {
         }
       } catch (error) {
         if (acknowledged || (dispatched && error instanceof PiTransportError)) {
-          await state.rpc.stop();
+          // Quarantine a live queue, but let an exited CLI's buffered run result drain.
+          if (state.rpc.alive) await state.rpc.stop();
           return { status: 'unknown' };
         }
         return next;
