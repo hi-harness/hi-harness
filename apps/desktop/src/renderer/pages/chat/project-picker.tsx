@@ -1,5 +1,5 @@
 import { remoteGateway } from '../../host/gateway-state.js';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import type { SidechatCommand, SidechatFolder } from '@hi-harness/contracts';
 import { t, useDesktopLanguage } from '../../i18n/locale.js';
@@ -56,14 +56,20 @@ export function projectTone(name: string): ProjectTone {
   return TONES[Math.abs(hash) % TONES.length]!;
 }
 
+export function ProjectMonogram({ name }: { name: string }) {
+  return (
+    <span className={`project-monogram tone-${projectTone(name)}`} aria-hidden="true">
+      {projectMonogram(name)}
+    </span>
+  );
+}
+
 export interface ProjectListItem {
   id: string;
   name: string;
   folder?: SidechatFolder | undefined;
-  virtualRepo?: boolean | undefined;
   meta?: ProjectMeta | undefined;
   urgentStatus?: 'attention' | 'running' | 'review' | undefined;
-  activeCount: number;
 }
 
 function deriveProjectName(sourceKind: ProjectSourceKind, value: string): string {
@@ -79,71 +85,41 @@ function deriveProjectName(sourceKind: ProjectSourceKind, value: string): string
   return trimmed;
 }
 
-export function ProjectSwitcherPopover({
-  open,
-  onOpenChange,
+export function ProjectCreatePopover({
   disabled,
-  projects,
-  selectedProjectId,
-  onSelectProject,
-  onManageFolder,
   manage,
   onCreatedProject,
-  archivedCount = 0,
-  showArchived = false,
-  onToggleArchived,
 }: {
-  open: boolean;
-  onOpenChange(open: boolean): void;
   disabled?: boolean;
-  projects: ProjectListItem[];
-  selectedProjectId: string | null;
-  onSelectProject(id: string | null): void;
-  onManageFolder(folder: SidechatFolder, anchor: HTMLButtonElement): void;
   manage(command: SidechatCommand): Promise<void>;
   onCreatedProject(id: string): void;
-  archivedCount?: number;
-  showArchived?: boolean;
-  onToggleArchived?(): void;
 }) {
   useDesktopLanguage();
-  const [view, setView] = useState<'list' | 'sources' | 'create'>('list');
+  const [open, setOpen] = useState(false);
+  const [view, setView] = useState<'sources' | 'create'>('sources');
   const [sourceKind, setSourceKind] = useState<ProjectSourceKind>('new');
   const [search, setSearch] = useState('');
   const [inputValue, setInputValue] = useState('');
   const [customName, setCustomName] = useState('');
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<'projectNameRequired' | 'projectCreateFailed'>();
   const [activeIndex, setActiveIndex] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) {
-      setView('list');
+      setView('sources');
       setSearch('');
       setInputValue('');
       setCustomName('');
-      setError('');
+      setError(undefined);
       setActiveIndex(0);
       return;
     }
-    const timer = globalThis.setTimeout(() => searchRef.current?.focus(), 20);
-    return () => globalThis.clearTimeout(timer);
+    searchRef.current?.focus();
   }, [open, view]);
 
   const needle = search.trim().toLowerCase();
-  const filteredProjects = useMemo(
-    () =>
-      needle
-        ? projects.filter(
-            (project) =>
-              project.name.toLowerCase().includes(needle) ||
-              project.meta?.path?.toLowerCase().includes(needle),
-          )
-        : projects,
-    [needle, projects],
-  );
-
   const sources: {
     kind: ProjectSourceKind;
     title: string;
@@ -185,39 +161,23 @@ export function ProjectSwitcherPopover({
       )
     : availableSources;
 
-  function handleListKey(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (event.nativeEvent.isComposing) return;
-    const fromSearch = event.target === searchRef.current;
-    const buttons = Array.from(
-      event.currentTarget.querySelectorAll<HTMLButtonElement>('.project-switcher-item'),
-    );
-    const firstMatch = buttons.find((button) => button.closest('.project-switcher-row'));
-    if (event.key === 'Enter' && fromSearch) {
-      event.preventDefault();
-      firstMatch?.click();
-      return;
-    }
-    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-    event.preventDefault();
-    const down = event.key === 'ArrowDown';
-    if (fromSearch) {
-      const target = down ? (firstMatch ?? buttons[0]) : buttons.at(-1);
-      target?.focus();
-      return;
-    }
-    const index = buttons.findIndex((button) => button === event.target);
-    (buttons[index + (down ? 1 : -1)] ?? searchRef.current)?.focus();
+  function chooseSource(kind: ProjectSourceKind) {
+    setSourceKind(kind);
+    setInputValue('');
+    setCustomName('');
+    setError(undefined);
+    setView('create');
   }
 
   async function submitCreate(event: React.FormEvent) {
     event.preventDefault();
     const derived = customName.trim() || deriveProjectName(sourceKind, inputValue);
     if (!derived) {
-      setError(t('desktop.sidechats.projectNameRequired'));
+      setError('projectNameRequired');
       return;
     }
     setSaving(true);
-    setError('');
+    setError(undefined);
     const folderId = crypto.randomUUID();
     try {
       await manage({ action: 'folder-create', folderId, name: derived });
@@ -229,9 +189,9 @@ export function ProjectSwitcherPopover({
           : {}),
       });
       onCreatedProject(folderId);
-      onOpenChange(false);
+      setOpen(false);
     } catch {
-      setError(t('desktop.sidechats.projectCreateFailed'));
+      setError('projectCreateFailed');
     } finally {
       setSaving(false);
     }
@@ -240,200 +200,43 @@ export function ProjectSwitcherPopover({
   const currentSource = sources.find((s) => s.kind === sourceKind) ?? sources[0]!;
 
   return (
-    <Popover.Root open={open} onOpenChange={onOpenChange}>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button
           type="button"
-          className={`icon-button project-switcher-trigger${selectedProjectId ? ' is-filtered' : ''}`}
-          aria-label={t('desktop.sidechats.projects')}
-          aria-expanded={open}
+          className="icon-button project-switcher-trigger project-create-shortcut"
+          aria-label={t('desktop.sidechats.addProject')}
+          data-ui-tooltip={t('desktop.sidechats.addProject')}
           disabled={disabled}
         >
           <Icon name="folder" />
+          <Icon name="plus" />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
+          aria-label={t('desktop.sidechats.addProject')}
           className={`project-switcher-popover is-${view}`}
           side="bottom"
           align="start"
           sideOffset={6}
           collisionPadding={12}
-          onKeyDown={view === 'list' ? handleListKey : undefined}
-          onOpenAutoFocus={(event) => event.preventDefault()}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            searchRef.current?.focus();
+          }}
         >
-          {view === 'list' && (
+          {view === 'sources' && (
             <>
               <div className="project-switcher-search">
                 <Icon name="search" />
                 <input
                   ref={searchRef}
                   type="search"
-                  aria-label={t('desktop.sidechats.searchProjects')}
+                  aria-label={t('desktop.sidechats.searchProjectSources')}
                   className="project-switcher-input"
                   value={search}
-                  placeholder={t('desktop.sidechats.searchProjects')}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-              </div>
-              <div className="project-switcher-body">
-                <button
-                  type="button"
-                  className="project-switcher-item"
-                  onClick={() => {
-                    setSearch('');
-                    setActiveIndex(0);
-                    setView('sources');
-                  }}
-                >
-                  <span className="project-switcher-icon-wrap">
-                    <span className="project-switcher-icon">
-                      <Icon name="plus" />
-                    </span>
-                  </span>
-                  <span className="project-switcher-label">
-                    {t('desktop.sidechats.addProject')}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className={`project-switcher-item${selectedProjectId === null ? ' is-selected' : ''}`}
-                  onClick={() => {
-                    onSelectProject(null);
-                    onOpenChange(false);
-                  }}
-                >
-                  <span className="project-switcher-icon-wrap">
-                    <span className="project-switcher-icon">
-                      <Icon name="folder" />
-                    </span>
-                    {selectedProjectId === null && (
-                      <span className="project-switcher-check-badge" aria-hidden="true">
-                        <Icon name="check" />
-                      </span>
-                    )}
-                  </span>
-                  <span className="project-switcher-label">
-                    {t('desktop.sidechats.allProjects')}
-                  </span>
-                </button>
-                {filteredProjects.length > 0 && <div className="project-switcher-divider" />}
-                {needle && filteredProjects.length === 0 && (
-                  <div role="status" className="project-switcher-section-label">
-                    {t('desktop.sidechats.projectNoMatches')}
-                  </div>
-                )}
-                {filteredProjects.map((project) => {
-                  const selected = selectedProjectId === project.id;
-                  return (
-                    <div
-                      key={project.id}
-                      className={`project-switcher-row${selected ? ' is-selected' : ''}`}
-                    >
-                      <button
-                        type="button"
-                        className={`project-switcher-item${selected ? ' is-selected' : ''}`}
-                        onClick={() => {
-                          onSelectProject(project.id);
-                          onOpenChange(false);
-                        }}
-                      >
-                        <span className="project-switcher-icon-wrap">
-                          <span
-                            className={`project-monogram tone-${projectTone(project.name)}`}
-                            aria-hidden="true"
-                          >
-                            {projectMonogram(project.name)}
-                          </span>
-                          {selected && (
-                            <span className="project-switcher-check-badge" aria-hidden="true">
-                              <Icon name="check" />
-                            </span>
-                          )}
-                        </span>
-                        <span className="project-switcher-text">
-                          <span className="project-switcher-label">{project.name}</span>
-                          {project.meta?.path && (
-                            <span className="project-switcher-sub">{project.meta.path}</span>
-                          )}
-                        </span>
-                        {project.urgentStatus && (
-                          <span
-                            className={`sidechat-status-dot is-${project.urgentStatus}`}
-                            aria-hidden="true"
-                          />
-                        )}
-                      </button>
-                      {project.folder && (
-                        <button
-                          type="button"
-                          className="icon-button project-switcher-more"
-                          aria-label={t('desktop.sidechats.manageFolder', { name: project.name })}
-                          onClick={(event) => {
-                            onOpenChange(false);
-                            onManageFolder(project.folder!, event.currentTarget);
-                          }}
-                        >
-                          <Icon name="more" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-                {onToggleArchived && (showArchived || archivedCount > 0) && (
-                  <>
-                    <div className="project-switcher-divider" />
-                    <button
-                      type="button"
-                      className={`project-switcher-item${showArchived ? ' is-selected' : ''}`}
-                      onClick={() => {
-                        onToggleArchived();
-                        onOpenChange(false);
-                      }}
-                    >
-                      <span className="project-switcher-icon-wrap">
-                        <span className="project-switcher-icon">
-                          <Icon name="history" />
-                        </span>
-                      </span>
-                      <span className="project-switcher-label">
-                        {t(
-                          showArchived
-                            ? 'desktop.sidechats.showActive'
-                            : 'desktop.sidechats.showArchived',
-                        )}
-                      </span>
-                      {!showArchived && archivedCount > 0 && (
-                        <span className="sidechat-t3-count">{archivedCount}</span>
-                      )}
-                    </button>
-                  </>
-                )}
-              </div>
-            </>
-          )}
-
-          {view === 'sources' && (
-            <>
-              <div className="project-switcher-search">
-                <button
-                  type="button"
-                  className="project-switcher-back"
-                  aria-label={t('desktop.sidechats.cancel')}
-                  onClick={() => {
-                    setSearch('');
-                    setView('list');
-                  }}
-                >
-                  <Icon name="back" />
-                </button>
-                <input
-                  ref={searchRef}
-                  type="search"
-                  aria-label={t('desktop.sidechats.search')}
-                  className="project-switcher-input"
-                  value={search}
-                  placeholder={t('desktop.sidechats.search')}
+                  placeholder={t('desktop.sidechats.searchProjectSources')}
                   onChange={(event) => {
                     setSearch(event.target.value);
                     setActiveIndex(0);
@@ -442,7 +245,7 @@ export function ProjectSwitcherPopover({
                     if (event.nativeEvent.isComposing) return;
                     if (event.key === 'Backspace' && !search) {
                       event.preventDefault();
-                      setView('list');
+                      setOpen(false);
                     } else if (event.key === 'ArrowDown') {
                       event.preventDefault();
                       setActiveIndex((i) =>
@@ -453,11 +256,7 @@ export function ProjectSwitcherPopover({
                       setActiveIndex((i) => Math.max(0, i - 1));
                     } else if (event.key === 'Enter' && filteredSources[activeIndex]) {
                       event.preventDefault();
-                      setSourceKind(filteredSources[activeIndex]!.kind);
-                      setInputValue('');
-                      setCustomName('');
-                      setError('');
-                      setView('create');
+                      chooseSource(filteredSources[activeIndex]!.kind);
                     }
                   }}
                 />
@@ -472,13 +271,7 @@ export function ProjectSwitcherPopover({
                     type="button"
                     className={`project-switcher-source${index === activeIndex ? ' is-active' : ''}`}
                     onMouseEnter={() => setActiveIndex(index)}
-                    onClick={() => {
-                      setSourceKind(src.kind);
-                      setInputValue('');
-                      setCustomName('');
-                      setError('');
-                      setView('create');
-                    }}
+                    onClick={() => chooseSource(src.kind)}
                   >
                     <span className="project-switcher-icon-wrap">
                       <span className="project-switcher-icon">
@@ -491,20 +284,6 @@ export function ProjectSwitcherPopover({
                     <span className="project-switcher-source-desc">{src.description}</span>
                   </button>
                 ))}
-              </div>
-              <div className="project-switcher-footer">
-                <span>
-                  <kbd>↑</kbd> <kbd>↓</kbd> Navigate
-                </span>
-                <span>
-                  <kbd>Enter</kbd> Select
-                </span>
-                <span>
-                  <kbd>Backspace</kbd> Back
-                </span>
-                <span>
-                  <kbd>Esc</kbd> Close
-                </span>
               </div>
             </>
           )}
@@ -555,7 +334,11 @@ export function ProjectSwitcherPopover({
                     />
                   </label>
                 )}
-                {error && <p className="project-create-error">{error}</p>}
+                {error && (
+                  <p className="project-create-error" role="alert">
+                    {t(`desktop.sidechats.${error}`)}
+                  </p>
+                )}
                 <div className="project-create-actions">
                   <button
                     type="button"

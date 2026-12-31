@@ -128,6 +128,10 @@ In a side chat, delay the send request and switch to another chat. The pending m
 
 In a desktop chat, send a multiline message. Press ↑ in the empty composer to restore the last user message as editable text with the cursor at the end. Try both a whole-message quote and a text selection. Verify that ↑ restores the original quote alongside the text without resending the message or reattaching files. Switch chats and check that ↑ only recalls text from the current chat. It should leave an existing draft alone.
 
+With a local Runtime, open the side chat list and click **Create project** next to **Projects**. Try each option under **Sources** using a project name, a local path, a Git URL, or a GitHub `owner/repo`. Check that the path and repository options suggest a name and that a custom name takes precedence. Verify the new project appears in the sidebar. Sources are used for grouping only.
+
+Use **+** next to a project to start a chat in it. Collapse and reopen the project, then use **Expand** to see more than five chats. Check that chats without a project appear under **Other chats**. After archiving a chat, open **Archived chats** at the bottom of the list and choose **Back to chats** to return.
+
 ### Desktop pet
 
 On a fresh public install, **Settings → Pets** should list only hi. Import another pet and select it. In the session list, hover over the Main Chat portrait and click it. The portrait stays still while the floating pet and the chat header can animate.
