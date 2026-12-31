@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
+import { statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -7,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadInstalledPlugins } from '@hi-harness/plugin-sdk';
-import { startRuntimeService } from '../dist/index.js';
+import { startConfiguredIngestionService, startRuntimeService } from '../dist/index.js';
 import { createManagedHarnesses } from '../dist/launch/managed-harnesses.js';
 
 const repoRoot = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
@@ -82,6 +83,101 @@ async function until(predicate, msg = 'condition timeout') {
   }
 }
 
+test('health stays live during synchronous startup and withdraws readiness before a storage restart', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-health-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const runtimeConfigPath = join(root, 'native-profiles.json');
+  await writeFile(runtimeConfigPath, '{"profiles":[]}\n');
+  const config = makeConfig(root, join(root, 'data'), { runtimeConfigPath });
+  config.gateway.port = await allocateFreePort();
+  const readHealth = async () => {
+    const res = await fetch('http://127.0.0.1:' + config.gateway.port + '/healthz');
+    assert.equal(res.status, 200);
+    const health = await res.json();
+    assert.equal(health.service, 'hi-harness');
+    assert.equal(health.status, 'ok');
+    return health;
+  };
+  let starting;
+  const service = await startRuntimeService(config, {
+    installedPlugins: await createCatalog(root),
+    async startLocalRuntimes() {
+      starting = await readHealth();
+    },
+  });
+  t.after(() => service.stop());
+  assert.equal(starting.ready, false);
+  assert.deepEqual(await readHealth(), { ...starting, ready: true });
+  service.beginStorageRestart();
+  assert.deepEqual(await readHealth(), starting);
+});
+
+test('configured ingestion keeps the state published before deferred startup and forwards restart', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-ingestion-ready-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dataRoot = join(root, 'data');
+  const runtimeConfigPath = join(root, 'profiles.json');
+  const ingestionConfigPath = join(root, 'ingestion.json');
+  const path = join(dataRoot, 'runtime-state.json');
+  await writeFile(runtimeConfigPath, '{"profiles":[]}');
+  await writeFile(ingestionConfigPath, '{"captureOnly":true}');
+  let published;
+  const service = await startRuntimeService(
+    makeConfig(root, dataRoot, { runtimeConfigPath, ingestionConfigPath }),
+    {
+      installedPlugins: await createCatalog(root),
+      deferBackgroundStartup: true,
+      async startLocalRuntimes() {
+        // The state writer publishes by atomic replacement. A second write
+        // after this callback would replace the file visible to launchers.
+        published = statSync(path, { bigint: true }).ino;
+      },
+    },
+  );
+  t.after(() => service.stop());
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { url: service.url });
+  assert.equal(statSync(path, { bigint: true }).ino, published);
+  const readiness = async () => (await (await fetch(service.url + '/healthz')).json()).ready;
+  assert.equal(await readiness(), true);
+  service.beginStorageRestart();
+  assert.equal(await readiness(), false);
+});
+
+test('a configured custom ingestion launcher still publishes its gateway URL', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-custom-ingestion-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const config = join(root, 'ingestion.json');
+  await writeFile(config, '{"captureOnly":true}');
+  const dataRoot = join(root, 'data');
+  const launcher = {
+    url: 'http://127.0.0.1:4321',
+    ready: true,
+    async tryPauseForRestart() {
+      return this.ready;
+    },
+    beginStorageRestart() {
+      this.ready = false;
+    },
+    async stop() {},
+  };
+  const service = await startConfiguredIngestionService(
+    config,
+    { host: '127.0.0.1', port: 0 },
+    {
+      dataRoot,
+      installedPlugins: await createCatalog(root),
+      start: async () => launcher,
+    },
+  );
+  t.after(() => service.stop());
+  assert.deepEqual(JSON.parse(await readFile(join(dataRoot, 'runtime-state.json'), 'utf8')), {
+    url: service.url,
+  });
+  service.beginStorageRestart();
+  assert.equal(launcher.ready, false);
+  assert.equal(await service.tryPauseForRestart(), false);
+});
+
 test('deferBackgroundStartup registers local runtimes synchronously, starts them asynchronously, and aborts cleanly on stop()', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-deferred-local-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -143,6 +239,8 @@ test('deferBackgroundStartup registers local runtimes synchronously, starts them
   assert.ok(profileItems.some((p) => p.profileId === 'local-opencode'));
 
   await bgStarted.promise;
+  const health = await fetch(service.url + '/healthz');
+  assert.equal((await health.json()).ready, true);
   assert.ok(capturedSignal instanceof AbortSignal);
   assert.equal(capturedSignal.aborted, false);
 

@@ -208,6 +208,20 @@ Configure account credentials and Harness profiles on the service host. From the
 
 On macOS, the Runtime Service appends absolute tool directories from its user’s interactive login zsh to the `PATH` of local Codex, Pi, OpenCode, and OpenClaw processes. This lets tasks find tools configured in `~/.zshrc`, such as `pnpm`, when the service starts from the desktop. Existing search paths take precedence. The service reads only `PATH` and caches a successful lookup until it restarts. If the shell fails or times out, the harness starts with its existing environment.
 
+### Check Runtime health
+
+For a terminal or container probe, set `HH_URL` to the Runtime Service's main Gateway origin. Each command makes one `GET /healthz` request without account or Agent credentials. From a source checkout, build the client with `pnpm exec tsc --build packages/client-sdk` and replace `./hh` with `pnpm --silent hh`.
+
+```sh
+export HH_URL=http://127.0.0.1:4317
+./hh health
+./hh health --ready --timeout-ms 2000 --json
+```
+
+`hh health` exits 0 when the Gateway returns HTTP 200 with `service: "hi-harness"` and `status: "ok"`. With `--ready`, exit 0 also requires `ready: true`. The Runtime sets this flag after foreground startup and clears it when shutdown or a storage restart begins. Deferred restores can still be running. Check Harness and model availability separately.
+
+Both forms print JSON by default. During startup, `ready` is `false`. For older Gateways that omit the flag, the CLI prints `ready: null`. In both cases `--ready` prints the snapshot and exits 1. Invalid arguments, connection failures, redirects, timeouts and invalid responses exit 1 with a diagnostic on stderr and empty stdout. The request timeout includes reading the response body and defaults to 3000 ms. Set `--timeout-ms` to an integer from 1 to 60000.
+
 ## Use the command-line client
 
 With the Runtime Service running, set `HH_URL` to its HTTP(S) URL and `HH_API_TOKEN` to an account token. Set `HH_AGENT_ID` to select an Agent. Run `./hh` from the Runtime product directory on macOS or `hh.cmd` on Windows. From the repository root, run `pnpm exec tsc --build packages/client-sdk` once and use `pnpm hh` in place of `./hh`.

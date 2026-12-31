@@ -208,6 +208,20 @@ Windows Runtime 会查找 npm 全局安装中的原生 `codex.exe`，包括 `@op
 
 在 macOS 上，Runtime Service 启动本地 Codex、Pi、OpenCode 和 OpenClaw 时，会从服务用户的交互式登录 zsh 读取 `PATH`，把其中的绝对目录追加到执行器原有的搜索路径后面。这样从桌面启动服务时，任务也能找到在 `~/.zshrc` 中配置的 `pnpm` 等工具。服务只读取 `PATH`，成功后缓存到服务重启。若 shell 出错或超时，执行器会使用原有环境启动。
 
+### 检查运行服务的健康状态
+
+在终端或容器中检查运行服务时，将 `HH_URL` 设为 Runtime Service 主 Gateway 的地址。每条命令只请求一次 `GET /healthz`，无需账号凭据，也不会发送 Agent 标识。从源码运行时，先执行 `pnpm exec tsc --build packages/client-sdk` 构建客户端，再用 `pnpm --silent hh` 代替 `./hh`。
+
+```sh
+export HH_URL=http://127.0.0.1:4317
+./hh health
+./hh health --ready --timeout-ms 2000 --json
+```
+
+当 Gateway 返回 HTTP 200 且响应中包含 `service: "hi-harness"` 和 `status: "ok"` 时，`hh health` 以退出码 0 结束。加上 `--ready` 后，还需要满足 `ready: true`。运行服务完成前台启动流程后将此字段设为 true，在开始关停或重启存储时将其设为 false。此时后台恢复任务仍可能在运行。请单独检查执行器和模型是否可用。
+
+两种命令默认都输出 JSON。启动过程中，`ready` 为 `false`。如果旧版 Gateway 没有返回该字段，客户端会输出 `ready: null`。这两种情况下，`--ready` 都会输出快照并以退出码 1 结束。参数无效、连接失败、重定向、超时或响应无效时，退出码为 1，诊断信息写入标准错误，标准输出为空。请求超时包含读取响应正文的时间，默认值为 3000 毫秒。`--timeout-ms` 接受 1 到 60000 之间的整数。
+
 ## 使用命令行客户端
 
 启动 Runtime Service 后，将 `HH_URL` 设为服务的 HTTP(S) 地址，将 `HH_API_TOKEN` 设为账号令牌。可通过 `HH_AGENT_ID` 选择 Agent。在 Runtime 产物目录中运行 macOS 的 `./hh` 或 Windows 的 `hh.cmd`。从源码运行时，在仓库根目录先执行一次 `pnpm exec tsc --build packages/client-sdk`，再用 `pnpm hh` 代替 `./hh`。

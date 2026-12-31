@@ -32,30 +32,43 @@ const configSchema = z
   })
   .catchall(z.unknown());
 
-export async function startConfiguredIngestionService(
+type IngestionOverrides = {
+  receiver?: EventDeliveryReceiver;
+  channelPlugins?: readonly ChannelPluginFactory[];
+  installedPlugins?: import('@hi-harness/plugin-sdk').InstalledPlugins;
+  pluginConfiguration?: Readonly<
+    Record<string, import('@hi-harness/plugin-sdk').PluginStaticConfiguration>
+  >;
+  decisionProvider?: DecisionProvider;
+  decision?: DecisionConfiguration;
+  /** Canonical integrated service root; any legacy dataDirectory must agree. */
+  dataRoot?: string;
+  /** Used only when neither the host nor the legacy file selected a root. */
+  defaultDataRoot?: string;
+  runtimeConfigPath?: string;
+  shellEnvironment?: import('../../api.js').RuntimeServiceDependencies['shellEnvironment'];
+  ignoreUnknownChannels?: boolean;
+  context?: RequestContext;
+  start?: (
+    options: import('../../api.js').IngestionServiceOptions,
+  ) => Promise<import('../../api.js').RuntimeServiceHandle>;
+};
+
+export function startConfiguredIngestionService(
   configPath: string,
   gateway: GatewayOptions,
-  overrides: {
-    receiver?: EventDeliveryReceiver;
-    channelPlugins?: readonly ChannelPluginFactory[];
-    installedPlugins?: import('@hi-harness/plugin-sdk').InstalledPlugins;
-    pluginConfiguration?: Readonly<
-      Record<string, import('@hi-harness/plugin-sdk').PluginStaticConfiguration>
-    >;
-    decisionProvider?: DecisionProvider;
-    decision?: DecisionConfiguration;
-    /** Canonical integrated service root; any legacy dataDirectory must agree. */
-    dataRoot?: string;
-    /** Used only when neither the host nor the legacy file selected a root. */
-    defaultDataRoot?: string;
-    runtimeConfigPath?: string;
-    shellEnvironment?: import('../../api.js').RuntimeServiceDependencies['shellEnvironment'];
-    ignoreUnknownChannels?: boolean;
-    context?: RequestContext;
-    start?: (
-      options: import('../../api.js').IngestionServiceOptions,
-    ) => Promise<import('../../api.js').RuntimeServiceHandle>;
-  } = {},
+  overrides: IngestionOverrides = {},
+) {
+  return startWithConfiguredIngestion('ingestion', configPath, gateway, overrides);
+}
+
+// The integrated Runtime publishes the gateway URL before reporting readiness.
+// Standalone launchers, including custom starts, rely on this wrapper to do it.
+export async function startWithConfiguredIngestion(
+  stateOwner: 'runtime' | 'ingestion',
+  configPath: string,
+  gateway: GatewayOptions,
+  overrides: IngestionOverrides,
 ) {
   const text = await readTextFile(configPath);
   let value: unknown;
@@ -244,13 +257,18 @@ export async function startConfiguredIngestionService(
       ...(overrides.receiver ? { receiver: overrides.receiver } : {}),
     });
     started = service;
-    await writeRuntimeState(dataDirectory, service.url);
+    if (stateOwner === 'ingestion') await writeRuntimeState(dataDirectory, service.url);
     return {
       url: service.url,
       ...(service.hubAccess ? { hubAccess: service.hubAccess } : {}),
       ...(service.storage ? { storage: service.storage } : {}),
       ...(service.localRuntimes ? { localRuntimes: service.localRuntimes } : {}),
-      ...(service.tryPauseForRestart ? { tryPauseForRestart: service.tryPauseForRestart } : {}),
+      ...(service.tryPauseForRestart
+        ? { tryPauseForRestart: service.tryPauseForRestart.bind(service) }
+        : {}),
+      ...(service.beginStorageRestart
+        ? { beginStorageRestart: service.beginStorageRestart.bind(service) }
+        : {}),
       async stop() {
         try {
           await service.stop();

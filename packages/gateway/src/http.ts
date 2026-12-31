@@ -62,7 +62,7 @@ import {
   type AccountLoginResult,
   type SaveConversationArtifactsInput,
 } from '@hi-harness/contracts';
-import type { GatewayDependencies } from './api.js';
+import type { GatewayDependencies, HealthSnapshot } from './api.js';
 import {
   GATEWAY,
   requestContext,
@@ -355,8 +355,10 @@ export class EncryptedDirectController {
 @Controller('healthz')
 export class HealthController {
   constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
-  @Get() health() {
-    return this.gateway.health;
+  @Get() health(): HealthSnapshot {
+    const { health, dependencies, draining } = this.gateway;
+    if (!dependencies?.isRuntimeReady) return health;
+    return { ...health, ready: !draining && dependencies.isRuntimeReady() };
   }
   @All() unsupported(@Res() response: ServerResponse) {
     response.setHeader('Allow', 'GET');

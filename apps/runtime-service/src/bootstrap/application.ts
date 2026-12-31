@@ -148,7 +148,7 @@ import {
   withEventContext,
 } from './events/event-routing.js';
 import { mainEventFollowup, type ReadFollowupSources } from './events/main-followups.js';
-import { startConfiguredIngestionService } from './events/local-ingestion.js';
+import { startWithConfiguredIngestion } from './events/local-ingestion.js';
 import {
   compileConversationContext,
   initializeEnterpriseContext,
@@ -365,7 +365,7 @@ export async function startRuntimeService(
       accountId: account?.accountId ?? 'local-user',
       agentId: 'default',
     };
-    return startConfiguredIngestionService(config.ingestionConfigPath, config.gateway, {
+    return startWithConfiguredIngestion('runtime', config.ingestionConfigPath, config.gateway, {
       ...(dependencies.shellEnvironment ? { shellEnvironment: dependencies.shellEnvironment } : {}),
       pluginConfiguration: config.plugins,
       installedPlugins: installed,
@@ -725,6 +725,12 @@ async function startWithProvider(
   const defaultSkillSyncReadyAfter = new Map<string, number>();
   const defaultSkillSyncStop = new AbortController();
   const backgroundLocalStop = new AbortController();
+  let runtimeReady = false;
+  function beginShutdown() {
+    runtimeReady = false;
+    defaultSkillSyncStop.abort();
+    backgroundLocalStop.abort();
+  }
   let backgroundLocalStart: Promise<void> | undefined;
   function scheduleDefaultSkills(
     context: RequestContext,
@@ -3577,6 +3583,7 @@ async function startWithProvider(
     }
     gateway = await startGateway(config.gateway, {
       ...baseGatewayDeps,
+      isRuntimeReady: () => runtimeReady,
       ...(remoteAccessManager
         ? {
             encryptedDirect: remoteAccessManager.encryptedDirect,
@@ -3681,15 +3688,14 @@ async function startWithProvider(
           }
         });
     }
+    // Deferred restores may still be running when the service accepts work.
+    runtimeReady = true;
     return {
       url: gateway.url,
       ...(remoteAccessManager ? { hubAccess: { getStatus: remoteAccessManager.getStatus } } : {}),
       ...(localRuntimes ? { localRuntimes } : {}),
       ...(nativeRuntime ? { tryPauseForRestart: nativeRuntime.tryPauseForRestart } : {}),
-      beginStorageRestart() {
-        defaultSkillSyncStop.abort();
-        backgroundLocalStop.abort();
-      },
+      beginStorageRestart: beginShutdown,
       storage: {
         databasePath: storage.databasePath,
         schemaVersion: storage.schemaVersion,
@@ -3697,8 +3703,7 @@ async function startWithProvider(
       },
       stop() {
         stopping ??= (async () => {
-          defaultSkillSyncStop.abort();
-          backgroundLocalStop.abort();
+          beginShutdown();
           const failures: unknown[] = [];
           for (const [stage, close] of [
             ['mobile_reminders', () => reminders.close()],
@@ -3757,8 +3762,7 @@ async function startWithProvider(
       },
     };
   } catch (error) {
-    defaultSkillSyncStop.abort();
-    backgroundLocalStop.abort();
+    beginShutdown();
     externalLogin?.close();
     for (const close of [
       () => browserConnection?.close() ?? Promise.resolve(),

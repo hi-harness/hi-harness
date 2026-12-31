@@ -44,7 +44,11 @@ const usage = `Usage
 
 Set HH_URL and HH_API_TOKEN to connect. Set HH_AGENT_ID to select an Agent.
 For multi-device commands, set HH_ACCOUNT_TOKEN for the formal account session and HH_API_TOKEN for the host credential.
-Commands print JSON. Set --wait-seconds 0 to return after message acceptance.`;
+Commands print JSON. Set --wait-seconds 0 to return after message acceptance.
+
+Without credentials
+  hh health [--ready] [--timeout-ms N] [--json]             Check liveness using only HH_URL (default: 3000 ms)
+                                                            --ready requires completed Runtime startup. Exit 0 on success, 1 otherwise.`;
 
 function required(value: string | undefined, name: string): string {
   if (!value?.trim()) throw new Error(name + ' is required');
@@ -89,6 +93,53 @@ const sourceOptions = {
   'request-id': stringOption,
   'wait-seconds': stringOption,
 };
+
+function gatewayOrigin(baseUrlInput: string) {
+  const base = new URL(baseUrlInput);
+  if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) {
+    throw new Error('Expected HTTP service URL');
+  }
+  return base.origin;
+}
+
+async function health(args: string[]) {
+  const { values, tokens } = parseArgs({
+    args,
+    tokens: true,
+    options: { ready: { type: 'boolean' }, 'timeout-ms': stringOption, json: { type: 'boolean' } },
+  });
+  if (tokens.filter((token) => token.kind === 'option').length !== Object.keys(values).length)
+    throw new Error('Specify each health option only once');
+  const timeout = count(values['timeout-ms'] ?? '3000', '--timeout-ms', 1, 60_000);
+  const origin = gatewayOrigin(required(process.env.HH_URL, 'HH_URL'));
+  const signal = AbortSignal.timeout(timeout);
+  const timedOut = 'Gateway health check timed out';
+  let response: Response;
+  try {
+    response = await fetch(origin + '/healthz', { signal, redirect: 'error' });
+  } catch {
+    throw new Error(signal.aborted ? timedOut : 'Could not reach Gateway');
+  }
+  if (response.status !== 200) {
+    await response.body?.cancel();
+    throw new Error('Gateway health check failed (HTTP ' + response.status + ')');
+  }
+  const result = (await response.json().catch(() => null)) as {
+    service?: unknown;
+    status?: unknown;
+    ready?: unknown;
+  } | null;
+  if (signal.aborted) throw new Error(timedOut);
+  if (
+    result?.service !== 'hi-harness' ||
+    result.status !== 'ok' ||
+    (result.ready !== undefined && typeof result.ready !== 'boolean')
+  )
+    throw new Error('Invalid Gateway health response');
+  const { service, status, ready = null } = result;
+  console.log(JSON.stringify({ service, status, ready }));
+  if (values.ready && ready !== true) process.exitCode = 1;
+}
 
 async function generate(args: string[]) {
   const { values } = parseArgs({ args, options: { ...sourceOptions, profile: stringOption } });
@@ -242,11 +293,7 @@ async function rawGatewayJson<T>(
   body?: unknown,
   headers?: Readonly<Record<string, string>>,
 ): Promise<T> {
-  const base = new URL(baseUrlInput);
-  if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) {
-    throw new Error('Expected HTTP service URL');
-  }
-  const response = await fetch(base.origin + path, {
+  const response = await fetch(gatewayOrigin(baseUrlInput) + path, {
     method,
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -509,6 +556,7 @@ async function main([group, command, ...args]: string[]) {
   let result;
   if (group === 'memory' && command === 'generate') result = await generate(args);
   else if (group === 'chat' && command === 'send') result = await send(args);
+  else if (group === 'health') return health(command === undefined ? [] : [command, ...args]);
   else throw new Error('Unknown command. Run hh --help for usage.');
 
   console.log(JSON.stringify(result));

@@ -80,6 +80,8 @@ export interface GatewayDependencies {
   ): Promise<boolean | 'unavailable'>;
   onAccountReopen?(context: RequestContext, providerId: string): Promise<void>;
   status: GatewayStatus;
+  /** Reports whether foreground Runtime startup finished and shutdown has not begun. */
+  isRuntimeReady?(): boolean;
   debug?: boolean;
   plugins?: PluginHost;
   canManageInstallations?(context: RequestContext, bearer: string): Promise<boolean>;
@@ -197,10 +199,11 @@ export interface GatewayHandle {
   close(): Promise<void>;
 }
 
-/** 当前只代表进程存活，不代表业务、存储、渠道或 Agent Runtime 可用。 */
+/** Status reports liveness. Neither flag guarantees a working Harness or channel. */
 export interface HealthSnapshot {
   service: 'hi-harness';
   status: 'ok';
+  ready?: boolean;
   stage: 'scaffold' | 'mvp';
   agentExecution: 'not_configured' | 'debug_echo' | 'external';
 }
