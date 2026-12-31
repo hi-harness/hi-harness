@@ -35,6 +35,38 @@ function initialize(root) {
 
 const ingestionPath = '.runtime/local-ingestion.json';
 
+test('restores the missing default ingestion file without rewriting hh.json', macOS, async (t) => {
+  const root = await checkout(t);
+  const mainPath = join(root, 'hh.json');
+  const savedConfig = JSON.stringify({
+    version: 1,
+    storage: { dataRoot: 'custom-data' },
+    ingestionConfigPath: ingestionPath,
+  });
+  await writeFile(mainPath, savedConfig);
+
+  await initialize(root);
+
+  assert.equal(await readFile(mainPath, 'utf8'), savedConfig);
+  const file = join(root, ingestionPath);
+  const ingestion = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(ingestion.captureOnly, true);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+});
+
+test('leaves a custom ingestion configuration path alone', macOS, async (t) => {
+  const root = await checkout(t);
+  const mainPath = join(root, 'hh.json');
+  const savedConfig = '{"version":1,"ingestionConfigPath":"custom-ingestion.json"}';
+  await writeFile(mainPath, savedConfig);
+
+  await initialize(root);
+
+  assert.equal(await readFile(mainPath, 'utf8'), savedConfig);
+  await assert.rejects(stat(join(root, 'custom-ingestion.json')), { code: 'ENOENT' });
+  await assert.rejects(stat(join(root, ingestionPath)), { code: 'ENOENT' });
+});
+
 test(
   'completes initialization without replacing an existing ingestion configuration',
   macOS,

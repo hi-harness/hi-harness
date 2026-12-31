@@ -47,26 +47,24 @@ export async function prepareLocalConfig() {
   const directory = join(root, '.runtime');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const dingtalk = { directory: 'desktop-dev/dingtalk' };
-  if (existing !== undefined) {
-    const path = join(root, ingestionPath);
-    const saved = await optionalText(path);
-    if (saved !== undefined) {
-      const config = JSON.parse(saved);
-      if (config.dingtalk === undefined) {
-        await writeFile(path, JSON.stringify({ ...config, dingtalk }, null, 2) + '\n', {
-          mode: 0o600,
-        });
-      }
+  const path = join(root, ingestionPath);
+  const saved = existing === undefined ? undefined : await optionalText(path);
+  if (saved === undefined) {
+    await createConfig(path, {
+      captureOnly: true,
+      dingtalk,
+      macos: { connectionId: 'macos-local', deviceId: 'local-mac' },
+      ...distribution.developmentIngestion,
+    });
+  } else {
+    const config = JSON.parse(saved);
+    if (config.dingtalk === undefined) {
+      await writeFile(path, JSON.stringify({ ...config, dingtalk }, null, 2) + '\n', {
+        mode: 0o600,
+      });
     }
-    return;
   }
-  const ingestion = {
-    captureOnly: true,
-    dingtalk,
-    macos: { connectionId: 'macos-local', deviceId: 'local-mac' },
-    ...distribution.developmentIngestion,
-  };
-  await createConfig(join(root, ingestionPath), ingestion);
+  if (existing !== undefined) return;
   await createConfig(configFile, {
     version: 1,
     storage: { dataRoot: '.data' },
