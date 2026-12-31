@@ -198,21 +198,26 @@ test('CommonJS resolves relative JS and JSON files consistently in directories a
   const { root, pkg, save, write, pack } = await fixture(t);
   pkg.type = 'commonjs';
   pkg.hhPlugin = { kind: 'extension', entry: 'plugin.cjs' };
-  pkg.files = ['plugin.cjs', 'helper.js', 'data.json'];
+  pkg.files = ['plugin.cjs', 'helper.js', 'data.json', 'ui.js'];
   const plugin =
     "module.exports = {manifest:{id:'clock',kind:'extension',version:'1.2.3',contractVersion:1,implementation:'implemented'},create(){}};";
   await save();
-  await write('plugin.cjs', "require('./helper');" + plugin);
+  // The fixture also has a sibling ui/ directory; extensionless require('./ui') must resolve ui.js in both modes.
+  await write('plugin.cjs', "require('./helper'); require('./ui');" + plugin);
   await write('helper.js', "require('./data');");
+  await write('ui.js', 'module.exports = 1;');
   await write('data.json', '{"x":1}');
   const verified = await validatePluginPackage(root);
-  assert.equal(verified.checkedFiles, 4);
+  assert.equal(verified.checkedFiles, 5);
   const archive = await pack();
   assert.deepEqual(await validatePluginPackage(archive), verified);
   const review = await inspectPluginTrial({
     archive: (await readFile(archive)).toString('base64'),
   });
   assert.equal(review.pluginId, 'clock');
+  await rm(join(root, 'ui.js'));
+  await assert.rejects(validatePluginPackage(root), /Missing npm archive file: ui/);
+  await write('ui.js', 'module.exports = 1;');
   await write('helper.js', "require('../outside');");
   await assert.rejects(validatePluginPackage(root), /escapes/);
   await write('helper.js', "require('./data');");
