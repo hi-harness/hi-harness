@@ -124,3 +124,91 @@ test('default connections recover from temporary startup failure on a timer and 
   assert.equal(attempts.get('uncertain'), 1);
   assert.equal(authorizations, 0);
 });
+
+test('the channel watchdog runs only while sync groups need it', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'channel-watchdog-'));
+  const storage = await openSqliteStorage({ dataRoot: directory });
+  const context = {
+    principalId: 'account',
+    scope: { tenantId: 'test', accountId: 'account', agentId: 'pa' },
+    requestId: 'watchdog',
+    traceId: 'watchdog',
+  };
+  const active = new Set();
+  const { setInterval, clearInterval } = globalThis;
+  t.mock.method(globalThis, 'setInterval', (fn, ms, ...args) => {
+    const handle = setInterval(fn, ms, ...args);
+    if (ms === 1000) active.add(handle);
+    return handle;
+  });
+  t.mock.method(globalThis, 'clearInterval', (handle) => {
+    active.delete(handle);
+    clearInterval(handle);
+  });
+  const runs = new Map();
+  const host = createChannelHost({
+    storage,
+    channels: [
+      {
+        connectionId: 'source',
+        pollingGroups: ['inbox', 'calendar'].map((id) => ({
+          id,
+          intervalMs: 60_000,
+          timeoutMs: 30_000,
+        })),
+        plugin: {
+          manifest: {
+            id: 'source',
+            kind: 'channel',
+            version: '1.0.0',
+            contractVersion: 1,
+            implementation: 'implemented',
+          },
+          async create() {
+            return {
+              capabilities: () => ({ ingress: [], outbound: false, resumable: true }),
+              async start() {},
+              async stop() {},
+              sync({ groupId, signal }) {
+                const task = Promise.withResolvers();
+                runs.set(groupId, task);
+                signal.addEventListener('abort', () => task.reject(signal.reason), { once: true });
+                return task.promise;
+              },
+            };
+          },
+        },
+      },
+    ],
+    async ingest() {
+      throw new Error('Unexpected event');
+    },
+  });
+  t.after(async () => {
+    for (const run of runs.values()) run.resolve();
+    await host.close();
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await host.connect(context, 'source');
+  assert.equal(active.size, 0);
+  const inbox = host.sync(context, 'source', 'inbox');
+  const calendar = host.sync(context, 'source', 'calendar');
+  await t.waitFor(() => assert.equal(runs.size, 2));
+  assert.equal(active.size, 1);
+  const [timer] = active;
+  assert.equal(timer.hasRef(), false);
+  runs.get('calendar').resolve();
+  await calendar;
+  assert.ok(active.has(timer));
+  runs.get('inbox').resolve();
+  await inbox;
+  assert.equal(active.size, 0);
+  runs.clear();
+  const retry = host.sync(context, 'source', 'inbox');
+  await t.waitFor(() => assert.ok(runs.has('inbox')));
+  assert.equal(active.size, 1);
+  runs.get('inbox').reject(new Error('Unavailable'));
+  await assert.rejects(retry, { code: 'unavailable' });
+  assert.equal(active.size, 0);
+});

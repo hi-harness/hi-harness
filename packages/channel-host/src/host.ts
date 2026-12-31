@@ -206,11 +206,23 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     }
   >();
   let closed = false;
-  // Collectors execute elsewhere. One host timer observes every active group independently.
-  const watchdog = setInterval(() => {
-    for (const check of watches) check();
-  }, 1000);
-  watchdog.unref();
+  // Share one timer across active groups and let the host sleep between syncs.
+  let watchdog: ReturnType<typeof setInterval> | undefined;
+  function watch(check: () => void) {
+    watches.add(check);
+    if (watchdog) return;
+    watchdog = setInterval(() => {
+      for (const tick of watches) tick();
+    }, 1000);
+    watchdog.unref();
+  }
+  function unwatch(check: () => void) {
+    watches.delete(check);
+    if (!watches.size) {
+      clearInterval(watchdog);
+      watchdog = undefined;
+    }
+  }
   const localId = (context: RequestContext, id: string) =>
     JSON.stringify([context.principalId, id]);
   const groupKey = (context: RequestContext, id: string, groupId: string) =>
@@ -694,7 +706,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         }
       }
     };
-    watches.add(check);
+    watch(check);
     log.info('channel.sync.started', fields());
     persistStatus(context, id, status);
     // Install the in-flight promise before invoking plugin code; scheduled/manual triggers join it.
@@ -742,7 +754,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         if (code === 'unauthorized') entry.abort.abort();
         await recordFailure(context, entry, error);
       } finally {
-        watches.delete(check);
+        unwatch(check);
         signal.removeEventListener('abort', cancelled);
         status.endedAt = new Date().toISOString();
         log.info('channel.sync.finished', { ...fields(), state: status.state });

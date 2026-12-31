@@ -93,6 +93,8 @@ export function createChannelWorker(options: {
   let poll: Promise<void> | undefined;
   let nextDueAt = Infinity;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let fallback: ReturnType<typeof setTimeout> | undefined;
+  let watchdog: ReturnType<typeof setInterval> | undefined;
   let lastSuccessAt: string | undefined;
 
   function report(run: Run, patch: Partial<ChannelSyncStatus>) {
@@ -110,6 +112,10 @@ export function createChannelWorker(options: {
   }
   function settle(run: Run, error?: unknown) {
     if (!active.delete(run.id)) return;
+    if (!active.size) {
+      clearInterval(watchdog);
+      watchdog = undefined;
+    }
     run.accepting = false;
     run.context.signal.removeEventListener('abort', run.cancel);
     const failure = run.error ?? error;
@@ -305,6 +311,10 @@ export function createChannelWorker(options: {
         },
       };
       active.set(run.id, run);
+      if (active.size === 1) {
+        watchdog = setInterval(check, 1000);
+        watchdog.unref();
+      }
       context.signal.addEventListener('abort', run.cancel, { once: true });
       report(run, {});
       // Registration precedes every potentially failing or waiting startup step.
@@ -316,18 +326,27 @@ export function createChannelWorker(options: {
       })().catch((error) => finish(run, error));
     });
   }
-  function arm() {
+  function disarm() {
     clearTimeout(timer);
-    if (closed || !schedule || scheduleContext!.signal.aborted) return;
-    timer = setTimeout(
-      () => {
-        void worker.sync().catch(() => {});
-      },
-      Math.max(0, nextDueAt - performance.now()),
-    );
-    timer.unref();
+    clearTimeout(fallback);
+    timer = undefined;
+    fallback = undefined;
   }
-  const watchdog = setInterval(() => {
+  function arm() {
+    disarm();
+    if (closed || !schedule || scheduleContext!.signal.aborted) return;
+    const start = () => {
+      void worker.sync().catch(() => {});
+    };
+    const delay = Math.max(0, nextDueAt - performance.now());
+    timer = setTimeout(start, delay);
+    timer.unref();
+    // Recover a missed start within one watchdog period without waking every
+    // idle second. Background runs must not move this deadline.
+    fallback = setTimeout(start, Math.min(delay + 1000, 2_147_483_647));
+    fallback.unref();
+  }
+  function check() {
     const now = performance.now();
     for (const run of active.values()) {
       if (run.cancelledAt !== undefined) {
@@ -354,8 +373,7 @@ export function createChannelWorker(options: {
     }
     if (!poll && schedule && !scheduleContext!.signal.aborted && now >= nextDueAt)
       void worker.sync().catch(() => {});
-  }, 1000);
-  watchdog.unref();
+  }
   const stop = () => {
     void worker.close().catch(() => {});
   };
@@ -373,7 +391,7 @@ export function createChannelWorker(options: {
     sync() {
       if (poll) return poll;
       if (!schedule || !scheduleContext) return Promise.reject(new ChannelError('not_connected'));
-      clearTimeout(timer);
+      disarm();
       const startedAt = performance.now();
       poll = dispatch(schedule.input, scheduleContext, 'poll').finally(() => {
         poll = undefined;
@@ -389,7 +407,7 @@ export function createChannelWorker(options: {
     terminate,
     async close() {
       closed = true;
-      clearTimeout(timer);
+      disarm();
       clearInterval(watchdog);
       scheduleContext?.signal.removeEventListener('abort', stop);
       for (const run of active.values()) run.cancel();
