@@ -76,6 +76,33 @@ iPhone 需要信任这个 Runtime 的根证书时，请完成「安装」和「�
 2. 安装前逐位核对根证书的完整 **SHA-256 指纹**与桌面显示是否一致。指纹不符或无法核对时，请勿安装。
 3. 在系统设置中搜索「安装证书」，选择「CA 证书」，再选择刚下载的文件。不同品牌的菜单名称可能不同。装好后用浏览器重新打开 Direct 地址。其他 App 可能使用不同的信任设置。
 
+### 配置 Hub 点对点连接
+
+配对和设备认证仍经过 Hub。三方都支持时，Runtime 和配对设备交换加密的 WebRTC 连接信息，同时保留 Hub 控制流。Hub、Runtime 或客户端中任意一方使用原版，连接就继续走中继。
+
+Hub 通过 HTTPS/WSS 提供中继、加密信令和路径策略，无需监听 UDP 端口。认证后，客户端可立即使用中继，双方在后台通过 Trickle ICE 逐个交换 WebRTC 候选地址。数据通道打开后，新请求和同步流转至点对点通道。协商失败或通道中断时使用中继，客户端不会自动重发已提交的写请求。
+
+在桌面端 Hub 的 **高级设置** 中，可填写标准 STUN 服务器的域名、IPv4 或 IPv6 地址。UDP 端口默认 3478，仅在填写地址时生效。地址留空且未开启 Cloudflare 时，两端只尝试本地候选地址。Runtime 通过加密信令将设置同步给配对设备。
+
+**同时使用 Cloudflare STUN** 会额外查询 `stun:stun.cloudflare.com:3478`，也可单独开启。该开关默认关闭，更换 Hub 地址后重置。STUN 服务器可以看到公网 IP 和端口，不会收到 Hub 凭据或业务数据。
+
+协商时双方可获知对方的网络地址。探测失败后，客户端在 30 秒内对同一主机使用中继。网络类型发生可检测的变化或开启强制中继会清除冷却记录。
+
+任一端开启 **强制使用中继** 都会跳过探测。管理员也可以统一设置，修改后重启相应服务并重新连接客户端。
+
+- **单个 Runtime** — 设置 `HH_HUB_FORCE_RELAY=1`。桌面开关会锁定，用户原先的选择会保留。
+- **自建 Hub 的所有连接** — 设置 `HUB_FORCE_RELAY=1` 或运行 `pnpm hub:start --force-relay`。
+
+桌面只向声明支持的 Runtime 发送 `hub.advanced` 下的变更。默认不会向 `hh.json` 或 `hub.json` 新增字段。仅手动修改偏好后，Runtime 才在数据目录下创建 `auth/remote-hosts/builtin/hub-advanced.json`。恢复全部默认值会移除该文件。旧版会忽略它，重新保存 Hub 设置也会保留它。上一试验版的 `HH_HUB_STUN_URL` 会显式选用独立的免鉴权 STUN 服务，清除后使用桌面偏好。曾在 `gateway.hubAccess` 手动添加 `forceRelay` 或 `stunUrl` 的用户，回退到严格校验的旧版前需移除这两个试验字段。
+
+登录 `/admin/analysis`，按 Host ID 或设备 ID 筛选。**当前连接路径** 逐条列出已上报的连接，同一浏览器的不同标签页分别显示。可区分探测中、P2P（已知时显示 UDP 或 TCP）、强制中继、回退中继和不支持 P2P 的客户端。未上报的路径未知。流量统计包含 Hub 控制流量，不包含两端点对点传输的数据。
+
+#### 在 iPhone 上诊断 Hub ICE
+
+打包开发版时设置 `EXPO_PUBLIC_HH_ICE_DEBUG=1`，然后重新连接 Runtime。日志默认关闭。在「设置 → 关于」长按版本号，打开「Hub ICE 诊断日志」，选择「导出日志」或「清除日志」。文件含有 IP 地址和端口，请仅分享给可信的人。TestFlight 和 App Store 版本不提供此菜单。
+
+用 UTC 时间和 `connectionId` 对照 Runtime 日志。比较 `offer.sent`、`answer.received`、`answer.applied` 中的候选和 `stats` 中的候选对。Runtime 与 STUN 服务器共用路由器时，STUN 返回的地址可能仍是内网地址。仅有发包计数无法确认对端已收到。依次核对检查响应、选中的候选对和 `channel.open`，再看 `rpc.received` 或 `sync.received` 的 `path` 是否为 `p2p`。`fallback` 会记录回退原因和耗时，之后 `path` 为 `relay` 的业务记录可以确认中继恢复。
+
 ### 配置 iPhone 通知
 
 iPhone 只通过已配对的 Direct 或 Hub 加密连接向 Mac 上报。Mac 分发版通过 HTTPS 访问 `https://push.hi-harness.com`。部署方在 TLS 代理后运行独立的 `hi-harness-push-service`。GoRush 只在内网监听并保管 Apple 推送私钥。可选的只读管理页 `/admin` 单独登录。安装包不携带共享发送凭据。

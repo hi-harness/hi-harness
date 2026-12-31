@@ -19,6 +19,11 @@ import { dictationPreference } from '../chat/useDictation';
 import { PrivacyPolicy } from '../privacy/PrivacyPolicy';
 import { useLocale } from '../../i18n/locale';
 import type { SettingsView } from '../../state/navigation';
+import {
+  hubDebugEnabled,
+  clearHubDiagnostics,
+  shareHubDiagnostics,
+} from '../../transport/hub-diagnostics';
 import { SavedLogins, methodLabel } from '../connection/SavedLogins';
 import { useConnection } from '../../session/connection-manager';
 import { useChatCoordinator } from '../../session/chat-coordinator';
@@ -32,7 +37,6 @@ import {
   InitialAvatar,
   ListRow,
   SectionHeader,
-  StatusLabel,
 } from '../../ui';
 
 const REMINDER_INTERVALS = [0, 5, 10, 15, 30, 60, 120] as const;
@@ -104,6 +108,11 @@ export function SettingsScreen({
   const profile = session?.profile ?? activeProfile;
   const { client, syncState } = useChatCoordinator();
 
+  const [showHubDebug, setShowHubDebug] = useState(false);
+  useEffect(() => {
+    if (view !== 'about') return;
+    void Promise.resolve(hubDebugEnabled()).then(setShowHubDebug);
+  }, [view]);
   const [assistantSheetOpen, setAssistantSheetOpen] = useState(false);
   const [appearanceSheetOpen, setAppearanceSheetOpen] = useState(false);
   const [languageSheetOpen, setLanguageSheetOpen] = useState(false);
@@ -184,6 +193,32 @@ export function SettingsScreen({
   if (view === 'about') {
     const version = nativeApplicationVersion;
     const build = nativeBuildVersion;
+    const openDiagnostics = () =>
+      Alert.alert(t('connect.iceDiagnostics'), t('connect.icePrivacy'), [
+        {
+          text: t('connect.exportIce'),
+          onPress: async () => {
+            try {
+              if (!(await shareHubDiagnostics())) Alert.alert(t('connect.noIce'));
+            } catch {
+              Alert.alert(t('connect.iceError'));
+            }
+          },
+        },
+        {
+          text: t('connect.clearIce'),
+          style: 'destructive',
+          onPress: () => {
+            try {
+              clearHubDiagnostics();
+              Alert.alert(t('connect.clearedIce'));
+            } catch {
+              Alert.alert(t('connect.iceError'));
+            }
+          },
+        },
+        { text: t('common.cancel'), style: 'cancel' },
+      ]);
     return (
       <SafeAreaView
         style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
@@ -194,7 +229,11 @@ export function SettingsScreen({
           <HaiAvatar size={64} />
           <Text style={[styles.aboutBrand, { color: theme.colors.inkStrong }]}>{t('brand')}</Text>
           {version && (
-            <Text selectable style={[styles.aboutVersion, { color: theme.colors.inkMuted }]}>
+            <Text
+              selectable={!showHubDebug}
+              onLongPress={showHubDebug ? openDiagnostics : undefined}
+              style={[styles.aboutVersion, { color: theme.colors.inkMuted }]}
+            >
               {t('settings.version', { version: build ? `${version} (${build})` : version })}
             </Text>
           )}
@@ -235,26 +274,18 @@ export function SettingsScreen({
                 {profile?.hostName || profile?.endpoint || '—'}
               </Text>
             </View>
-            <View style={[styles.metaRow, { borderBottomColor: theme.colors.border }]}>
-              <Text style={[styles.metaKey, { color: theme.colors.inkMuted }]}>
-                {t('settings.trust')}
-              </Text>
-              {profile && 'hostId' in profile ? (
-                <StatusLabel
-                  tone="success"
-                  icon="shield-check"
-                  label={t(
-                    profile.transportKind === 'hub' ? 'connect.hubE2ee' : 'connect.directE2ee',
-                  )}
-                />
-              ) : (
+            {profile && !('hostId' in profile) && (
+              <View style={[styles.metaRow, { borderBottomColor: theme.colors.border }]}>
+                <Text style={[styles.metaKey, { color: theme.colors.inkMuted }]}>
+                  {t('settings.trust')}
+                </Text>
                 <Text style={[styles.metaVal, { color: theme.colors.inkStrong }]}>
-                  {profile?.trustMode === 'pin'
+                  {profile.trustMode === 'pin'
                     ? t('connect.pasteTrustPin')
                     : t('connect.pasteTrustCa')}
                 </Text>
-              )}
-            </View>
+              </View>
+            )}
           </View>
 
           <SavedLogins syncState={syncState} />

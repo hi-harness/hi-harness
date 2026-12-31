@@ -4,6 +4,20 @@
 
 Windows 开发模式通过父子进程的 IPC 连接管理 Runtime。父进程关闭连接时，Runtime 排空服务后退出。热重载等待旧进程退出后再启动下一实例。
 
+## Hub 点对点传输
+
+当 Hub、Runtime 和配对客户端都支持时，Runtime 才按需加载可选的 `@roamhq/wrtc` 原生模块，通过加密会话协商 WebRTC 数据通道。旧版、模块不可用或无法建立点对点连接时继续使用 Hub 中继。
+
+桌面端在 Hub 配置中开启「强制使用中继」后，Runtime 保存该选择并重新连接已启用的 Hub。旧版客户端保存其他设置时保留此选择。仅设置传输策略不会开启 Hub 访问。
+
+Hub 通过 HTTPS/WSS 提供中继、加密信令和路径策略，无需监听 UDP 端口。认证后，客户端可立即使用中继，双方在后台通过 Trickle ICE 逐个交换 WebRTC 候选地址。数据通道打开后，新请求和同步流转至点对点通道。协商失败或通道中断时使用中继，客户端不会自动重发已提交的写请求。
+
+在桌面端 Hub 的 **高级设置** 中，可填写标准 STUN 服务器的域名、IPv4 或 IPv6 地址。UDP 端口默认 3478，仅在填写地址时生效。地址留空且未开启 Cloudflare 时，两端只尝试本地候选地址。Runtime 通过加密信令将设置同步给配对设备。更新请求将非默认偏好放在 `hub.advanced` 下。Runtime 把偏好保存到数据目录下的 `auth/remote-hosts/builtin/hub-advanced.json`，旧版重新保存 `hub.json` 也会保留它。默认不创建该文件，也不改动 `hh.json`。更换 Hub 后，原地址的 STUN 覆盖不再生效。
+
+**同时使用 Cloudflare STUN** 会额外查询 `stun:stun.cloudflare.com:3478`，也可单独开启。该开关默认关闭，更换 Hub 地址后重置。STUN 服务器可以看到公网 IP 和端口，不会收到 Hub 凭据或业务数据。
+
+启动前设置 `HH_HUB_FORCE_RELAY=1` 可以锁定强制中继。部署限制解除后，Runtime 恢复用户此前的选择。Hub 运营方也可以独立强制中继。上一试验版的 `HH_HUB_STUN_URL` 仍可显式选择独立的免鉴权 STUN 服务，此时桌面不显示地址覆盖项。清除该变量后使用桌面偏好。
+
 ## 已配对的浏览器
 
 hi harness 从插件目录装配 [小嗨浏览器助手](../../plugins/extensions/hi-harness-chrome/README.md)。宿主提供现有的账号、会话和存储接口，浏览器授权恢复在后台执行。浏览器插件完成配对后，通过单一工具 `get_browser_state` 按需读取浏览器页面、在原段落下展示只读预览或恢复原文。Runtime 按已授权的账号、Agent 和浏览器连接路由请求，再结合调用会话的 Runtime 给出操作方式。自动快照按内容复用，最近七天使用过的文件继续保留，清理会避开未完成的会话工作。用户主动保存的摘录使用单独的目录。安装、可用范围和数据流见[浏览器扩展说明](../browser-extension/README.zh-CN.md)。

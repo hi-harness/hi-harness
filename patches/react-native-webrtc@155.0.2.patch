@@ -1,0 +1,55 @@
+diff --git a/ios/RCTWebRTC/WebRTCModule+RTCPeerConnection.m b/ios/RCTWebRTC/WebRTCModule+RTCPeerConnection.m
+index 9dd554381f409f8e2efb51b7feb44f5d2ba24088..72b242ccc7b9e256a7ab26ab73ee09f8186b0788 100644
+--- a/ios/RCTWebRTC/WebRTCModule+RTCPeerConnection.m
++++ b/ios/RCTWebRTC/WebRTCModule+RTCPeerConnection.m
+@@ -9,6 +9,7 @@
+ #import <WebRTC/RTCCertificate.h>
+ #import <WebRTC/RTCConfiguration.h>
+ #import <WebRTC/RTCIceCandidate.h>
++#import <WebRTC/RTCIceCandidateErrorEvent.h>
+ #import <WebRTC/RTCIceServer.h>
+ #import <WebRTC/RTCMediaConstraints.h>
+ #import <WebRTC/RTCMediaStreamTrack.h>
+@@ -787,6 +788,19 @@ - (void)peerConnection:(RTCPeerConnection *)peerConnection didChangeIceGathering
+     });
+ }
+
++- (void)peerConnection:(RTCPeerConnection *)peerConnection didFailToGatherIceCandidate:(RTCIceCandidateErrorEvent *)event {
++    dispatch_async(self.workerQueue, ^{
++        if (!peerConnection.reactTag) return;
++        [self sendEventWithName:kEventPeerConnectionGotICECandidate
++                           body:@{
++                               @"pcId" : peerConnection.reactTag,
++                               @"errorCode" : @(event.errorCode),
++                               @"address" : event.address ?: @"",
++                               @"port" : @(event.port)
++                           }];
++    });
++}
++
+ - (void)peerConnection:(RTCPeerConnection *)peerConnection didGenerateIceCandidate:(RTCIceCandidate *)candidate {
+     dispatch_async(self.workerQueue, ^{
+         id newSdp = @{};
+diff --git a/src/RTCPeerConnection.ts b/src/RTCPeerConnection.ts
+index a0a5586547dc850a4a0fae917d2225ad124b3cc4..d7b6ebe444fe0555ac1064222bc324352ac8c169 100644
+--- a/src/RTCPeerConnection.ts
++++ b/src/RTCPeerConnection.ts
+@@ -790,6 +790,18 @@ export default class RTCPeerConnection extends EventTarget<RTCPeerConnectionEven
+                 return;
+             }
+
++            if (typeof ev.errorCode === 'number') {
++                const event = new RTCIceCandidateEvent('icecandidateerror', { candidate: null });
++
++                this.dispatchEvent(Object.assign(event, {
++                    errorCode: ev.errorCode,
++                    address: ev.address,
++                    port: ev.port
++                }));
++
++                return;
++            }
++
+             const sdpInfo = ev.sdp;
+
+             // Can happen when doing a rollback.

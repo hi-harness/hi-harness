@@ -84,6 +84,7 @@ export function NavigationDrawer({
   const { syncState, refreshWorkspaceLists, client, loadMoreSidechats, sidechatPaging } =
     useChatCoordinator();
   const profile = session?.profile ?? activeProfile;
+  const remoteState = isNetworkOnline && !isOfflineBrowsing ? syncState : 'disconnected';
   const account = profile?.accountName || profile?.accountEmail || t('connect.account');
   const [goalsCollapsed, setGoalsCollapsed] = useState(false);
   const [sideChatsCollapsed, setSideChatsCollapsed] = useState(false);
@@ -499,9 +500,7 @@ export function NavigationDrawer({
                   <MobileIcon name="chevron-down" size={14} color={theme.colors.inkMuted} />
                 </View>
                 <View style={styles.line}>
-                  <RemoteStatusDot
-                    state={isNetworkOnline && !isOfflineBrowsing ? syncState : 'disconnected'}
-                  />
+                  <RemoteStatusDot state={remoteState} />
                   <Text
                     numberOfLines={1}
                     style={[
@@ -510,7 +509,7 @@ export function NavigationDrawer({
                       { color: theme.colors.inkSecondary },
                     ]}
                   >
-                    {profile && [profile.hostName, t(methodLabel(profile, 'short'))].join(' · ')}
+                    {profile && [profile.hostName, t(methodLabel(profile))].join(' · ')}
                   </Text>
                 </View>
               </View>

@@ -18,6 +18,8 @@ Sign in to the managing desktop and open Settings → Multi-device. Generate an 
 
 Direct requires a certificate chain trusted by the browser. Add the exact Web origin to `gateway.allowedOrigins` on the Runtime. Native SPKI pinning does not change browser trust. The shared secure transport authenticates the same Runtime signing key on both paths. Use HTTPS/WSS for the Relay. HTTP is available for local loopback development.
 
+Hub sign-ins pair through the relay. Then compatible endpoints try a WebRTC data channel. They can learn each other’s network addresses. Traffic uses the relay while peers exchange candidates in the background. The Runtime can specify standard STUN servers over encrypted signaling. Failed negotiation or a dropped channel leaves the relay available with the same device grant. Web integrations can pass `{ forceHubRelay: true }` as the fourth argument to `openConnection` to skip probing for a Hub sign-in.
+
 Only the Runtime identifies the account and grant. IndexedDB keys profiles by Runtime and account. Disconnect keeps the profile. Remove deletes one profile. Sign out clears local profiles and keys. Revoke the device on the managing desktop to invalidate both paths. Pre-integration Web trial records do not carry verified account bindings and require a new invitation.
 
 After a root `pnpm build`, run `pnpm --filter @hi-harness/web test`. The integration tests use the workspace Relay and an isolated Runtime.
@@ -27,5 +29,7 @@ After a root `pnpm build`, run `pnpm --filter @hi-harness/web test`. The integra
 从仓库根目录执行上面的命令。部署时仅发布 `apps/web/dist/site/` 里的静态文件，使用可信的 HTTPS 站点。Web 代码所在站点可以决定浏览器执行的内容，务必保护好发布权限。不要把 Hub 令牌打进前端。
 
 在管理桌面端登录后打开「设置 → 多端连接」，为每台浏览器生成独立的 Hub 或加密直连邀请。在 Web 端点「扫码配对」，允许使用摄像头，将配对码完整放入框内。浏览器在本地识别二维码后发起配对。使用摄像头需通过 HTTPS 或 localhost 打开页面。也可以粘贴 `hhpair://v1?d=…`，或在站点地址后附上 `#/pair?d=…`。浏览器会在连接前清除片段。直连证书链必须受浏览器信任，Runtime 的 `gateway.allowedOrigins` 应包含 Web 站点的完整来源。两种路径都会核验同一 Runtime 的签名公钥。
+
+通过 Hub 登录时，浏览器先经中继配对。配对后，兼容的两端会尝试建立 WebRTC 数据通道。协商时双方可以获知对方的网络地址。双方在后台交换候选地址，期间使用中继。Runtime 可通过加密信令指定标准 STUN 服务器。协商失败或通道中断时使用 Hub 中继，沿用同一份设备授权。Web 集成可在 Hub 登录时给 `openConnection` 的第四个参数传入 `{ forceHubRelay: true }`，跳过探测。
 
 客户端按 Runtime 和账号隔离保存不可导出的签名密钥。断开连接会保留档案，移除只删除选中的本地档案，退出登录清除本地档案和密钥。在管理端撤销授权会同时切断两条路径。早期 Web 试验版档案缺少已核实的账号信息，需使用新的邀请。

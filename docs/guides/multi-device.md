@@ -27,8 +27,10 @@ _On Android, the pairing code is usually all you need. The QR code under Install
 
 If your home computer only has a local address, the Hub can forward encrypted messages while you’re away. You can leave your router settings as they are.
 
+After pairing, devices use Hub immediately and try a peer-to-peer (P2P) connection in the background. They exchange network addresses during this check. If negotiation fails or the channel drops, traffic uses Hub. Messages stay end-to-end encrypted on both paths.
+
 1. [Request official Hub access](https://apply.hi-harness.com/) with your email address. An administrator will send you a **Host Token** if approved. Skip this step if you already have one.
-2. Click **Configure** beside **Remote relay (Hub)**. Enter `https://hub.hi-harness.com` for the official Hub and paste the full token. For a [self-hosted Hub](https://github.com/hi-harness/hi-harness/blob/main/apps/hub/README.md), use the URL and token from its operator.
+2. Click **Configure** beside **Remote relay (Hub)**. For the official Hub, enter `hub.hi-harness.com` and paste the full token. A bare domain uses HTTPS. For a [self-hosted Hub](https://github.com/hi-harness/hi-harness/blob/main/apps/hub/README.md), use the address and token from its operator.
 3. For the first setup, click **Save and enable**. Wait for **Connected**, click **Add new device** and choose **Remote (Hub)**. If you opened settings from the pairing dialog, it reopens automatically.
 4. On your phone, tap **Scan to sign in** and scan the Hub code. To check that it works away from home, switch to mobile data and open Main chat.
 
@@ -71,3 +73,14 @@ Common languages such as Python, TypeScript and PowerShell are highlighted when 
 ## Advanced settings
 
 For [public Direct access](../developers/source-dev.md#pair-a-device-with-direct-or-hub), expose only the Direct port. Never forward the management port. If an iPhone reports an untrusted certificate, [check the fingerprint](../developers/source-dev.md#trust-an-automatic-direct-certificate-on-iphone). Stop if it differs or you cannot verify it.
+
+In the desktop Hub **Advanced settings**, enter a standard STUN hostname, IPv4 or IPv6 address. The UDP port defaults to 3478 and only applies when a host is set. With a blank host and Cloudflare off, peers try local candidates only. The Runtime shares these settings with paired devices over encrypted signaling.
+
+**Also use Cloudflare STUN** adds `stun:stun.cloudflare.com:3478` with or without a custom server. It defaults to off and resets when the Hub origin changes. STUN servers see public IP addresses and ports. They receive no Hub credentials or application data.
+
+To skip peer discovery, turn on **Force relay** on either device.
+
+- **Computer** — Open **Settings → Multi-device → Remote relay (Hub) → Configure**, turn on the switch and save. This applies to all Hub connections to this computer. The switch is hidden when connected to an older Runtime.
+- **Phone** — In **Settings → Accounts & connections**, turn on the switch beside a saved Hub sign-in to force relay for that Runtime. Turn it off for automatic selection. Changing the active Hub connection reconnects it without pairing again. Other Runtimes keep their settings. The sign-in screen sets the default for new pairings. Existing pairings retain the previous device preference after an upgrade.
+
+If an administrator [requires relay](../developers/source-dev.md#configure-hub-peer-connections), turning off the switch on your device still leaves the relay in use.

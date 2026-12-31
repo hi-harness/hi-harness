@@ -22,3 +22,5 @@ packages:
 
 # 新依赖的安装脚本需单独评审后加入允许清单。
 onlyBuiltDependencies: []
+patchedDependencies:
+  react-native-webrtc@155.0.2: patches/react-native-webrtc@155.0.2.patch

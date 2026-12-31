@@ -8,6 +8,7 @@ import {
   profileIdFor,
   type BrowserIdentity,
   type EncryptedProfile,
+  type HubPeerFactory,
 } from '@hi-harness/secure-transport/client';
 import { deviceProfile, rememberName } from './device-info.js';
 
@@ -30,7 +31,14 @@ const browser = {
     createHubRelayChannel({ directUrl, hostId, deviceId }),
 };
 
-export async function openConnection(value: string | Host, saved: readonly Host[], name?: string) {
+const createHubPeer: HubPeerFactory = async (iceServers) => new RTCPeerConnection({ iceServers });
+
+export async function openConnection(
+  value: string | Host,
+  saved: readonly Host[],
+  name?: string,
+  { forceHubRelay = false }: { forceHubRelay?: boolean } = {},
+) {
   const profile = deviceProfile(name);
   const identity = typeof value === 'string' ? await generateBrowserIdentity() : value.identity;
   if (identity.signingKey.extractable || (typeof value !== 'string' && value.keyId !== identity.id))
@@ -44,9 +52,12 @@ export async function openConnection(value: string | Host, saved: readonly Host[
           ...profile,
         })
       : value;
+  const relayUrl = 'relayUrl' in candidate ? candidate.relayUrl : undefined;
   const connection = await createEncryptedTransport({
     ...candidate,
     ...browser,
+    ...(relayUrl ? { forceHubRelay } : {}),
+    ...(relayUrl && typeof RTCPeerConnection === 'function' ? { createHubPeer } : {}),
     deviceIdentity: identity,
   });
   try {
@@ -58,7 +69,6 @@ export async function openConnection(value: string | Host, saved: readonly Host[
     connection.addRoutes(verified.encryptedRoutes);
     const { hostName, tlsFingerprintSha256 } = candidate;
     const directUrl = 'directUrl' in candidate ? candidate.directUrl : undefined;
-    const relayUrl = 'relayUrl' in candidate ? candidate.relayUrl : undefined;
     const host: Host = {
       ...verified,
       identity,

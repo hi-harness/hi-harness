@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import {
   ApplicationError,
+  canStartDeviceRpc,
   dataScopeKey,
+  deviceRpcLane,
+  deviceRpcMaxInFlight,
+  deviceRpcTimeoutMs,
+  unpackScreenRecord,
   type AccountScope,
   type DeviceGrantView,
+  type DeviceRpcLane,
   type JsonValue,
   type RequestContext,
 } from '@hi-harness/contracts';
@@ -11,8 +17,20 @@ import type { PluginDeviceClient } from '@hi-harness/plugin-sdk';
 import { WebSocket } from 'ws';
 import type { GatewayDependencies, GatewayOptions } from './api.js';
 import { sessionHash } from './http.js';
+import { ScreenPreviewReceiver } from './screen-preview.js';
+
+// The v1 receiver has two urgent slots. Only preemptible polls can borrow them.
+const interruptSlots = 2;
+const interruptTypes = new Set(['estop', 'takeover', 'pause', 'stop', 'release']);
 
 type Payload = Record<string, JsonValue>;
+interface PendingCall {
+  lane: DeviceRpcLane;
+  interrupts: boolean;
+  sent: boolean;
+  verifying?: boolean;
+  finish(result?: Payload): void;
+}
 type Registration = {
   adapter: string;
   token: string;
@@ -26,6 +44,7 @@ interface Endpoint {
   session: string;
   grantId?: string;
   owner?: { lifetime: AbortSignal; runId?: string };
+  preview?: boolean;
   releasing?: Promise<void>;
   info: { id: string; platform: string; name: string };
   authorized(): Promise<boolean>;
@@ -60,7 +79,9 @@ export function createDeviceExecutors(
         }
       }
       active.set(endpoint.info.id, endpoint);
-      return () => active.delete(endpoint.info.id);
+      return () => {
+        if (active.get(endpoint.info.id) === endpoint) active.delete(endpoint.info.id);
+      };
     },
     logout(session: string) {
       for (const endpoint of active.values()) {
@@ -140,10 +161,12 @@ export function createDeviceExecutors(
           if (!device || !matches(context, adapter, device)) return unavailable();
           if (device.releasing) await device.releasing;
           lifetime.throwIfAborted();
+          if (active.get(id) !== device) return unavailable();
           const owner = device.owner ?? { lifetime };
           if (owner.lifetime !== lifetime) throw new ApplicationError('conflict', 'Device is busy');
           const abort = signal ? AbortSignal.any([lifetime, signal]) : lifetime;
-          if (action.type === 'status') return device.call(action, abort);
+          if (action.type === 'status' || (action.type === 'preview' && device.preview))
+            return device.call(action, abort);
           device.owner = owner;
           const runId = typeof action.runId === 'string' ? action.runId : undefined;
           // The device can bind the first run before its reply reaches the gateway.
@@ -213,20 +236,31 @@ export function deviceListener(deps: GatewayDependencies, options: GatewayOption
       if (clients.size >= (options.maxSyncConnections ?? 100)) return ws.terminate();
       clients.add(ws);
       let unregister: (() => void) | undefined;
-      let cancelled: string | undefined;
-      let pending: { id: string; verifying?: boolean; finish(result?: Payload): void } | undefined;
+      // IDs are scoped to this authenticated socket. A new socket can start at 1 again.
+      const pending = new Map<string, PendingCall>();
+      let multiplex = false;
+      let binaryScreen = false;
+      let endedThrough = 0;
+      let sequence = 0;
+      let legacyCancelled: string | undefined;
       let checkingStatus: Promise<Payload> | undefined;
+      let inputTail = Promise.resolve();
+      let preview: ScreenPreviewReceiver | undefined;
+      let previewEpoch = 0;
       let alive = true;
-      const close = () => {
+      const disconnect = () => {
         unregister?.();
-        pending?.finish();
+        for (const call of pending.values()) call.finish();
+      };
+      const close = () => {
+        disconnect();
         ws.terminate();
       };
       const reject = () => {
-        unregister?.();
-        pending?.finish();
+        disconnect();
         ws.close(1008);
       };
+      // Slow handshakes may retry. Reserve 1008 for rejected credentials.
       const deadline = setTimeout(close, 5000);
       const heartbeat = setInterval(() => {
         if (!alive) return close();
@@ -238,11 +272,12 @@ export function deviceListener(deps: GatewayDependencies, options: GatewayOption
       });
       ws.once('error', close);
       ws.once('close', () => {
+        previewEpoch++;
+        preview?.clear();
         clients.delete(ws);
         clearTimeout(deadline);
         clearInterval(heartbeat);
-        unregister?.();
-        pending?.finish();
+        disconnect();
       });
       const send = (data: string) =>
         ws.send(data, (error) => {
@@ -252,17 +287,57 @@ export function deviceListener(deps: GatewayDependencies, options: GatewayOption
       let authorized: () => Promise<boolean>;
       async function receive(frame: Payload) {
         if (unregister) {
-          // A successful reply may cross a cancellation in flight.
-          if (cancelled && frame.id === cancelled && frame.version === 1) {
-            cancelled = undefined;
+          if (preview && frame.version === 1) {
+            if (frame.type === 'previewEnd') {
+              previewEpoch++;
+              // An earlier image can still be in flight on the independent screen lane.
+              if (
+                binaryScreen &&
+                typeof frame.through === 'number' &&
+                Number.isSafeInteger(frame.through)
+              )
+                endedThrough = Math.max(endedThrough, frame.through);
+              preview.clear();
+              return;
+            }
+            if (frame.type === 'preview') {
+              const epoch = previewEpoch;
+              const update = frame.update;
+              if (
+                !update ||
+                typeof update !== 'object' ||
+                !('frameSeq' in update) ||
+                !Number.isSafeInteger(update.frameSeq)
+              )
+                return close();
+              if (!(await authorized()) || epoch !== previewEpoch) return;
+              const accepted =
+                typeof update.frameSeq === 'number' &&
+                update.frameSeq > endedThrough &&
+                preview.accept(update);
+              send(
+                JSON.stringify({
+                  version: 1,
+                  type: 'previewAck',
+                  frameSeq: update.frameSeq,
+                  accepted,
+                }),
+              );
+              return;
+            }
+          }
+          const key = multiplex ? frame.requestId : frame.id;
+          if (frame.version !== 1 || typeof key !== 'string') return close();
+          const current = pending.get(key);
+          // Cancellations can cross any number of replies. Never reuse a sequence number.
+          if (!current && multiplex && /^[1-9]\d*$/.test(key) && Number(key) <= sequence) return;
+          if (!multiplex && key === legacyCancelled) {
+            legacyCancelled = undefined;
             return;
           }
-          const current = pending;
           if (
-            !current ||
+            !current?.sent ||
             current.verifying ||
-            frame.id !== current.id ||
-            frame.version !== 1 ||
             !frame.result ||
             typeof frame.result !== 'object' ||
             Array.isArray(frame.result) ||
@@ -271,13 +346,19 @@ export function deviceListener(deps: GatewayDependencies, options: GatewayOption
           )
             return close();
           current.verifying = true;
-          if ((await authorized()) && current === pending) current.finish(frame.result as Payload);
+          if (await authorized()) current.finish(frame.result as Payload);
           return;
         }
         if (registering || !registration(frame)) return reject();
         registering = true;
         const { context, device } = await identity(frame);
         if (ws.readyState !== WebSocket.OPEN) return;
+        multiplex = frame.multiplex === true;
+        binaryScreen =
+          !!device &&
+          frame.adapter === 'hi-cua' &&
+          frame.platform === 'ios' &&
+          frame.binaryScreen === 1;
         authorized = async () => {
           try {
             const next = await identity(frame);
@@ -293,8 +374,21 @@ export function deviceListener(deps: GatewayDependencies, options: GatewayOption
           reject();
           return false;
         };
+        if (
+          device &&
+          frame.adapter === 'hi-cua' &&
+          frame.platform === 'ios' &&
+          frame.preview === true
+        )
+          preview = new ScreenPreviewReceiver(
+            binaryScreen && frame.videoPreview === 1
+              ? (codec, forceKeyFrame) =>
+                  send(JSON.stringify({ version: 1, type: 'previewCodec', codec, forceKeyFrame }))
+              : undefined,
+          );
         unregister = deps.deviceExecutors!.register({
           context,
+          preview: !!preview,
           session: sessionHash(frame.token),
           adapter: frame.adapter,
           ...(device && { grantId: device.deviceId }),
@@ -306,49 +400,152 @@ export function deviceListener(deps: GatewayDependencies, options: GatewayOption
           authorized,
           close: reject,
           async call(action, signal) {
-            const id = randomUUID();
-            const message = JSON.stringify({ version: 1, id, action });
+            const id = multiplex ? String(++sequence) : randomUUID();
+            const message = JSON.stringify({
+              version: 1,
+              ...(multiplex ? { requestId: id } : { id }),
+              action,
+            });
             if (Buffer.byteLength(message) > 16384)
               throw new ApplicationError('invalid_request', 'Device command too large');
-            if (!(await authorized())) return unavailable();
-            // The transport has one request slot. Discovery must not reject the next input or release.
+            const cached = action.type === 'preview' ? preview : undefined;
+            // A cache read never consumes a capture slot or waits behind a screenshot.
+            if (cached) {
+              if (!(await authorized())) return unavailable();
+              signal?.throwIfAborted();
+              return cached.read(action.afterSeq, action.codec);
+            }
+            // Only legacy discovery occupies the single slot needed by the next input or release.
             if (checkingStatus) await Promise.allSettled([checkingStatus]);
             signal?.throwIfAborted();
             if (ws.readyState !== WebSocket.OPEN) return unavailable();
-            if (pending) throw new ApplicationError('conflict', 'Device is busy');
+            const interrupt =
+              multiplex && typeof action.type === 'string' && interruptTypes.has(action.type);
+            const lane = !multiplex ? 'legacy' : interrupt ? 'urgent' : deviceRpcLane(action.type);
+            const orderedInput = frame.platform === 'ios' && lane === 'control';
+            let ordinary = 0;
+            let controlPending = false;
+            for (const call of pending.values()) {
+              if (call.interrupts && lane === 'control') return { ok: false, error: 'cancelled' };
+              // A slow authorization must not dispatch input after a stop.
+              if (interrupt && call.lane === 'control' && !call.sent)
+                call.finish({ ok: false, error: 'cancelled' });
+              // Serialized iOS inputs share one wire slot. An interrupt drops the queued tail.
+              if (call.lane === 'control') controlPending = true;
+              else if (call.lane !== 'urgent') ordinary++;
+            }
+            if (interrupt && !canStartDeviceRpc(pending, lane)) {
+              // Both ends enforce the wire quota. Cancel one poll on the ordered socket
+              // before dispatching the interrupt, without waiting for a poll reply.
+              for (const [key, poll] of pending) {
+                if (poll.lane !== 'urgent' || poll.interrupts) continue;
+                if (poll.sent) send(JSON.stringify({ version: 1, cancel: key }));
+                poll.finish({ ok: false, error: 'cancelled' });
+                break;
+              }
+            }
+            const needsSlot = lane !== 'urgent' && !(orderedInput && controlPending);
+            const ordinaryFull =
+              ordinary + Number(controlPending) >= deviceRpcMaxInFlight - interruptSlots;
+            if (
+              (multiplex && needsSlot && ordinaryFull) ||
+              (orderedInput
+                ? pending.size >= deviceRpcMaxInFlight
+                : !canStartDeviceRpc(pending, lane))
+            ) {
+              if (!multiplex) throw new ApplicationError('conflict', 'Device is busy');
+              throw new ApplicationError('unavailable', 'device_busy');
+            }
+            // Reserve before asynchronous authorization so competing calls cannot race admission.
             const result = new Promise<Payload>((resolve, reject) => {
               const cancel = () => {
-                cancelled = id;
-                if (ws.readyState === WebSocket.OPEN)
+                if (call.sent && ws.readyState === WebSocket.OPEN) {
+                  if (!multiplex) legacyCancelled = id;
                   send(JSON.stringify({ version: 1, cancel: id }));
-                pending?.finish();
+                }
+                call.finish();
               };
-              const timer = setTimeout(cancel, 20000);
+              const timer = setTimeout(multiplex ? close : cancel, deviceRpcTimeoutMs);
               signal?.addEventListener('abort', cancel, { once: true });
-              pending = {
-                id,
+              const call: PendingCall = {
+                lane,
+                interrupts: interrupt,
+                sent: false,
                 finish(result) {
+                  if (pending.get(id) !== call) return;
+                  pending.delete(id);
                   clearTimeout(timer);
                   signal?.removeEventListener('abort', cancel);
-                  pending = undefined;
-                  checkingStatus = undefined;
+                  if (lane === 'legacy') checkingStatus = undefined;
                   if (result) resolve(result);
+                  // Legacy callers can abort during authorization before a command is sent.
+                  else if (lane === 'legacy' && !call.sent && signal?.aborted)
+                    reject(signal.reason);
                   else reject(new ApplicationError('unavailable', 'Device action outcome unknown'));
                 },
               };
-              send(message);
+              pending.set(id, call);
+              const dispatch = async () => {
+                if (pending.get(id) !== call || !(await authorized()) || pending.get(id) !== call)
+                  return;
+                call.sent = true;
+                send(message);
+                // The interrupt itself preempts native input. Retire the matching RPC
+                // even if its reply is already awaiting reauthorization.
+                if (interrupt) {
+                  for (const active of pending.values()) {
+                    if (active.lane === 'control') active.finish({ ok: false, error: 'cancelled' });
+                  }
+                }
+              };
+              void (orderedInput ? inputTail.then(dispatch) : dispatch()).catch(close);
             });
-            if (action.type === 'status') checkingStatus = result;
+            // A cancelled middle request may settle before its predecessor.
+            if (orderedInput) inputTail = Promise.allSettled([inputTail, result]).then(() => {});
+            if (!multiplex && action.type === 'status') checkingStatus = result;
             return result;
           },
         });
         clearTimeout(deadline);
-        send(JSON.stringify({ version: 1, type: 'ready' }));
+        send(
+          JSON.stringify({
+            version: 1,
+            type: 'ready',
+            ...(binaryScreen && { binaryScreen: 1 }),
+            ...(preview && { preview: true, previewClock: preview.previewClock }),
+          }),
+        );
       }
       ws.on('message', (raw, binary) => {
-        if (binary || (!unregister && raw.toString().length > 16384)) return close();
+        if (!unregister && (binary || raw.toString().length > 16384)) return close();
         void Promise.resolve()
-          .then(() => receive(JSON.parse(raw.toString())))
+          .then(() => {
+            if (!binary) return receive(JSON.parse(raw.toString()));
+            if (!binaryScreen || !Buffer.isBuffer(raw)) return close();
+            const { metadata, payload } = unpackScreenRecord(raw);
+            if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata))
+              return close();
+            const frame = metadata as Payload;
+            const body = frame.type === 'preview' ? frame.update : frame.result;
+            if (
+              !body ||
+              typeof body !== 'object' ||
+              Array.isArray(body) ||
+              'image' in body ||
+              (frame.type !== undefined && frame.type !== 'preview')
+            )
+              return close();
+            // The existing plugin API and preview schema consume Base64 only at this boundary.
+            const data = Buffer.from(payload.buffer, payload.byteOffset, payload.length).toString(
+              'base64',
+            );
+            if ('video' in body) {
+              if (frame.type !== 'preview' || !body.video || typeof body.video !== 'object')
+                return close();
+              (body as Payload).video = { ...body.video, data };
+            } else (body as Payload).image = { mimeType: 'image/jpeg', data };
+            return receive(frame);
+          })
           .catch(reject);
       });
     },

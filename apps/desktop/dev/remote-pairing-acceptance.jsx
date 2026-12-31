@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { accountRequest, rememberIdentity } from '../src/renderer/host/account-client.ts';
 import { deviceClient } from '../src/renderer/host/chat-client.ts';
 import { MultiDeviceAccessSettings } from '../src/renderer/pages/settings/multi-device-access.tsx';
+import { HubSettingsForm } from '../src/renderer/pages/settings/multi-device-forms.tsx';
 import { saveDesktopLanguage, t } from '../src/renderer/i18n/locale.ts';
 const root = createRoot(document.querySelector('#root'));
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -53,6 +54,18 @@ const toggle = (section) => section().querySelector('[role=switch]');
 const config = (section) => section().querySelector('.multi-device-configure');
 const qr = () => find('.multi-device-qr-frame img');
 const panel = () => find('dialog[open]');
+const hubAdvanced = () => find('dialog details.multi-device-advanced');
+function checkRelaySwitch(expected, locked = false) {
+  const control = toggle(panel);
+  const hint = t(locked ? 'settings.devices.forceRelayLocked' : 'settings.devices.forceRelayHint');
+  if (
+    control?.getAttribute('aria-checked') !== String(expected) ||
+    control.disabled !== locked ||
+    control.getAttribute('aria-label') !== t('settings.devices.forceRelay') ||
+    document.getElementById(control.getAttribute('aria-describedby'))?.textContent !== hint
+  )
+    throw Error('Incorrect Hub relay preference or guidance');
+}
 const visibleCode = (transport) => {
   const title = t('settings.devices.qrTitle.' + transport);
   const image = qr();
@@ -136,6 +149,8 @@ for (const lang of ['zh-CN', 'en']) {
     );
     field('relayUrl', __TEST_RELAY__.url);
     field('hostToken', __TEST_RELAY__.token);
+    checkRelaySwitch(false);
+    await switchTo(panel, true);
     button('saveAndEnable').click();
     await wait(
       'Hub saved and paired in one step',
@@ -146,6 +161,8 @@ for (const lang of ['zh-CN', 'en']) {
     const input = await wait('saved Hub setup', () => find('input[name=hostToken]'));
     if (input.value || input.placeholder !== t('settings.devices.tokenSaved'))
       throw Error('Host Token was echoed');
+    checkRelaySwitch(true);
+    await switchTo(panel, false);
     await closeDialog();
   }
   if (!find('.multi-device-name').textContent.includes('家里 Mac'))
@@ -158,6 +175,79 @@ for (const lang of ['zh-CN', 'en']) {
   await closeDialog();
   await switchTo(direct, true);
   await switchTo(hub, true);
+  config(hub).click();
+  await wait('Hub relay preference', () => find('input[name=hostToken]'));
+  const forceRelay = lang === 'en';
+  checkRelaySwitch(!forceRelay);
+  const details = hubAdvanced();
+  const stunHost = find('[name=stunHost]');
+  const stunPort = find('[name=stunPort]');
+  if (
+    !details ||
+    details.open ||
+    stunHost.checkVisibility() ||
+    details.querySelector('summary').textContent !== t('settings.devices.hubAdvanced')
+  )
+    throw Error('Hub discovery controls must start collapsed');
+  details.querySelector('summary').click();
+  const cloudflare = toggle(hubAdvanced);
+  if (
+    !cloudflare?.checkVisibility() ||
+    cloudflare.disabled !== !forceRelay ||
+    cloudflare.getAttribute('aria-checked') !== 'false' ||
+    cloudflare.getAttribute('aria-label') !== t('settings.devices.cloudflareStun') ||
+    document.getElementById(cloudflare.getAttribute('aria-describedby'))?.textContent !==
+      t('settings.devices.cloudflareStunHint')
+  )
+    throw Error('Incorrect Cloudflare STUN default or privacy guidance');
+  if (
+    !stunHost.checkVisibility() ||
+    !stunPort.checkVisibility() ||
+    stunHost.disabled !== !forceRelay ||
+    stunPort.disabled !== !forceRelay ||
+    stunHost.placeholder !== t('settings.devices.stunAutoHost') ||
+    stunPort.placeholder !== t('settings.devices.stunAutoPort') ||
+    !stunHost.labels[0].textContent.includes(t('settings.devices.stunHost')) ||
+    !stunPort.labels[0].textContent.includes(t('settings.devices.stunPort'))
+  )
+    throw Error('Invalid localized Hub discovery controls');
+  await switchTo(panel, false);
+  if (stunHost.value || stunPort.value) throw Error('Expected automatic discovery');
+  await switchTo(hubAdvanced, true);
+  field('stunHost', 'localhost');
+  field('stunPort', '65536');
+  if (stunPort.checkValidity()) throw Error('Accepted an invalid UDP port');
+  field('stunPort', '4500');
+  button('saveHub').click();
+  await wait('Hub discovery saved', () => !panel());
+  const custom = (await deviceClient.directAccessStatus()).hub.advanced;
+  if (custom.stun.host !== 'localhost' || custom.stun.port !== 4500 || !custom.cloudflareStun)
+    throw Error('Hub discovery settings not saved');
+  config(hub).click();
+  await wait(
+    'Hub discovery reopened',
+    () =>
+      find('[name=stunHost]')?.value === 'localhost' && find('[name=stunPort]').value === '4500',
+  );
+  find('dialog .multi-device-advanced summary').click();
+  if (toggle(hubAdvanced).getAttribute('aria-checked') !== 'true')
+    throw Error('Cloudflare STUN preference was lost');
+  await switchTo(hubAdvanced, false);
+  field('stunHost', '');
+  field('stunPort', '');
+  button('saveHub').click();
+  await wait('automatic Hub discovery restored', () => !panel());
+  const restored = (await deviceClient.directAccessStatus()).hub.advanced;
+  if (restored.stun || restored.cloudflareStun !== false)
+    throw Error('Hub discovery override not cleared');
+  config(hub).click();
+  await wait('Hub settings after reset', () => find('input[name=hostToken]'));
+  await switchTo(panel, forceRelay);
+  button('saveHub').click();
+  await wait('Hub preference saved', () => !panel());
+  const saved = (await deviceClient.directAccessStatus()).hub;
+  if (saved.forceRelay !== forceRelay || !saved.enabled || !saved.tokenConfigured)
+    throw Error('Hub preference was not saved independently of its credentials and enablement');
   await wait('hub connected', () =>
     hub().textContent.includes(t('settings.devices.hub.connected')),
   );
@@ -204,6 +294,10 @@ for (const lang of ['zh-CN', 'en']) {
   await closeDialog();
   await switchTo(hub, false);
   if (!button('add').disabled) throw Error('Disabling the last channel left pairing enabled');
+  config(hub).click();
+  await wait('disabled Hub configuration', () => find('input[name=hostToken]'));
+  checkRelaySwitch(forceRelay);
+  await closeDialog();
 }
 // This QR opens the public certificate on the selected listener, independently of any invitation.
 const rootSection = () => find('.multi-device-root');
@@ -587,5 +681,60 @@ try {
   deviceClient.revokeDevice = revokeDevice;
   deviceClient.listDevices = listDevices;
   deviceClient.pushSettings = pushSettings;
+}
+// Old Runtimes reject unknown fields. Deployment policy must not become a local preference.
+for (const lang of ['zh-CN', 'en']) {
+  await saveDesktopLanguage(lang);
+  for (const locked of [false, true]) {
+    let update;
+    root.render(
+      <HubSettingsForm
+        key={lang + locked}
+        hub={{
+          relayUrl: 'https://hub.example.com',
+          tokenConfigured: true,
+          ...(locked ? { forceRelay: true, forceRelayLocked: true } : {}),
+        }}
+        save={async (input) => {
+          update = input;
+          return true;
+        }}
+        onClose={() => root.render(null)}
+      />,
+    );
+    await wait('Hub compatibility form', () => button('saveHub'));
+    if (locked) checkRelaySwitch(true, true);
+    else if (toggle(panel)) throw Error('Legacy Runtime offered an unsupported Hub preference');
+    button('saveHub').click();
+    await wait('Hub compatibility save', () => update);
+    if ('forceRelay' in update || 'advanced' in update || find('[name=stunHost]'))
+      throw Error('Saved an unavailable Hub preference');
+    await closeDialog();
+  }
+  let request;
+  root.render(
+    <HubSettingsForm
+      key={lang + '-auto'}
+      hub={{ relayUrl: '', tokenConfigured: false, forceRelay: false, advanced: {} }}
+      save={async (input) => {
+        request = input;
+        return true;
+      }}
+      onClose={() => root.render(null)}
+    />,
+  );
+  await wait('Hub defaults', () => button('saveAndEnable'));
+  if (toggle(hubAdvanced)) throw Error('Offered Cloudflare STUN to an older Runtime');
+  field('relayUrl', 'hub.example.com:8443');
+  field('hostToken', 'fixture');
+  button('saveAndEnable').click();
+  await wait('bare Hub domain', () => request);
+  if (
+    request.relayUrl !== 'https://hub.example.com:8443' ||
+    'advanced' in request ||
+    'forceRelay' in request
+  )
+    throw Error('Default Hub setup should only submit legacy fields');
+  await closeDialog();
 }
 await fetch('/done');

@@ -73,6 +73,150 @@ test('health, token-free admin shell and static web preflight', async (t) => {
 });
 
 test(
+  'path policy is opt-in and live reports expire independently of relay traffic',
+  { timeout: 10000 },
+  async (t) => {
+    const relay = await setup(t);
+    const headers = auth(relay.hostToken);
+    const url = relay.url + '/api/stats?view=';
+    const get = (view) => fetch(url + view, { headers: auth(relay.adminToken) });
+    const connect = async (id) => {
+      const socket = new WebSocket(relay.hostUrl.replace(hostId, id) + '&pathVersion=1', {
+        headers,
+      });
+      assert.deepEqual(JSON.parse((await once(socket, 'message'))[0]), {
+        kind: 'path_policy',
+        forceRelay: false,
+      });
+      return socket;
+    };
+    const id = '1'.repeat(24);
+    const report = (socket, state, extra = {}) =>
+      socket.send(
+        JSON.stringify({
+          kind: 'path_state',
+          connectionId: id,
+          deviceId,
+          state,
+          ...extra,
+        }),
+      );
+    const flush = async (socket) => {
+      const reply = once(socket, 'message');
+      socket.send(JSON.stringify({ kind: 'ping', ts: 123 }));
+      assert.deepEqual(JSON.parse((await reply)[0]), { kind: 'pong', ts: 123 });
+    };
+    const legacy = new WebSocket(relay.hostUrl, { headers });
+    const first = once(legacy, 'message');
+    await once(legacy, 'open');
+    report(legacy, 'udp');
+    legacy.send(JSON.stringify({ kind: 'ping' }));
+    assert.equal(JSON.parse((await first)[0]).kind, 'pong');
+    assert.deepEqual(relay.stats().paths, []);
+    const host = await connect(hostId);
+    const otherHost = 'c'.repeat(24);
+    const other = await connect(otherHost);
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    report(host, 'probing');
+    report(host, 'udp', { hostId: otherHost, extra: 'private' });
+    report(host, 'closed', { deviceId: otherHost });
+    report(host, 'forced', { connectionId: '2'.repeat(24) });
+    report(host, 'unsupported', { connectionId: 'bad' });
+    report(host, 'invalid');
+    report(other, 'tcp');
+    await Promise.all([flush(host), flush(other)]);
+    const stats = relay.stats();
+    assert.equal(stats.paths.length, 3);
+    assert.equal(stats.summary.activeStreams, 0);
+    assert.equal(stats.summary.onlineDevices, 0);
+    assert.equal(stats.summary.bytesRelayed, 0);
+    assert.equal(stats.summary.rpcCount, 0);
+    assert.equal((await fetch(url + 'paths', { headers })).status, 401);
+    for (const filter of ['hostId=bad', 'deviceId=' + deviceId + '&deviceId=' + deviceId])
+      assert.equal((await get('paths&' + filter)).status, 400);
+    const live = await (await get('summary')).json();
+    assert.ok(!('paths' in live));
+    assert.deepEqual(live.summary.pathCounts, {
+      probing: 0,
+      udp: 1,
+      tcp: 1,
+      p2p: 0,
+      forced: 1,
+      fallback: 0,
+      unsupported: 0,
+    });
+    const filtered = await (await get('paths&hostId=' + hostId + '&deviceId=' + deviceId)).json();
+    assert.equal(filtered.paths.length, 2);
+    assert.deepEqual(filtered.paths[0], {
+      hostId,
+      deviceId,
+      connectionId: id,
+      state: 'udp',
+      reportedAt: new Date(now).toISOString(),
+    });
+    assert.equal(filtered.pathCounts.tcp, 0);
+    report(other, 'closed');
+    await flush(other);
+    assert.equal(relay.stats().paths.length, 2);
+    now += 30_000;
+    report(host, 'fallback');
+    await flush(host);
+    now += 60_001;
+    assert.deepEqual(
+      relay.stats().paths.map((path) => path.state),
+      ['fallback'],
+    );
+    const replacement = await connect(hostId);
+    assert.deepEqual(relay.stats().paths, []);
+    report(replacement, 'p2p');
+    await flush(replacement);
+    assert.equal(relay.stats().summary.pathCounts.p2p, 1);
+    const closed = once(replacement, 'close');
+    replacement.close();
+    await closed;
+    assert.deepEqual(relay.stats().paths, []);
+  },
+);
+
+test(
+  'forced Hub policy reaches the Host and live connection limits preserve existing reports',
+  { timeout: 10000 },
+  async (t) => {
+    const relay = await startHubRelayServer({ host: '127.0.0.1', port: 0, forceRelay: true });
+    t.after(() => relay.close());
+    const host = new WebSocket(
+      relay.url.replace('http:', 'ws:') + '/v1/relay/host?hostId=' + hostId + '&pathVersion=1',
+      {
+        headers: auth(relay.hostToken),
+      },
+    );
+    assert.deepEqual(JSON.parse((await once(host, 'message'))[0]), {
+      kind: 'path_policy',
+      forceRelay: true,
+    });
+    for (let i = 0; i <= 1024; i++) {
+      host.send(
+        JSON.stringify({
+          kind: 'path_state',
+          deviceId,
+          connectionId: i.toString(16).padStart(16, '0'),
+          state: 'forced',
+        }),
+      );
+    }
+    const pong = once(host, 'pong');
+    host.ping();
+    await pong;
+    const stats = relay.stats();
+    assert.equal(stats.forceRelay, true);
+    assert.equal(stats.summary.pathCounts.forced, 1024);
+    assert.equal(stats.paths.length, 100);
+    assert.equal(stats.paths[0].connectionId, '0'.repeat(16));
+  },
+);
+
+test(
   'roles are isolated and opaque HTTP and WebSocket traffic reaches its host',
   { timeout: 15000 },
   async (t) => {

@@ -5,8 +5,9 @@ import { isIP } from 'node:net';
 import { readTextFile } from '@hi-harness/fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createAnalytics, uaHint } from './analytics.js';
+import { createAnalytics, uaHint, validId, validRouteFilters } from './analytics.js';
 import { openHostTokens } from './host-tokens.js';
+import { expirePaths, livePaths, reportPath } from './paths.js';
 import { WebSocketServer } from 'ws';
 
 const MAX_BODY_BYTES = 40 * 1024 * 1024;
@@ -49,6 +50,7 @@ export async function startHubRelayServer({
   tls,
   hostToken,
   adminToken,
+  forceRelay = false,
   maxRequestsPerMinute = 300,
   heartbeatMs = 20_000,
   onWireFrame,
@@ -57,6 +59,7 @@ export async function startHubRelayServer({
   dataDir,
   statsFile,
 } = {}) {
+  if (typeof forceRelay !== 'boolean') throw new Error('forceRelay must be a boolean');
   const effectiveHostToken = hostToken ?? randomBytes(24).toString('base64url');
   const effectiveAdminToken = adminToken ?? randomBytes(24).toString('base64url');
   if (
@@ -83,6 +86,7 @@ export async function startHubRelayServer({
   });
   function scheduleExpiry(hostId, entry, expiresAt) {
     clearTimeout(entry.expiry);
+    entry.expiresAt = expiresAt;
     if (expiresAt === null || hostEntries.get(hostId) !== entry) return;
     const remaining = expiresAt - Date.now();
     if (remaining <= 0) {
@@ -146,7 +150,7 @@ export async function startHubRelayServer({
 
   function touchDevice(deviceId, hostId, { rpc = false, streamDelta = 0 } = {}) {
     if (streamDelta === -1) analytics.record('stream_close', hostId, deviceId);
-    if (typeof deviceId !== 'string' || !/^[a-f0-9]{16,64}$/i.test(deviceId)) return;
+    if (!validId(deviceId)) return;
     const now = Date.now();
     const entry = seenDevices.get(deviceId) ?? {
       deviceId,
@@ -166,18 +170,20 @@ export async function startHubRelayServer({
     if (h) h.devices.set(deviceId, now);
   }
 
-  function liveSummary() {
+  function liveSummary({ pathCounts } = livePaths(hostEntries, false)) {
     const now = Date.now();
     return {
       ok: true,
       service: 'hh-hub-relay',
       mode: 'zero-knowledge-e2ee-relay',
+      forceRelay,
       uptimeSeconds: Math.floor((now - startedAt) / 1000),
       authPolicy: {
         hostAuthRequired: Boolean(effectiveHostToken),
         adminAuthRequired: Boolean(effectiveAdminToken),
       },
       summary: {
+        pathCounts,
         onlineHosts: hostEntries.size,
         totalDevicesSeen: seenDevices.size,
         onlineDevices: [...seenDevices.values()].filter((d) => d.onlineStreams > 0).length,
@@ -218,7 +224,8 @@ export async function startHubRelayServer({
         lastSeenAt: new Date(d.lastSeenAt).toISOString(),
       }));
 
-    return { ...liveSummary(), hosts, devices };
+    const live = livePaths(hostEntries, true);
+    return { ...liveSummary(live), hosts, devices, paths: live.paths };
   }
 
   const requestHandler = async (req, res) => {
@@ -250,7 +257,7 @@ export async function startHubRelayServer({
     // Lightweight online probe for paired clients (returns only online boolean for the queried hostId).
     if (req.method === 'GET' && reqUrl.pathname === '/v1/relay/host-status') {
       const hostId = reqUrl.searchParams.get('hostId') ?? '';
-      if (!/^[a-f0-9]{16,64}$/i.test(hostId)) {
+      if (!validId(hostId)) {
         res.writeHead(400, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: 'invalid_host_id' }));
         return;
@@ -286,11 +293,15 @@ export async function startHubRelayServer({
     }
     const report = /^\/api\/analytics\/(hourly|recent|summary)$/.exec(reqUrl.pathname);
     if (req.method === 'GET' && (reqUrl.pathname === '/api/stats' || report)) {
-      const data = report
-        ? analytics.query(report[1], reqUrl.searchParams)
-        : reqUrl.searchParams.get('view') === 'summary'
-          ? liveSummary()
-          : statsSnapshot();
+      const view = reqUrl.searchParams.get('view');
+      let data;
+      if (report) data = analytics.query(report[1], reqUrl.searchParams);
+      else if (view === 'summary') data = liveSummary();
+      else if (view === 'paths')
+        data = validRouteFilters(reqUrl.searchParams)
+          ? livePaths(hostEntries, true, reqUrl.searchParams)
+          : { error: 'invalid_query' };
+      else data = statsSnapshot();
       res.writeHead(data.error ? 400 : 200, {
         'content-type': 'application/json',
         'cache-control': 'no-store',
@@ -449,7 +460,7 @@ export async function startHubRelayServer({
     if (!allowRate(clientIpFrom(req))) return socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n');
     if (reqUrl.pathname === '/v1/relay/host') {
       const hostId = reqUrl.searchParams.get('hostId');
-      if (!hostId || !/^[a-f0-9]{16,64}$/i.test(hostId)) {
+      if (!validId(hostId)) {
         socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
         socket.destroy();
         return;
@@ -467,6 +478,7 @@ export async function startHubRelayServer({
         const grant = req[registration].grant;
         const entry = {
           tokenId: grant?.id,
+          paths: reqUrl.searchParams.get('pathVersion') === '1' ? new Map() : undefined,
           ws,
           ip,
           alive: true,
@@ -498,6 +510,12 @@ export async function startHubRelayServer({
             return;
           }
           if (!packet || hostEntries.get(hostId)?.ws !== ws) return;
+          if (packet.kind === 'path_state') {
+            if (entry.paths) {
+              reportPath(entry.paths, packet);
+            }
+            return;
+          }
           if (packet.kind === 'ping') {
             if (ws.readyState === ws.OPEN) {
               ws.send(JSON.stringify({ kind: 'pong', ts: packet.ts ?? Date.now() }));
@@ -567,6 +585,9 @@ export async function startHubRelayServer({
           }
         });
         if (grant) scheduleExpiry(hostId, entry, grant.expiresAt);
+        if (entry.paths) {
+          send(ws, JSON.stringify({ kind: 'path_policy', forceRelay }));
+        }
       });
       return;
     }
@@ -591,17 +612,37 @@ export async function startHubRelayServer({
         });
         touchDevice(deviceId, hostId, { streamDelta: 1 });
         analytics.record('stream_open', hostId, deviceId, 0, uaHint(req.headers['user-agent']));
-        send(hostEntry.ws, JSON.stringify({ kind: 'stream_open', streamId, clientIp: ip }));
+        // binary:1 is HHF1 framing. Advertise uploads separately from download-only Hubs.
+        send(
+          hostEntry.ws,
+          JSON.stringify({ kind: 'stream_open', streamId, clientIp: ip, binary: 1, screen: 1 }),
+        );
 
-        ws.on('message', (raw) => {
-          const text = String(raw);
-          const bytes = Buffer.byteLength(text);
+        ws.on('message', (raw, binary) => {
+          if (hostEntries.get(hostId) !== hostEntry || clientStreams.get(streamId) !== stream)
+            return ws.close();
+          if (
+            binary &&
+            (!Buffer.isBuffer(raw) ||
+              raw.length <= 28 ||
+              raw.length > 16384 ||
+              raw.readUInt32BE(0) !== 0x48484631)
+          )
+            return ws.close(1003);
+          const text = binary ? '' : String(raw);
+          const bytes = binary ? raw.length : Buffer.byteLength(text);
           totals.streamFrameCount++;
           totals.bytesRelayed += bytes;
           hostEntry.frameCount++;
           hostEntry.bytesRelayed += bytes;
           analytics.record(null, hostId, deviceId, bytes);
           hostEntry.lastSeenAt = Date.now();
+          if (binary) {
+            onWireFrame?.('c2h_binary', raw);
+            // The relay, never the device, supplies the authenticated socket's routing prefix.
+            send(hostEntry.ws, Buffer.concat([Buffer.from(streamId, 'ascii'), raw]));
+            return;
+          }
           onWireFrame?.('c2h_stream', text);
           try {
             const packet = JSON.parse(text);
@@ -639,6 +680,7 @@ export async function startHubRelayServer({
             }
           }
           for (const [hostId, entry] of [...hostEntries.entries()]) {
+            if (entry.paths) expirePaths(entry.paths, Date.now());
             if (!entry.alive) {
               hostEntries.delete(hostId);
               try {

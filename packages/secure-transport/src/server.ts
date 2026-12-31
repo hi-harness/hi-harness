@@ -1,3 +1,4 @@
+import type { PeerSession } from './peer-session.js';
 import {
   acceptClientHello,
   openEnvelope,
@@ -7,6 +8,7 @@ import {
   sealPairingAck,
 } from './crypto.js';
 import type { Identity, Frame, Session } from './crypto.js';
+import { createScreenReceiver } from './screen-stream.js';
 import type { RawRequest } from './client.js';
 import type { HubPairingInvite } from './pairing.js';
 export interface DeviceRegistration {
@@ -28,10 +30,19 @@ export interface DeviceAuthority {
   pair(code: string, device: DeviceRegistration, clientIp: string): Promise<boolean>;
   authorize(device: DeviceRegistration): Promise<void>;
 }
-type ExecutorIdentity = { adapter: string; name: string; platform: string };
+type ExecutorIdentity = {
+  adapter: string;
+  name: string;
+  platform: string;
+  preview?: boolean;
+  multiplex?: boolean;
+  binaryScreen?: 1;
+  videoPreview?: 1;
+};
 interface Upstream {
   close(): void;
   send?(message: string): void;
+  sendBinary?(record: Uint8Array<ArrayBuffer>): void;
 }
 export interface HostOptions {
   authority: DeviceAuthority;
@@ -299,30 +310,45 @@ export async function createSecureHost({
     return { status: 400, body: { error: 'unsupported_envelope_type' } };
   }
 
+  // The DataChannel belongs to the same authenticated device but has its own
+  // signaling stream. Only an established Hub executor can register a destination.
+  const screens = new Map<
+    string,
+    { deviceId: string; receive(frame: Uint8Array | number): void }
+  >();
   /** Attach an E2EE sync stream (from either Direct WSS or Hub Relay WSS). */
   function attachSyncStream({
     send,
     close,
     clientIp = '',
+    binaryScreen = false,
+    openPath,
   }: {
+    binaryScreen?: boolean;
     send(frame: Frame): void;
     close(): void;
     clientIp?: string;
+    openPath?(deviceId: string): PeerSession | undefined;
   }) {
+    let path: PeerSession | undefined;
     let streamSession: HostSession | undefined;
     let upstream: Upstream | null = null;
     let response = '';
+    let screen: ReturnType<typeof createScreenReceiver> | undefined;
     let closed = false;
     const replay = new ReplayWindow(1);
 
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      screen = undefined;
+      path?.close();
       try {
         upstream?.close();
       } catch {}
       upstream = null;
       if (streamSession) {
+        screens.delete(streamSession.sessionId);
         const set = activeStreamsByDevice.get(streamSession.deviceId);
         set?.delete(cleanup);
         if (set?.size === 0) activeStreamsByDevice.delete(streamSession.deviceId);
@@ -352,6 +378,19 @@ export async function createSecureHost({
         })
         .catch(() => cleanup());
       return sendQueue;
+    };
+
+    // Screen decrypt, authorization and delivery cannot hold up JSON control or heartbeat.
+    let screenQueue = Promise.resolve();
+    const onBinary = (frame: Uint8Array | number) => {
+      screenQueue = screenQueue
+        .then(async () => {
+          if (closed) return;
+          if (!screen) return cleanup();
+          await screen(frame);
+        })
+        .catch(cleanup);
+      return screenQueue;
     };
 
     let recvQueue = Promise.resolve();
@@ -417,17 +456,21 @@ export async function createSecureHost({
           expectedDeviceId: streamSession.deviceId,
           expectedDirection: 'c2s',
           replayWindow: replay,
-        })) as {
-          type: string;
-          executor?: ExecutorIdentity;
-          part?: string;
-          end?: boolean;
-          cursor?: string;
-          agentId?: string;
-          mode?: 'invalidate';
-        };
+        })) as
+          | {
+              type: 'auth';
+              executor?: ExecutorIdentity;
+              cursor?: string;
+              agentId?: string;
+              mode?: 'invalidate';
+            }
+          | { type: 'ping' }
+          | { type: 'executor_data'; part: string; end: boolean }
+          | { type: 'screen_cancel'; end: number }
+          | Parameters<PeerSession['receive']>[0];
         const device = authority.getDevice(streamSession.deviceId);
         if (!device) return cleanup();
+
         if (msg.type === 'executor_data') {
           if (
             !upstream?.send ||
@@ -446,16 +489,67 @@ export async function createSecureHost({
         }
         await authority.authorize(device);
         if (closed) return;
-        if (msg.type === 'auth' && !upstream) {
+        if (msg.type === 'screen_cancel') {
+          if (typeof msg.end !== 'number') return cleanup();
+          void onBinary(msg.end);
+          return;
+        }
+        if (msg.type === 'path' && openPath && !upstream) {
+          if (!path && msg.action === 'start') {
+            path = openPath(streamSession.deviceId);
+            path?.start(sendSealed);
+          }
+          if (!path) return cleanup();
+          path.receive(msg);
+        } else if (msg.type === 'auth' && !upstream && !path) {
+          const executor = msg.executor;
+          const binary =
+            binaryScreen &&
+            executor?.binaryScreen === 1 &&
+            executor.platform === 'ios' &&
+            executor.adapter === 'hi-cua';
+          if (executor && !binary) delete executor.binaryScreen;
+          const session = streamSession;
+          const forward = (event: unknown) => {
+            if (closed) return;
+            if (
+              !binary ||
+              !event ||
+              typeof event !== 'object' ||
+              !('type' in event) ||
+              event.type !== 'ready'
+            ) {
+              void sendSealed(event);
+              return;
+            }
+            const { binaryScreen: ready, ...rest } = event as {
+              type: string;
+              binaryScreen?: number;
+            };
+            if (ready !== 1 || !upstream?.sendBinary) return void sendSealed(rest);
+            screen = createScreenReceiver(
+              session,
+              async (record) => {
+                const current = authority.getDevice(session.deviceId);
+                if (!current) return cleanup();
+                await authority.authorize(current);
+                if (!closed) upstream?.sendBinary?.(record);
+              },
+              (end) => void sendSealed({ type: 'screen_ack', end }),
+            );
+            if (openPath)
+              screens.set(session.sessionId, { deviceId: session.deviceId, receive: onBinary });
+            void sendSealed({ ...rest, binaryScreen: 1, screenCancel: 1 });
+          };
           upstream = openUpstreamSync({
-            ...(msg.executor && { executor: msg.executor }),
+            ...(executor && { executor }),
             ...(msg.cursor ? { cursor: msg.cursor } : {}),
             ...(typeof msg.agentId === 'string' ? { agentId: msg.agentId } : {}),
             ...(msg.mode === 'invalidate' ? { mode: msg.mode } : {}),
             deviceId: streamSession.deviceId,
-            onEvent: (event) => {
-              void sendSealed(event);
-            },
+            // A synchronous upstream may publish ready and a command before returning
+            // its binary sender. Preserve their relative order during negotiation.
+            onEvent: binary ? (event) => queueMicrotask(() => forward(event)) : forward,
             onClose: () => cleanup(),
           });
         } else if (msg.type === 'ping') {
@@ -466,6 +560,7 @@ export async function createSecureHost({
       }
     };
     return {
+      onBinary,
       onFrame(frame: Frame) {
         recvQueue = recvQueue.then(() => handleFrame(frame));
         return recvQueue;
@@ -483,6 +578,10 @@ export async function createSecureHost({
     unblockIp,
     handleRpcEnvelope,
     attachSyncStream,
+    receiveScreen(deviceId: string, sessionId: string, frame: Uint8Array | number) {
+      const stream = screens.get(sessionId);
+      if (stream?.deviceId === deviceId) stream.receive(frame);
+    },
     closeAll() {
       stopped = true;
       sessions.clear();

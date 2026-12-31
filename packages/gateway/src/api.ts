@@ -114,7 +114,13 @@ export interface GatewayDependencies {
   encryptedRoutes?(): Promise<readonly import('@hi-harness/contracts').EncryptedRoute[]>;
   encryptedDirect?: {
     rpc(frame: unknown, ip: string): Promise<{ status: number; body: unknown }>;
-    stream(callbacks: { send(frame: unknown): void; close(): void; clientIp: string }): {
+    stream(callbacks: {
+      send(frame: unknown): void;
+      close(): void;
+      clientIp: string;
+      binaryScreen?: boolean;
+    }): {
+      onBinary?(frame: Uint8Array): Promise<void>;
       onFrame(frame: unknown): Promise<void>;
       close(): void;
     };

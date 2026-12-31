@@ -86,3 +86,66 @@ export function transportFixture(dir, handlers = {}) {
     },
   };
 }
+
+// Only the ICE layer is simulated. Signaling, grants, RPC and sync use the real Hub and transport.
+export function createTestPeerPair(protocol) {
+  const ends = [];
+  let label;
+  async function createHubPeer(iceServers) {
+    const index = ends.length;
+    const dc = {
+      readyState: 'connecting',
+      bufferedAmount: 0,
+      send(data) {
+        const other = ends[1 - index].dc;
+        queueMicrotask(() => other.onmessage?.({ data }));
+      },
+    };
+    const peer = {
+      iceServers,
+      dc,
+      iceGatheringState: 'complete',
+      createDataChannel(name) {
+        label = dc.label = name;
+        return dc;
+      },
+      createOffer() {
+        return { type: 'offer', sdp: 'm=application test-offer' };
+      },
+      createAnswer() {
+        return { type: 'answer', sdp: 'm=application test-answer' };
+      },
+      setLocalDescription(desc) {
+        this.localDescription = desc;
+      },
+      async setRemoteDescription({ type }) {
+        if (type === 'offer') return;
+        const host = ends[1];
+        host.dc.label = label;
+        host.ondatachannel({ channel: host.dc });
+        for (const { dc } of ends) {
+          dc.readyState = 'open';
+          dc.onopen();
+        }
+      },
+      async getStats() {
+        return [
+          {
+            type: 'candidate-pair',
+            state: 'succeeded',
+            nominated: true,
+            localCandidateId: 'local',
+          },
+          { id: 'local', protocol },
+        ];
+      },
+      close() {
+        dc.readyState = 'closed';
+        dc.onclose?.();
+      },
+    };
+    ends.push(peer);
+    return peer;
+  }
+  return { createHubPeer, ends };
+}

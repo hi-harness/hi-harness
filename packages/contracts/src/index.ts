@@ -1,4 +1,7 @@
 export type * from './common.js';
+export * from './screen-preview.js';
+export * from './device-rpc.js';
+export * from './screen-frame.js';
 export type * from './desktop-analytics.js';
 export type * from './domain.js';
 export type * from './runtime.js';

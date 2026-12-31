@@ -90,6 +90,7 @@ Check /healthz for HTTP 200. Start the Runtime with HH_HUB_RELAY_URL and HH_HUB_
 | ----------------- | -------------------- | ------------------------------------------------------------------------------------------------------- |
 | `--host`          | `HUB_HOST`           | Bind address. The default `0.0.0.0` listens on all IPv4 interfaces.                                     |
 | `--port`          | `HUB_PORT`           | Local listener port, default `8787`. TLS depends on the two files, regardless of the port.              |
+| `--force-relay`   | `HUB_FORCE_RELAY`    | Set to `1` to require relaying for Hub connections. By default compatible peers may negotiate P2P.      |
 | `--data-dir`      | `HUB_DATA_DIR`       | Private, writable directory for `hourly-analytics.json`, `recent-events.json` and `host-tokens.sqlite`. |
 | `--log-retention` | `HUB_LOG_RETENTION`  | Keep up to 5,000 recent events for a positive duration such as `6h` or `7d`. Default is `1d`.           |
 | `--log-hours`     | `HUB_LOG_HOURS`      | Numeric hour fallback when no retention duration is set.                                                |
@@ -97,7 +98,19 @@ Check /healthz for HTTP 200. Start the Runtime with HH_HUB_RELAY_URL and HH_HUB_
 
 Hourly UTC totals have no automatic expiry. Without a data directory or stats file, statistics stay in memory. The relay records routing IDs, byte counts and unverified device hints. It does not persist raw IP addresses or User-Agent strings. Device nicknames and message contents stay encrypted.
 
+## Peer connections
+
+The Hub handles HTTPS/WSS relay traffic, encrypted signaling and path policy. It needs no UDP listener. After authentication, clients can use the relay immediately while peers exchange WebRTC candidates in the background using Trickle ICE. Once the data channel opens, new requests and sync traffic move to it. Failed negotiation or a lost channel leaves the relay available. Clients never automatically replay interrupted writes.
+
+In the desktop Hub **Advanced settings**, enter a standard STUN hostname, IPv4 or IPv6 address. The UDP port defaults to 3478 and only applies when a host is set. With a blank host and Cloudflare off, peers try local candidates only. The Runtime shares these settings with paired devices over encrypted signaling.
+
+**Also use Cloudflare STUN** adds `stun:stun.cloudflare.com:3478` with or without a custom server. It defaults to off and resets when the Hub origin changes. STUN servers see public IP addresses and ports. They receive no Hub credentials or application data.
+
 ## Admin dashboard and analysis
+
+The Hub policy applies to connections negotiated through this Hub. To disable peer negotiation, start the CLI with `HUB_FORCE_RELAY=1` or pass `forceRelay: true` to `startHubRelayServer`. Restart the service after a change. Compatible Runtimes receive the policy on registration and enforce it before probing. A Runtime that receives no policy from an older Hub keeps using the relay.
+
+The dashboard shows counts of current connections reported by Runtimes. In **查询分析**, filter by Host or device to see each connection, including separate tabs on one device. A P2P route shows UDP or TCP when known. Other states distinguish probing, forced relay, fallback after a failed or interrupted P2P connection, and unsupported peers. Unreported routes are unknown and excluded. An open Hub control stream still counts toward online devices while data travels over P2P. Traffic totals only cover relayed RPC and stream bytes, including control traffic.
 
 Open `/admin` for live connections, process counters and a global trend. The dashboard and analysis page follow the browser’s system time zone. Choose 6 or 12 hourly buckets (default 12), including the current partial hour. Select a metric to change the chart. The window counts each Host and device ID once. Host activity includes connections and disconnections. Online devices count distinct valid IDs with open streams. Process counters reset on restart.
 
@@ -110,7 +123,8 @@ Existing statistics files remain readable. New hours record per-Host totals and 
 - The Admin Bearer token authorizes `GET /api/host-tokens` (list) and `POST /api/host-tokens` (create, returns the full token once). Use `PATCH /api/host-tokens/:id` to change `note`, `maxHosts`, `expiresAt` (Unix milliseconds or `null`) or `disabled`. Use `POST /api/host-tokens/:id/unbind` with `{"hostId":"…"}` or `POST /api/host-tokens/:id/revoke`.
 
 - `GET /v1/relay/host-status?hostId=...` returns the host ID and availability to Web clients.
-- `GET /api/stats`, `POST /api/hosts/:id/disconnect` and all analytics endpoints require the admin Bearer token. `/api/stats?view=summary` omits the Host and device lists.
+- `GET /api/stats`, `POST /api/hosts/:id/disconnect` and all analytics endpoints require the admin Bearer token. Stats include `forceRelay`, `summary.pathCounts` and up to 100 live `paths`. `/api/stats?view=summary` omits the Host, device and path lists. `/api/stats?view=paths` returns `pathCounts` and `paths`, filtered by optional `hostId` and `deviceId`.
+- A Host opting in with `pathVersion=1` on `/v1/relay/host` receives `path_policy` with a boolean `forceRelay`. It sends `path_state` with a `connectionId` and `deviceId` (16–64 hexadecimal characters each) and a `state` of `probing`, `udp`, `tcp`, `p2p`, `forced`, `fallback`, `unsupported` or `closed`. Report changes immediately and refresh every 30 seconds. Hub keeps up to 1,024 reports per Host socket in memory, removing them on close, disconnect or after 90 seconds without a refresh. Keep addresses, candidates and session descriptions out of these reports.
 - Analytics accepts optional `hostId` and `deviceId` filters (exact match, 16–64 hexadecimal characters). Supplying both selects their intersection.
 - `GET /api/analytics/hourly?hours=24` includes bidirectional RPC and stream bytes, window `totals` and `incompleteHours` for unavailable Host attribution. For a device alone, only the Host count is affected.
 - `GET /api/analytics/recent?hours=24&limit=200` returns retained events, newest first. RPC event bytes measure incoming requests only.

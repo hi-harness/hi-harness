@@ -90,6 +90,7 @@ curl -fsS https://hub.example.com/healthz
 | ----------------- | ------------------- | ---------------------------------------------------------------------------------------------- |
 | `--host`          | `HUB_HOST`          | 本机监听地址。默认 `0.0.0.0`，监听所有 IPv4 接口。                                             |
 | `--port`          | `HUB_PORT`          | 本机监听端口，默认 `8787`。是否启用 TLS 取决于证书和私钥，单改端口不会切换协议。               |
+| `--force-relay`   | `HUB_FORCE_RELAY`   | 设为 `1` 后强制 Hub 连接使用中继。默认允许支持 P2P 的两端协商直连。                            |
 | `--data-dir`      | `HUB_DATA_DIR`      | 私有可写目录，用于保存 `hourly-analytics.json`、`recent-events.json` 和 `host-tokens.sqlite`。 |
 | `--log-retention` | `HUB_LOG_RETENTION` | 近期事件最多保留 5,000 条。时长用正整数加单位表示，例如 `6h`、`7d`，默认 `1d`。                |
 | `--log-hours`     | `HUB_LOG_HOURS`     | 未指定保留时长时使用的小时数。                                                                 |
@@ -97,7 +98,19 @@ curl -fsS https://hub.example.com/healthz
 
 UTC 小时汇总不会自动过期。未指定数据目录或统计文件时，统计数据只保留在内存中。中继记录路由 ID、字节数及未经验证的设备提示，不持久化原始 IP 和 User-Agent 字符串。设备昵称和消息内容保持加密。
 
+## 点对点连接
+
+Hub 通过 HTTPS/WSS 提供中继、加密信令和路径策略，无需监听 UDP 端口。认证后，客户端可立即使用中继，双方在后台通过 Trickle ICE 逐个交换 WebRTC 候选地址。数据通道打开后，新请求和同步流转至点对点通道。协商失败或通道中断时使用中继，客户端不会自动重发已提交的写请求。
+
+在桌面端 Hub 的 **高级设置** 中，可填写标准 STUN 服务器的域名、IPv4 或 IPv6 地址。UDP 端口默认 3478，仅在填写地址时生效。地址留空且未开启 Cloudflare 时，两端只尝试本地候选地址。Runtime 通过加密信令将设置同步给配对设备。
+
+**同时使用 Cloudflare STUN** 会额外查询 `stun:stun.cloudflare.com:3478`，也可单独开启。该开关默认关闭，更换 Hub 地址后重置。STUN 服务器可以看到公网 IP 和端口，不会收到 Hub 凭据或业务数据。
+
 ## 管理大盘与查询分析
+
+Hub 策略适用于经过此 Hub 协商的连接。如需禁止 P2P 协商，在启动命令中设置 `HUB_FORCE_RELAY=1`，或调用 `startHubRelayServer` 时传入 `forceRelay: true`。修改后重启服务。支持此功能的 Runtime 在注册时接收策略，在探测前执行。连接旧版 Hub 时，Runtime 未收到策略，继续使用中继。
+
+大盘按 Runtime 上报的当前连接数统计。在「查询分析」中按 Host 或设备筛选可查看每个连接，同一设备的多个标签页会分别显示。P2P 路径在已知协议时会标出 UDP 或 TCP，其余状态区分探测中、强制中继、直连失败或断开后回退中继，以及不支持 P2P。未上报的路径未知，不计入这些连接数。P2P 传输数据时仍保留 Hub 控制流，对应设备仍计入在线设备。流量仅统计 Hub 转发的 RPC 和流字节，包含控制流量。
 
 在 `/admin` 查看实时连接、本次运行计数和全局趋势。大盘和查询分析跟随浏览器所在设备的系统时区。可选 6 或 12 个小时，默认 12 个，含尚未结束的当前小时。点击指标切换趋势图。时段内按 Host ID 和设备 ID 分别去重，Host 活动包括上下线。在线设备按有活跃流的有效设备 ID 去重。本次运行计数在重启后归零。
 
@@ -110,7 +123,8 @@ UTC 小时汇总不会自动过期。未指定数据目录或统计文件时，�
 - 使用管理员 Bearer 令牌调用 `GET /api/host-tokens` 查看列表，`POST /api/host-tokens` 创建令牌并一次性获取明文。`PATCH /api/host-tokens/:id` 可修改 `note`、`maxHosts`、`expiresAt`（Unix 毫秒时间戳或 `null`）和 `disabled`。向 `POST /api/host-tokens/:id/unbind` 提交 `{"hostId":"…"}` 解绑，调用 `POST /api/host-tokens/:id/revoke` 吊销。
 
 - `GET /v1/relay/host-status?hostId=...` 向 Web 客户端返回主机 ID 和在线状态。
-- `GET /api/stats`、`POST /api/hosts/:id/disconnect` 和所有分析接口都需要管理员 Bearer 令牌。`/api/stats?view=summary` 省略主机和设备列表。
+- `GET /api/stats`、`POST /api/hosts/:id/disconnect` 和所有分析接口都需要管理员 Bearer 令牌。统计结果包含 `forceRelay`、`summary.pathCounts` 和最多 100 条实时路径 `paths`。`/api/stats?view=summary` 省略主机、设备和路径列表。`/api/stats?view=paths` 返回 `pathCounts` 和 `paths`，支持按可选的 `hostId` 和 `deviceId` 筛选。
+- Host 连接 `/v1/relay/host` 时带上 `pathVersion=1`，就会收到包含布尔值 `forceRelay` 的 `path_policy`。Host 通过 `path_state` 上报 `connectionId`、`deviceId`（各为 16 至 64 位十六进制字符）和 `state`（`probing`、`udp`、`tcp`、`p2p`、`forced`、`fallback`、`unsupported` 或 `closed`）。状态改变时立即上报，平时每 30 秒刷新。每个 Host 套接字最多在内存中保留 1,024 条记录，连接关闭、Host 断开或超过 90 秒未刷新时移除。上报内容不得包含地址、候选信息和会话描述。
 - 分析接口支持可选的 `hostId` 和 `deviceId`，均精确匹配 16 至 64 位十六进制 ID。同时提供时取交集。
 - `GET /api/analytics/hourly?hours=24` 包含 RPC 和流的双向字节数、时段汇总 `totals` 和缺少主机归属的小时 `incompleteHours`。仅按设备查询时，缺口只影响主机数。
 - `GET /api/analytics/recent?hours=24&limit=200` 按时间倒序返回保留期内的事件。RPC 事件只统计入站请求字节数。

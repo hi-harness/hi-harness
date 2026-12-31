@@ -264,12 +264,18 @@ async function startListener(
       client.once('close', () => encryptedSockets.delete(client));
       try {
         const stream = encryptedDirect.stream({
+          binaryScreen: true,
           clientIp: request.socket.remoteAddress ?? '',
           send: (frame) => client.send(JSON.stringify(frame)),
           close: () => client.close(),
         });
-        client.on('message', (raw) => {
+        client.on('message', (raw, binary) => {
           try {
+            if (binary) {
+              if (!stream.onBinary || !Buffer.isBuffer(raw)) return stream.close();
+              void stream.onBinary(raw).catch(stream.close);
+              return;
+            }
             void stream.onFrame(JSON.parse(String(raw))).catch(stream.close);
           } catch {
             stream.close();

@@ -412,6 +412,9 @@
       .id:hover {
         text-decoration: underline;
       }
+      #paths .id {
+        min-width: 15em;
+      }
       dialog {
         width: min(460px, 92vw);
         padding: 24px;
@@ -715,6 +718,7 @@
         <section id="overview" hidden>
           <div class="live">
             <div class="metrics" id="live"></div>
+            <div class="row muted" id="path-counts"></div>
             <div class="row muted" id="process"></div>
           </div>
           <div class="row">
@@ -738,7 +742,9 @@
             </div>
           </div>
           <footer class="row">
-            <span>时段内按 ID 去重，Host 活动含上下线。流量包含 RPC 和流的双向字节。</span
+            <span
+              >时段内按 ID 去重，Host 活动含上下线。流量仅统计 Hub 转发的 RPC 和流，含 P2P
+              控制流。</span
             ><span id="policy"></span>
           </footer>
         </section>
@@ -750,6 +756,30 @@
             <button id="clear" type="button">查看全部</button>
           </form>
           <div id="results" hidden>
+            <div class="panel">
+              <div class="row">
+                <h2>当前连接路径</h2>
+                <small id="path-limit"></small>
+              </div>
+              <p class="muted">
+                按 Host 上报逐条列出连接，未上报的路径未知。P2P 仍保留 Hub 控制流，流量仅统计 Hub
+                转发的字节。
+              </p>
+              <div class="scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>路径</th>
+                      <th>Host ID</th>
+                      <th>设备 ID</th>
+                      <th>连接 ID</th>
+                      <th>最近上报</th>
+                    </tr>
+                  </thead>
+                  <tbody id="paths"></tbody>
+                </table>
+              </div>
+            </div>
             <div class="panel">
               <h2 id="scope"></h2>
               <p id="legacy"></p>
@@ -830,7 +860,7 @@
                         <th>设备 ID</th>
                         <th>UA 提示</th>
                         <th>最近关联 Host</th>
-                        <th>状态</th>
+                        <th>Hub 流</th>
                         <th>累计 RPC</th>
                         <th>首次访问</th>
                         <th>最近活跃</th>
@@ -906,9 +936,24 @@
         metrics('live', [
           ['在线 Host', s.onlineHosts],
           ['在线设备', s.onlineDevices],
-          ['活跃流', s.activeStreams],
+          ['活跃 Hub 流', s.activeStreams],
           ['累计已见设备', s.totalDevicesSeen],
         ]);
+        const paths = s.pathCounts;
+        $('path-counts').replaceChildren(
+          el('span', stats.forceRelay ? 'Hub 策略 · 强制中继' : 'Hub 策略 · 允许 P2P'),
+          ...[
+            ['P2P 连接', paths.udp + paths.tcp + paths.p2p],
+            ['探测中', paths.probing],
+            ['强制中继', paths.forced],
+            ['回退中继', paths.fallback],
+            ['不支持 P2P', paths.unsupported],
+          ].map(([label, value]) => {
+            const item = el('span', label);
+            item.append(el('strong', count(value)));
+            return item;
+          }),
+        );
         const seconds = stats.uptimeSeconds;
         $('process').replaceChildren(
           ...[
@@ -922,7 +967,7 @@
                 's',
             ],
             ['本次 RPC', count(s.rpcCount)],
-            ['本次流量', bytes(s.bytesRelayed)],
+            ['本次中继流量', bytes(s.bytesRelayed)],
             ['鉴权拦截', count(s.authRejectedCount)],
           ].map(([label, value]) => {
             const item = el('span', label);
@@ -1072,8 +1117,32 @@
           }
         }
       }
+      const pathLabels = {
+        udp: 'P2P · UDP',
+        tcp: 'P2P · TCP',
+        p2p: 'P2P',
+        probing: '探测中',
+        forced: '强制中继',
+        fallback: '回退中继',
+        unsupported: '不支持 P2P',
+      };
       function renderAnalysis(summary, report, recent, stats) {
         const { hostId, deviceId } = filter;
+        const counts = stats.summary?.pathCounts ?? stats.pathCounts;
+        const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
+        $('path-limit').textContent =
+          '显示 ' + stats.paths.length + ' / ' + count(total) + ' 个连接';
+        table(
+          'paths',
+          stats.paths.map((path) => [
+            pathLabels[path.state],
+            lookup('hostId', path.hostId),
+            lookup('deviceId', path.deviceId),
+            el('code', path.connectionId),
+            localTime(path.reportedAt),
+          ]),
+          '暂无符合条件的连接上报',
+        );
         $('scope').textContent =
           [hostId && 'Host ID ' + hostId, deviceId && '设备 ID ' + deviceId]
             .filter(Boolean)
@@ -1153,8 +1222,8 @@
             '保留期内暂无匹配明细',
           );
         }
-        $('management').hidden = !stats;
-        if (stats) renderManagement(stats);
+        $('management').hidden = !stats.hosts;
+        if (stats.hosts) renderManagement(stats);
         $('results').hidden = false;
       }
       const tokenApi = '/api/host-tokens';
@@ -1423,7 +1492,7 @@
               get(api + 'summary?days=7&timeZone=' + encodeURIComponent(timeZone) + '&' + params),
               get(api + 'hourly?hours=' + $('history').value + '&' + params),
               $('activity').open ? get(api + 'recent?limit=200&' + params) : null,
-              params.size ? null : get('/api/stats'),
+              get(params.size ? '/api/stats?view=paths&' + params : '/api/stats'),
             ]);
             if (signal.aborted) return;
             renderAnalysis(...reports);

@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PairingScanner } from './PairingScanner';
+import { HubRelaySwitch } from './HubRelaySwitch';
 import { SavedLogins, methodLabel } from './SavedLogins';
 import { SwitchLoginButton } from './SwitchLoginButton';
 import * as Clipboard from 'expo-clipboard';
@@ -288,8 +289,7 @@ export function ConnectionFlowScreen({
           )}
           {activeProfile && (
             <Text style={[styles.hostHint, { color: theme.colors.inkMuted }]}>
-              {t(methodLabel(activeProfile, 'short'))} · {activeProfile.hostName} ·{' '}
-              {activeProfile.endpoint}
+              {t(methodLabel(activeProfile))} · {activeProfile.hostName} · {activeProfile.endpoint}
             </Text>
           )}
           {!expired && activeProfile && failure?.kind !== 'auth' && failure?.kind !== 'pairing' && (
@@ -505,7 +505,7 @@ export function ConnectionFlowScreen({
                 <StatusLabel
                   tone="neutral"
                   icon="shield"
-                  label={t(parsedPaste.ticket.directUrl ? 'connect.directE2ee' : 'connect.hubE2ee')}
+                  label={t(parsedPaste.ticket.directUrl ? 'connect.direct' : 'connect.hub')}
                 />
               ) : (
                 <Text style={[styles.ticketTrust, { color: theme.colors.calloutBar }]}>
@@ -583,6 +583,7 @@ export function ConnectionFlowScreen({
           <PrivacyPolicy />
         </View>
 
+        <HubRelaySwitch />
         {!onCancelAdding && <SavedLogins />}
       </ScrollView>
       <View style={styles.bottomFooter}>

@@ -43,6 +43,8 @@ export interface ClientHello {
   sigC: string;
 }
 export interface ServerHello {
+  // Untrusted capability hint. ICE configuration only travels inside an authenticated stream.
+  pathVersion?: 1;
   v: 1;
   type: 'server_hello';
   hostId: string;
@@ -90,6 +92,12 @@ export interface RawCryptoProvider {
   x25519DeriveSharedSecret(privateKey: string, peer: string): Promise<string>;
   hkdfSha256(ikm: string, salt: string, info: string, length: number): Promise<string>;
   sha256(data: string): Promise<string>;
+  aesGcmEncryptBytes?(
+    key: string,
+    iv: string,
+    plaintext: Uint8Array<ArrayBuffer>,
+    aad: string,
+  ): Promise<Uint8Array>;
   aesGcmEncrypt(key: string, iv: string, plaintext: string, aad: string): Promise<string>;
   aesGcmDecrypt(key: string, iv: string, ciphertext: string, aad: string): Promise<string>;
   randomBytes(length: number): string;
@@ -731,6 +739,67 @@ function makeNonce(direction: Header['direction'], seq: number) {
   view.setUint32(4, Math.floor(seq / 2 ** 32));
   view.setUint32(8, seq);
   return iv;
+}
+
+// HHF1 uses cumulative plaintext offsets. Domain 4 is separate from the two JSON
+// directions and domain 3 (file downloads). Only one sender owns a stream's offsets.
+export const screenChunkBytes = 16_384 - 28;
+function screenParameters(session: Session, offset: number) {
+  const iv = makeNonce('c2s', offset + 1);
+  iv[0] = 4;
+  const aad = encode(`hh-e2ee-v1|screen|${session.sessionId}|c2s|${offset}`);
+  return { iv, aad, key: session.keys.c2sKey };
+}
+
+export async function sealScreenChunk(
+  session: Session,
+  offset: number,
+  bytes: Uint8Array<ArrayBuffer>,
+) {
+  if (!bytes.length || bytes.length > screenChunkBytes) throw new Error('invalid_screen_chunk');
+  const { key, iv, aad } = screenParameters(session, offset);
+  let ciphertext: Uint8Array;
+  if (typeof key === 'string') {
+    const provider = rawProvider();
+    ciphertext =
+      typeof provider.aesGcmEncryptBytes === 'function'
+        ? await provider.aesGcmEncryptBytes(key, toBase64Url(iv), bytes, toBase64Url(aad))
+        : fromBase64Url(await encrypt(key, iv, aad, bytes));
+  } else {
+    ciphertext = new Uint8Array(
+      await subtle().encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, bytes),
+    );
+  }
+  if (ciphertext.length !== bytes.length + 16) throw new Error('invalid_screen_tag');
+  const frame = new Uint8Array(12 + ciphertext.length);
+  frame.set(encode('HHF1'));
+  const view = new DataView(frame.buffer);
+  view.setUint32(4, Math.floor(offset / 2 ** 32));
+  view.setUint32(8, offset);
+  frame.set(ciphertext, 12);
+  return frame;
+}
+
+export async function openScreenChunk(session: Session, frame: Uint8Array) {
+  const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  if (
+    frame.length <= 28 ||
+    frame.length > screenChunkBytes + 28 ||
+    view.getUint32(0) !== 0x48484631
+  )
+    throw new Error('invalid_screen_chunk');
+  const offset = view.getUint32(4) * 2 ** 32 + view.getUint32(8);
+  const { key, iv, aad } = screenParameters(session, offset);
+  const ciphertext = frame.subarray(12);
+  const bytes =
+    typeof key === 'string'
+      ? await decrypt(key, iv, aad, toBase64Url(ciphertext))
+      : await subtle().decrypt(
+          { name: 'AES-GCM', iv, additionalData: aad },
+          key,
+          new Uint8Array(ciphertext),
+        );
+  return { offset, bytes: new Uint8Array(bytes) };
 }
 
 function makeAad({ v, type, sessionId, hostId, deviceId, direction, seq }: Header) {
