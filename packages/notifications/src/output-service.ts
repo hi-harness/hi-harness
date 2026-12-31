@@ -2068,14 +2068,56 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     presenceScans.set(owner, { at, work });
     if (presenceScans.size > 256) presenceScans.delete(presenceScans.keys().next().value!);
   }
-  async function pruneStaleHumanTaskCreationReceipts(context: RequestContext) {
-    const cutoffMs = +now() - humanTaskCreationReceiptRetentionMs;
-    let cursor: string | undefined;
+  type ReceiptScan = { cursor?: string; completedAt?: number };
+  const receiptScans = new Map<string, ReceiptScan>();
+  const receiptJobs = new Map<string, Promise<void>>();
+  function rememberReceiptScan(owner: string, scan: ReceiptScan) {
+    if (!scan.cursor && scan.completedAt === undefined) return;
+    receiptScans.set(owner, scan);
+    if (receiptScans.size <= 256) return;
+    // A cooldown saves a read, but evicting a cursor can starve later pages.
+    for (const [key, saved] of receiptScans) {
+      if (saved.completedAt !== undefined) {
+        receiptScans.delete(key);
+        return;
+      }
+    }
+    receiptScans.delete(receiptScans.keys().next().value!);
+  }
+  function pruneStaleHumanTaskCreationReceipts(context: RequestContext) {
+    if (closed) return;
+    const owner = hash([dataScopeKey(context.scope), context.principalId]);
+    const pending = receiptJobs.get(owner);
+    if (pending) return pending;
+    let at: number;
+    try {
+      at = +now();
+    } catch (error) {
+      deps.onError(error);
+      return;
+    }
+    if (!Number.isFinite(at)) return;
+    const scan = receiptScans.get(owner) ?? {};
+    // Authentication can resume outputs repeatedly. Only throttle a completed sweep.
+    if (scan.completedAt !== undefined && at >= scan.completedAt && at - scan.completedAt < 60_000)
+      return;
+    receiptScans.delete(owner);
+    delete scan.completedAt;
+    const work = pruneReceiptPages(context, scan, at - humanTaskCreationReceiptRetentionMs)
+      .catch(deps.onError)
+      .finally(() => {
+        receiptJobs.delete(owner);
+        rememberReceiptScan(owner, scan);
+      });
+    receiptJobs.set(owner, work);
+    return work;
+  }
+  async function pruneReceiptPages(context: RequestContext, scan: ReceiptScan, cutoffMs: number) {
     for (let pages = 0; pages < humanTaskCreationReceiptPruneMaxPages && !closed; pages++) {
       const nextCursor = await tx(context, async (t) => {
         const page = await t.list<HumanTaskCreationReceipt>(
           HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
-          { limit: 100, ...(cursor ? { cursor } : {}) },
+          { limit: 100, ...(scan.cursor ? { cursor: scan.cursor } : {}) },
         );
         const candidates = page.items.filter((row) => {
           if (row.value.principalId !== context.principalId) return false;
@@ -2104,8 +2146,13 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         }
         return page.nextCursor;
       });
-      if (!nextCursor) break;
-      cursor = nextCursor;
+      // Advance only after commit so a failed page can be retried on the next resume.
+      if (!nextCursor) {
+        delete scan.cursor;
+        scan.completedAt = +now();
+        break;
+      }
+      scan.cursor = nextCursor;
     }
   }
   const service: OutputService = {
@@ -2755,19 +2802,17 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       );
       for (const { value: r } of windows)
         if (r.engagement && !r.engagement.closed) watchEngagement(context, r);
-      try {
-        await pruneStaleHumanTaskCreationReceipts(context);
-      } catch (error) {
-        deps.onError(error);
-      }
+      await pruneStaleHumanTaskCreationReceipts(context);
     },
-    isIdle: () => jobs.size === 0 && claiming.size === 0 && observing.size === 0,
+    isIdle: () =>
+      jobs.size === 0 && claiming.size === 0 && observing.size === 0 && receiptJobs.size === 0,
     async close() {
       closed = true;
       for (const [id, context] of scheduled) deps.cancel(context, id);
       for (const c of controllers) c.abort();
       await Promise.allSettled([
         ...jobs.values(),
+        ...receiptJobs.values(),
         ...claiming.values(),
         ...observing,
         ...[...presenceScans.values()].map((s) => s.work),

@@ -1550,6 +1550,102 @@ test('tasks.delete atomically removes pending notice, notice record, and creatio
   assert.equal(restarted.getAppendCalls(), 0);
 });
 
+test('notice retention advances past full pages without rescanning a quiet inbox', async (t) => {
+  const f = await setup(t, 'en');
+  const { storage } = f;
+  let current = Date.parse('2026-12-10T00:00:00Z');
+  const count = { pending: 0, notices: 0 };
+  const errors = [];
+  let failPage = false;
+  const sync = createHumanTaskNoticeSync({
+    storage: {
+      ...storage,
+      transaction: (ctx, fn) =>
+        storage.transaction(ctx, (tx) =>
+          fn({
+            ...tx,
+            list(collection, query) {
+              if (ctx.scope.agentId !== context.scope.agentId) return tx.list(collection, query);
+              if (collection === HUMAN_TASK_NOTICES_PENDING_COLLECTION) count.pending++;
+              if (collection === HUMAN_TASK_NOTICES_COLLECTION) {
+                if (failPage) throw new Error('retention read failed');
+                count.notices++;
+              }
+              return tx.list(collection, query);
+            },
+          }),
+        ),
+    },
+    conversations: f.conversations,
+    locale: () => 'en',
+    now: () => new Date(current),
+    onError: (error) => errors.push(error.message),
+  });
+  const put = (tx, taskId, deliveredAt, principalId = context.principalId) =>
+    tx.put(HUMAN_TASK_NOTICES_COLLECTION, {
+      id: taskId,
+      expectedRevision: null,
+      value: {
+        taskId,
+        conversationId: f.main.conversationId,
+        principalId,
+        messageKey: 'task-created:' + taskId,
+        sourceRef: 'task-created:' + taskId,
+        text: 'Review the proposal',
+        status: 'delivered',
+        createdAt: deliveredAt,
+        deliveredAt,
+      },
+    });
+  const get = (id) =>
+    storage.transaction(context, (tx) => tx.get(HUMAN_TASK_NOTICES_COLLECTION, id));
+  const stale = '2026-12-01T00:00:00Z';
+  const recent = new Date(current).toISOString();
+  for (let page = 0; page < 50; page++) {
+    await storage.transaction(context, async (tx) => {
+      for (let i = 0; i < 100; i++) await put(tx, 'notice-' + (100 * page + i), recent);
+    });
+  }
+  await storage.transaction(context, async (tx) => {
+    await put(tx, 'tail', stale);
+    await put(tx, 'tail-other', stale, 'bob');
+  });
+  current = Number.NaN;
+  await sync.resume(context);
+  assert.ok(await get('notice-0'));
+  assert.deepEqual(count, { pending: 1, notices: 0 });
+  current = Date.parse(recent);
+  await sync.resume(context);
+  assert.ok(await get('tail'));
+  assert.equal(count.notices, 50);
+  failPage = true;
+  await sync.resume(context);
+  assert.deepEqual(errors, ['retention read failed']);
+  failPage = false;
+  // A burst of empty scopes must not displace the continuation of a full scan.
+  for (let i = 0; i < 256; i++) {
+    await sync.resume({ ...context, scope: { ...context.scope, agentId: 'idle-' + i } });
+  }
+  await sync.resume(context);
+  assert.equal(await get('tail'), null);
+  assert.ok(await get('tail-other'));
+  assert.equal(count.notices, 51);
+  await Promise.all([sync.resume(context), sync.resume(context)]);
+  assert.deepEqual(count, { pending: 6, notices: 51 });
+  // A clock correction must not suppress maintenance until wall time catches up.
+  current--;
+  await Promise.all([sync.resume(context), sync.resume(context)]);
+  assert.equal(count.notices, 101);
+  await sync.resume(context);
+  await storage.transaction(context, (tx) => put(tx, 'early', stale));
+  current += 60_000;
+  await sync.resume(context);
+  assert.equal(await get('early'), null);
+  assert.deepEqual(errors, ['retention read failed']);
+  assert.ok(await get('notice-0'));
+  assert.ok(await get('tail-other'));
+});
+
 test('startup resume prunes stale >7d delivered notices and terminal/unclaimed creation receipts while preserving pending, recent, active-output, and other-principal records', async (t) => {
   const f = await setup(t, 'zh-CN');
   const dayMs = 24 * 60 * 60 * 1000;
