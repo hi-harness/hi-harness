@@ -16,6 +16,7 @@ import { localizeChannelPresentation } from '@hi-harness/plugin-sdk/browser';
 import { client } from '../../host/chat-client.js';
 import { windowsHost } from '../../host/desktop-bridge.js';
 import { nativeDesktop } from '../../host/native-channels.js';
+import { watchChannelSettings } from './channel-settings-poll.js';
 import { ConnectionState } from './connection-progress.js';
 import { ConnectionFlowDialog, usesConnectionFlowDialog } from './connection-flow-dialog.js';
 import { LoadingLabel } from '../../ui/loading.js';
@@ -460,25 +461,19 @@ export function ConnectionSettings({
     [refresh, setRefresh] = useState(0);
   const revision = useRef(0);
   useEffect(() => {
-    let live = true;
-    const read = async () => {
-      const version = ++revision.current;
-      try {
-        const s = await client.channelSettings(id);
-        if (live && version === revision.current) {
-          setSettings(s);
+    const version = revision.current;
+    return watchChannelSettings(
+      () => client.channelSettings(id),
+      (next) => {
+        if (version !== revision.current) return;
+        if (next) {
+          setSettings(next);
           setError('');
+        } else {
+          setError(t('market.statusFailed'));
         }
-      } catch {
-        if (live && version === revision.current) setError(t('market.statusFailed'));
-      }
-    };
-    void read();
-    const timer = setInterval(() => void read(), 5000);
-    return () => {
-      live = false;
-      clearInterval(timer);
-    };
+      },
+    );
   }, [id, refresh]);
   async function cancel(subId: string) {
     setBusy(subId);

@@ -37,11 +37,20 @@ async function verify(language) {
   localStorage.setItem('hh.desktop.language', language);
   initializeLanguage();
   let embeddingResponse = Promise.withResolvers();
+  let download;
   let graphResponse = Promise.withResolvers();
   let graphWrites = 0;
   window.fetch = async (url, options) => {
     switch (url) {
       case '/hh-api/v1/memory-store/embedding/settings':
+        if (download) {
+          if (options.method === 'POST') {
+            download.writes.push(JSON.parse(options.body));
+            return Response.json(embedding);
+          }
+          if (download.writes.length) return Response.json(embedding);
+          if (++download.reads > 1) return Response.json(await download.pending.promise);
+        }
         return Response.json(...(await embeddingResponse.promise));
       case '/hh-api/v1/memory-store/status':
         return Response.json(...(await graphResponse.promise));
@@ -139,8 +148,34 @@ async function verify(language) {
     await act(async () => graphSwitch().click());
     if (graphWrites !== 1 || graphSwitch().getAttribute('aria-checked') !== 'true')
       throw new Error('Supported graph settings should remain editable');
+
+    // A pending progress read must not bring back a download after cancellation.
+    const progress = {
+      ...embedding,
+      selected: 'local',
+      download: { state: 'downloading', bytes: 300 },
+    };
+    download = { reads: 0, writes: [], pending: Promise.withResolvers() };
+    embeddingResponse = Promise.withResolvers();
+    const webview = new EventTarget();
+    window.chrome ??= {};
+    window.chrome.webview = webview;
+    await render('download');
+    await act(async () => embeddingResponse.resolve([progress]));
+    if (!vector().querySelector('progress')) throw new Error('Missing download progress');
+    for (let i = 0; i < 3; i++)
+      webview.dispatchEvent(new MessageEvent('message', { data: { embeddingReady: true } }));
+    if (download.reads !== 2)
+      throw new Error('Expected a single pending progress read, got ' + (download.reads - 1));
+    await act(async () => vector().querySelector('.embedding-download-cancel').click());
+    await act(async () => download.pending.resolve(progress));
+    if (download.writes.length !== 1 || download.writes[0].mode !== 'cancel')
+      throw new Error('Cancellation should issue a single write');
+    if (vector().querySelector('progress')) throw new Error('A stale read restored the download');
+    expectText(vector(), 'settings.embedding.mode.keyword');
   } finally {
     await act(async () => root.unmount());
+    if (window.chrome) delete window.chrome.webview;
   }
 }
 

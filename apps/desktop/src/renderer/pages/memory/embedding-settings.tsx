@@ -1,6 +1,6 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { Input } from '@heroui/react/input';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type {
   DesktopEmbeddingChange,
@@ -13,6 +13,7 @@ import { SettingsFieldGroup } from '../settings/settings-field-group.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 import { UiSelect } from '../../ui/ui-select.js';
 import { LoadingLabel } from '../../ui/loading.js';
+import { watchEmbeddingProgress } from './embedding-progress.js';
 import { isMissingMemorySettings, MemorySettingsLoadError } from './memory-settings-load.js';
 
 const mib = (bytes: number) => (bytes / 1048576).toFixed(1);
@@ -20,7 +21,7 @@ const mib = (bytes: number) => (bytes / 1048576).toFixed(1);
 export function EmbeddingSettings({ children }: { children?: ReactNode }) {
   const [status, setStatus] = useState<DesktopEmbeddingStatus | null>();
   const [loadFailed, setLoadFailed] = useState(false);
-  const [loadAttempt, setLoadAttempt] = useState(0);
+  const progress = useRef<ReturnType<typeof watchEmbeddingProgress>>(undefined);
   const [choosing, setChoosing] = useState<'custom' | 'keyword'>();
   const [saving, setSaving] = useState<DesktopEmbeddingChange['mode']>();
   const busy = Boolean(saving);
@@ -37,63 +38,42 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
   const downloading = status?.download?.state === 'downloading';
 
   useEffect(() => {
-    let mounted = true;
-    const refresh = () => {
-      void memoryClient.embeddingSettings().then(
-        (value) => {
-          if (!mounted) return;
-          setStatus(value);
-          setLoadFailed(false);
-        },
-        (failure: unknown) => {
-          if (!mounted) return;
-          if (isMissingMemorySettings(failure)) {
-            setStatus(null);
-            setLoadFailed(false);
-          } else {
-            setLoadFailed(true);
-          }
-        },
-      );
-    };
+    const watch = watchEmbeddingProgress({
+      settings: () =>
+        memoryClient.embeddingSettings().catch((failure: unknown) => {
+          if (isMissingMemorySettings(failure)) return null;
+          throw failure;
+        }),
+      rebuilding: async () => (await memoryClient.status()).embedding.state === 'rebuilding',
+      onSettings(value) {
+        setStatus(value);
+        setLoadFailed(false);
+      },
+      onError: () => setLoadFailed(true),
+      onRebuilding: setRebuilding,
+    });
+    progress.current = watch;
     const host = window.chrome?.webview;
     const onReady = (event: Event) => {
-      if ((event as MessageEvent).data?.embeddingReady) refresh();
+      if ((event as MessageEvent).data?.embeddingReady) watch.refresh();
     };
     host?.addEventListener('message', onReady);
-    refresh();
-    const timer = downloading ? window.setInterval(refresh, 1000) : undefined;
     return () => {
       host?.removeEventListener('message', onReady);
-      mounted = false;
-      if (timer !== undefined) window.clearInterval(timer);
+      progress.current = undefined;
+      watch.stop();
     };
-  }, [downloading, loadAttempt]);
-
-  useEffect(() => {
-    let mounted = true;
-    const refresh = () => {
-      void memoryClient.status().then(
-        (value) => {
-          if (mounted) setRebuilding(value.embedding.state === 'rebuilding');
-        },
-        () => {},
-      );
-    };
-    refresh();
-    const timer = rebuilding ? window.setInterval(refresh, 2000) : undefined;
-    return () => {
-      mounted = false;
-      if (timer !== undefined) window.clearInterval(timer);
-    };
-  }, [rebuilding, status]);
+  }, []);
 
   async function update(change: DesktopEmbeddingChange) {
+    let updated: DesktopEmbeddingStatus | undefined;
+    progress.current?.beginWrite();
     setSaving(change.mode);
     setError('');
     try {
-      const updated = await memoryClient.setEmbeddingSettings(change);
+      updated = await memoryClient.setEmbeddingSettings(change);
       setStatus(updated);
+      setLoadFailed(false);
       if (change.mode === 'validate-custom') {
         setVerified(true);
       } else {
@@ -111,6 +91,7 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
       );
     } finally {
       setSaving(undefined);
+      progress.current?.endWrite(updated);
     }
   }
 
@@ -198,7 +179,7 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
           message={t('settings.embedding.loadError')}
           retry={() => {
             setLoadFailed(false);
-            setLoadAttempt((attempt) => attempt + 1);
+            progress.current?.refresh();
           }}
         />
       ) : status === null ? (
