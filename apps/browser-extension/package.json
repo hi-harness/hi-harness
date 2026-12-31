@@ -15,7 +15,8 @@
   },
   "devDependencies": {
     "@hi-harness/design-tokens": "workspace:*",
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "linkedom": "0.18.15"
   },
   "exports": {
     ".": {

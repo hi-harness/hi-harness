@@ -84,6 +84,9 @@ importers:
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
+      linkedom:
+        specifier: 0.18.15
+        version: 0.18.15
 
   apps/desktop:
     dependencies:
