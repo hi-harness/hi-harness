@@ -297,6 +297,7 @@ function extension() {
       const record = (key) => api.storage.get(key);
       api.resources.defer(() => {
         trace.log.push('cleanup ' + version);
+        if (trace.failCleanup) throw Error('cleanup failed');
       });
       api.resources.listen(trace.bus, 'tick', () => {
         trace.log.push('tick ' + version);
@@ -340,6 +341,7 @@ function extension() {
         },
         async stop() {
           trace.log.push('stop ' + version);
+          if (trace.failStop) throw Error('stop failed');
         },
       };
     },
@@ -1190,7 +1192,38 @@ test('an update that loses its installation during import cannot activate or rep
   assert.equal((await readdir(join(service.root, 'plugins', 'npm'))).length, 1);
 });
 
-test('concurrent manual requests switch once and close drains a staged download without importing it', async (t) => {
+test('a staged update cannot replace a plugin after uninstall cleanup fails', async (t) => {
+  const { install, trace } = release(t, extension, () => config('1.0.0'));
+  const download = pauseUpdate(t);
+  const service = await runtime(
+    t,
+    async (spec, target) => {
+      await install(spec, target);
+      if (spec.endsWith('@2.0.0')) await download.wait();
+    },
+    async () => '2.0.0',
+  );
+  const chat = service.chat();
+  const name = 'uninstall-during-update';
+  const view = async () => (await chat.plugins()).items.find((item) => item.packageName === name);
+  await chat.installPlugin(name);
+  const { installationId } = await view();
+  trace.failCleanup = true;
+  const pending = chat.updatePlugins({ name, installationId });
+  await download.whilePaused(async () => {
+    await assert.rejects(chat.uninstallPlugin(name), { status: 503 });
+  });
+  await assert.rejects(pending, { status: 409 });
+  assert.equal((await view()).state, 'error');
+  assert.ok(!trace.log.includes('import 2.0.0'));
+  assert.equal((await chat.uninstallPlugin(name)).status, 'uninstalled');
+  assert.equal(trace.log.filter((event) => event === 'cleanup 1.0.0').length, 1);
+  assert.deepEqual(await readdir(join(service.root, 'plugins', 'npm')), []);
+  await service.restart();
+  assert.equal(await view(), undefined);
+});
+
+async function stagedUpdates(t) {
   const directory = await testDirectory('hh-staged-upgrade-');
   const root = join(directory, 'packages');
   const storage = await openSqliteStorage(join(directory, 'registry.sqlite'));
@@ -1223,6 +1256,31 @@ test('concurrent manual requests switch once and close drains a staged download 
   await host.install(context, name);
   versions.latest = '2.0.0';
   const update = () => host.update(context, { name });
+  return { host, context, name, update, trace, downloads, root, versions, staged };
+}
+
+test('a queued update cannot retry an exclusive switch after the previous stop failed', async (t) => {
+  const { host, context, name, update, trace, downloads } = await stagedUpdates(t);
+  await host.disable(context, name);
+  await host.configure(context, name, { saved: true });
+  await host.enable(context, name);
+  trace.failStop = true;
+  const [[first], [second]] = await Promise.all([update(), update()]);
+  assert.equal(first.error, 'restore_failed');
+  assert.equal(second.reason, 'conflict');
+  assert.deepEqual(downloads, [name, name + '@2.0.0']);
+  assert.ok(!trace.log.includes('start 2.0.0'));
+  const [current] = await host.list(context);
+  assert.equal(current.state, 'error');
+  assert.equal(current.manifest.version, '1.0.0');
+  assert.equal(current.desiredEnabled, true);
+  assert.deepEqual(current.config, { saved: true });
+  trace.failStop = false;
+  assert.equal((await update())[0].status, 'updated');
+});
+
+test('concurrent manual requests switch once and close drains a staged download without importing it', async (t) => {
+  const { host, name, update, trace, downloads, root, versions, staged } = await stagedUpdates(t);
   const [[first], [second]] = await Promise.all([update(), update()]);
   assert.equal(first.status, 'updated');
   assert.equal(second.reason, 'conflict');

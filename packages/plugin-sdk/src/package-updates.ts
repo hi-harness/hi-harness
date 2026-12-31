@@ -97,7 +97,7 @@ export function createPackageUpdates(
     const entries = entriesFor(context);
     const selected: UpdateTarget[] = [];
     for (const entry of entries.values()) {
-      const { settings, installationId: expected } = entry;
+      const { settings, state, installationId: expected } = entry;
       const source = settings.source;
       if (!source || (name !== undefined && source.name !== name)) continue;
       checkInstallation(entry, installationId);
@@ -107,7 +107,9 @@ export function createPackageUpdates(
         assertCurrent() {
           // A grant change rotates the ID. Configure and enable/disable replace settings.
           checkInstallation(entries.get(source.manifest.id), expected);
-          if (entry.settings !== settings) throw new PluginInstallationChangedError();
+          // A failed stop can leave the same settings and ID but require manual recovery.
+          if (entry.settings !== settings || entry.state !== state)
+            throw new PluginInstallationChangedError();
         },
       });
     }

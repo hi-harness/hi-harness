@@ -163,7 +163,7 @@ Run these commands in a terminal or submit them directly in Main Chat. Use `./hh
 
 After you open **Settings → Plugins** with installed npm plugins, an authorized desktop session checks for updates and repeats the check every 24 hours, even with Settings closed. A hint appears in Settings. You decide whether to install the update. Run `hh update --check` for a fresh result at any time. Read-only checks share pending requests for the same package and run up to four registry lookups at a time. You can revoke access or disable a plugin while checks are pending. Results for replaced installations are discarded.
 
-While `hh update` checks the registry and downloads a package, another client can still revoke permissions, disable a plugin or save configuration. If the target installation or its settings change before the switch, the Runtime discards the staged update. Review the current state before retrying.
+While `hh update` checks the registry and downloads a package, another client can still revoke permissions, disable a plugin or save configuration. The Runtime discards the staged update if the installation, its settings or its running state changes before the switch. This includes a failed attempt to stop the plugin. Review the current state before retrying.
 
 The command queries npm’s `latest` tag. It skips bundled plugins and only installs higher versions according to SemVer. This includes major releases and extensions originally installed at an exact version. Review updates with `--check` before running new code. Configuration and enabled or disabled state are preserved. A failed check or activation leaves the previous version in place and other updates continue. Successful updates persist across restarts.
 
