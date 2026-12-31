@@ -229,3 +229,142 @@ test('recover a previous turn from recorded tools after snapshot rollover', () =
   ]);
   assert.equal(summarizeSteps(steps), '搜索 3 次网页');
 });
+
+test('live overview shows phase position, cumulative tool count, and approval instead of thinking', () => {
+  const events: ChatSnapshot['events'] = [
+    {
+      runId: 'r',
+      event: {
+        nativeRunId: 'r',
+        sequence: 1,
+        type: 'tool_started',
+        name: 'exec_command',
+        callId: 'a',
+        input: 'echo first',
+      },
+    },
+    {
+      runId: 'r',
+      event: {
+        nativeRunId: 'r',
+        sequence: 2,
+        type: 'tool_completed',
+        name: 'exec_command',
+        callId: 'a',
+        failed: false,
+        output: 'first',
+      },
+    },
+    {
+      runId: 'r',
+      event: {
+        nativeRunId: 'r',
+        sequence: 3,
+        type: 'tool_started',
+        name: 'read',
+        callId: 'b',
+        input: 'C:\\\\tmp\\\\note.txt',
+      },
+    },
+  ];
+  function render(status: 'running' | 'awaiting_approval', toolCalls = 2) {
+    return renderToStaticMarkup(
+      createElement(ManagedSidechatRunSummary, {
+        events,
+        replies: undefined,
+        waiting: undefined,
+        conversationId: 'chat',
+        async loadRun() {
+          throw new Error('Unexpected read');
+        },
+        run: {
+          runId: 'r',
+          sessionId: 's',
+          trigger: { kind: 'human', messageId: 'q' },
+          status,
+          startedAt: new Date().toISOString(),
+          toolCalls,
+          failedToolCalls: 0,
+        },
+      }),
+    );
+  }
+  const waiting = render('awaiting_approval');
+  assert.match(waiting, /第 2\/3 步 · 执行任务/);
+  assert.match(waiting, /已发起 2 次工具调用/);
+  assert.match(waiting, /data-state="done"[\s\S]*?理解需求/);
+  assert.match(waiting, /data-state="active" aria-current="step"[\s\S]*?执行任务/);
+  assert.match(waiting, /data-state="pending"[\s\S]*?整理回复/);
+  assert.match(waiting, /等待审批/);
+  assert.doesNotMatch(waiting, /思考中/);
+
+  events.push(
+    {
+      runId: 'r',
+      event: {
+        nativeRunId: 'r',
+        sequence: 4,
+        type: 'tool_completed',
+        name: 'read',
+        callId: 'b',
+        failed: false,
+        output: 'ok',
+      },
+    },
+    {
+      runId: 'r',
+      event: {
+        nativeRunId: 'r',
+        sequence: 5,
+        type: 'text',
+        text: 'The answer is ready.',
+        mode: 'append',
+        itemId: 'reply',
+      },
+    },
+  );
+  const replying = render('running');
+  assert.match(replying, /第 3\/3 步 · 整理回复/);
+  assert.match(replying, /已发起 2 次工具调用/);
+  assert.match(replying, /data-state="active" aria-current="step"[\s\S]*?整理回复/);
+  assert.doesNotMatch(replying, /思考中/);
+});
+
+test('live overview keeps cumulative progress after the event window rolls over', () => {
+  const html = renderToStaticMarkup(
+    createElement(ManagedSidechatRunSummary, {
+      events: [
+        {
+          runId: 'r',
+          event: {
+            nativeRunId: 'r',
+            sequence: 401,
+            type: 'text',
+            text: 'The answer is ready.',
+            mode: 'append',
+            itemId: 'reply',
+          },
+        },
+      ],
+      replies: undefined,
+      waiting: undefined,
+      conversationId: 'chat',
+      async loadRun() {
+        throw new Error('Unexpected read');
+      },
+      run: {
+        runId: 'r',
+        sessionId: 's',
+        trigger: { kind: 'human', messageId: 'q' },
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        toolCalls: 47,
+        failedToolCalls: 0,
+      },
+    }),
+  );
+  assert.match(html, /第 3\/3 步 · 整理回复/);
+  assert.match(html, /已发起 47 次工具调用/);
+  assert.match(html, /data-state="done"[\s\S]*?理解需求/);
+  assert.doesNotMatch(html, /已发起 1 次工具调用/);
+});

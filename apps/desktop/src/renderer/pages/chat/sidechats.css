@@ -670,6 +670,97 @@ button.sidechat-waiting:hover {
   border-bottom: 1px solid var(--border);
   font-variant-numeric: tabular-nums;
 }
+.run-phase-overview {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-secondary);
+}
+.run-phase-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.run-phase-separator,
+.run-phase-count,
+.run-phase-note {
+  color: var(--muted);
+}
+.run-phase-note {
+  font-weight: 500;
+}
+.run-phase-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  line-height: 18px;
+}
+.run-phase-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.run-phase-item + .run-phase-item::before {
+  content: '';
+  width: 16px;
+  height: 1px;
+  margin: 0 6px;
+  background: var(--border);
+}
+.run-phase-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+.run-phase-item[data-state='done'] {
+  color: var(--muted);
+}
+.run-phase-item[data-state='done'] .run-phase-marker {
+  border-color: var(--hh-success-ink, #22764d);
+  background: var(--hh-success-ink, #22764d);
+  color: #fff;
+}
+.run-phase-item[data-state='active'] {
+  color: var(--ink);
+  font-weight: 500;
+}
+.run-phase-item[data-state='active'] .run-phase-marker {
+  border-color: var(--blue, #2563eb);
+  color: var(--blue, #2563eb);
+}
+.run-phase-item[data-state='active'] .run-phase-marker::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.run-phase-item[data-state='pending'] {
+  color: var(--muted);
+}
 .message-group.user > .sidechat-t3-worked {
   margin: 16px 0 0;
   text-align: left;
