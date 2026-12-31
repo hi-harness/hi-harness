@@ -27,6 +27,7 @@ export {
   createMemoryGenerationProjection,
   generatedMemoryIdPrefix,
   generatedMemorySourceKind,
+  staleWikiRecalls,
   memorySourceTimeInZone,
   type MemoryGenerationProjection,
 } from './generation-projection.js';

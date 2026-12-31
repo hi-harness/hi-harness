@@ -224,6 +224,7 @@ export async function transformConversationPrompt(
       ...pack,
       ...(nextHashes ? { memoryContext: nextHashes, initialMemoryContext: nextHashes } : {}),
       ...(nextWindow ? { memoryContextWindow: nextWindow } : {}),
+      ...(injection.wikiRecalls.length ? { wikiRecalls: injection.wikiRecalls } : {}),
       ...(injection.recalledMemories.length
         ? {
             recalledMemories: injection.recalledMemories,
@@ -270,6 +271,7 @@ export async function transformConversationPrompt(
     ...pack,
     ...(nextHashes ? { memoryContext: nextHashes, initialMemoryContext: nextHashes } : {}),
     ...(nextWindow ? { memoryContextWindow: nextWindow } : {}),
+    ...(injection.wikiRecalls.length ? { wikiRecalls: injection.wikiRecalls } : {}),
     ...(injection.recalledMemories.length ? { recalledMemories: injection.recalledMemories } : {}),
     ...(injection.initialRecalledMemories.length
       ? { initialRecalledMemories: injection.initialRecalledMemories }

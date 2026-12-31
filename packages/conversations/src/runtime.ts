@@ -1,3 +1,4 @@
+import { SessionRecalls, type RecallUpdate } from './session-recalls.js';
 import { forkOnce, requireSidechatOwner, verifyForkHistory } from './sidechat-fork.js';
 import { sidechatHandoff } from './sidechat-handoff.js';
 import { sidechatTitleGenerator } from './sidechat-title.js';
@@ -101,6 +102,8 @@ interface PendingContext {
   goal?: GoalContextSnapshot;
   context?: ContextPack['contextSnapshot'];
   memory?: MemoryContextWindow;
+  wikiRecalls?: ContextPack['wikiRecalls'];
+  staleRecalls?: readonly string[] | undefined;
   steeringNoticeSent?: boolean;
   backgroundBudgetStage?: ContextPack['backgroundBudgetStage'];
 }
@@ -133,7 +136,9 @@ interface LiveSession {
   contextSnapshot?: ContextPack['contextSnapshot'] | null;
   memoryContext?: MemoryContextWindow;
   pendingContext?: PendingContext;
+  recalls: SessionRecalls;
 }
+
 const records = 'conversation-runs';
 const budgetFeedback = 'conversation-budget-feedback';
 const memoryContextCollection = 'conversation-memory-context';
@@ -894,6 +899,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         throw error;
       }
       live.set(key, {
+        recalls: new SessionRecalls(),
         ...(switched && { pendingHandoff: true as const }),
         ...(transcript && { transcript }),
         adapter,
@@ -1171,6 +1177,17 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           ...(event.type === 'token_usage' ? { usage: event.usage } : {}),
         });
       }
+      if (event.type === 'started' && owner.kind === 'conversation') {
+        const current = live.get(runSessionKey(context, owner.conversationId, runId));
+        if (
+          current?.principalId === context.principalId &&
+          current.view.sessionId === recorded.sessionId &&
+          current.pendingContext?.runId === runId
+        ) {
+          current.recalls.record(current.pendingContext.wikiRecalls);
+          delete current.pendingContext.wikiRecalls;
+        }
+      }
       if (event.type === 'context_compacted' && owner.kind === 'conversation') {
         const current = live.get(runSessionKey(context, owner.conversationId, runId));
         if (
@@ -1181,6 +1198,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           current.contextSnapshot = null;
           delete current.residentBackgroundRunIds;
           delete current.memoryContext;
+          current.recalls.clear();
           current.pendingContext = {
             runId,
             ...(current.pendingContext.continuationKey && {
@@ -1209,6 +1227,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           if (event.state === 'unknown_outcome') current.unconfirmedRunId = runId;
           else if (current.unconfirmedRunId === runId) delete current.unconfirmedRunId;
           if (event.state === 'succeeded') {
+            // A rejected model call can still leave the input in native history.
+            // Acknowledge a correction only after success. Some adapters omit started.
+            current.recalls.acknowledge(current.pendingContext.staleRecalls);
+            current.recalls.record(current.pendingContext.wikiRecalls);
             current.hasSuccessfulRun = true;
             if (current.pendingContext.continuationKey !== undefined)
               current.continuationKey = current.pendingContext.continuationKey;
@@ -1374,7 +1396,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       // Rebuild a request with omitted history only before creating a dispatch ledger.
       if ((incremental || resident) && !retained) throw new ContinuationUnavailable();
       // Keep the frozen request and its idempotency hash independent of the native handoff.
-      const dispatchContext = { ...request.context };
+      const { wikiRecalls, ...dispatchContext } = request.context;
       const session =
         retained?.view ??
         (await open(
@@ -1491,8 +1513,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           ],
         },
       };
+      let recallUpdate: RecallUpdate | undefined;
       await options.storage
         .transaction(context, async (tx) => {
+          if (
+            entry?.view === session &&
+            entry.principalId === context.principalId &&
+            entry.recalls.size
+          )
+            recallUpdate = await entry.recalls.check(tx, options.staleWikiRecalls);
           const counter = await tx.get<number>(
             'conversation-record-sequence',
             record.run.conversationId,
@@ -1592,13 +1621,16 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             ? { backgroundBudgetStage: request.context.backgroundBudgetStage }
             : {}),
           ...(memoryWindow ? { memory: memoryWindow } : {}),
+          wikiRecalls,
+          staleRecalls: recallUpdate?.retire,
           ...(request.context.goalContextSnapshot
             ? { goal: request.context.goalContextSnapshot }
             : {}),
           ...(request.context.contextSnapshot ? { context: request.context.contextSnapshot } : {}),
         };
       const turnInstruction =
-        continued && continuation !== undefined ? continuation : pack.instruction;
+        (recallUpdate?.notice ?? '') +
+        (continued && continuation !== undefined ? continuation : pack.instruction);
       const historyText = (runTrigger.kind === 'human' ? request.triggerText : undefined) ?? '';
       const historyStart = historyText ? turnInstruction.lastIndexOf(historyText) : -1;
       const instruction = [
@@ -1632,9 +1664,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         delete entry.pendingHandoff;
       }
       const memoryPrefix =
-        pack.promptMemoryPrefix?.[
+        (recallUpdate?.notice.length ?? 0) +
+        (pack.promptMemoryPrefix?.[
           continued && continuation !== undefined ? 'continuation' : 'initial'
-        ] ?? 0;
+        ] ?? 0);
       await options.modelUsage?.capturePrompt(
         context,
         'run:' + id,
@@ -1667,6 +1700,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           entry.pendingContext !== baseline)
       )
         return { status: 'not_supported', reason: 'steering_context_changed' };
+      let recallUpdate: RecallUpdate | undefined;
+      if (entry?.recalls.size && baseline) {
+        recallUpdate = await options.storage.transaction(context, (tx) =>
+          entry.recalls.check(tx, options.staleWikiRecalls, baseline.staleRecalls),
+        );
+        if (entry.pendingContext !== baseline)
+          return { status: 'not_supported', reason: 'steering_context_changed' };
+        if (recallUpdate) instruction = recallUpdate.notice + instruction;
+      }
       const expectedCompactionGeneration = baseline?.compactionGeneration ?? 0;
       const invalidate = () => {
         if (entry && baseline && entry.pendingContext === baseline) {
@@ -1690,14 +1732,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         invalidate();
         throw error;
       }
-      if (receipt.status === 'accepted' && !receipt.disposition)
-        await options.modelUsage?.capturePrompt(
-          context,
-          'run:' + runId,
-          'hh_steer',
-          () => ({ instruction }),
-          submittedAt,
-        );
+      // Apply the receipt before awaiting prompt capture. A terminal event
+      // can consume and clear the pending context while capture is in flight.
       const steerMemoryWindow = pack ? extractMemoryWindow(pack, true) : undefined;
       let steerApplied = false;
       if (receipt.status === 'unknown' || (receipt.status === 'accepted' && receipt.disposition))
@@ -1710,6 +1746,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         entry.pendingContext === baseline
       ) {
         steerApplied = true;
+        if (pack.continuation !== undefined) entry.recalls.record(pack.wikiRecalls);
         entry.pendingContext = {
           runId,
           ...(baseline.continuationKey && { continuationKey: baseline.continuationKey }),
@@ -1722,9 +1759,19 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           ...((steerMemoryWindow ?? baseline.memory)
             ? { memory: steerMemoryWindow ?? baseline.memory }
             : {}),
+          staleRecalls: [...(baseline.staleRecalls ?? []), ...(recallUpdate?.retire ?? [])],
+          wikiRecalls: baseline.wikiRecalls,
           steeringNoticeSent: true,
         };
       }
+      if (receipt.status === 'accepted' && !receipt.disposition)
+        await options.modelUsage?.capturePrompt(
+          context,
+          'run:' + runId,
+          'hh_steer',
+          () => ({ instruction }),
+          submittedAt,
+        );
       if (
         receipt.status === 'accepted' &&
         !receipt.disposition &&
