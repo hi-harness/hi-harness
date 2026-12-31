@@ -14,11 +14,20 @@ export async function flushInboxes(
   context: RequestContext,
   cursor?: string,
 ): Promise<string | undefined> {
-  if (backgroundPauseFor(await deps.canStartBackground?.(context))) return cursor;
-  const windowMs = (await deps.mergeWindowMs?.(context)) ?? 5_000;
+  if (deps.canStartBackground) {
+    // Probe the metadata index before reading the account budget. Grouping
+    // targets before admission could scan a large paused inbox on every tick.
+    const inbox = await deps.storage.transaction(context, (tx) =>
+      tx.list('event_inbox', { limit: 1 }),
+    );
+    if (!inbox.items.length && !inbox.nextCursor) return;
+    if (backgroundPauseFor(await deps.canStartBackground(context))) return cursor;
+  }
   const page = await deps.storage.transaction(context, (tx) =>
     tx.eventInboxTargets({ limit: 100, ...(cursor ? { cursor } : {}) }),
   );
+  if (!page.items.length) return page.nextCursor;
+  const windowMs = (await deps.mergeWindowMs?.(context)) ?? 5_000;
   let frozen = 0;
   let last: string | undefined;
   for (const candidate of page.items) {

@@ -45,6 +45,96 @@ async function database(t) {
 const decision = (evaluate) => createEventDecisionService({ evaluate });
 const recordAll = async (ctx) => Object.fromEntries(ctx.questions.map(({ id }) => [id, 'record']));
 
+test('empty delivery ticks skip budget reads and a paused inbox still drains on resume', async (t) => {
+  const db = await database(t);
+  const queries = [];
+  const delivered = [];
+  let paused = false;
+  let pauseBeforeSend = false;
+  const service = createEventService({
+    storage: {
+      ...db.storage,
+      transaction(ctx, work, options) {
+        return db.storage.transaction(
+          ctx,
+          (tx) =>
+            work({
+              ...tx,
+              async list(collection, query) {
+                const page = await tx.list(collection, query);
+                // A plugin can hide the first row and preserve the next page.
+                if (collection === 'event_inbox' && page.items.length)
+                  return { items: [], nextCursor: 'filtered' };
+                return page;
+              },
+              eventInboxTargets(query) {
+                queries.push('targets');
+                return tx.eventInboxTargets(query);
+              },
+            }),
+          options,
+        );
+      },
+    },
+    snapshot: async () => snapshot,
+    decision: decision(async ({ questions }) =>
+      Object.fromEntries(questions.map(({ id }) => [id, 'do'])),
+    ),
+    canStartBackground: async () => {
+      queries.push('admission');
+      return paused ? { allowed: false, reason: 'background_paused_by_user' } : { allowed: true };
+    },
+    mergeWindowMs: async () => {
+      queries.push('window');
+      if (pauseBeforeSend) paused = true;
+      return 0;
+    },
+    receiver: {
+      async accept(_, delivery) {
+        delivered.push(delivery.target.id);
+        return { status: 'accepted', batch_id: delivery.deliveryId };
+      },
+    },
+  });
+
+  await service.processDeliveries(context);
+  await service.processDeliveries(context);
+  assert.deepEqual(queries, []);
+
+  await service.ingest(context, event);
+  await service.processPending(context);
+  queries.length = 0;
+  paused = true;
+  await service.processDeliveries(context);
+  assert.deepEqual(queries, ['admission']);
+  assert.deepEqual(delivered, []);
+
+  // Freeze the batch, then deny its independent send admission.
+  paused = false;
+  pauseBeforeSend = true;
+  queries.length = 0;
+  await service.processDeliveries(context);
+  assert.deepEqual(queries, ['admission', 'targets', 'window', 'admission']);
+  assert.deepEqual(delivered, []);
+
+  // The frozen batch still needs admission even though its inbox is empty.
+  queries.length = 0;
+  await service.processDeliveries(context);
+  assert.deepEqual(queries, ['admission']);
+  assert.deepEqual(delivered, []);
+
+  paused = false;
+  queries.length = 0;
+  await service.processDeliveries(context);
+  assert.deepEqual(queries, ['admission']);
+  assert.deepEqual(delivered, ['release']);
+
+  queries.length = 0;
+  await service.processDeliveries(context);
+  assert.deepEqual(queries, []);
+  assert.deepEqual(delivered, ['release']);
+});
+
 test('ingestion acknowledges durable data without waiting for Decision; restart resumes it', async (t) => {
   const db = await database(t);
   let calls = 0;
