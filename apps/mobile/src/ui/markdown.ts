@@ -218,6 +218,7 @@ function linkToken(token: Tokens.Link): InlineToken {
     .trim()
     .replace(/^<(.+)>$/, '$1')
     .replace(/\\([()])/g, '$1');
+  if (/^#hh-file-\d+$/.test(raw)) return { kind: 'file', label, path: raw, filename: '' };
   if (/^https?:\/\//i.test(raw)) {
     return /^https?:\/\/[^\s@\\/?#]+(?:[/?#][^\s\\]*)?$/i.test(raw)
       ? { kind: 'link', label, url: raw }

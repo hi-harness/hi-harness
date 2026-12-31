@@ -1166,7 +1166,7 @@ private final class DesktopTitlebarDragView: NSView {
         if !inScope {
             // No external stat or read. Only a native, one-shot user decision can reveal this path.
             guard absolute else { throw BridgeError(code: "invalid_request") }
-            if method == "chatPreview" { throw BridgeError(code: "file_outside_workspace") }
+            if method == "chatPreview" || method == "openLocalFile" { throw BridgeError(code: "file_outside_workspace") }
             if method == "inspectChatFile" { return "reveal" }
             let alert = NSAlert()
             alert.messageText = DesktopLanguage.text("在 Finder 中查看工作目录外的路径？", "Show a path outside the working folder in Finder?")
@@ -1190,6 +1190,12 @@ private final class DesktopTitlebarDragView: NSView {
                   !roots.contains(where: { $0.path == target.path })
             else { throw BridgeError(code: "invalid_request") }
             try await previewDocument(preview, target: target, revision: revision)
+            return NSNull()
+        }
+        if method == "openLocalFile" {
+            guard !roots.contains(where: { $0.path == target.path }),
+                  try !DesktopAttachmentFile.isFolder(target),
+                  NSWorkspace.shared.open(target) else { throw BridgeError(code: "open_failed") }
             return NSNull()
         }
         if method == "inspectChatFile" {
@@ -1337,6 +1343,20 @@ private final class DesktopTitlebarDragView: NSView {
             guard let scale = input["scale"] as? Double else { throw BridgeError(code: "invalid_request") }
             try companion.setPetScale(scale)
             return ["scale": companion.petScale]
+        case "saveChatDownload":
+            guard let name = input["name"] as? String, !name.isEmpty, name.count <= 255,
+                  !name.contains("/"), !name.contains(":"), name != ".", name != "..",
+                  name.rangeOfCharacter(from: .controlCharacters) == nil,
+                  let encoded = input["base64"] as? String, encoded.utf8.count <= 10 * 1024 * 1024 * 4 / 3 + 4,
+                  let data = Data(base64Encoded: encoded), data.count <= 10 * 1024 * 1024
+            else { throw BridgeError(code: "invalid_request") }
+            let revision = identity.revision
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = name
+            guard await panel.beginSheetModal(for: window) == .OK, let destination = panel.url else { return NSNull() }
+            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+            try data.write(to: destination, options: .atomic)
+            return NSNull()
         case "themeExport":
             guard let id = input["id"] as? String,
                   id.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil,
@@ -1705,7 +1725,7 @@ private final class DesktopTitlebarDragView: NSView {
         case "readWorkspaceImage", "inspectChatFile", "revealAuthorizedFile", "openLocalFile", "revealLocalFile":
             guard usesBundledRuntime || localDevelopmentConnection else { throw BridgeError(code: "remote_path_unavailable") }
             let scoped = method == "inspectChatFile" || method == "revealAuthorizedFile" ||
-                (method == "revealLocalFile" && input["conversationId"] != nil)
+                ((method == "revealLocalFile" || method == "openLocalFile") && input["conversationId"] != nil)
             guard let path = input["path"] as? String, !path.isEmpty, path.count <= 8192,
                   (scoped || path.hasPrefix("/")), !path.hasPrefix("//"),
                   !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
@@ -1752,7 +1772,8 @@ private final class DesktopTitlebarDragView: NSView {
                   DesktopLocation.allowsGoalUpdatesV2Route(verb: verb, path: path) ||
                   (path.count < 600 && (
                       (verb == "POST" && path.range(of: #"\A/v1/conversations/[a-zA-Z0-9_-]+/turns/[a-f0-9-]{36}/cancel\z"#, options: .regularExpression) != nil) ||
-                      (verb == "POST" && path.range(of: #"\A/v1/chat/conversations/[a-zA-Z0-9_-]+/preview-file\z"#, options: .regularExpression) != nil) ||
+                      (verb == "POST" && path.range(of: #"\A/v1/chat/conversations/[a-zA-Z0-9_-]+/(?:preview|download)-file\z"#, options: .regularExpression) != nil) ||
+                      (verb == "GET" && path.range(of: #"\A/v1/conversations/[a-zA-Z0-9_-]+/artifacts/[a-f0-9-]{36}/(?:preview|download)\z"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && path.range(of: #"^/v1/goals/[a-zA-Z0-9_-]+/edit$"#, options: .regularExpression) != nil) ||
                       DesktopLocation.allowsWorkBuddyRoute(verb: verb, path: path) ||
                       (verb == "POST" && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")) ||

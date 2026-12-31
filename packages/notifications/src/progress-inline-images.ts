@@ -190,31 +190,81 @@ export function scanProgressInlineImages(
   return scanInlineImages(markdown, 'progress', parsed);
 }
 
-/** Resolve the selected Markdown link from the stored reply, never from a client path. */
-export function chatFileLinkAt(markdown: string, offset: number): string | undefined {
-  const definitions = new Map<string, string>();
-  let link: MdastNode | undefined;
+/** Resolve direct and reference-style links in the original reply, before device projection. */
+function chatFileLinks(markdown: string) {
+  const definitions = new Map<string, MdastNode>();
+  const imageDefinitions = new Set<string>();
+  const links: MdastNode[] = [];
   function visit(node: MdastNode) {
-    if (
-      node.type === 'definition' &&
-      node.identifier &&
-      node.url &&
-      !definitions.has(node.identifier)
-    )
-      definitions.set(node.identifier, node.url);
-    if (
-      (node.type === 'link' || node.type === 'linkReference') &&
-      node.position?.start?.offset === offset
-    )
-      link = node;
+    if (node.type === 'definition' && node.identifier && !definitions.has(node.identifier))
+      definitions.set(node.identifier, node);
+    if (node.type === 'imageReference' && node.identifier) imageDefinitions.add(node.identifier);
+    if (node.type === 'link' || node.type === 'linkReference') links.push(node);
     node.children?.forEach(visit);
   }
-  visit(parseMdast(markdown));
-  const target = link?.url ?? (link?.identifier && definitions.get(link.identifier));
-  if (!target || target.startsWith('#') || target.startsWith('?')) return;
-  // Markdown renderers may encode the separator after a Windows drive letter.
-  const path = classifyImageTarget(target.replace(/^([a-z]:)%5c/i, '$1/')).candidates[0];
-  return path && WINDOWS_DRIVE_RE.test(path) ? path.replaceAll('\\', '/') : path;
+  if (markdown.includes('[') || /<file:/i.test(markdown)) visit(parseMdast(markdown));
+  return links.flatMap((node) => {
+    const definition = node.identifier ? definitions.get(node.identifier) : undefined;
+    const target = node.url ?? definition?.url;
+    const offset = node.position?.start?.offset;
+    const end = node.position?.end?.offset;
+    if (!target || offset === undefined || end === undefined || /^[#?]/.test(target)) return [];
+    const candidate = classifyImageTarget(target.replace(/^([a-z]:)%5c/i, '$1/')).candidates[0];
+    if (!candidate || /^(?:\/\/|\\\\|\/v1\/)/i.test(candidate)) return [];
+    const path = WINDOWS_DRIVE_RE.test(candidate) ? candidate.replaceAll('\\', '/') : candidate;
+    return [
+      {
+        offset,
+        end,
+        path,
+        node,
+        definition:
+          node.identifier && !imageDefinitions.has(node.identifier) ? definition : undefined,
+      },
+    ];
+  });
+}
+
+export function chatFileLinkAt(markdown: string, offset: number): string | undefined {
+  return chatFileLinks(markdown).find((link) => link.offset === offset)?.path;
+}
+
+/** Replace device destinations, never the stored message. The fragment survives image rewriting. */
+export function projectChatFileLinks(markdown: string) {
+  const replacements: TextReplacement[] = [];
+  const fileLinks: { offset: number; name: string }[] = [];
+  const removed = new Set<MdastNode>();
+  for (const { offset, end, path, node, definition } of chatFileLinks(markdown)) {
+    if (/(?:^|[\\/])\.hh-attachments[\\/]/i.test(path)) continue;
+    const name = path.split(/[\\/]/).pop();
+    if (!name) continue;
+    if (markdown[offset] === '<') {
+      replacements.push({
+        start: offset,
+        end,
+        text: '[' + escapeMarkdownAlt(name) + '](#hh-file-' + offset + ')',
+      });
+      fileLinks.push({ offset, name });
+      continue;
+    }
+    const labelEnd = node.children?.at(-1)?.position?.end?.offset ?? offset + 1;
+    if (markdown[offset] !== '[' || markdown[labelEnd] !== ']') continue;
+    replacements.push({ start: labelEnd + 1, end, text: '(#hh-file-' + offset + ')' });
+    fileLinks.push({ offset, name });
+    if (
+      definition?.position?.start?.offset !== undefined &&
+      definition.position.end?.offset !== undefined &&
+      !removed.has(definition)
+    ) {
+      removed.add(definition);
+      replacements.push({
+        start: definition.position.start.offset,
+        end: definition.position.end.offset,
+        text: '',
+      });
+    }
+  }
+  return { text: replaceSpans(markdown, replacements), fileLinks };
 }
 
 export function scanChatInlineImages(markdown: string): ProgressMarkdownScan {
@@ -470,6 +520,11 @@ function projectInlineImages(
     });
   }
 
+  return { content: replaceSpans(markdown, replacements), inlineImages };
+}
+
+function replaceSpans(markdown: string, replacements: TextReplacement[]) {
+  if (!replacements.length) return markdown;
   replacements.sort((a, b) => a.start - b.start);
   let out = '';
   let cursor = 0;
@@ -480,10 +535,7 @@ function projectInlineImages(
   }
   out += markdown.slice(cursor);
 
-  return {
-    content: out,
-    inlineImages,
-  };
+  return out;
 }
 
 /** Extract clean inline text from an mdast node while excluding image paths & raw syntax. */

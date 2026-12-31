@@ -252,6 +252,11 @@ async function handleUserTurn(message) {
     extra = `Before\n\n![Diagram](<${process.cwd().replaceAll('\\', '/')}/inline diagram.png>)\n\nAfter`;
   }
 
+  if (text.includes('TRIGGER_FILE_LINKS')) {
+    extra +=
+      '\n\n[Report][doc] [Report](report.md) [Archive](report.zip) [Escape](../outside.md)\n\n[doc]: report.md';
+  }
+
   const envMatch = /TRIGGER_ENV:([A-Z0-9_]+)/.exec(text);
   if (envMatch) {
     const key = envMatch[1];

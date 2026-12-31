@@ -3804,6 +3804,7 @@ export function ChatView({
                         }
                         assistantMessage
                         messageId={message.id}
+                        fileLinks={message.fileLinks}
                         onPreview={openArtifact}
                       />
                     ) : message.cardResponse ? (

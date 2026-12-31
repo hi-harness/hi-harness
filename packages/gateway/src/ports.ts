@@ -131,6 +131,7 @@ export interface GatewayServices {
     conversationId: string,
     messageId: string,
     offset: number,
+    mode?: import('@hi-harness/contracts').FileReadMode,
   ): Promise<import('@hi-harness/contracts').ArtifactPreview>;
   chatInlineImages?: {
     read(

@@ -4,6 +4,9 @@ import path from 'node:path';
 import {
   ApplicationError,
   localPreviewPolicy,
+  deviceFilePolicy,
+  FILE_DOWNLOAD_MAX_BYTES,
+  type FileReadMode,
   type ArtifactPreview,
   type ConversationArtifactInput,
   type JsonValue,
@@ -17,6 +20,7 @@ import type { ConversationService } from '@hi-harness/conversations';
 import {
   canonicalWorkspaceRoot,
   readWorkspaceBytes,
+  statWorkspaceFile,
   readWorkspaceFileWithMeta,
   sniffSafeImageMimeType,
   fingerprintWorkspaceFile,
@@ -31,6 +35,7 @@ import type {
 
 const extensions: Record<string, ConversationArtifactInput['type']> = {
   md: 'doc',
+  markdown: 'doc',
   txt: 'doc',
   pdf: 'doc',
   docx: 'doc',
@@ -115,16 +120,20 @@ export async function previewArtifactFile(
   root: string,
   filename: string,
   generatedImages?: GeneratedImages,
+  mode?: FileReadMode,
 ): Promise<ArtifactPreview> {
-  const policy = localPreviewPolicy(filename);
-  if (!policy)
-    return {
-      kind: 'unavailable',
-      reasonCode: 'unsupported_type',
-      reason: 'Preview is not available for this file format.',
-    };
+  // Preserve the existing local speech player. Device and message-link previews are narrower.
+  const policy =
+    !mode || (mode === 'local-artifact' && /\.wav$/i.test(filename))
+      ? localPreviewPolicy(filename)
+      : deviceFilePolicy(filename);
+  const maxBytes =
+    !mode && policy
+      ? policy.maxBytes
+      : mode === 'download' || !policy
+        ? FILE_DOWNLOAD_MAX_BYTES
+        : Math.min(policy.maxBytes, FILE_DOWNLOAD_MAX_BYTES);
   try {
-    const { kind, suffix } = policy;
     let relative = path.relative(root, filename);
     if (relative.startsWith('..' + path.sep) || relative === '..') {
       const canonicalRoot = await canonicalWorkspaceRoot(root).catch((e: unknown) => {
@@ -139,18 +148,44 @@ export async function previewArtifactFile(
         }
       }
     }
-    if (kind === 'image' && relative.startsWith('..' + path.sep) && generatedImages) {
+    if (policy?.kind === 'image' && relative.startsWith('..' + path.sep) && generatedImages) {
       const resolved = await resolveGeneratedImagePath(filename, generatedImages);
       if (resolved) ({ root, relative } = resolved);
     }
-    const bytes = await readWorkspaceBytes(root, relative, policy.maxBytes);
+    if (!policy && mode !== 'download') {
+      const { sizeBytes } = await statWorkspaceFile(root, relative);
+      if (sizeBytes > maxBytes) throw new WorkspaceReadError('too_large', sizeBytes);
+      return {
+        kind: 'unavailable',
+        reasonCode: 'unsupported_type',
+        reason: 'Preview is not available for this file format.',
+      };
+    }
+    const bytes = await readWorkspaceBytes(root, relative, maxBytes);
     const invalid = {
       kind: 'unavailable',
       reasonCode: 'unsupported_type',
       reason: 'File contents do not match the preview format.',
     } as const;
+    const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (mode === 'download') {
+      const suffix = path.extname(filename).slice(1).toLowerCase();
+      return {
+        kind: 'download',
+        name: path.basename(filename),
+        mimeType: Object.hasOwn(mediaTypesByExt, suffix)
+          ? mediaTypesByExt[suffix]!
+          : 'application/octet-stream',
+        base64: data.toString('base64'),
+      };
+    }
+    if (!policy) return invalid;
+    const { kind, suffix } = policy;
+    if (kind === 'pdf') {
+      if (!data.subarray(0, 5).equals(Buffer.from('%PDF-'))) return invalid;
+      return { kind, mimeType: 'application/pdf', base64: data.toString('base64') };
+    }
     if (kind === 'image' || kind === 'audio') {
-      const data = Buffer.from(bytes);
       if (kind === 'audio') {
         if (data.toString('ascii', 0, 4) !== 'RIFF' || data.toString('ascii', 8, 12) !== 'WAVE')
           return invalid;
@@ -174,6 +209,20 @@ export async function previewArtifactFile(
     return { kind, content };
   } catch (error) {
     if (!(error instanceof WorkspaceReadError)) throw error;
+    if (
+      mode &&
+      error.code === 'too_large' &&
+      error.actualBytes !== undefined &&
+      error.actualBytes > FILE_DOWNLOAD_MAX_BYTES
+    ) {
+      return {
+        kind: 'unavailable',
+        reasonCode: 'too_large',
+        reason: 'Files over 10 MiB are not supported yet.',
+        actualBytes: error.actualBytes,
+        maxBytes: FILE_DOWNLOAD_MAX_BYTES,
+      };
+    }
     const reasons: Record<
       WorkspaceReadError['code'],
       { reasonCode: 'not_found' | 'too_large' | 'invalid_path' | 'invalid_utf8'; reason: string }
@@ -189,7 +238,12 @@ export async function previewArtifactFile(
       },
       invalid_utf8: { reasonCode: 'invalid_utf8', reason: 'This file is not valid UTF-8 text.' },
     };
-    return { kind: 'unavailable', ...reasons[error.code] };
+    return {
+      kind: 'unavailable',
+      ...reasons[error.code],
+      ...(error.code === 'too_large' &&
+        error.actualBytes !== undefined && { actualBytes: error.actualBytes, maxBytes }),
+    };
   }
 }
 
@@ -208,6 +262,11 @@ const mediaTypesByExt: Record<string, string> = {
   gif: 'image/gif',
   webp: 'image/webp',
   pdf: 'application/pdf',
+  zip: 'application/zip',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  wav: 'audio/wav',
 };
 
 /**

@@ -141,6 +141,19 @@ struct BridgeError: Error { let code: String }
         let english = CommandLine.arguments.contains("en")
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
+        let location = try DesktopLocation(arguments: [])
+        let pageURL = URL(string: "hh://app/report-preview.html")!
+        precondition(location.allowsNavigation(pageURL, isMainFrame: false))
+        precondition(!location.allowsNavigation(pageURL, isMainFrame: true))
+        precondition(!location.allows(pageURL))
+        let reportView = WKWebView()
+        let fixture = URL(fileURLWithPath: CommandLine.arguments.last!)
+        reportView.loadFileURL(fixture, allowingReadAccessTo: fixture.deletingLastPathComponent())
+        let reportDeadline = ContinuousClock.now + .seconds(10)
+        while (try? await reportView.evaluateJavaScript("document.title")) as? String != "isolated" {
+            precondition(ContinuousClock.now < reportDeadline, "Report did not execute inside its sandbox")
+            try await Task.sleep(for: .milliseconds(50))
+        }
         let preview = try DesktopImagePreview(data: gif, title: "preview.gif") {}
         defer { preview.close() }
         let window = preview.window!

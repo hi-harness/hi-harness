@@ -1,4 +1,4 @@
-import { chatPreviewPolicy } from '../../../host/preview-policy.js';
+import { deviceFilePolicy } from '@hi-harness/contracts';
 import type { ChatFileSource } from '../../../host/native-channels.js';
 import { OverlayPresence } from '../../../ui/overlay-presence.js';
 import { desktopBridge } from '../../../host/desktop-bridge.js';
@@ -205,11 +205,13 @@ export function ArtifactMenu({
                   ]?.focus();
                 }}
               >
-                {(!artifact.path || chatPreviewPolicy(artifact.path)) && (
-                  <button type="button" role="menuitem" onClick={() => select(onPreview)}>
-                    {t('desktop.artifacts.previewAction')}
-                  </button>
-                )}
+                <button type="button" role="menuitem" onClick={() => select(onPreview)}>
+                  {t(
+                    artifact.path && !deviceFilePolicy(artifact.path)
+                      ? 'desktop.artifacts.download'
+                      : 'desktop.artifacts.previewAction',
+                  )}
+                </button>
                 {artifact.path && (
                   <FileMenuItems
                     path={artifact.path}

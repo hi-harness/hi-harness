@@ -1381,8 +1381,9 @@ export async function assembleRuntime(
     root: string,
     filename: string,
     session?: Parameters<typeof generatedImages>[0],
+    mode?: import('@hi-harness/contracts').FileReadMode,
   ) {
-    return previewArtifactFile(root, filename, generatedImages(session));
+    return previewArtifactFile(root, filename, generatedImages(session), mode);
   }
   const chatInlineImages = createChatInlineImages(
     bundle.chatImageSource,

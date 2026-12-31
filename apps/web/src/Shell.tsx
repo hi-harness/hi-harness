@@ -26,6 +26,8 @@ import { DeviceField, StatusPill } from './Connection';
 import { deviceProfile, syncProfile } from './device-info';
 import { AttachmentView, InlineImage } from './AttachmentView';
 import { demo } from './demo';
+import { messageFileReference, artifactsByMessage } from '@hi-harness/client-sdk';
+import { FilePreview, FileButton, type FileTarget } from './FilePreview';
 
 export function Brand({ welcomeSize }: { welcomeSize?: number }) {
   return (
@@ -472,7 +474,13 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
   const picker = useRef<HTMLInputElement>(null);
   const pending = useRef<{ text: string; key: string } | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const [target, openFile] = useState<FileTarget>();
   const chat = result.data;
+  const artifactRows = useMemo(
+    () => artifactsByMessage(chat?.messages ?? [], chat?.artifacts ?? []),
+    [chat?.messages, chat?.artifacts],
+  );
+  const attached = new Set([...artifactRows.values()].flat());
   useEffect(() => {
     const viewport = scroll.current;
     if (!viewport) return;
@@ -522,12 +530,20 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
   }
   return (
     <>
+      {target && api.readChatFile && (
+        <FilePreview
+          conversationId={id}
+          read={api.readChatFile}
+          target={target}
+          close={() => openFile(undefined)}
+        />
+      )}
       <div ref={scroll} className="scroll">
         <div className="content messages">
           <Feedback {...result} />
           {!chat.messages.length && <p>{t('开始对话', 'Start a conversation')}</p>}
           {chat.messages.map((m) => {
-            const media = extractMedia(m);
+            const media = extractMedia({ ...m, conversationId: chat.conversationId });
             const read = api.attachments?.read;
             return (
               <MessageBubble
@@ -539,6 +555,16 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
                     ? {
                         conversationId: chat.conversationId,
                         messageId: m.id,
+                        file: (href, label) => {
+                          const ref = messageFileReference(m, href);
+                          return ref && api.readChatFile ? (
+                            <FileButton target={ref} open={openFile}>
+                              {label}
+                            </FileButton>
+                          ) : (
+                            label
+                          );
+                        },
                         render: (path, name) => (
                           <InlineImage key={path} item={{ path, name, image: true }} read={read} />
                         ),
@@ -546,10 +572,24 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
                     : undefined
                 }
                 attachments={
-                  read &&
-                  media.items.map((item) => (
-                    <AttachmentView key={item.path} item={item} read={read} />
-                  ))
+                  read && (
+                    <>
+                      {media.items.map((item) =>
+                        item.artifactId ? (
+                          <FileButton
+                            key={item.path}
+                            target={{ id: item.artifactId, title: item.name }}
+                            open={openFile}
+                          />
+                        ) : (
+                          <AttachmentView key={item.path} item={item} read={read} />
+                        ),
+                      )}
+                      {artifactRows.get(m.id)?.map((a) => (
+                        <FileButton key={a.id} target={a} open={openFile} />
+                      ))}
+                    </>
+                  )
                 }
                 timestamp={
                   m.createdAt
@@ -562,6 +602,10 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
               />
             );
           })}
+          {api.readChatFile &&
+            chat.artifacts
+              ?.filter((a) => !attached.has(a))
+              .map((a) => <FileButton key={a.id} target={a} open={openFile} />)}
           {!!steps.length && <RunStepsTimeline steps={steps} />}
           {approvals.map((a) => (
             <fieldset key={a.id} disabled={busy} inert={busy}>

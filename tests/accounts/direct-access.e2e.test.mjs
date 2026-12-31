@@ -1564,6 +1564,18 @@ test('direct_access allows sidechat draft creation while blocking host history d
   );
   // B1: sidechat draft creation allowed; host history discovery/sources/resume remain blocked
   assert.equal(isDirectAccessRouteAllowed('POST', '/v1/chat/history-sessions/create'), true);
+  for (const name of ['preview-file', 'download-file']) {
+    const route = '/v1/chat/conversations/chat-1/' + name;
+    assert.ok(isDirectAccessRouteAllowed('POST', route));
+    assert.equal(isDirectAccessRouteAllowed('GET', route), false);
+    assert.equal(isDirectAccessRouteAllowed('POST', route + '/extra'), false);
+    assert.equal(isDirectAccessRouteAllowed('POST', route.replace('chat-1', '%2e%2e')), false);
+  }
+  assert.ok(isDirectAccessRouteAllowed('GET', '/v1/conversations/chat-1/artifacts/abc/download'));
+  assert.equal(
+    isDirectAccessRouteAllowed('POST', '/v1/conversations/chat-1/artifacts/abc/download'),
+    false,
+  );
   assert.equal(isDirectAccessRouteAllowed('GET', '/v1/chat/history-sources'), false);
   assert.equal(isDirectAccessRouteAllowed('GET', '/v1/chat/history-sessions'), false);
   assert.equal(isDirectAccessRouteAllowed('POST', '/v1/chat/history-sessions/resume'), false);

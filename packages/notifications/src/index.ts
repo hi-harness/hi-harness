@@ -12,6 +12,7 @@ export {
   scanProgressInlineImages,
   scanChatInlineImages,
   chatFileLinkAt,
+  projectChatFileLinks,
   projectChatInlineImages,
   projectProgressMarkdownForClient,
   projectProgressPreviewText,

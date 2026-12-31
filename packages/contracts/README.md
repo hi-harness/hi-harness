@@ -127,7 +127,7 @@ PluginPrompt.recallInput 是宿主选定的外层会话输入（messageId、text
 
 RuntimeEvent 的 terminal 与 RuntimeAdapter.reconcile 结果可携带已脱敏的 failureDetails，供诊断记录使用；聊天错误提示仍按 failureReason 分类。
 
-ConversationArtifact 增加服务端 Run/callId 关联与 createdAt，ChatSnapshot.artifacts 用于按轮次展示。ArtifactPreview 区分文本、Markdown、静态 HTML、图片、外部链接与不可预览状态。ContextPack.artifactRoot / ToolOrigin.artifactRoot 为可信宿主本机材料目录，与原生 Runtime cwd 独立，不接受模型填写。
+ConversationArtifact 增加服务端 Run/callId 关联与 createdAt，ChatSnapshot.artifacts 用于按轮次展示。ArtifactPreview 区分文本、Markdown、沙箱 HTML、PDF、图片、外部链接、下载与不可预览状态。ContextPack.artifactRoot / ToolOrigin.artifactRoot 为可信宿主本机材料目录，与原生 Runtime cwd 独立，不接受模型填写。
 
 MessageEventReference 保存聊天中的事件编号、展示标题和可选 decisionBatchId。指定判断批次时，主聊执行与引用查看读取该次判断的完整原文，后续重判不改变引用内容。读取沿当前账号与 Agent 的权限。
 

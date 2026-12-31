@@ -18,6 +18,7 @@ export function ListRow({
   showDivider = false,
   compact = false,
   onPress,
+  onLongPress,
 }: {
   title: string;
   subtitle?: string | undefined;
@@ -33,6 +34,7 @@ export function ListRow({
   showDivider?: boolean;
   compact?: boolean;
   onPress?: (() => void) | undefined;
+  onLongPress?: (() => void) | undefined;
 }) {
   const { theme } = useTheme();
   const titleColor = destructive ? theme.colors.danger : theme.colors.ink;
@@ -54,6 +56,7 @@ export function ListRow({
           accessibilityRole={onPress ? 'button' : undefined}
           disabled={!onPress}
           onPress={onPress}
+          onLongPress={onLongPress}
           style={({ pressed }) => [
             styles.row,
             {

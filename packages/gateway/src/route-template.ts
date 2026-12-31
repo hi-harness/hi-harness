@@ -138,6 +138,7 @@ const routes: Record<string, readonly string[]> = {
     '/v1/conversations/main',
     '/v1/conversations/:conversationId/messages',
     '/v1/conversations/:conversationId/preview-file',
+    '/v1/conversations/:conversationId/download-file',
     '/v1/conversations/:conversationId/runtime',
     '/v1/conversations/:conversationId/steer',
     '/v1/conversations/:conversationId/card-response',

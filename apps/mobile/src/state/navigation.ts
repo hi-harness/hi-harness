@@ -1,4 +1,5 @@
-import type { ConversationArtifact, Schedule } from '@hi-harness/contracts';
+import type { MobileFile } from '../features/artifacts/export-filename';
+import type { Schedule } from '@hi-harness/contracts';
 import type { WorkTab } from '../features/work/WorkScreen';
 
 export type SettingsView =
@@ -19,7 +20,7 @@ export type WorkspaceRoute =
   | { kind: 'add-connection' }
   | { kind: 'new-sidechat'; folderId?: string | undefined; chooseHarness: boolean }
   | { kind: 'activity' }
-  | { kind: 'artifact'; conversationId: string; artifact: ConversationArtifact }
+  | { kind: 'artifact'; conversationId: string; artifact: MobileFile }
   | { kind: 'workbench' };
 
 type NavigationAction =

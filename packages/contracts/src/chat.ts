@@ -57,6 +57,8 @@ export interface ChatMessage {
   forkedFromConversationId?: string;
   text: string;
   /** On Desktop, map local Markdown targets to the original reply's local image indices without changing the text. */
+  /** Projected assistant Markdown uses fragment references to these original UTF-16 offsets. */
+  fileLinks?: readonly { offset: number; name: string }[];
   inlineFileImages?: readonly { url: string; index: number }[];
   attachments?: import('./chat-attachment.js').ChatAttachmentView[];
   references?: import('./session-reference.js').MessageReference[];

@@ -25,7 +25,7 @@ struct DesktopLocation {
 
     // Pet artwork can be an SVG document. Asset reads never grant it page or native-bridge access.
     func allows(_ url: URL?) -> Bool {
-        guard let url, !url.path.hasPrefix("/hh-pets/"), !url.path.hasPrefix("/hh-theme-archive/"), !url.path.hasPrefix("/hh-pet-archive/"), !url.path.hasPrefix("/hh-default-pet/") else { return false }
+        guard let url, url.path != "/report-preview.html", !url.path.hasPrefix("/hh-pets/"), !url.path.hasPrefix("/hh-theme-archive/"), !url.path.hasPrefix("/hh-pet-archive/"), !url.path.hasPrefix("/hh-default-pet/") else { return false }
         return allowsOrigin(url)
     }
 
@@ -251,7 +251,9 @@ struct DesktopLocation {
     // Preview documents have opaque origins and never receive the main-frame bridge.
     func allowsNavigation(_ url: URL?, isMainFrame: Bool) -> Bool {
         if !isMainFrame, let url,
-           url.absoluteString == "about:srcdoc" || url.absoluteString == "about:blank" {
+           url.absoluteString == "about:srcdoc" || url.absoluteString == "about:blank" ||
+           (url.path == "/report-preview.html" && allowsOrigin(url)) ||
+           (url.scheme == "blob" && (url.absoluteString.hasPrefix("blob:hh://app/") || url.absoluteString.hasPrefix("blob:null/") || (developmentURL != nil && url.absoluteString.hasPrefix("blob:http://127.0.0.1:4318/")))) {
             return true
         }
         return allows(url)
@@ -260,11 +262,11 @@ struct DesktopLocation {
     func bundledResponse(_ url: URL, root: URL) throws -> (HTTPURLResponse, Data) {
         let file = try bundledAsset(url, root: root)
         var data = try Data(contentsOf: file)
-        if file.pathExtension == "html", let html = String(data: data, encoding: .utf8) {
+        if file.pathExtension == "html", url.path != "/report-preview.html", let html = String(data: data, encoding: .utf8) {
             let iconSource = (Bundle.main.object(forInfoDictionaryKey: "HHModelIconSource") as? String).map { " " + $0 } ?? ""
             let analyticsSource = (Bundle.main.object(forInfoDictionaryKey: "HHDesktopAnalyticsEndpoint") as? String).map { " " + $0 } ?? ""
             let launch = "<meta name=\"hh-launch-id\" content=\"\(Self.launchID)\">"
-            let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; media-src data: blob:; script-src hh:; style-src hh: 'unsafe-inline'; img-src hh: data: blob:\(iconSource); frame-src 'self'; font-src hh:; connect-src hh://app/hh-pets/ hh://app/hh-default-pet/ hh://app/hh-pet-archive/ hh://app/hh-theme-archive/ blob:\(analyticsSource); base-uri 'none'; form-action 'none'\">"
+            let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; media-src data: blob:; script-src hh:; style-src hh: 'unsafe-inline'; img-src hh: data: blob:\(iconSource); frame-src 'self' blob:; font-src hh:; connect-src hh://app/hh-pets/ hh://app/hh-default-pet/ hh://app/hh-pet-archive/ hh://app/hh-theme-archive/ blob:\(analyticsSource); base-uri 'none'; form-action 'none'\">"
             data = Data(html.replacingOccurrences(of: "<head>", with: "<head>" + policy + launch).utf8)
         }
         let mime = ["html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "gif": "image/gif", "png": "image/png"][file.pathExtension] ?? "application/octet-stream"

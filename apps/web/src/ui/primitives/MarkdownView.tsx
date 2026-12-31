@@ -29,6 +29,7 @@ export interface InlineImageSource {
   conversationId: string;
   messageId: string;
   render: (path: string, alt: string) => ReactNode;
+  file?: (href: string, label: ReactNode) => ReactNode;
 }
 
 const Images = createContext<InlineImageSource | undefined>(undefined);
@@ -48,7 +49,9 @@ function componentsFor(prefix: string): Components {
         ? images.render(src, name)
         : name;
     },
-    a({ href, children, node, title, ...props }) {
+    a: function MessageLink({ href, children, node, title, ...props }) {
+      const media = useContext(Images);
+      if (href?.startsWith('#hh-file-') && media?.file) return media.file(href, children);
       if (
         href?.startsWith('#') &&
         (node?.properties.dataFootnoteRef || node?.properties.dataFootnoteBackref === '')

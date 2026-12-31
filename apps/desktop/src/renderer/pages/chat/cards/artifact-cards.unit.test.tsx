@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { reportShell, reportDocument } from '@hi-harness/client-sdk';
 import { parseHTML } from 'linkedom';
 import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -56,9 +57,21 @@ test('HTML previews isolate the document from the desktop host', () => {
   const html = renderToStaticMarkup(
     <ArtifactPreviewContent preview={{ kind: 'html', content: '<h1>Report</h1>' }} title="产物" />,
   );
-  assert.match(html, /sandbox=""/);
-  assert.match(html, /Content-Security-Policy/);
-  assert.doesNotMatch(html, /allow-scripts|allow-same-origin/);
+  assert.match(html, /sandbox="allow-scripts"/);
+  assert.match(html, /report-preview\.html/);
+  assert.match(html, /no-referrer/);
+  const shell = reportShell();
+  const report = reportDocument('<h1>Report</h1>');
+  for (const document of [shell, report]) {
+    assert.match(document, /Content-Security-Policy/);
+    assert.match(document, /script-src 'unsafe-inline'/);
+    assert.match(document, /connect-src 'none'/);
+    assert.match(document, /frame-src 'none'/);
+    assert.doesNotMatch(
+      document,
+      /allow-same-origin|allow-forms|allow-top-navigation|allow-popups/,
+    );
+  }
 });
 
 test('web previews never embed external pages and keep an original link', () => {
@@ -159,7 +172,7 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
   const first = { messageId: 'm', offset: 1, path: 'a.md', title: 'a.md' };
   const second = { ...first, offset: 2, path: 'b.md', title: 'b.md' };
   assert.deepEqual(addPreviewTab(addPreviewTab([first], second), { ...first }), [first, second]);
-  const mode = document.querySelector<HTMLButtonElement>('.preview-mode')!;
+  const mode = document.querySelector<HTMLButtonElement>('.preview-mode[aria-pressed]')!;
   await act(async () => mode.click());
   assert.equal(document.querySelector('.artifact-text')?.textContent, '[More](/project/more.md)');
   await act(async () => mode.click());
@@ -230,35 +243,26 @@ test('sidechat file actions keep their source in previews, nested Markdown and r
       document.querySelector<HTMLButtonElement>('.markdown-file-link')!.click(),
     );
     const actions = calls.slice(before).map((call) => (call as { method: string }).method);
-    assert.deepEqual(
-      actions,
-      /[.](?:md|pdf|pptx?|xlsx?|docx?)$/i.test(file)
-        ? ['inspectChatFile']
-        : file.endsWith('large.txt')
-          ? ['inspectChatFile', 'revealAuthorizedFile']
-          : ['revealAuthorizedFile'],
-    );
+    assert.deepEqual(actions, file.endsWith('/') ? ['revealAuthorizedFile'] : []);
     assert.equal(document.querySelectorAll('button').length, 2);
     assert.ok(document.querySelector('button.markdown-file-copy'));
   }
-  assert.equal(opened, 8);
+  assert.equal(opened, 13);
+  let selected: ConversationArtifact | undefined;
   await act(async () =>
     root.render(
       <ArtifactCards
         conversationId="sidechat"
         artifacts={[{ ...artifact, path: '/Downloads/build.dmg' }]}
-        onOpen={() => assert.fail('installer must not preview')}
+        onOpen={(file) => {
+          selected = file;
+        }}
       />,
     ),
   );
   await act(async () => document.querySelector<HTMLButtonElement>('.artifact-card-main')!.click());
-  assert.deepEqual(calls.at(-1), {
-    method: 'revealAuthorizedFile',
-    identity: null,
-    path: '/Downloads/build.dmg',
-    conversationId: 'sidechat',
-    artifactId: artifact.id,
-  });
+  assert.equal(selected?.id, artifact.id);
+  assert.equal(selected?.path, '/Downloads/build.dmg');
   await act(async () =>
     root.render(
       <MessageMarkdown text="[File](/project/report.md)" conversationId="sidechat" runId="run-1" />,
@@ -562,7 +566,7 @@ test('native preview opens scoped documents, releases the old view and ignores s
       <ArtifactPreviewPanel
         key="file"
         conversationId="c"
-        artifact={{ ...artifact, path: 'report.xlsx' }}
+        artifact={{ title: 'Workbook', attachmentId: 'sheet', path: 'report.xlsx' }}
       />,
     ),
   );
@@ -570,8 +574,7 @@ test('native preview opens scoped documents, releases the old view and ignores s
   assert.equal(calls.at(-2)?.operation, 'close');
   assert.equal(calls.at(-2)?.previewId, first.previewId);
   assert.equal(file.operation, 'open');
-  assert.equal(file.conversationId, 'c');
-  assert.equal(file.artifactId, artifact.id);
+  assert.equal(file.attachmentId, 'sheet');
   assert.equal(file.path, 'report.xlsx');
   assert.notEqual(first.previewId, file.previewId);
   await act(async () => report(first.previewId, 'failed'));

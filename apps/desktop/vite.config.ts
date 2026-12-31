@@ -1,3 +1,5 @@
+import { reportShell } from '@hi-harness/client-sdk';
+import { reportPreview } from '../../scripts/build/report-preview.mjs';
 import { defineConfig } from 'vite';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -117,6 +119,7 @@ export default defineConfig({
           return resolve(distributionRoot, desktopPresentation);
       },
     },
+    reportPreview(reportShell()),
     react(),
     {
       name: 'hh-build-info',

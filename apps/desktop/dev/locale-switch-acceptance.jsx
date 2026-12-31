@@ -428,7 +428,16 @@ if (screen === 'preview') {
     text: '[Report](report.md)',
     createdAt: '2026-11-01T00:00:00Z',
   });
-  client.previewMessageFile = async () => ({ kind: 'text', content: 'Report contents' });
+  client.readChatFile = async (conversationId, ref, options) => {
+    assert(
+      conversationId === referenceChat.conversationId &&
+        ref.messageId === 'report' &&
+        ref.offset === 0 &&
+        !options.download,
+      'Unexpected report preview request',
+    );
+    return { kind: 'markdown', content: '# Report contents' };
+  };
 }
 const lastFiredAt = '2026-04-02T12:00:00Z';
 let complete = false;

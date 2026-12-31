@@ -226,7 +226,7 @@ interface MarkdownProps {
   content: string;
   compact?: boolean;
   renderImages?: (text: string, renderText: (part: string) => ReactNode) => ReactNode;
-  onFile?: ((path: string) => boolean) | undefined;
+  onFile?: ((path: string, openExternally?: boolean) => boolean) | undefined;
   onLongPress?: (() => void) | undefined;
 }
 
@@ -252,7 +252,7 @@ const Block = memo(
     const { language, t } = useLocale();
     const useSerifHeading = language === 'en';
     const openFile = (path: string, filename: string) => {
-      if (onFile?.(path)) return;
+      if (onFile?.(path) || !filename) return;
       Alert.alert(filename, t('chat.fileOnHost') + '\n\n' + path, [
         { text: t('common.cancel'), style: 'cancel' },
         {
@@ -311,13 +311,25 @@ const Block = memo(
                 key={index}
                 accessibilityRole="button"
                 onPress={() => openFile(tok.path, tok.filename)}
+                onLongPress={
+                  onFile
+                    ? () => {
+                        if (!onFile(tok.path, true)) onLongPress?.();
+                      }
+                    : undefined
+                }
                 style={{
                   color: theme.colors.calloutBar,
                   fontWeight: '500',
                   textDecorationLine: 'underline',
                 }}
               >
-                {tok.label.length && !redundant ? <>{renderTokens(tok.label)} · </> : null}
+                {tok.label.length && !redundant ? (
+                  <>
+                    {renderTokens(tok.label)}
+                    {tok.filename ? ' · ' : ''}
+                  </>
+                ) : null}
                 {tok.filename}
               </Text>
             );

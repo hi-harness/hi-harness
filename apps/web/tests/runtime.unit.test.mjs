@@ -95,3 +95,29 @@ test('only current unresolved approvals and final tool state are projected', () 
     [],
   );
 });
+test('artifact media uses the scoped JSON preview, never the attachment binary path', async () => {
+  const calls = [];
+  const path = '/v1/conversations/c/artifacts/a/preview';
+  const image = { kind: 'image', mimeType: 'image/png', base64: 'iVBORw==' };
+  const api = runtime(
+    {
+      forAgent: () => ({
+        async raw() {
+          assert.fail('Artifact previews are JSON');
+        },
+        async request(url, method, body) {
+          calls.push({ url, method, body });
+          return image;
+        },
+      }),
+    },
+    'agent',
+  );
+  const text = '![Diagram](' + path + ')';
+  const media = extractMedia({ text, conversationId: 'c' });
+  assert.equal(media.items[0].artifactId, 'a');
+  assert.equal(extractMedia({ text, conversationId: 'other' }).items.length, 0);
+  await assert.rejects(api.attachments.read(path), /invalid_attachment/);
+  assert.deepEqual(await api.readChatFile('c', { id: media.items[0].artifactId }), image);
+  assert.deepEqual(calls, [{ url: path, method: 'GET', body: undefined }]);
+});

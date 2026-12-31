@@ -150,3 +150,20 @@ test('a repeated footnote reference cannot collide with a label ending in -2', (
   assert.deepEqual(targets.slice(3), ids.slice(0, 3));
   assert.deepEqual(targets.slice(0, 3), [ids[4], ids[4], ids[5]]);
 });
+test('only a projected file reference becomes a preview button, including duplicate labels', () => {
+  const source = {
+    conversationId: 'c',
+    messageId: 'm',
+    render: () => null,
+    file: (href, label) => (href === '#hh-file-33' ? createElement('button', null, label) : label),
+  };
+  const html = renderToStaticMarkup(
+    createElement(MessageBubble, {
+      role: 'assistant',
+      text: '[Notes](#hh-file-33) [Notes](#hh-file-99) [Website](https://example.org)',
+      inlineImages: source,
+    }),
+  );
+  assert.equal(html.match(/<button>Notes<\/button>/g)?.length, 1);
+  assert.match(html, /href="https:\/\/example.org"/);
+});

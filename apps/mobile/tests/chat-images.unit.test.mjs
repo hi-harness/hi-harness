@@ -23,6 +23,9 @@ test('chat renders scoped images in order, loads visible ones and previews cache
   const output = [];
   let image, press, dismiss, longPress, menu, markup, zoomActions;
   let acceptAttachment = true;
+  let linkActions, cardLongPress;
+  const shared = [];
+  let webProps;
   const buttons = new Map();
   const sheetRows = new Map();
   const platform = { OS: 'ios' };
@@ -48,6 +51,13 @@ test('chat renders scoped images in order, loads visible ones and previews cache
     async setStringAsync(text) {
       copied.push(text);
       return true;
+    },
+    WebView(props) {
+      webProps = props;
+      return null;
+    },
+    shareAsync(uri, options) {
+      shared.push({ uri, options });
     },
     ListRow({ title, onPress }) {
       sheetRows.set(title, onPress);
@@ -111,6 +121,10 @@ test('chat renders scoped images in order, loads visible ones and previews cache
       return children;
     },
     Text({ children }) {
+      const nested = Children.toArray(children).find(
+        (child) => child.props?.accessibilityRole === 'button',
+      );
+      if (nested) linkActions = nested.props;
       output.push(
         Children.toArray(children)
           .map((child) => child.props?.children ?? child)
@@ -127,6 +141,7 @@ test('chat renders scoped images in order, loads visible ones and previews cache
       accessibilityActions,
       disabled,
     }) {
+      if (accessibilityRole === 'button' && onLongPress) cardLongPress = onLongPress;
       if (accessibilityRole === 'button') buttons.set(accessibilityLabel, { onPress, disabled });
       if (accessibilityActions) zoomActions = accessibilityActions;
       if (accessibilityRole === 'imagebutton') {
@@ -149,16 +164,25 @@ test('chat renders scoped images in order, loads visible ones and previews cache
     'react-native': `export const {View,Text,Pressable,Image,Modal,ActionSheetIOS}=globalThis.chatHost,
       Platform=globalThis.chatHost.platform,
       ScrollView=View,StyleSheet={create:v=>v},ActivityIndicator=()=>null,Linking={},Alert={alert:globalThis.chatHost.alert}`,
-    'react-native-safe-area-context': 'export const SafeAreaProvider=({children})=>children',
+    'react-native-safe-area-context':
+      'export const SafeAreaProvider=({children})=>children,SafeAreaView=SafeAreaProvider',
     'react-native-gesture-handler': 'export const GestureHandlerRootView=({children})=>children',
     '@gorhom/bottom-sheet': 'export const BottomSheetModalProvider=({children})=>children',
     './AndroidImageZoom': 'export const {AndroidImageZoom}=globalThis.chatHost',
     'expo-clipboard': 'export const {setStringAsync}=globalThis.chatHost',
-    'expo-file-system': `export const File = class {
+    'expo-file-system': `export const Directory = class {
+      constructor(root,name){this.uri=root.uri+'/'+name}
+      create(){this.exists=true}
+      delete(){this.exists=false}
+    }, File = class {
+      constructor(root,name){this.uri=root.uri+'/'+name}
       write(data,{encoding}) { if(encoding!=='base64')throw Error('expected original bytes');this.data=data;this.exists=true; }
       delete(){ this.exists=false; }
-    }, Paths = {}`,
-    'expo-sharing': 'export {}',
+    }, Paths = {cache:{uri:'file:///cache'}}`,
+    'expo-sharing':
+      'export const isAvailableAsync=async()=>true,shareAsync=globalThis.chatHost.shareAsync',
+    'react-native-webview': 'export const WebView=globalThis.chatHost.WebView',
+    '../../session/chat-coordinator': 'export const useChatCoordinator=()=>globalThis.chatHost',
     '../../session/connection-manager': 'export const useConnection=()=>globalThis.chatHost',
     '../../ui': `export const {AppBar,IconButton,Screen}=globalThis.chatHost;export const NullView=()=>null,
       HaiAvatar=NullView,MobileIcon=NullView,StatusLabel=NullView,ListRow=globalThis.chatHost.ListRow,
@@ -451,4 +475,97 @@ test('chat renders scoped images in order, loads visible ones and previews cache
   await click('chat.sheet.copyText');
   assert.deepEqual(copied, [code]);
   assert.equal(calls.length, before);
+
+  const opened = [];
+  const artifact = { id: 'a', title: 'Archive' };
+  await act(async () =>
+    root.render(
+      createElement(AssistantMessage, {
+        assistantName: 'Agent',
+        imageScope,
+        message: {
+          id: 'reply',
+          role: 'assistant',
+          text: '[Notes](#hh-file-14)',
+          fileLinks: [{ offset: 14, name: 'report.md' }],
+        },
+        artifacts: [artifact],
+        onOpenArtifact: (item) => opened.push(item),
+      }),
+    ),
+  );
+  linkActions.onPress();
+  linkActions.onLongPress();
+  cardLongPress();
+  assert.deepEqual(opened, [
+    { title: 'report.md', messageId: 'reply', offset: 14, openExternally: false },
+    { title: 'report.md', messageId: 'reply', offset: 14, openExternally: true },
+    { ...artifact, openExternally: true },
+  ]);
+  const { ArtifactPreviewScreen } = await import(
+    '../dist/features/artifacts/ArtifactPreviewScreen.js'
+  );
+  const show = async (item, result) => {
+    globalThis.chatHost.client = {
+      readChatFile: async (id, ref, options) => {
+        assert.equal(id, 'chat');
+        assert.equal(options.download, !!item.openExternally);
+        assert.equal(ref, item);
+        return result;
+      },
+    };
+    await act(async () =>
+      root.render(
+        createElement(ArtifactPreviewScreen, {
+          conversationId: 'chat',
+          artifact: item,
+          onBack() {},
+        }),
+      ),
+    );
+  };
+  await show(opened[2], {
+    kind: 'download',
+    name: 'archive.zip',
+    mimeType: 'application/zip',
+    base64: 'AAEC',
+  });
+  assert.equal(shared.at(-1).uri.split('/').at(-1), 'archive.zip');
+  assert.equal(shared.at(-1).options.mimeType, 'application/zip');
+  const pdf = { kind: 'pdf', base64: 'JVBERi0=', mimeType: 'application/pdf' };
+  platform.OS = 'android';
+  await show({ id: 'pdf', title: 'Guide' }, pdf);
+  assert.equal(shared.at(-1).options.mimeType, 'application/pdf');
+  assert.equal(shared.at(-1).uri.split('/').at(-1), 'Guide.pdf');
+  platform.OS = 'ios';
+  await show({ id: 'pdf', title: 'Guide' }, pdf);
+  assert.equal(webProps.javaScriptEnabled, false);
+  assert.equal(webProps.allowingReadAccessToURL, webProps.source.uri);
+  assert.equal(webProps.onShouldStartLoadWithRequest({ url: 'file:///other.pdf' }), false);
+  await show(
+    { id: 'report', title: 'Report' },
+    { kind: 'html', content: '<script>window.done = true;</script>' },
+  );
+  assert.equal(webProps.onMessage, undefined);
+  assert.equal(webProps.javaScriptEnabled, true);
+  for (const key of [
+    'allowFileAccess',
+    'allowFileAccessFromFileURLs',
+    'allowUniversalAccessFromFileURLs',
+    'sharedCookiesEnabled',
+    'domStorageEnabled',
+    'thirdPartyCookiesEnabled',
+    'javaScriptCanOpenWindowsAutomatically',
+  ])
+    assert.equal(webProps[key], false, key);
+  for (const url of [
+    'https://example.org',
+    'file:///tmp/a',
+    'data:text/html,unsafe',
+    'intent://escape',
+  ])
+    assert.equal(webProps.onShouldStartLoadWithRequest({ url }), false);
+  assert.match(webProps.source.html, /sandbox="allow-scripts"/);
+  assert.match(webProps.source.html, /connect-src 'none'/);
+  assert.doesNotMatch(webProps.source.html, /allow-same-origin/);
 });

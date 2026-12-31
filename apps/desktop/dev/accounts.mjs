@@ -837,7 +837,13 @@ export function desktopAccounts(
             !(request.method === 'POST' && target === '/v1/chat/references/projects') &&
             !(
               request.method === 'POST' &&
-              /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/preview-file$/.test(target)
+              /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/(?:preview|download)-file$/.test(target)
+            ) &&
+            !(
+              request.method === 'GET' &&
+              /^\/v1\/conversations\/[\w-]+\/artifacts\/[a-f0-9-]{36}\/(?:preview|download)$/.test(
+                target,
+              )
             ) &&
             !receiptRoute &&
             !approvalLookup &&

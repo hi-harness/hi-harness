@@ -134,3 +134,51 @@ test('image and WAV previews accept 20 MiB and reject one extra byte', async (t)
     assert.equal((await previewArtifactFile(dir, file)).reasonCode, 'too_large');
   }
 });
+test('chat previews and downloads enforce 5 MiB text and 10 MiB file limits before returning bytes', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-file-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const read = (file, mode = 'preview') =>
+    previewArtifactFile(root, join(root, file), undefined, mode);
+  const MiB = 1024 * 1024;
+  for (const [name, kind] of [
+    ['a.md', 'markdown'],
+    ['b.markdown', 'markdown'],
+    ['c.htm', 'html'],
+    ['d.HTML', 'html'],
+    ['e.txt', 'text'],
+  ]) {
+    await writeFile(join(root, name), '# 雪');
+    assert.deepEqual(await read(name), { kind, content: '# 雪' });
+  }
+  await writeFile(join(root, 'e.txt'), Buffer.from([255]));
+  assert.equal((await read('e.txt')).reasonCode, 'invalid_utf8');
+  await writeFile(join(root, 'e.txt'), 'x'.repeat(5 * MiB));
+  assert.equal((await read('e.txt')).kind, 'text');
+  await writeFile(join(root, 'e.txt'), 'x'.repeat(5 * MiB + 1));
+  const doc = await read('e.txt');
+  assert.equal(doc.reasonCode, 'too_large');
+  assert.equal(doc.maxBytes, 5 * MiB);
+  assert.equal(doc.actualBytes, 5 * MiB + 1);
+  assert.equal((await read('e.txt', 'download')).kind, 'download');
+  const pdf = Buffer.alloc(10 * MiB);
+  pdf.write('%PDF-1.7');
+  await writeFile(join(root, 'a.pdf'), pdf);
+  assert.equal((await read('a.pdf')).kind, 'pdf');
+  await writeFile(join(root, 'a.pdf'), '<script>bad()</script>');
+  assert.equal((await read('a.pdf')).reasonCode, 'unsupported_type');
+  for (const file of ['report.zip', 'report.csv', 'report.docx', 'report', 'report.svg']) {
+    await writeFile(join(root, file), Buffer.from([0, 1, 255]));
+    assert.equal((await read(file)).reasonCode, 'unsupported_type');
+    assert.equal((await read(file, 'download')).base64, 'AAH/');
+  }
+  for (const file of ['a.pdf', 'report.zip', 'file.txt', 'test.png']) {
+    await writeFile(join(root, file), Buffer.alloc(10 * MiB + 1));
+    for (const mode of ['preview', 'download']) {
+      const result = await read(file, mode);
+      assert.equal(result.reasonCode, 'too_large');
+      assert.equal(result.maxBytes, 10 * MiB);
+      assert.equal(result.actualBytes, 10 * MiB + 1);
+      assert.equal('base64' in result, false);
+    }
+  }
+});

@@ -35,11 +35,13 @@ type Notice = Pick<AttentionItem, 'title' | 'summary' | 'createdAt' | 'conversat
   seen?: boolean;
 };
 export type Permission = RuntimePermission;
-export type Media = { name: string; path: string; image: boolean };
+export type Media = { name: string; path: string; image: boolean; artifactId?: string };
 export function extractMedia({
   text,
   attachments,
+  conversationId,
 }: {
+  conversationId?: string;
   text: string;
   attachments?: ChatAttachmentView[];
 }) {
@@ -55,7 +57,17 @@ export function extractMedia({
   }
   const body = text.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, name, path) => {
     if (!isChatMediaPath(path)) return match;
-    if (!items.has(path)) items.set(path, { name: name || 'Image', path, image: true });
+    const artifact =
+      /^\/v1\/(?:chat\/)?conversations\/([\w-]+)\/artifacts\/([\w-]+)\/preview$/.exec(path);
+    if (artifact && conversationId && artifact[1] !== conversationId) return match;
+    if (!artifact && !path.startsWith('/v1/chat/attachments/')) return match;
+    if (!items.has(path))
+      items.set(path, {
+        name: name || 'Image',
+        path,
+        image: true,
+        ...(artifact?.[2] && { artifactId: artifact[2] }),
+      });
     return '';
   });
   return { text: body, items: [...items.values()] };
@@ -72,7 +84,8 @@ function attachmentClient({ raw }: ReturnType<Connection['forAgent']>) {
         const { base64, mimeType } = await readChatInlineImage(path, getMedia, signal);
         return mediaBlob(base64, mimeType);
       }
-      if (!isChatMediaPath(path)) throw new Error('invalid_attachment');
+      if (!isChatMediaPath(path) || !path.startsWith('/v1/chat/attachments/'))
+        throw new Error('invalid_attachment');
       const r = await getMedia(path, signal ? { signal } : undefined);
       if (r.status !== 200 || typeof r.bodyBase64 !== 'string')
         throw new Error('attachment_http_' + r.status);
@@ -109,6 +122,7 @@ export type Snapshot = Pick<
   | 'status'
   | 'canSend'
   | 'runId'
+  | 'artifacts'
   | 'messages'
   | 'events'
 >;
@@ -146,6 +160,7 @@ export function runtime(connection: Connection, agentId: string) {
   const ingestion = createIngestionClient(scoped);
   return {
     attachments: attachmentClient(scoped),
+    readChatFile: chat.readChatFile,
     async conversations(): Promise<Conversation[]> {
       return (await chat.conversations()).items
         .filter((c) => !c.sidechatArchived)
@@ -209,6 +224,7 @@ export function runtime(connection: Connection, agentId: string) {
     },
   };
 }
-export type Runtime = Omit<ReturnType<typeof runtime>, 'attachments'> & {
+export type Runtime = Omit<ReturnType<typeof runtime>, 'attachments' | 'readChatFile'> & {
+  readChatFile?: ReturnType<typeof runtime>['readChatFile'];
   attachments?: ReturnType<typeof attachmentClient>;
 };

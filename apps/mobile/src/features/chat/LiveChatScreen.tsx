@@ -1,3 +1,4 @@
+import type { MobileFile } from '../artifacts/export-filename';
 import { iosPushModule } from '../../session/ios-push';
 import { syncDelivered } from '../../session/push-inbox';
 import { selectRuntimeModel } from '@hi-harness/contracts/model';
@@ -9,7 +10,6 @@ import * as Clipboard from 'expo-clipboard';
 import type {
   ChatMessage,
   ChatProfile,
-  ConversationArtifact,
   ConversationRun,
   MessageQuoteInput,
   MessageReference,
@@ -70,7 +70,7 @@ export function LiveChatScreen({
   openGesture: PanGesture;
   onNewSidechat(folderId?: string): void;
   onOpenSchedules?(): void;
-  onOpenArtifact?(conversationId: string, artifact: ConversationArtifact): void;
+  onOpenArtifact?(conversationId: string, artifact: MobileFile): void;
   onPickPhoto?(): void;
   onPickFile?(): void;
   pendingAttachments?: readonly PendingAttachmentChip[];
@@ -227,7 +227,7 @@ export function LiveChatScreen({
 
   const conversationId = snapshot?.conversationId;
   const showArtifact = useCallback(
-    (artifact: ConversationArtifact) => {
+    (artifact: MobileFile) => {
       if (conversationId) onOpenArtifact?.(conversationId, artifact);
     },
     [conversationId, onOpenArtifact],
@@ -726,6 +726,10 @@ export function LiveChatScreen({
               icon="file"
               showChevron
               showDivider={idx < (snapshot.artifacts?.length ?? 0) - 1}
+              onLongPress={() => {
+                setArtifactsSheetOpen(false);
+                onOpenArtifact?.(snapshot.conversationId, { ...art, openExternally: true });
+              }}
               onPress={() => {
                 setArtifactsSheetOpen(false);
                 onOpenArtifact?.(snapshot.conversationId, art);
