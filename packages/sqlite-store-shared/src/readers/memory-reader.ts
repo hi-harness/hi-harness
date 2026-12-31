@@ -1221,16 +1221,20 @@ export function createSqliteMemoryReader(
     ): Promise<{ messages: number; characters: number }> {
       const db = source.getDb(scope);
       if (!db) return { messages: 0, characters: 0 };
-      const row = prepareCached(
+      // SQLite length() counts code points. Match the planner's UTF-16 length
+      // for edits and new messages, reading only the bodies in this window.
+      const rows = prepareCached(
         db,
-        `SELECT COUNT(*) AS messages, COALESCE(SUM(length(body)),0) AS characters
-           FROM memory_recent_messages
+        `SELECT body FROM memory_recent_messages INDEXED BY memory_recent_messages_by_window
            WHERE tenant=? AND account=? AND agent=? AND window_id=?`,
-      ).get(...scopeValues(scope), windowId);
-      return {
-        messages: Number(row?.['messages'] ?? 0),
-        characters: Number(row?.['characters'] ?? 0),
-      };
+      ).iterate(...scopeValues(scope), windowId);
+      let messages = 0;
+      let characters = 0;
+      for (const row of rows) {
+        messages++;
+        characters += String(row['body']).length;
+      }
+      return { messages, characters };
     },
 
     async listDueOpenRecentWindows(

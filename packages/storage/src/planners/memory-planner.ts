@@ -1889,6 +1889,9 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
           if (windowCache.has(windowId)) return windowCache.get(windowId) ?? null;
           const fetched = await reader.getRecentWindow(scope, windowId);
           windowCache.set(windowId, fetched);
+          // An edit can reach the open window by ID before the first arrival on its thread.
+          // Track it here so a later arrival sees any seal or deletion in this batch.
+          if (fetched?.state === 'open') openWindowByThread.set(fetched.threadKey, fetched);
           return fetched;
         };
 
