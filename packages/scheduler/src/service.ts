@@ -133,7 +133,10 @@ export function createSchedulerService(deps: {
       (timing.state === 'active' && timing.nextFireAt ? Date.parse(timing.nextFireAt) : null);
     if (at !== null) timer.clock.schedule(context, key, at, () => fire(context, timing.scheduleId));
   }
-  function remember(context: RequestContext, record: Record) {
+  function remember(context: RequestContext, record: Record, transition?: 'deferred') {
+    // A Goal wake queues a retry before the stored parked flag is cleared. A replay or edit
+    // must not cancel that wake or hide the parked occurrence from the startup scan.
+    if (record.pending?.parked && transition !== 'deferred') return;
     const state = scopeState(context);
     if (!state.loaded) state.touched.add(record.scheduleId);
     register(context, {
@@ -404,6 +407,30 @@ export function createSchedulerService(deps: {
       await timer.drain();
     },
   };
+  function settleOccurrence(value: Record, pending: Pending, fired: boolean, cancelled: boolean) {
+    delete value.pending;
+    clearBackgroundPause(value);
+    // A retry can retire its frozen occurrence, but only its own version of the plan.
+    if (
+      cancelled &&
+      value.version === pending.delivery.scheduleVersion &&
+      !value.deleted &&
+      value.state !== 'completed'
+    ) {
+      value.state = 'cancelled';
+      value.nextFireAt = null;
+    } else if (value.nextFireAt === pending.delivery.plannedAt) {
+      value.nextFireAt = pending.nextFireAt;
+      if (
+        !value.nextFireAt &&
+        value.state !== 'cancelled' &&
+        !(cancelled && value.state === 'paused')
+      )
+        value.state = cancelled ? 'cancelled' : 'completed';
+    }
+    if (fired) value.lastFiredAt = pending.delivery.plannedAt;
+    value.updatedAt = new Date(now()).toISOString();
+  }
   async function finish(
     context: RequestContext,
     id: string,
@@ -419,28 +446,7 @@ export function createSchedulerService(deps: {
       )
         return;
       const value = { ...row.value };
-      delete value.pending;
-      clearBackgroundPause(value);
-      // A retry can retire its frozen occurrence, but only its own version of the plan.
-      if (
-        cancelled &&
-        value.version === pending.delivery.scheduleVersion &&
-        !value.deleted &&
-        value.state !== 'completed'
-      ) {
-        value.state = 'cancelled';
-        value.nextFireAt = null;
-      } else if (value.nextFireAt === pending.delivery.plannedAt) {
-        value.nextFireAt = pending.nextFireAt;
-        if (
-          !value.nextFireAt &&
-          value.state !== 'cancelled' &&
-          !(cancelled && value.state === 'paused')
-        )
-          value.state = cancelled ? 'cancelled' : 'completed';
-      }
-      if (fired) value.lastFiredAt = pending.delivery.plannedAt;
-      value.updatedAt = new Date(now()).toISOString();
+      settleOccurrence(value, pending, fired, cancelled);
       await tx.put(collection, { id, expectedRevision: row.revision, value });
       return value;
     });
@@ -534,17 +540,17 @@ export function createSchedulerService(deps: {
           const current = await tx.get<Record>(collection, id);
           if (!current || current.revision !== row.revision)
             return { row: current, reserved: false };
+          // A restart must never see a dispatchable pending entry for an occurrence
+          // we already know to skip, acknowledge from a legacy receipt, or cancel.
+          const settled = skip || received || cancelled;
           const value = { ...current.value, nextFireAt: plannedAt, pending: reserved };
-          clearBackgroundPause(value);
+          if (settled) settleOccurrence(value, reserved, received, cancelled);
+          else clearBackgroundPause(value);
           const saved = await tx.put(collection, { id, expectedRevision: current.revision, value });
-          return { row: saved, reserved: true };
+          return { row: saved, reserved: !settled };
         });
         if (!current.reserved) {
           if (current.row) remember(context, current.row.value);
-          return;
-        }
-        if (skip || received || cancelled) {
-          await finish(context, id, pending, received, cancelled);
           return;
         }
       }
@@ -673,7 +679,7 @@ export function createSchedulerService(deps: {
           return value;
         });
         if (record) {
-          remember(context, record);
+          remember(context, record, 'deferred');
           if (record.pending && (scopeState(context).wakes.get(targetKey) ?? 0) !== wakeVersion) {
             scopeState(context).parked.delete(id);
             timer.clock.schedule(context, `schedule:${id}`, now(), () => fire(context, id));
