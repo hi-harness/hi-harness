@@ -214,6 +214,8 @@ export interface ConversationRun {
   tokenUsage?: import('./runtime.js').RuntimeTokenUsage;
   startedAt: string;
   endedAt?: string;
+  /** Timestamp of the first streamed assistant text; absent until the run produces text. */
+  firstReplyAt?: string;
   /** Memories injected into this Run's prompt. */
   recalledMemories?: RecalledMemorySummary[];
   messages: RecordedMessage[];
@@ -225,6 +227,8 @@ export interface ConversationRunSummary {
   status: ConversationRunStatus;
   startedAt: string;
   endedAt?: string;
+  /** Timestamp of the first streamed assistant text; absent for runs that never produced text. */
+  firstReplyAt?: string;
   toolCalls: number;
   failedToolCalls: number;
   tokenUsage?: import('./runtime.js').RuntimeTokenUsage;

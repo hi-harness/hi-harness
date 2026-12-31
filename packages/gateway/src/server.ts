@@ -33,6 +33,7 @@ import {
 } from './http.js';
 import { GATEWAY, type GatewayContext, type GatewayRequest } from './nest-context.js';
 import { createHostStorageHandler, hostStoragePath } from './host-storage.js';
+import { deviceListener } from './device-executors.js';
 import { createSyncHandler } from './sync.js';
 import { chatMessagesV2Path } from './route-template.js';
 import { createApplicationHandler } from './routes.js';
@@ -93,6 +94,9 @@ async function startListener(
   const surface = encryptedTransport ? 'direct_access' : (options.surface ?? 'default');
   const isDirectAccess = surface === 'direct_access';
   const dependencies = input && 'status' in input ? (input as GatewayDependencies) : undefined;
+  const exposed = options.exposure === 'lan' || options.exposure === 'trusted-proxy';
+  const accepts = dependencies?.acceptsAccountToken;
+  if (exposed && !accepts) throw new Error('Exposed Gateway requires account authentication');
   const services = dependencies
     ? dependencies.services && { ...dependencies.services, authenticate: dependencies.authenticate }
     : (input as GatewayServices | undefined);
@@ -160,13 +164,15 @@ async function startListener(
   const isLoopbackAddress = (address: string | undefined) =>
     address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
   const isLocalHost = (request: IncomingMessage) =>
+    !exposed &&
     !isDirectAccess &&
     localOrigin !== '' &&
     request.headers.host === new URL(localOrigin).host &&
     isLoopbackAddress(request.socket.localAddress);
   const isLocalManagementRequest = (request: IncomingMessage) =>
     isLocalHost(request) ||
-    (!isDirectAccess &&
+    (!exposed &&
+      !isDirectAccess &&
       serviceOrigin !== '' &&
       request.headers.host === new URL(serviceOrigin).host &&
       isLoopbackAddress(request.socket.localAddress) &&
@@ -214,6 +220,7 @@ async function startListener(
     draining: false,
     allowRegistration: !options.publicUrl && !isDirectAccess,
     surface,
+    exposure: options.exposure ?? 'loopback',
     isLocalRequest: isLocalManagementRequest,
     health: {
       service: 'hi-harness',
@@ -229,12 +236,15 @@ async function startListener(
   };
   const sync = dependencies ? createSyncHandler(options, dependencies) : undefined;
   const encryptedDirect =
-    !encryptedTransport && (isDirectAccess || options.publicUrl)
+    !exposed && !encryptedTransport && (isDirectAccess || options.publicUrl)
       ? dependencies?.encryptedDirect
       : undefined;
   const verifyClient = (info: { req: IncomingMessage }) => {
     const accepted =
-      !context.draining && hostAllowed(info.req) && originAllowed(info.req.headers.origin);
+      !(exposed && info.req.url?.split('?')[0] !== '/v1/sync') &&
+      !context.draining &&
+      hostAllowed(info.req) &&
+      originAllowed(info.req.headers.origin);
     if (!accepted)
       log.warn('ws.upgrade_rejected', {
         reason: context.draining ? 'draining' : 'origin_not_allowed',
@@ -274,6 +284,26 @@ async function startListener(
       }
     }
   }
+  // Keep large device responses off the sync socket. The encrypted relay has its own protocol.
+  const executors =
+    dependencies?.deviceExecutors &&
+    (isDirectAccess ||
+      (!options.publicUrl &&
+        (options.host === 'localhost' || options.host === '127.0.0.1' || options.host === '::1')))
+      ? deviceListener(dependencies, { ...options, surface })
+      : undefined;
+  @WebSocketGateway({
+    path: '/v1/devices/executor',
+    maxPayload: 6 * 1024 * 1024,
+    perMessageDeflate: false,
+    verifyClient: (info: { req: IncomingMessage }) =>
+      !info.req.headers.origin && verifyClient(info),
+  })
+  class DeviceExecutorGateway implements OnGatewayConnection {
+    handleConnection(client: WebSocket) {
+      executors?.connect(client);
+    }
+  }
   @WebSocketGateway({
     path: '/v1/sync',
     maxPayload: 16_384,
@@ -307,6 +337,7 @@ async function startListener(
       { provide: GATEWAY, useValue: context },
       AuthGuard,
       ...(sync ? [SyncGateway] : []),
+      ...(executors ? [DeviceExecutorGateway] : []),
       ...(encryptedDirect ? [EncryptedSyncGateway] : []),
     ],
   })
@@ -341,6 +372,17 @@ async function startListener(
       void pending.finally(() => context.active.delete(pending));
       return;
     }
+    if (
+      exposed &&
+      request.method === 'GET' &&
+      request.url === '/healthz' &&
+      !request.headers.origin
+    ) {
+      respond(response, context.draining ? 503 : 200, {
+        status: context.draining ? 'draining' : 'ok',
+      });
+      return;
+    }
     if (!hostAllowed(request)) {
       respond(response, 400, { error: 'invalid_host' });
       return;
@@ -368,6 +410,13 @@ async function startListener(
       });
       response.end();
       return;
+    }
+    if (exposed) {
+      const auth = request.headers.authorization;
+      if (!auth?.startsWith('Bearer ') || !accepts!(auth.slice(7))) {
+        respond(response, 401, { error: 'unauthenticated' });
+        return;
+      }
     }
     const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
     // Safari needs the public certificate before pairing. Keep it off the shared
@@ -596,6 +645,7 @@ async function startListener(
         force.unref();
         try {
           for (const socket of encryptedSockets) socket.terminate();
+          await executors?.close();
           await sync?.close();
           await Promise.allSettled([...context.active]);
           await app.close();

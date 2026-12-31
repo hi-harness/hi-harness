@@ -1,3 +1,4 @@
+import { extractAttachmentLinks } from '@hi-harness/contracts/chat-attachment';
 import { stripSidechatSystemText } from '@hi-harness/contracts';
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import { t } from '../../i18n/locale.js';
@@ -75,6 +76,34 @@ export function assistantRepliesByRun(rows: readonly { message: ChatMessage }[])
   return replies;
 }
 
+function isUserPrompt(message: ChatMessage) {
+  return (
+    message.role === 'user' &&
+    !message.source &&
+    (!message.origin || message.origin === 'human') &&
+    !message.card &&
+    !message.cardResponse &&
+    !message.userInputReply
+  );
+}
+
+export function savedMessageQuotes(message: ChatMessage) {
+  return message.quotes ?? (message.quote ? [message.quote] : undefined);
+}
+
+export function previousComposerInput(messages: readonly ChatMessage[]) {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (!isUserPrompt(message)) continue;
+    const body = extractAttachmentLinks(message.text).text;
+    const text = referenceDraftText(body, message.references ?? []);
+    const saved = savedMessageQuotes(message);
+    if (!text && !saved?.length) return;
+    const quotes = saved?.map((preview) => ({ localId: crypto.randomUUID(), preview })) ?? [];
+    return { text, quotes };
+  }
+}
+
 export function chatNavigationTurns(
   messages: readonly ChatMessage[],
   runs: readonly ConversationRunSummary[],
@@ -96,12 +125,7 @@ export function chatNavigationTurns(
     }
     if (message.role === 'user') {
       adjacent = undefined;
-      if (
-        message.source ||
-        (message.origin && message.origin !== 'human') ||
-        message.userInputReply
-      )
-        continue;
+      if (!isUserPrompt(message)) continue;
       const turn: ChatNavigationTurn = {
         id: message.id,
         text: referenceDraftText(

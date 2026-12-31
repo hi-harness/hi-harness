@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ChatMessage, ConversationRunSummary } from '@hi-harness/contracts';
+import { quoteInput } from './messages/draft-quote.js';
 import { ChatSubmissions } from './chat-submissions.js';
 import {
   assistantRepliesByRun,
   chatNavigationTurns,
+  previousComposerInput,
   unreadQuestion,
   retainOpeningPage,
   chatTimeline,
@@ -53,6 +55,76 @@ test('run previews use the last visible reply of the originating run', () => {
       [mainRun.runId, 'spoken'],
     ],
   );
+});
+
+test('recall skips non-user messages and removes attachment paths', () => {
+  const messages = [
+    message('first', { role: 'user' }),
+    message('second', {
+      role: 'user',
+      text: 'line one\nline two\n\n[report](</tmp/.hh-attachments/id/report>)',
+    }),
+    message('reply'),
+    message('background', { role: 'user', origin: 'event' }),
+  ];
+  assert.equal(previousComposerInput(messages)?.text, 'line one\nline two');
+  assert.equal(previousComposerInput([message('greeting')]), undefined);
+  assert.equal(
+    previousComposerInput([...messages, message('file', { role: 'user', text: '' })]),
+    undefined,
+  );
+});
+
+test('recall restores the saved quote even when the original is outside the loaded page', () => {
+  for (const mode of ['message', 'selection'] as const) {
+    const quote = {
+      mode,
+      messageId: 'original',
+      text: 'quoted text',
+      role: 'assistant' as const,
+      createdAt: at,
+    };
+    const previous = previousComposerInput([
+      message('reply', { role: 'user', text: 'follow up', quote }),
+    ]);
+    assert.equal(previous?.text, 'follow up');
+    assert.deepEqual(
+      previous.quotes.map((item) => item.preview),
+      [quote],
+    );
+    assert.deepEqual(previous.quotes.map(quoteInput), [
+      mode === 'message'
+        ? { mode, messageId: 'original' }
+        : { mode, messageId: 'original', text: 'quoted text' },
+    ]);
+  }
+});
+
+test('recall preserves ordered comments and repeated quotes without duplicating the legacy quote', () => {
+  const whole = {
+    mode: 'message',
+    messageId: 'original',
+    text: 'Full text',
+    role: 'assistant',
+    createdAt: at,
+    comment: 'Check this',
+  } as const;
+  const selection = { ...whole, mode: 'selection', text: 'text', comment: 'Explain' } as const;
+  const quotes = [whole, selection, whole];
+  const previous = previousComposerInput([
+    message('reply', { role: 'user', text: 'Compare', quote: whole, quotes }),
+  ]);
+  assert.equal(previous?.text, 'Compare');
+  assert.deepEqual(
+    previous.quotes.map((item) => item.preview),
+    quotes,
+  );
+  assert.equal(new Set(previous.quotes.map((item) => item.localId)).size, 3);
+  assert.deepEqual(previous.quotes.map(quoteInput), [
+    { mode: 'message', messageId: 'original', comment: 'Check this' },
+    { mode: 'selection', messageId: 'original', text: 'text', comment: 'Explain' },
+    { mode: 'message', messageId: 'original', comment: 'Check this' },
+  ]);
 });
 
 test('native history matches partially linked messages within the current question', () => {
