@@ -1,3 +1,4 @@
+import { remoteGateway } from '../../host/gateway-state.js';
 import { useEffect, useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import type { SidechatCommand, SidechatFolder } from '@hi-harness/contracts';
@@ -135,7 +136,7 @@ export function ProjectCreatePopover({
       kind: 'local',
       title: t('desktop.sidechats.projectSourceLocal'),
       description: t('desktop.sidechats.projectSourceLocalDesc'),
-      placeholder: '/Users/you/workspace/my-project',
+      placeholder: '/workspace/my-project',
     },
     {
       kind: 'git',
@@ -151,13 +152,14 @@ export function ProjectCreatePopover({
     },
   ];
 
+  const availableSources = sources.filter((item) => item.kind !== 'local' || !remoteGateway());
   const filteredSources = needle
-    ? sources.filter(
+    ? availableSources.filter(
         (source) =>
           source.title.toLowerCase().includes(needle) ||
           source.description.toLowerCase().includes(needle),
       )
-    : sources;
+    : availableSources;
 
   function chooseSource(kind: ProjectSourceKind) {
     setSourceKind(kind);
