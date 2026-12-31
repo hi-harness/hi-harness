@@ -108,6 +108,13 @@ export const goalToolInputs = {
   }),
   goals_list: z.strictObject({
     ...pagination,
+    searchText: text
+      .trim()
+      .max(200)
+      .optional()
+      .describe(
+        'Literal text in the title, description or Goal ID. Keep the same search text and state filter when following nextCursor.',
+      ),
     filter: z
       .strictObject({
         states: z

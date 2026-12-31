@@ -671,6 +671,35 @@ export function createSqlitePlanningReader(
       return row ? goalFromRow(row) : null;
     },
 
+    async activeGoalOverview(scope, principalId, query) {
+      if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 100)
+        throw new RangeError('Goal overview limit must be an integer between 1 and 100');
+      const db = resolveDb(scope);
+      if (!db) return [];
+      // Keep the ranking separate from the stable ID cursor used by goals_list.
+      // One extra character lets the compiler mark clipped summaries accurately.
+      const text = query.text.slice(0, 4096);
+      const rows = prepareCached(
+        db,
+        `
+        SELECT goal_id, title, substr(description, 1, 201) AS summary
+        FROM goals
+        WHERE tenant_id = ? AND account_id = ? AND agent_id = ?
+          AND owner_principal_id = ? AND state = 'active'
+        ORDER BY CASE
+          WHEN goal_id = ? THEN 0
+          WHEN instr(?, goal_id) > 0 THEN 1
+          WHEN length(trim(title)) >= 2 AND instr(lower(?), lower(trim(title))) > 0 THEN 2
+          ELSE 3 END, updated_at DESC, goal_id
+        LIMIT ?`,
+      ).all(...scopeValues(scope), principalId, query.sourceGoalId ?? '', text, text, query.limit);
+      return rows.map((row) => ({
+        goalId: String(row['goal_id']),
+        title: String(row['title']),
+        description: String(row['summary']),
+      }));
+    },
+
     async listGoals(
       scope: GoalStorageScope,
       query: ListStoredGoalsQuery,
@@ -679,6 +708,7 @@ export function createSqlitePlanningReader(
         throw new RangeError('Goal list limit must be an integer between 1 and 100');
       }
       const states = query.filter?.states ?? 'all';
+      const text = query.searchText?.trim();
       if (states !== 'all' && states.length === 0) {
         throw new Error('State filter must not be empty');
       }
@@ -689,12 +719,14 @@ export function createSqlitePlanningReader(
         `${GOAL_SELECT}
         WHERE g.tenant_id = ? AND g.account_id = ? AND g.agent_id = ? AND g.goal_id > ?
           ${query.visibleToPrincipal === undefined ? '' : 'AND g.owner_principal_id = ?'}
+          ${text ? 'AND (instr(lower(g.title), lower(?)) OR instr(lower(g.description), lower(?)) OR instr(lower(g.goal_id), lower(?)))' : ''}
           AND (? IS NULL OR g.state IN (SELECT value FROM json_each(?)))
         ORDER BY g.goal_id LIMIT ?`,
       ).all(
         ...scopeValues(scope),
         query.cursor ?? '',
         ...(query.visibleToPrincipal === undefined ? [] : [query.visibleToPrincipal]),
+        ...(text ? [text, text, text] : []),
         states === 'all' ? null : JSON.stringify(states),
         states === 'all' ? null : JSON.stringify(states),
         query.limit + 1,

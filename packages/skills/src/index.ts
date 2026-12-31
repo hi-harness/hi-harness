@@ -285,6 +285,44 @@ async function discoverEnabledSkills(
   return [...selected.values()];
 }
 
+/** Search the same managed inventory as the prompt, without opening skill bodies or external roots. */
+export async function searchEnabledSkills(
+  workspace: string,
+  query: string,
+  offset: number,
+  additionalWorkspace?: string,
+) {
+  const [skills, disabled] = await Promise.all([
+    enabledSkills(workspace, additionalWorkspace),
+    disabledSkills(workspace),
+  ]);
+  const hidden = new Set(disabled);
+  // A literal Unicode match keeps offsets in the original description even for case folds.
+  const term = query.trim();
+  const pattern = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
+  const matches = [];
+  for (const skill of skills) {
+    if (hidden.has(skill.name)) continue;
+    const index = term ? skill.name.search(pattern) : 0;
+    const at = index < 0 ? skill.description.search(pattern) : 0;
+    if (at < 0) continue;
+    const rank = index < 0 ? 3 : index > 0 ? 2 : term.length === skill.name.length ? 0 : 1;
+    matches.push({ skill, rank, at });
+  }
+  matches.sort((a, b) => a.rank - b.rank || a.skill.name.localeCompare(b.skill.name));
+  const items = matches.slice(offset, offset + 8).map(({ skill, at }) => {
+    const text = skill.description;
+    let start = Math.max(0, Math.min(at - 80, text.length - 320));
+    if (start && /[\uDC00-\uDFFF]/.test(text.charAt(start))) start--;
+    const sample = text.slice(start, start + 320).replace(/[\uD800-\uDBFF]$/, '');
+    const description =
+      (start ? '…' : '') + sample + (start + sample.length < text.length ? '…' : '');
+    return { name: skill.name, description, version: skill.contentHash.slice(0, 12) };
+  });
+  const nextOffset = offset + items.length;
+  return { items, total: matches.length, ...(nextOffset < matches.length ? { nextOffset } : {}) };
+}
+
 async function disabledSkills(workspace: string): Promise<string[]> {
   return parseDisabled(await readOptionalTextFile(path.join(workspace, 'skills.json')));
 }

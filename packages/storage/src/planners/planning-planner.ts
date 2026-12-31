@@ -313,6 +313,10 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
   }
 
   const goals: GoalStore = {
+    activeOverview(scope, principalId, query) {
+      assertDataScope(scope);
+      return readGateway.reader.planning.activeGoalOverview(scope, principalId, query);
+    },
     versions(scope: GoalStorageScope, principalId: string) {
       return versionTracker.get(scope, principalId);
     },

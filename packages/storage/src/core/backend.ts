@@ -45,6 +45,7 @@ import type {
   EventInboxMetadata,
   GoalRecord,
   GoalStorageScope,
+  GoalStore,
   ListStoredGoalsQuery,
   ListStoredTasksQuery,
   OutputIndexQuery,
@@ -211,6 +212,7 @@ export interface AccountBackendReader {
 
 /** Goal / Task / GoalProgress reads + narrow pre-write checks for `planning-planner`. */
 export interface PlanningBackendReader {
+  activeGoalOverview: GoalStore['activeOverview'];
   getGoal(scope: GoalStorageScope, goalId: string): Promise<GoalRecord | null>;
   getGoalBySession(scope: GoalStorageScope, goalSessionId: string): Promise<GoalRecord | null>;
   getGoalByOperation(

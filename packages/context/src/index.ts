@@ -6,6 +6,7 @@ export {
   compileMemoryDecisionContext,
 } from './decision.js';
 export { goalEventMaterial, renderEventBatches } from './event-material.js';
+export { activeGoalLimit } from './active-goals.js';
 export { compileConversationContext } from './conversation.js';
 export {
   enterpriseContextFile,

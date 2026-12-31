@@ -54,7 +54,7 @@ preview 只按 64 位快照 ID 读取当前账号、Agent、主体隔离目录�
 
 同次 continuation 将 Goal 快照／增量、上下文变化、记忆文件路径、事件、记忆召回和当前输入元信息合并为一组宿主 `<system-reminder>`。非用户来源正文作为来源材料放在该提醒内；用户本人正文（含待补充的用户消息）完整保留在提醒外。context-updated@1.2.0、memory-files@1.1.0、goal-report@1.2.0、input-message@1.2.0 与 steer@1.3.0 是由 Context 包围的片段，不自行嵌套提醒；旧版本保留。只拆除可信 platform/user-goal-edit 宿主通知的已知首尾包围。提醒内来源材料的保留 system-reminder 标签仅在注入副本中转义为字面文本，不删除正文或改写原始消息；提醒外的用户原话不变。首条 instruction 仍保留会话资料、技能、Goal 状态与恢复历史，当前输入置于历史之后，普通续轮不重复这些未变化的资料。
 
-主聊新的底层 Session 首条 instruction 附 active Goal 简表（ID、标题及简短描述），不带规则、任务或进展；通过 goals_get 查看详情、goals_list 查询最新列表。普通 continuation 不重复此初始化快照。宿主负责按账号/Agent 加载 active 目标。
+When a new Main session starts, the host selects up to 16 active Goals owned by the current principal in this account and Agent. The source Goal comes first, followed by IDs and full titles (at least two characters) mentioned in the first 4,096 UTF-16 units of the trigger, then recently edited Goals. The compiler caps the list at 4,096 UTF-16 units including its omission marker. A continuation does not repeat this initial snapshot. Search the current list with `goals_list({searchText})` and follow `nextCursor` with unchanged filters. Search matches literal substrings of titles, descriptions and IDs with ASCII case folding. Use `goals_get` for the full definition.
 
 hi harness 初始化时由 Runtime Service 生成 Agent workspace 内的 `enterprise-context.md`。通用 Context 层只负责生成、读取和注入，企业发行版通过 `RuntimeServiceDependencies.enterpriseContext` 提供企业身份资料和工作背景。缺少加载器时仍会生成只包含协作规则的基础文件；已有文件不被覆盖。Main、Goal 和原生旁聊只将该文件放入 systemContext 的单个 enterprise 区段，由 Conversations 一次装入原生 systemPrompt；不进入 instruction / continuation / nativeInstruction，也不加入 query 的 system-reminder 或记忆文件变化提醒。原生会话继续执行时沿用同一固定系统提示，文件变化通过宿主现有 systemPrompt 更新路径生效。内容不写入账号状态、雇佣类型或外部授权字段。
 

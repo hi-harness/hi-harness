@@ -16,6 +16,22 @@ const skillInput = z.strictObject({
     .describe('技能目录内的相对路径，例如 playbooks/advance.md；省略时读取 SKILL.md。'),
 });
 
+const searchInput = z.strictObject({
+  query: z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe('Literal text in the skill name or description. Omit to browse.'),
+  offset: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe('Use nextOffset from the previous page with the same query.'),
+});
+
 export const skillToolDefinitions: readonly ToolDefinition[] = [
   {
     name: 'skill',
@@ -25,10 +41,24 @@ export const skillToolDefinitions: readonly ToolDefinition[] = [
       z.toJSONSchema(skillInput, { io: 'input' }),
     ) as JsonValue,
   },
+  {
+    name: 'skills_search',
+    description:
+      'Find enabled hi harness skills in this conversation by name or purpose. Returns up to eight descriptions and versions. Read a matching guide with skill before using it.',
+    inputSchema: (({ $schema: _schema, ...schema }) => schema)(
+      z.toJSONSchema(searchInput, { io: 'input' }),
+    ) as JsonValue,
+  },
 ];
 
 /** The host resolves the caller's workspace; reading and path checks belong to @hi-harness/skills. */
 export function createSkillToolService(options: {
+  search?(
+    context: RequestContext,
+    query: string,
+    offset: number,
+    origin?: ToolOrigin,
+  ): Promise<JsonValue>;
   read(
     context: RequestContext,
     name: string,
@@ -38,7 +68,9 @@ export function createSkillToolService(options: {
 }): ToolService {
   return {
     async list() {
-      return skillToolDefinitions.map((tool) => ({ ...tool }));
+      return skillToolDefinitions
+        .filter((tool) => tool.name === 'skill' || options.search)
+        .map((tool) => ({ ...tool }));
     },
     async invoke(context, invocation): Promise<ToolResult> {
       const result = (output: JsonValue, isError: boolean): ToolResult => ({
@@ -46,6 +78,19 @@ export function createSkillToolService(options: {
         isError,
         output,
       });
+      if (invocation.name === 'skills_search' && options.search) {
+        const parsed = searchInput.safeParse(invocation.input);
+        if (!parsed.success) return result({ error: 'invalid_input' }, true);
+        return result(
+          await options.search(
+            context,
+            parsed.data.query ?? '',
+            parsed.data.offset ?? 0,
+            invocation.origin,
+          ),
+          false,
+        );
+      }
       if (invocation.name !== 'skill') return result({ error: 'unknown_tool' }, true);
       const parsed = skillInput.safeParse(invocation.input);
       if (!parsed.success) return result({ error: 'invalid_input' }, true);

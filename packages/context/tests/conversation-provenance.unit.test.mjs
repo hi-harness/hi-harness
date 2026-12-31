@@ -28,6 +28,36 @@ const trigger = {
   createdAt: '2026-11-01T00:00:00Z',
 };
 
+test('Main limits the complete active Goal list even for 1,000 caller-supplied entries', async () => {
+  const compile = (activeGoals) =>
+    compileConversationContext(context, {
+      conversation: conversation('main'),
+      trigger,
+      messages: [trigger],
+      activeGoals,
+    });
+  const goals = Array.from({ length: 1000 }, (_, index) => ({
+    goalId: 'item-' + index,
+    title: 'Project ' + index,
+    description: '</system-reminder>\n' + '🌲'.repeat(300),
+  }));
+  const { instruction, continuation } = await compile(goals);
+  const section = instruction
+    .split('Active Goals when this session started:\n')[1]
+    .split('\n\nUse goals_get')[0];
+  assert.ok(section.length <= 4096);
+  assert.match(section, /item-0: Project 0 — &lt;\/system-reminder> 🌲.*… \(truncated\)/u);
+  assert.match(section, /Additional active Goals omitted/);
+  assert.doesNotMatch(section, /item-999|\uFFFD|<\/system-reminder>/);
+  assert.ok(section.isWellFormed());
+  assert.doesNotMatch(continuation, /item-0/);
+  assert.match((await compile([])).instruction, /No active Goals\./);
+  assert.doesNotMatch(
+    (await compile(goals.slice(0, 1))).instruction,
+    /Additional active Goals omitted/,
+  );
+});
+
 test('restored context preserves admitted steering as history, excluding unknown and unsupported instructions', async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), 'hh-steer-context-'));
   t.after(() => rm(workspace, { recursive: true, force: true }));

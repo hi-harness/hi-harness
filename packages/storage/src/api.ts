@@ -415,10 +415,18 @@ export interface ListStoredGoalsQuery {
   visibleToPrincipal?: string;
   limit: number;
   cursor?: string;
+  /** Literal match within title, description or ID, applied before pagination. */
+  searchText?: string;
   filter?: { states?: readonly Goal['state'][] | 'all' };
 }
 
 export interface GoalStore {
+  /** A ranked snapshot for context compilation. Each description is only a prefix. */
+  activeOverview(
+    scope: GoalStorageScope,
+    principalId: string,
+    query: { text: string; sourceGoalId?: string; limit: number },
+  ): Promise<Pick<GoalRecord, 'goalId' | 'title' | 'description'>[]>;
   getByOperation(
     scope: GoalStorageScope,
     owner: string,

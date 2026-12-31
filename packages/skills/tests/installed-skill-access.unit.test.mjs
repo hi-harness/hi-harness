@@ -14,6 +14,7 @@ import {
   placeSkills,
   readSkillFile,
   readSkillDocument,
+  searchEnabledSkills,
   remapSkillPreferences,
 } from '../dist/index.js';
 
@@ -28,6 +29,37 @@ const skill = async (root, name, description = 'd', extra = {}) => {
     await writeFile(join(root, 'skills', name, file), text);
   }
 };
+
+test('search pages through enabled names and literal description matches without exposing files', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-find-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const marker = 'lunar-report';
+  for (let i = 0; i < 9; i++) await skill(root, 'a-' + i, 'Make a ' + marker);
+  await skill(root, marker + '-beta', 'Test version');
+  await skill(root, marker, 'Translate [.*] ' + '🪐'.repeat(350) + ' 月面 ' + marker + ' report', {
+    'extra.md': 'not-in-catalog',
+  });
+  const first = await searchEnabledSkills(root, marker, 0);
+  assert.equal(first.total, 11);
+  assert.equal(first.nextOffset, 8);
+  assert.deepEqual(
+    first.items.slice(0, 2).map((item) => item.name),
+    [marker, marker + '-beta'],
+  );
+  const last = await searchEnabledSkills(root, marker, first.nextOffset);
+  assert.equal(last.nextOffset, undefined);
+  assert.equal(new Set([...first.items, ...last.items].map((item) => item.name)).size, 11);
+  assert.equal((await searchEnabledSkills(root, '[.*]', 0)).total, 1);
+  assert.equal((await searchEnabledSkills(root, 'not-in-catalog', 0)).total, 0);
+  const {
+    items: [match],
+  } = await searchEnabledSkills(root, '月面', 0);
+  assert.deepEqual(Object.keys(match).sort(), ['description', 'name', 'version']);
+  assert.match(match.version, /^[a-f0-9]{12}$/);
+  assert.match(match.description, /月面/);
+  assert.ok(match.description.length <= 322 && match.description.isWellFormed());
+  assert.ok((await searchEnabledSkills(root, '', 0)).total >= 11);
+});
 
 test('builtin and workspace skills merge; builtin takes priority; invalid entries are skipped', async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), 'hh-skills-'));

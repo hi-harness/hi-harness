@@ -38,6 +38,12 @@ The Gateway resolves uploaded attachment IDs on the Runtime host. The conversati
 
 For runtimes that accept image blocks or image links, a turn can include up to eight distinct images of up to 20 MiB each. Inline images have a combined limit of 40 MiB before Base64 encoding. If preparation rejects a new image, correct the attachment and send again. When delivery is uncertain, retrying the same message ID checks the original execution without replaying it.
 
+## Find a skill by purpose
+
+When a conversation offers `skills_search`, try `{"query":"release"}` to find an enabled guide by name or description. A literal, case-insensitive search ranks names ahead of description matches. Omit the query to browse. Each page returns up to eight names, description excerpts and versions. Use `nextOffset` as `offset` with the same query for the next page. Read a chosen guide with `skill`, for example `{"name":"release-checklist"}` if that name appeared in the results.
+
+The Runtime uses the conversation's managed skill sources and excludes disabled entries. Search covers metadata only. The prompt keeps the skill section within 12,000 UTF-16 code units by shortening descriptions, then dropping entries if necessary. A compact catalog includes a revision so that even a change outside the preview reaches the next turn. This limit applies only to the catalog. It leaves your message and any guide you explicitly read unchanged.
+
 ## Format an assistant reply
 
 Desktop, Web and mobile render Markdown in assistant replies. They preserve line breaks in prose and support six heading levels, bold, italics, strikethrough, quotes, horizontal rules, nested lists, read-only task lists, aligned tables, HTTP(S) links and inline or fenced code. On mobile, link labels support inline formatting, and an escaped pipe in a table code span displays as a single pipe. User messages keep their original formatting characters. Raw HTML does not run.

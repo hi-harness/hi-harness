@@ -1,6 +1,6 @@
 import { observePreparation } from '@hi-harness/observability';
-import { ApplicationError, type Goal, type Task } from '@hi-harness/contracts';
-import { mainGoalDueLimit } from '@hi-harness/context';
+import { ApplicationError, type Task } from '@hi-harness/contracts';
+import { activeGoalLimit, mainGoalDueLimit } from '@hi-harness/context';
 import type { ConversationContextPort } from '@hi-harness/conversations';
 import type { SqliteStorageHandle } from '@hi-harness/storage';
 
@@ -29,25 +29,18 @@ export function withGoalContext(
         );
       };
       if (input.conversation.purpose !== 'goal') {
+        const sourceGoalId = input.trigger.sourceRef?.startsWith('goal:')
+          ? input.trigger.sourceRef.split(':')[1]
+          : undefined;
         const readActiveGoals = () =>
-          observePreparation('context.list_active_goals', async () => {
-            const activeGoals: Pick<Goal, 'goalId' | 'title' | 'description'>[] = [];
-            let cursor: string | undefined;
-            do {
-              const page = await storage.goals.list(context.scope, {
-                limit: 100,
-                filter: { states: ['active'] },
-                ...(cursor ? { cursor } : {}),
-              });
-              activeGoals.push(
-                ...page.items
-                  .filter((goal) => goal.ownerPrincipalId === context.principalId)
-                  .map(({ goalId, title, description }) => ({ goalId, title, description })),
-              );
-              cursor = page.nextCursor;
-            } while (cursor);
-            return activeGoals;
-          });
+          observePreparation('context.list_active_goals', () =>
+            storage.goals.activeOverview(context.scope, context.principalId, {
+              text: input.trigger.text,
+              ...(sourceGoalId ? { sourceGoalId } : {}),
+              // One extra row signals overflow without counting or paging through the catalog.
+              limit: activeGoalLimit + 1,
+            }),
+          );
         const readAll = async (
           query: { conversationId: string } | { worker: 'human'; conversationOwnedOnly: true },
         ) => {
