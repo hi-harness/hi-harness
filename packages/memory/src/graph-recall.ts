@@ -1,3 +1,4 @@
+import { cosine, bestQuerySimilarity } from '@hi-harness/retrieval';
 import { createHash } from 'node:crypto';
 import {
   ApplicationError,
@@ -12,6 +13,8 @@ import { tokenizeMemoryText } from './chunking.js';
 import { entityAliases, groundedPersonNames, normalizeEntityName } from './links.js';
 import { contains, distanceDays, localDate, overlaps } from './time.js';
 import { readStoredDocument } from './validation.js';
+
+export { cosine, bestQuerySimilarity };
 
 export interface FactPath {
   hits: readonly StoredMemoryFactHit[];
@@ -34,35 +37,6 @@ const UNBRIDGEABLE = new Set([
   'CONCEPT:other',
   'RESOURCE:other',
 ]);
-
-export function cosine(a: readonly number[], b: readonly number[]): number {
-  if (a.length !== b.length || a.length === 0)
-    throw new ApplicationError('unavailable', 'embedding_dimensions_mismatch');
-  let dot = 0,
-    an = 0,
-    bn = 0;
-  for (let i = 0; i < a.length; i++) {
-    const av = a[i]!,
-      bv = b[i]!;
-    if (!Number.isFinite(av) || !Number.isFinite(bv))
-      throw new ApplicationError('unavailable', 'invalid_embedding_vector');
-    dot += av * bv;
-    an += av * av;
-    bn += bv * bv;
-  }
-  if (!an || !bn) throw new ApplicationError('unavailable', 'invalid_embedding_vector');
-  return dot / Math.sqrt(an * bn);
-}
-
-/** A candidate can answer one part of a long query without matching every other part. */
-export function bestQuerySimilarity(
-  queries: readonly (readonly number[])[],
-  candidate: readonly number[],
-): number {
-  let best = -Infinity;
-  for (const query of queries) best = Math.max(best, cosine(query, candidate));
-  return best;
-}
 
 /** Public fact; quotes are re-checked against the current stored original. */
 export function publicFact(hit: StoredMemoryFactHit): MemoryFact {

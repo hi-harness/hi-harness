@@ -2,6 +2,9 @@
   "files": [],
   "references": [
     {
+      "path": "./packages/retrieval"
+    },
+    {
       "path": "./apps/browser-extension"
     },
     {

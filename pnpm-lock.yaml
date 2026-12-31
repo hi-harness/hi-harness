@@ -805,6 +805,9 @@ importers:
       '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
+      '@hi-harness/retrieval':
+        specifier: workspace:*
+        version: link:../retrieval
       '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
@@ -1200,6 +1203,9 @@ importers:
       '@hi-harness/prompts':
         specifier: workspace:*
         version: link:../prompts
+      '@hi-harness/retrieval':
+        specifier: workspace:*
+        version: link:../retrieval
       '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
@@ -1407,6 +1413,16 @@ importers:
       '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+
+  packages/retrieval:
+    dependencies:
+      '@hi-harness/contracts':
+        specifier: workspace:*
+        version: link:../contracts
     devDependencies:
       '@types/node':
         specifier: 22.20.5

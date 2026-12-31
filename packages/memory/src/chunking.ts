@@ -1,9 +1,16 @@
+import {
+  tokenize as tokenizeMemoryText,
+  windows,
+  type SourceSpan as Range,
+} from '@hi-harness/retrieval';
 import { randomUUID } from 'node:crypto';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
 import { ApplicationError, type ChunkingOptions, type MemoryFormat } from '@hi-harness/contracts';
 import type { StoredMemoryChunk } from './memory-api.js';
+
+export { tokenizeMemoryText };
 
 interface MarkdownNode {
   type: string;
@@ -12,71 +19,7 @@ interface MarkdownNode {
   children?: MarkdownNode[];
   position?: { start: { offset?: number }; end: { offset?: number } };
 }
-interface Range {
-  start: number;
-  end: number;
-  contextText?: string;
-}
 const count = (text: string) => Array.from(text).length;
-
-/** Versioned, deterministic Chinese bigrams plus intact and component identifiers. */
-export function tokenizeMemoryText(text: string): string[] {
-  const terms = new Set<string>();
-  for (const match of text
-    .normalize('NFKC')
-    .toLowerCase()
-    .matchAll(/[\p{Script=Han}]+|(?:(?!\p{Script=Han})[\p{L}\p{N}_])+/gu)) {
-    const word = match[0];
-    if (/\p{Script=Han}/u.test(word)) {
-      const chars = Array.from(word);
-      if (chars.length === 1) terms.add(word);
-      for (let i = 0; i + 1 < chars.length; i++) terms.add(chars[i]! + chars[i + 1]!);
-    } else {
-      terms.add(word);
-      for (const part of word.split('_')) if (part) terms.add(part);
-    }
-  }
-  // Keep versions, dates and codes whole as well (1.8, 2026-11-10, nx-71n, dataset:206):
-  // their parts alone cannot tell 1.8 from 1.9 or the 15th from the 16th.
-  for (const match of text
-    .normalize('NFKC')
-    .toLowerCase()
-    .matchAll(
-      /(?:(?!\p{Script=Han})[\p{L}\p{N}_])+(?:[.:/-](?:(?!\p{Script=Han})[\p{L}\p{N}_])+)+/gu,
-    ))
-    if (match[0].length <= 128) terms.add(match[0]);
-  return [...terms];
-}
-
-function windows(
-  content: string,
-  range: Range,
-  maxChars: number,
-  overlapChars: number,
-  structural: boolean,
-): Range[] {
-  const offsets = [range.start];
-  for (const point of content.slice(range.start, range.end))
-    offsets.push(offsets.at(-1)! + point.length);
-  const result: Range[] = [];
-  let index = 0;
-  while (index < offsets.length - 1) {
-    let endIndex = Math.min(index + maxChars, offsets.length - 1);
-    if (structural && endIndex < offsets.length - 1) {
-      for (let candidate = endIndex; candidate > index + Math.floor(maxChars / 2); candidate--) {
-        if (/[\n。！？.!?]/u.test(content.slice(offsets[candidate - 1]!, offsets[candidate]!))) {
-          endIndex = candidate;
-          break;
-        }
-      }
-    }
-    result.push({ ...range, start: offsets[index]!, end: offsets[endIndex]! });
-    if (result.length > 512) throw new ApplicationError('too_large', 'memory_chunk_limit');
-    if (endIndex === offsets.length - 1) break;
-    index = Math.max(index + 1, endIndex - overlapChars);
-  }
-  return result;
-}
 
 function frontmatterEnd(content: string): number {
   if (!/^---[ \t]*\r?\n/.test(content)) return 0;

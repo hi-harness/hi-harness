@@ -1,3 +1,4 @@
+import { sourceRevision } from '@hi-harness/retrieval';
 import type { ConversationSnapshot, EventRecord } from '@hi-harness/contracts';
 import { SourceConversationSchema } from '@hi-harness/contracts';
 import type { MemoryInput, MemorySource } from './generation-api.js';
@@ -29,6 +30,7 @@ export function memorySourceFromEvent(
         : JSON.stringify(event.context);
   return {
     sourceId: `event:${eventId}`,
+    eventRevision: sourceRevision(event),
     role: 'event',
     origin: 'event',
     sourceRef: `event:${eventId}`,

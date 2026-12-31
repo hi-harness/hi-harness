@@ -1,3 +1,4 @@
+import { createVectorCache } from '@hi-harness/retrieval';
 import { currentModelUsageSource } from '@hi-harness/model-usage';
 import {
   captureModelPrompt,
@@ -399,9 +400,13 @@ function provider(
   let closed = false;
   let closing: Promise<void> | undefined;
   const pending = new Set<Promise<number[][]>>();
+  const cache = config.provider === 'local-onnx' ? createVectorCache() : undefined;
   const run = async (texts: readonly string[], context?: RequestContext) => {
     if (closed) throw unavailable('memory_provider_closed');
-    const work = infer(texts, context);
+    const work =
+      cache && context
+        ? cache.read(context, texts, (missing) => infer(missing, context))
+        : infer(texts, context);
     pending.add(work);
     try {
       const vectors = await work;
@@ -505,6 +510,7 @@ function provider(
     close() {
       if (!closing) {
         closed = true;
+        cache?.clear();
         abort();
         closing = Promise.allSettled([...pending]).then(dispose);
       }

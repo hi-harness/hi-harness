@@ -180,6 +180,19 @@ async function triggeringEvents(
   return record.evaluation.decisions.some(action) ? [record.received.event] : [];
 }
 
+// Send only versioned locators on routine recall. Quotes still require an
+// explicit evidence read, and checking for changes is a separate operation.
+function eventLinks(record: MemoryRecord) {
+  const ids = new Set(record.evidence?.map((e) => e.sourceId));
+  const refs = new Map<string, { eventId: string; revision: string }>();
+  for (const { sourceId, eventRevision } of record.sources ?? []) {
+    if (!ids.has(sourceId) || !sourceId.startsWith('event:') || !eventRevision) continue;
+    refs.set(sourceId, { eventId: sourceId.slice(6), revision: eventRevision });
+    if (refs.size === 3) break;
+  }
+  return refs.size ? { eventRefs: [...refs.values()], eventCoverage: 'unknown' } : {};
+}
+
 /**
  * The original sources behind a generated memory: where to reopen a captured chat or event, and
  * the user's own wording when they told the PA directly. The Store item only names the first one.
@@ -194,7 +207,16 @@ function memoryEvidence(record: MemoryRecord, maxItems = 3): JsonValue[] {
         role: source.role,
         sourceTime: source.sourceTime,
         quote,
-        ...(sourceId.startsWith('event:') ? { eventId: sourceId.slice(6) } : {}),
+        ...(sourceId.startsWith('event:')
+          ? {
+              eventId: sourceId.slice(6),
+              ...(source.eventRevision && {
+                eventRef: { eventId: sourceId.slice(6), revision: source.eventRevision },
+              }),
+              // Retaining one event does not prove that later events were distilled.
+              eventCoverage: 'unknown',
+            }
+          : {}),
         ...(source.conversationId ? { conversationId: source.conversationId } : {}),
         ...(source.sourceConversation
           ? { conversation: source.sourceConversation as JsonValue }
@@ -375,6 +397,8 @@ export function withMemoryRead(
             ]
           : []),
         {
+          // Codex persists this declaration for resume and fork. Keep event
+          // lookup instructions on events_search, which owns those options.
           name: 'memory_search_local',
           description:
             'Search the current user’s account-shared local memory library in a direct main chat, sidechat, or active Goal. Results include the exact memoryId, revision and readPath for memory_modify and memory_get (in an active Goal, pass recordId and recordRevision to memory_modify when present). Supply currentSource when the distribution requires source verification. Results are candidate excerpts, with source identifiers and exact offsets. Generated memories also list their original evidence: where to reopen a captured chat or event, and userText when the user said it to the PA directly. A candidate marked publishable: false changed after recall and is only a lead. Verify related source records before treating a candidate as a current fact or using it in an insight.',
@@ -455,14 +479,18 @@ export function withMemoryRead(
               output: {
                 source: 'local',
                 partial: total > items.length,
-                items: items.map(({ memoryId, revision, title, content, type }) => ({
-                  memoryId,
-                  revision,
-                  title,
-                  type,
-                  content: Array.from(content).slice(0, 800).join(''),
-                  readPath: `local/${generatedMemoryIdPrefix}${memoryId}`,
-                })),
+                items: items.map((record) => {
+                  const { memoryId, revision, title, content, type } = record;
+                  return {
+                    ...eventLinks(record),
+                    memoryId,
+                    revision,
+                    title,
+                    type,
+                    content: Array.from(content).slice(0, 800).join(''),
+                    readPath: `local/${generatedMemoryIdPrefix}${memoryId}`,
+                  };
+                }),
               },
             };
           }

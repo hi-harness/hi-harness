@@ -7,6 +7,10 @@ export const EventSearchQuerySchema = z
         pluginId: z.string().min(1).optional(),
         connectionId: z.string().min(1).optional(),
         app: z.string().min(1).optional(),
+        conversationId: z.string().trim().min(1).max(512).optional(),
+      })
+      .refine((s) => !s.conversationId || (s.app && s.connectionId), {
+        message: 'Conversation requires app and connectionId',
       })
       .optional(),
     query: z.string().min(1).max(1000).optional(),

@@ -1,8 +1,10 @@
+import { eventRevision } from '@hi-harness/events';
 import { z } from 'zod';
 import type { EventRecord } from '@hi-harness/contracts';
 
 export const eventPageInput = z.strictObject({
-  field: z.enum(['body', 'event']).optional(),
+  field: z.enum(['body', 'context', 'event']).optional(),
+  revision: z.string().length(64).optional(),
   offset: z.number().int().nonnegative().optional(),
   find: z.string().min(1).max(256).optional(),
 });
@@ -13,7 +15,11 @@ const pageSize = 2048;
 export function readEventPage(record: EventRecord, page: z.infer<typeof eventPageInput>) {
   const event = record.received.event;
   const field = page.field ?? 'body';
-  const value = field === 'body' ? event.body : event;
+  if (page.revision && page.revision !== eventRevision(record))
+    return { eventId: record.eventId, field, error: 'source_changed', next: null };
+  const value = field === 'event' ? event : event[field];
+  if (value === undefined)
+    return { eventId: record.eventId, field, error: 'missing_field', next: null };
   const text = typeof value === 'string' ? value : JSON.stringify(value);
   const total = text.length;
   const offset = Math.min(page.offset ?? 0, total);
