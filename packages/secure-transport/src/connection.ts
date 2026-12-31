@@ -1,3 +1,4 @@
+import type { HubPeerOptions } from './hub-peer.js';
 import type { AccountSessionView, EncryptedRoute } from '@hi-harness/contracts';
 import {
   createGatewayClient,
@@ -103,7 +104,7 @@ function openChannel(
   });
   return { channel, baseUrl };
 }
-export interface EncryptedConnection extends ChannelOptions, Endpoint {
+export interface EncryptedConnection extends ChannelOptions, Endpoint, HubPeerOptions {
   encryptedRoutes?: readonly EncryptedRoute[];
   hostId: string;
   hostSignPublic: string;
@@ -167,6 +168,8 @@ export async function createEncryptedTransport(config: EncryptedConnection) {
   const channels = [primary];
   const addresses = [baseUrl];
   function addRoutes(routes: readonly EncryptedRoute[]) {
+    // An explicit relay-only sign-in must use the configured Hub from the first handshake.
+    if (config.relayUrl && config.forceHubRelay) return;
     for (const route of encryptedRoutes(routes, config)) {
       const endpoint =
         route.transport === 'hub'
@@ -204,6 +207,7 @@ export async function createEncryptedTransport(config: EncryptedConnection) {
     deviceIdentity,
     ...(agentId ? { agentId } : {}),
     syncMode: 'invalidate',
+    ...(config.relayUrl ? { hubPeer: config } : {}),
   }).catch(gatewayError);
 
   function forAgent(agentId?: string) {

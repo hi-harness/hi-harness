@@ -1234,12 +1234,38 @@ function settingsObject(value: JsonValue): value is Record<string, JsonValue> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function validHubAdvanced(value: JsonValue) {
+  if (
+    !settingsObject(value) ||
+    Object.keys(value).some((key) => !['forceRelay', 'stun', 'cloudflareStun'].includes(key)) ||
+    (value['cloudflareStun'] !== undefined && typeof value['cloudflareStun'] !== 'boolean') ||
+    (value['forceRelay'] !== undefined && typeof value['forceRelay'] !== 'boolean')
+  )
+    return false;
+  const stun = value['stun'];
+  if (stun === undefined) return true;
+  if (!settingsObject(stun) || Object.keys(stun).some((key) => key !== 'host' && key !== 'port'))
+    return false;
+  const host = stun['host'],
+    port = stun['port'];
+  return (
+    (host === undefined || (typeof host === 'string' && host.length <= 253)) &&
+    (port === undefined ||
+      (typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535))
+  );
+}
+
 function hubSettings(value: JsonValue): HubAccessSettingsUpdate {
   if (
     !settingsObject(value) ||
     !Object.keys(value).length ||
-    Object.keys(value).some((key) => !['enabled', 'relayUrl', 'hostToken'].includes(key)) ||
+    Object.keys(value).some(
+      (key) => !['enabled', 'relayUrl', 'hostToken', 'forceRelay', 'advanced'].includes(key),
+    ) ||
     (value['enabled'] !== undefined && typeof value['enabled'] !== 'boolean') ||
+    (value['advanced'] !== undefined &&
+      (!validHubAdvanced(value['advanced']) || value['forceRelay'] !== undefined)) ||
+    (value['forceRelay'] !== undefined && typeof value['forceRelay'] !== 'boolean') ||
     (value['relayUrl'] !== undefined &&
       (typeof value['relayUrl'] !== 'string' || value['relayUrl'].length > 2048)) ||
     (value['hostToken'] !== undefined &&

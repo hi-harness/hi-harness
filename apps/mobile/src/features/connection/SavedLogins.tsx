@@ -7,13 +7,12 @@ import { useConnection } from '../../session/connection-manager';
 import { loginId, type SavedRuntimeProfile } from '../../storage/profiles';
 import { useTheme } from '../../theme/theme';
 import { RemoteStatusDot, remoteStatusKey } from './RemoteStatusDot';
+import { HubRelaySwitch } from './HubRelaySwitch';
 import { ListRow, SectionHeader } from '../../ui';
 
-export function methodLabel(profile: SavedRuntimeProfile, format: 'full' | 'short' = 'full') {
-  if (profile.transportKind === 'hub')
-    return format === 'short' ? 'connect.hub' : 'connect.hubE2ee';
-  if (profile.transportKind === 'direct-e2ee')
-    return format === 'short' ? 'connect.direct' : 'connect.directE2ee';
+export function methodLabel(profile: SavedRuntimeProfile) {
+  if (profile.transportKind === 'hub') return 'connect.hub';
+  if (profile.transportKind === 'direct-e2ee') return 'connect.direct';
   return 'connect.directTls';
 }
 
@@ -83,8 +82,9 @@ function SavedMethod({
   const { theme } = useTheme();
   const { switchProfile, removeProfile } = useConnection();
   const row = useRef<SwipeableMethods>(null);
-  const method = t(methodLabel(profile, 'short'));
+  const method = t(methodLabel(profile));
   const title = selected ? t('connect.currentMethod', { method }) : method;
+  const hub = profile.transportKind === 'hub';
   const label = [accountTitle, method, profile.endpoint].join('\n');
   const confirm = () => {
     row.current?.close();
@@ -135,31 +135,40 @@ function SavedMethod({
         </Pressable>
       )}
     >
-      <View
-        accessible
-        accessibilityRole="button"
-        accessibilityLabel={label + ', ' + t(remoteStatusKey(state))}
-        accessibilityState={{ selected }}
-        accessibilityActions={[{ name: 'activate' }, { name: 'delete', label: t('common.delete') }]}
-        onAccessibilityAction={({ nativeEvent: { actionName } }) => {
-          if (actionName === 'delete') confirm();
-          else if (actionName === 'activate') select();
-        }}
-      >
-        <ListRow
-          leading={<RemoteStatusDot state={state} />}
-          title={title}
-          subtitle={profile.endpoint}
-          selected={selected}
-          showChevron={!selected}
-          onPress={select}
-        />
+      <View style={styles.method}>
+        <View
+          style={styles.login}
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={label + ', ' + t(remoteStatusKey(state))}
+          accessibilityState={{ selected }}
+          accessibilityActions={[
+            { name: 'activate' },
+            { name: 'delete', label: t('common.delete') },
+          ]}
+          onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+            if (actionName === 'delete') confirm();
+            else if (actionName === 'activate') select();
+          }}
+        >
+          <ListRow
+            leading={<RemoteStatusDot state={state} />}
+            title={title}
+            subtitle={profile.endpoint}
+            selected={selected}
+            showChevron={!selected && !hub}
+            onPress={select}
+          />
+        </View>
+        {hub && <HubRelaySwitch profile={profile} />}
       </View>
     </Swipeable>
   );
 }
 
 const styles = StyleSheet.create({
+  method: { flexDirection: 'row', alignItems: 'center' },
+  login: { flex: 1 },
   group: { paddingHorizontal: 4, paddingTop: 10 },
   remove: { minWidth: 84, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
 });

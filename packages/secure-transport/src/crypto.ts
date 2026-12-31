@@ -43,6 +43,8 @@ export interface ClientHello {
   sigC: string;
 }
 export interface ServerHello {
+  // Untrusted capability hint. ICE configuration only travels inside an authenticated stream.
+  pathVersion?: 1;
   v: 1;
   type: 'server_hello';
   hostId: string;

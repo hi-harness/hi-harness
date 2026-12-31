@@ -1,4 +1,4 @@
-import { relayOrigin } from '@hi-harness/secure-transport';
+import { isHubStunUrl, relayOrigin } from '@hi-harness/secure-transport';
 import path from 'node:path';
 import { validateGatewayAddress } from '@hi-harness/gateway';
 import { readLocalConfigText } from '@hi-harness/fs';
@@ -25,6 +25,13 @@ type Environment = Readonly<Record<string, string | undefined>>;
 function invalid(location: string, reason: string): never {
   // Never include offending values or native JSON/URL errors: they may contain credentials.
   throw new Error('Invalid hh.json at ' + location + ': ' + reason);
+}
+function environmentFlag(env: Environment, key: string): boolean | undefined {
+  const value = env[key];
+  if (value === undefined) return;
+  if (value === '1' || value === 'true') return true;
+  if (value === '0' || value === 'false') return false;
+  invalid(key, 'expected true, false, 1 or 0');
 }
 function record(value: unknown, location: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -147,15 +154,17 @@ function parseFile(input: unknown): HhConfigFile {
       const hub = record(gateway['hubAccess'], 'gateway.hubAccess');
       keys(
         hub,
-        ['enabled', 'relayUrl', 'relayToken', 'allowInsecureLoopbackHttp'],
+        ['enabled', 'relayUrl', 'relayToken', 'forceRelay', 'stunUrl', 'allowInsecureLoopbackHttp'],
         'gateway.hubAccess',
       );
-      for (const key of ['enabled', 'allowInsecureLoopbackHttp']) {
+      for (const key of ['enabled', 'forceRelay', 'allowInsecureLoopbackHttp']) {
         if (hub[key] !== undefined && typeof hub[key] !== 'boolean')
           invalid('gateway.hubAccess.' + key, 'expected a boolean');
       }
       for (const key of ['relayUrl', 'relayToken'])
         if (hub[key] !== undefined) text(hub[key], 'gateway.hubAccess.' + key);
+      if (hub['stunUrl'] !== undefined && !isHubStunUrl(hub['stunUrl']))
+        invalid('gateway.hubAccess.stunUrl', 'expected stun:host or stun:host:port');
     }
     if (gateway['directAccess'] !== undefined) {
       const direct = record(gateway['directAccess'], 'gateway.directAccess');
@@ -413,11 +422,12 @@ export function readConfig(
   const hub = file.gateway?.hubAccess;
   const relayUrl = env['HH_HUB_RELAY_URL'] ?? hub?.relayUrl;
   const relayToken = env['HH_HUB_RELAY_TOKEN'] ?? hub?.relayToken;
-  const flag = env['HH_HUB_ACCESS_ENABLED'];
-  if (flag !== undefined && !['0', '1', 'true', 'false'].includes(flag))
-    invalid('HH_HUB_ACCESS_ENABLED', 'expected true, false, 1 or 0');
   const enabled =
-    flag === undefined ? (hub?.enabled ?? Boolean(relayUrl)) : flag === 'true' || flag === '1';
+    environmentFlag(env, 'HH_HUB_ACCESS_ENABLED') ?? hub?.enabled ?? (relayUrl ? true : undefined);
+  const forceRelay = environmentFlag(env, 'HH_HUB_FORCE_RELAY');
+  const stunUrl = env['HH_HUB_STUN_URL'];
+  if (stunUrl !== undefined && !isHubStunUrl(stunUrl))
+    invalid('HH_HUB_STUN_URL', 'expected stun:host or stun:host:port');
   if (enabled && !relayUrl) invalid('gateway.hubAccess.relayUrl', 'required when enabled');
   if (relayUrl !== undefined) relayOrigin(relayUrl, hub);
   if (relayToken !== undefined) text(relayToken, 'HH_HUB_RELAY_TOKEN');
@@ -497,11 +507,13 @@ export function readConfig(
     gateway: {
       ...address,
       ...(exposure !== 'loopback' || file.gateway?.exposure ? { exposure } : {}),
-      ...(hub || relayUrl || flag !== undefined
+      ...(hub || enabled !== undefined || forceRelay !== undefined || stunUrl !== undefined
         ? {
             hubAccess: {
               ...hub,
-              ...(flag !== undefined || hub?.enabled !== undefined || relayUrl ? { enabled } : {}),
+              ...(enabled !== undefined ? { enabled } : {}),
+              ...(forceRelay !== undefined ? { forceRelay } : {}),
+              ...(stunUrl !== undefined ? { stunUrl } : {}),
               ...(relayUrl ? { relayUrl } : {}),
               ...(relayToken ? { relayToken } : {}),
             },

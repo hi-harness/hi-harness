@@ -13,6 +13,7 @@ export interface WireStream {
 export interface WireChannel {
   readonly kind: string;
   readonly multiple?: boolean;
+  readonly activeChannel?: WireChannel;
   exchange(envelope: Frame, signal?: AbortSignal): Promise<Frame>;
   openStream(handlers: StreamHandlers): WireStream;
 }
@@ -123,6 +124,9 @@ export function createAutoChannel(
   return {
     get activeIndex() {
       return activeIndex;
+    },
+    get activeChannel() {
+      return channels[activeIndex]!;
     },
     get multiple() {
       return channels.length > 1;

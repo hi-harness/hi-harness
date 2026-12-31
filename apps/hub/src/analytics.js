@@ -6,7 +6,12 @@ const DAY = 24 * HOUR;
 const midnight = (t) => Math.floor(t / DAY) * DAY;
 const hourStart = (ts) => Math.floor(ts / HOUR) * HOUR;
 const iso = (ts) => new Date(ts).toISOString();
-const validId = (id) => typeof id === 'string' && /^[a-f0-9]{16,64}$/i.test(id);
+export const validId = (id) => typeof id === 'string' && /^[a-f0-9]{16,64}$/i.test(id);
+export function validRouteFilters(params) {
+  return ['hostId', 'deviceId'].every(
+    (key) => !params.has(key) || (params.getAll(key).length === 1 && validId(params.get(key))),
+  );
+}
 const counts = () => ({ rpcCount: 0, streamOpens: 0, bytesRelayed: 0 });
 
 // Use wall-clock fields as calendar keys only. Stored buckets remain UTC instants.
@@ -355,10 +360,7 @@ export async function createAnalytics({
       !Number.isInteger(limit) ||
       limit < 1 ||
       limit > 5000 ||
-      params.getAll('hostId').length > 1 ||
-      params.getAll('deviceId').length > 1 ||
-      (hostId !== null && !validId(hostId)) ||
-      (id !== null && !validId(id))
+      !validRouteFilters(params)
     )
       return { error: 'invalid_query' };
     const time = now();

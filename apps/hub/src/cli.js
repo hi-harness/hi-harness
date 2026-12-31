@@ -11,11 +11,14 @@ function flag(name, fallback = '') {
 
 if (args.includes('--help')) {
   console.log(
-    'pnpm hub:start [--host ADDRESS] [--port PORT] [--cert FILE --key FILE] [--log-retention 1d | --log-hours 24] [--data-dir DIR] [--stats-file FILE]\nSet HUB_HOST_TOKEN and HUB_ADMIN_TOKEN to distinct secrets.',
+    'pnpm hub:start [--host ADDRESS] [--port PORT] [--cert FILE --key FILE] [--force-relay] [--log-retention 1d | --log-hours 24] [--data-dir DIR] [--stats-file FILE]\nSet HUB_HOST_TOKEN and HUB_ADMIN_TOKEN to distinct secrets.',
   );
   process.exit(0);
 }
 
+const policy = process.env.HUB_FORCE_RELAY ?? '0';
+if (!['0', '1', 'true', 'false'].includes(policy))
+  throw new Error('HUB_FORCE_RELAY must be 1, 0, true or false.');
 const host = flag('host', process.env.HUB_HOST ?? '0.0.0.0');
 const port = Number(flag('port', process.env.HUB_PORT ?? '8787'));
 const hostToken = flag('host-token', process.env.HUB_HOST_TOKEN ?? '');
@@ -38,6 +41,7 @@ const relay = await startHubRelayServer({
   host,
   port,
   tls,
+  forceRelay: args.includes('--force-relay') || policy === '1' || policy === 'true',
   dataDir,
   logRetention: flag('log-retention', process.env.HUB_LOG_RETENTION) || undefined,
   logHours: Number(flag('log-hours', process.env.HUB_LOG_HOURS ?? '24')),

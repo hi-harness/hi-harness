@@ -76,6 +76,33 @@ When you no longer use the Runtime, remove its profile under **Settings → Gene
 2. Before installing, compare the root certificate’s full **SHA-256 fingerprint** with the desktop display. Stop if they differ or you cannot verify it.
 3. In Settings, search for **Install a certificate**, choose **CA certificate**, and select the downloaded file. Menu names vary by device. Reopen the Direct address in your browser. Other apps may use different trust settings.
 
+### Configure Hub peer connections
+
+Pairing and device authentication use Hub. When all three components support peer connections, the Runtime and paired device exchange encrypted WebRTC connection details and keep a Hub control stream open. A legacy Hub, Runtime or client continues using the relay.
+
+The Hub handles HTTPS/WSS relay traffic, encrypted signaling and path policy. It needs no UDP listener. After authentication, clients can use the relay immediately while peers exchange WebRTC candidates in the background using Trickle ICE. Once the data channel opens, new requests and sync traffic move to it. Failed negotiation or a lost channel leaves the relay available. Clients never automatically replay interrupted writes.
+
+In the desktop Hub **Advanced settings**, enter a standard STUN hostname, IPv4 or IPv6 address. The UDP port defaults to 3478 and only applies when a host is set. With a blank host and Cloudflare off, peers try local candidates only. The Runtime shares these settings with paired devices over encrypted signaling.
+
+**Also use Cloudflare STUN** adds `stun:stun.cloudflare.com:3478` with or without a custom server. It defaults to off and resets when the Hub origin changes. STUN servers see public IP addresses and ports. They receive no Hub credentials or application data.
+
+Peers can learn each other’s network addresses. After a failed attempt, reconnects to the same host use relay for 30 seconds. A detectable network type change or enabling force relay clears the cooldown.
+
+**Force relay** on either device skips probing. To enforce it, restart the affected service and reconnect the client.
+
+- **One Runtime** — Set `HH_HUB_FORCE_RELAY=1`. This locks the desktop switch while preserving the user's preference.
+- **All connections through a self-hosted Hub** — Set `HUB_FORCE_RELAY=1` or run `pnpm hub:start --force-relay`.
+
+The desktop sends optional changes under `hub.advanced` only to Runtimes that advertise support. No new keys are written to `hh.json` or `hub.json`. Only custom settings create `auth/remote-hosts/builtin/hub-advanced.json` under the Runtime data root. Restoring defaults removes the file when no settings remain. Older releases ignore it even when re-saving the Hub. The previous trial's explicit `HH_HUB_STUN_URL` selects a separate, unauthenticated STUN endpoint. Unset it to use the desktop preferences. If you manually added `forceRelay` or `stunUrl` to `gateway.hubAccess`, remove those trial keys before starting a release that rejects them.
+
+Open `/admin/analysis` and filter by Host or device ID. **当前连接路径** shows each reported connection, including separate browser tabs. It distinguishes probing, P2P (UDP or TCP when known), forced relay, fallback, and unsupported clients. Unreported paths remain unknown. Traffic totals include Hub control traffic and exclude peer payloads.
+
+#### Diagnose Hub ICE on iPhone
+
+Set `EXPO_PUBLIC_HH_ICE_DEBUG=1` when bundling a development build, then reconnect to the Runtime. Logging is off by default. In **Settings → About**, press and hold the version number to open **Hub ICE diagnostics**. Choose **Export log** or **Clear log**. Only share the export with trusted recipients. It includes IP addresses and ports. This menu is unavailable in TestFlight and App Store builds.
+
+Match the UTC timestamps and `connectionId` with the Runtime. Compare `offer.sent`, `answer.received` and `answer.applied` with the candidate pairs in `stats`. An address learned through STUN can still be private when the Runtime and STUN server share a router. A sent check alone cannot confirm delivery. Look for responses, a selected pair, `channel.open`, then `rpc.received` or `sync.received` with `path` set to `p2p`. A `fallback` entry records the reason and elapsed time. Subsequent events with `path` set to `relay` confirm service over Hub.
+
 ### Set up iPhone notifications
 
 The iPhone reports its APNs address to the paired Mac over encrypted Direct or Hub. The Mac uses `https://push.hi-harness.com`. The operator deploys `hi-harness-push-service` behind a TLS proxy. GoRush runs on a private interface and owns the Apple signing key. The optional read-only `/admin` page requires an administrator password. The apps contain no shared sender credential.

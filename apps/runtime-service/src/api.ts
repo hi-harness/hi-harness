@@ -359,6 +359,8 @@ export interface HubAccessFileConfig {
   enabled?: boolean;
   relayUrl?: string;
   relayToken?: string;
+  forceRelay?: boolean;
+  stunUrl?: string;
   allowInsecureLoopbackHttp?: boolean;
 }
 export interface DirectAccessFileConfig {

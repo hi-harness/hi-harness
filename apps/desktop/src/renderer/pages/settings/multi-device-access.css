@@ -247,10 +247,10 @@
 .multi-device-config .settings-form-actions > :first-child:nth-last-child(3) {
   margin-inline-end: auto;
 }
-.multi-device-config .multi-device-root {
+.multi-device-config :is(.multi-device-root, .multi-device-advanced) {
   border-block-start: var(--hh-divider-width) solid var(--border);
 }
-.multi-device-root summary {
+:is(.multi-device-root, .multi-device-advanced) summary {
   padding: 14px 0;
   color: var(--ink);
   font-weight: 500;

@@ -5,8 +5,10 @@ import test from 'node:test';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { formatHubPairingUri } from '@hi-harness/secure-transport/client';
-import { createTestHost } from '../../../tests/support/transport-fixture.mjs';
-import { installTestStorage } from './connection-fixtures.mjs';
+import { createTestHost, createTestPeerPair } from '../../../tests/support/transport-fixture.mjs';
+import { connectHostToHub } from '../../../packages/secure-transport/dist/index.js';
+import { startHubRelayServer } from '../../hub/dist/index.js';
+import { installTestStorage, localTls } from './connection-fixtures.mjs';
 import { cameraZoom, dragZoom, reticleSize } from '../dist/features/connection/scan-controls.js';
 
 test('Portrait framing uses available space and clamps camera zoom', () => {
@@ -134,6 +136,8 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
   const render = () =>
     act(async () => root.render(createElement(ConnectionProvider, null, createElement(Probe))));
   const back = () => act(async () => state.cancelConnecting());
+  const setForceRelay = (enabled) =>
+    act(async () => assert.equal(await state.setForceHubRelay(enabled), true));
   const reconnect = () =>
     act(async () => {
       network({ isConnected: false });
@@ -164,9 +168,16 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
   }
   await back();
   await staysOnLogin();
+  assert.equal(state.forceHubRelay, false);
+  db.exec('PRAGMA query_only = ON');
+  await act(async () => assert.equal(await state.setForceHubRelay(true), false));
+  db.exec('PRAGMA query_only = OFF');
+  assert.equal(state.forceHubRelay, false);
+  await setForceRelay(true);
   await act(async () => root.render(null));
   await render();
   await staysOnLogin();
+  assert.equal(state.forceHubRelay, true);
 
   const manual = { baseUrl: saved.endpoint, username: saved.accountEmail, password: 'test-only' };
   await act(async () => state.loginManually(manual));
@@ -303,6 +314,9 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
   assert.equal(state.phase, 'connected');
   // A standalone TLS login has no verified host signing key.
   assert.equal(state.iosPush, null);
+  const direct = state.session;
+  await setForceRelay(false);
+  assert.equal(state.session.transport, direct.transport);
   const connected = respond;
   assert.equal(await loadDeviceToken(saved.profileId), 'fixture');
   const count = calls.length;
@@ -394,8 +408,19 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM scoped_drafts').get().n, 0);
 
   await t.test(
-    'iOS reports its model at pairing and upgrades a generic saved login once',
+    'iOS keeps the Hub login and model after a native peer failure and upgrades generic names once',
     async (t) => {
+      const attempts = [];
+      let peers;
+      globalThis.mobileTestNative.RTCPeerConnection = class {
+        constructor(config) {
+          attempts.push(config);
+          if (peers) return peers.createHubPeer(config.iceServers);
+          throw new Error('Native peer unavailable');
+        }
+      };
+      mocks['react-native-webrtc'] =
+        'export const RTCPeerConnection = globalThis.mobileTestNative.RTCPeerConnection';
       const updates = [];
       const host = await createTestHost({
         async dispatchRpc({ raw, path, body }) {
@@ -412,25 +437,152 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
           return { runtimeId: 'local', account: { accountId: 'a' }, device: { deviceId: 'grant' } };
         },
       });
-      t.after(() => host.closeAll());
-      t.mock.method(globalThis, 'fetch', async (_, init) => {
-        const { status, body } = await host.handleRpcEnvelope(JSON.parse(init.body).envelope);
-        return Response.json({ envelope: body }, { status });
+      const relay = await startHubRelayServer({ host: '127.0.0.1', port: 0, tls: localTls(t) });
+      const stunUrl = 'stun:stun.example:3478';
+      async function connect(stunUrl, forceHubRelay = false, cloudflareStun = false) {
+        const ready = Promise.withResolvers();
+        const agent = connectHostToHub({
+          secureHost: host,
+          relayUrl: relay.url,
+          relayAuthToken: relay.hostToken,
+          stunUrl,
+          forceHubRelay,
+          cloudflareStun,
+          createHubPeer: async (servers) => {
+            if (peers) return peers.createHubPeer(servers);
+            throw new Error('Native peer unavailable');
+          },
+          onState(state) {
+            if (state === 'connected') ready.resolve();
+          },
+          onError(error) {
+            if (error) ready.reject(error);
+          },
+        });
+        await ready.promise;
+        return agent;
+      }
+      let agent = await connect(stunUrl);
+      t.after(async () => {
+        agent.close();
+        host.closeAll();
+        await relay.close();
       });
-      const uri = formatHubPairingUri(host.createPairInvite({ relayUrl: 'https://relay.example' }));
+      const uri = formatHubPairingUri(host.createPairInvite({ relayUrl: relay.url }));
+      await setForceRelay(true);
       await act(async () => state.pairWithUri(uri));
       assert.equal(state.phase, 'connected');
+      assert.equal(attempts.length, 0);
+      const forced = state.session;
+      assert.equal((await forced.transport.gateway.me()).accountId, 'a');
+      assert.equal(state.forceHubRelayFor('local'), true);
+      upsertSavedProfile({
+        ...forced.profile,
+        profileId: 'travel::a',
+        runtimeId: 'travel',
+        hostName: 'Travel Mac',
+        isActive: false,
+      });
+      await act(async () => assert.equal(await state.setForceHubRelay(false, 'travel'), true));
+      assert.equal(state.forceHubRelayFor('travel'), false);
+      assert.equal(state.forceHubRelayFor('local'), true);
+      assert.equal(state.session.transport, forced.transport);
+      await act(async () => assert.equal(await state.setForceHubRelay(false, null), true));
+      assert.equal(state.forceHubRelayFor('local'), true);
+      assert.equal(state.forceHubRelayFor(null), false);
+      assert.equal(state.session.transport, forced.transport);
+      await act(async () => assert.equal(await state.setForceHubRelay(true, 'travel'), true));
+      state.appState.setDraft('main', 'unsent');
+      await setForceRelay(false);
+      assert.equal(state.session.epoch, forced.epoch);
+      assert.equal(state.session.profile.deviceId, forced.profile.deviceId);
+      assert.equal(state.session.agentId, forced.agentId);
+      assert.equal(state.appState.getDraft('main'), 'unsent');
+      await assert.rejects(forced.transport.request('/v1/me'), /transport_closed/);
+      await t.waitFor(() => assert.deepEqual(attempts, [{ iceServers: [{ urls: stunUrl }] }]));
       const profile = getActiveSavedProfile();
+      assert.equal(profile.transportKind, 'hub');
       assert.equal(host.registered(profile.keyId).deviceModel, 'iPhone 16 Pro');
       assert.equal(updates.length, 0);
 
+      agent.close();
+      agent = await connect();
       upsertSavedProfile({ ...profile, deviceName: 'iPhone' });
       const restore = () => act(async () => state.switchProfile(loginId(profile)));
       await restore();
       await t.waitFor(() => assert.equal(getActiveSavedProfile()?.deviceName, 'iPhone 16 Pro'));
+      await t.waitFor(() => assert.equal(attempts.length, 2));
       await restore();
       assert.equal(state.phase, 'connected');
+      assert.equal(state.forceHubRelayFor('local'), false);
+      assert.equal(state.forceHubRelayFor('travel'), true);
+      await t.waitFor(() => assert.equal(attempts.length, 3));
+      assert.deepEqual(attempts.slice(1), [{ iceServers: [] }, { iceServers: [] }]);
+      const automatic = state.session;
+      const send = globalThis.fetch;
+      async function changeMode(failHandshake) {
+        let handshakes = 0;
+        const network = t.mock.method(globalThis, 'fetch', async (url, options) => {
+          if (
+            url === relay.url + '/v1/relay/rpc' &&
+            JSON.parse(options.body).envelope.type === 'client_hello'
+          ) {
+            const failure = failHandshake(++handshakes);
+            if (failure) return failure;
+          }
+          return send(url, options);
+        });
+        try {
+          await setForceRelay(!state.forceHubRelay);
+          return handshakes;
+        } finally {
+          network.mock.restore();
+        }
+      }
+      const recovered = await changeMode((attempt) => {
+        if (attempt === 1) throw new DOMException('Aborted', 'AbortError');
+      });
+      assert.equal(recovered, 2);
+      assert.equal(state.phase, 'connected');
+      await assert.rejects(automatic.transport.request('/v1/me'), /transport_closed/);
+      assert.equal(state.session.epoch, automatic.epoch);
+      assert.equal((await state.session.transport.gateway.me()).accountId, 'a');
+      await restore();
+      assert.equal(state.phase, 'connected');
+      assert.equal(attempts.length, 3);
       assert.deepEqual(updates, [{ deviceName: 'iPhone 16 Pro', deviceModel: 'iPhone 16 Pro' }]);
+
+      for (const [status, expected] of [
+        [408, 2],
+        [403, 1],
+      ]) {
+        const count = await changeMode(() => new Response('{}', { status }));
+        assert.equal(state.phase, 'failed');
+        assert.equal(count, expected);
+        await restore();
+        assert.equal(state.phase, 'connected');
+      }
+
+      agent.close();
+      const beforeRemoteForced = attempts.length;
+      agent = await connect(undefined, true);
+      await setForceRelay(false);
+      assert.equal(state.forceHubRelay, false);
+      assert.equal(attempts.length, beforeRemoteForced);
+      assert.equal((await state.session.transport.gateway.me()).accountId, 'a');
+
+      agent.close();
+      peers = createTestPeerPair('udp');
+      agent = await connect(undefined, false, true);
+      await act(async () => state.selectAgent('another-assistant'));
+      assert.equal(state.session.agentId, 'another-assistant');
+      await t.waitFor(() => assert.equal(peers.ends[0]?.dc.readyState, 'open'));
+      assert.equal(attempts.length, beforeRemoteForced + 1);
+      assert.equal((await state.session.transport.gateway.me()).accountId, 'a');
+      assert.deepEqual(attempts.at(-1).iceServers, [{ urls: 'stun:stun.cloudflare.com:3478' }]);
+      await act(async () => peers.ends[0].close());
+      assert.equal(peers.ends[0].dc.readyState, 'closed');
+      assert.equal((await state.session.transport.gateway.me()).accountId, 'a');
     },
   );
 });

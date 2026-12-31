@@ -92,6 +92,9 @@ try {
         'deploy',
         '--prod',
         '--legacy',
+        ...(process.env.HH_MACOS_ARCH === 'universal'
+          ? ['--config.cpu=arm64', '--config.cpu=x64']
+          : []),
         '--config.pnpmfile=scripts/build/deploy-adapter.cjs',
         '--config.package-import-method=copy',
         deployed,
