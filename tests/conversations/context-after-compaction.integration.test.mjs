@@ -1,7 +1,7 @@
 import { compileMemoryInjection } from '../../apps/runtime-service/dist/bootstrap/memory/memory-context.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, rm, mkdir } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -40,13 +40,13 @@ async function fixture(t, options = {}) {
   await mkdir(workspace, { recursive: true });
   const definition = { scope: context.scope, name: 'Original assistant', workspace };
   const userIdentity = 'Account identifier: fixture';
-  const adapter = {
+  const adapter = (kind) => ({
     capabilities: async () => ({ supportsCurrentRunSteer: true }),
     async createSession() {
       const session = {
         runtimeSessionId: randomUUID(),
         nativeSessionId: randomUUID(),
-        kind: 'codex',
+        kind,
         state: 'ready',
       };
       return session;
@@ -62,14 +62,24 @@ async function fixture(t, options = {}) {
     },
     async *observe(handle) {
       const hold = holds.shift();
-      yield { type: 'started', nativeRunId: handle.nativeRunId, sequence: 1 };
+      let sequence = 1;
+      yield { type: 'started', nativeRunId: handle.nativeRunId, sequence };
+      if (sentInstructions.length === 1) {
+        for (const event of options.firstTurnEvents ?? []) {
+          yield { ...event, nativeRunId: handle.nativeRunId, sequence: ++sequence };
+        }
+      }
       if (hold) {
         const action = await Promise.race([
           hold.promise.then(() => 'finish'),
           hold.compact.promise.then(() => 'compact'),
         ]);
         if (action === 'compact') {
-          yield { type: 'context_compacted', nativeRunId: handle.nativeRunId, sequence: 2 };
+          yield {
+            type: 'context_compacted',
+            nativeRunId: handle.nativeRunId,
+            sequence: ++sequence,
+          };
           hold.compacted.resolve();
           await hold.promise;
         }
@@ -77,7 +87,7 @@ async function fixture(t, options = {}) {
       yield {
         type: 'terminal',
         nativeRunId: handle.nativeRunId,
-        sequence: 3,
+        sequence: ++sequence,
         state: terminalStates.shift() ?? 'succeeded',
       };
     },
@@ -91,10 +101,13 @@ async function fixture(t, options = {}) {
     },
     reconcile: async () => ({ state: 'unknown_outcome' }),
     closeSession: async () => {},
-  };
+  });
   const runtimes = {
-    list: () => [{ profileId: 'first', kind: 'codex', hostId: 'local' }],
-    acquire: async () => adapter,
+    list: () => [
+      { profileId: 'first', kind: 'codex', hostId: 'local' },
+      { profileId: 'second', kind: 'pi', hostId: 'local' },
+    ],
+    acquire: async (_ctx, profile) => adapter(profile.kind),
   };
   const createBundle = (store) =>
     createRuntimeConversationService({
@@ -170,6 +183,7 @@ async function fixture(t, options = {}) {
   });
   return {
     main,
+    workspace,
     conversation,
     sentInstructions,
     get bundle() {
@@ -255,6 +269,40 @@ async function fixture(t, options = {}) {
     },
   };
 }
+
+test('a runtime switch restores one oversized tool receipt after repeated compaction', async (t) => {
+  const tool = { callId: 'export-42', name: 'export_report' };
+  const output = 'REPORT_CONTENT'.repeat(5000);
+  const f = await fixture(t, {
+    firstTurnEvents: [
+      { type: 'tool_started', ...tool },
+      { type: 'context_compacted' },
+      { type: 'context_compacted' },
+      { type: 'tool_completed', ...tool, output, failed: false },
+    ],
+  });
+  const id = f.main.conversationId;
+  await f.runTurn(id, 'Export the report once.');
+  const live = await f.runTurn(id, 'Check the totals.');
+  assert.doesNotMatch(live, /export_report|REPORT_CONTENT/);
+  const switched = await f.bundle.chat.selectRuntime(context, id, { profileId: 'second' });
+  assert.equal(switched.profileId, 'second');
+  const restored = await f.runTurn(id, 'Review the saved report.');
+  assert.equal(restored.match(/Call export_report/g)?.length, 1);
+  assert.equal(restored.match(/export_report returned/g)?.length, 1);
+  assert.match(restored, /export-42/);
+  assert.doesNotMatch(restored, /REPORT_CONTENT/);
+  const archive = await readFile(join(f.workspace, 'conversations', id + '.jsonl'), 'utf8');
+  const results = archive
+    .trim()
+    .split('\n')
+    .map(JSON.parse)
+    .flatMap((run) => run.messages.flatMap((message) => message.content))
+    .filter((part) => part.type === 'tool_result');
+  assert.deepEqual(results, [{ type: 'tool_result', ...tool, isError: false, content: output }]);
+  assert.doesNotMatch(await f.runTurn(id, 'Continue.'), /export_report|export-42/);
+  assert.equal(f.sentInstructions.length, 4);
+});
 
 test('accepted receipt arriving after compaction cannot restore the pre-compaction snapshots', async (t) => {
   const f = await fixture(t);
