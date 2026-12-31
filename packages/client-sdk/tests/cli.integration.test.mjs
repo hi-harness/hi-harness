@@ -170,3 +170,67 @@ test('recall preserves partial results and Chat reads only the run started by it
     },
   );
 });
+
+const pendingRun = {
+  runId: 'wanted',
+  status: 'running',
+  trigger: { kind: 'human', messageId: userMessage.id },
+};
+const pendingChat = { messages: [userMessage], runs: [pendingRun] };
+const sendArgs = [
+  'chat',
+  'send',
+  '--conversation',
+  'source',
+  '--request-id',
+  userMessage.clientMessageId,
+  '--text',
+  'Check the release',
+  '--wait-seconds',
+  '1',
+];
+const chatReceipt = {
+  conversationId: 'source',
+  requestId: userMessage.clientMessageId,
+  messageId: userMessage.id,
+};
+
+test('Chat returns the reply from the first refresh within a one-second wait', async (t) => {
+  const run = await serve(t, [
+    ['POST', sourcePath + '/messages', pendingChat],
+    [
+      'GET',
+      sourcePath,
+      {
+        runs: [{ ...pendingRun, status: 'succeeded' }],
+        messages: [userMessage, { role: 'assistant', runId: pendingRun.runId, text: 'Ready.' }],
+      },
+    ],
+    ['GET', sourcePath + '/runs/wanted', { status: 'succeeded', messages: [] }],
+  ]);
+  assert.deepEqual(await run(...sendArgs), {
+    ...chatReceipt,
+    status: 'succeeded',
+    runId: pendingRun.runId,
+    reply: 'Ready.',
+  });
+});
+
+test('Chat distinguishes a new input request from a run still pending at timeout', async (t) => {
+  for (const runId of ['wanted', 'other']) {
+    const run = await serve(t, [
+      ['POST', sourcePath + '/messages', pendingChat],
+      ['GET', sourcePath, { ...pendingChat, userInputRequests: [{ runId }] }],
+    ]);
+    await assert.rejects(run(...sendArgs), (error) => {
+      assert.equal(error.code, 1);
+      assert.deepEqual(
+        JSON.parse(error.stdout),
+        runId === 'wanted'
+          ? { ...chatReceipt, status: 'awaiting_input', runId }
+          : { ...chatReceipt, status: 'timed_out' },
+      );
+      return true;
+    });
+  }
+});

@@ -796,6 +796,10 @@ test('Headless standalone Runtime completes register -> enable -> pair -> list -
   assert.equal(enabled.listening, true);
   assert.ok(enabled.customEndpoints.includes('https://203.0.113.55:7443'));
 
+  await assert.rejects(
+    runCli(['device', 'disable', '--dry-run'], { env: accountEnv }),
+    /Usage: hh device disable/,
+  );
   const status = await runCli(['device', 'status'], { env: accountEnv });
   assert.equal(status.listening, true);
 
@@ -803,6 +807,11 @@ test('Headless standalone Runtime completes register -> enable -> pair -> list -
   const parsed = parsePairingUri(ticket.pairingUri);
   assert.equal(parsed.trustMode, 'pin');
   assert.equal(parsed.tlsFingerprintSha256, status.tlsFingerprintSha256);
+
+  await assert.rejects(
+    runCli(['device', 'clear-pairing', 'extra'], { env: accountEnv }),
+    /Usage: hh device clear-pairing/,
+  );
 
   // 4. Pair remote client over pinned HTTPS using the parsed URI.
   const certPem = await readFile(join(directory, 'auth', 'direct-access', 'tls-cert.pem'), 'utf8');
@@ -818,7 +827,20 @@ test('Headless standalone Runtime completes register -> enable -> pair -> list -
   });
   assert.equal(paired.status, 200);
 
-  // 5. List and revoke device via CLI.
+  // 5. Invalid commands must leave the paired device authorized.
+  for (const args of [[paired.json.device.deviceId, 'other'], ['--dry-run']]) {
+    await assert.rejects(
+      runCli(['device', 'revoke', ...args], { env: accountEnv }),
+      /Usage: hh device revoke <deviceId>/,
+    );
+  }
+  for (const command of ['list', 'status']) {
+    await assert.rejects(
+      runCli(['device', command, 'extra'], { env: accountEnv }),
+      new RegExp('Usage: hh device ' + command),
+    );
+  }
+
   const listed = await runCli(['device', 'list'], { env: accountEnv });
   assert.equal(listed.items.length, 1);
   assert.equal(listed.items[0].deviceId, paired.json.device.deviceId);
