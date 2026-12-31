@@ -147,6 +147,21 @@ test('only explicit package commands with a registry name and optional exact ver
     assert.equal(pluginInstallCommand(text), undefined);
 });
 
+test('npm preview resolves a bare name with scripts disabled and leaves no installation', async (t) => {
+  const url = await registry(t, ['1.0.0', version]);
+  const f = await runtime(t, (name, target) => installPluginPackage(name, target, url));
+  const chat = f.chat();
+  const preview = await chat.previewPluginPackage(spec, null);
+  assert.equal(preview.state, 'preview');
+  assert.equal(preview.version, version);
+  assert.equal(preview.pluginId, 'test-clock');
+  assert.equal(
+    (await chat.plugins()).items.some((item) => item.packageName === spec),
+    false,
+  );
+  assert.deepEqual(await readdir(join(f.root, 'plugins/npm')), []);
+});
+
 test('a real npm install enables a plugin in an initialized Runtime, persists it and keeps the existing tool catalog usable', async (t) => {
   const url = await registry(t);
   const installs = [];

@@ -68,6 +68,14 @@ When the package requests additional permissions, the dialog lists the exact pac
 
 When you edit settings or enable or disable an npm plugin or a local trial, the desktop targets the instance you selected. If another client replaces it, revokes a permission or restarts the Runtime, reopen the current plugin before trying again. A draft from the old instance cannot overwrite the replacement’s configuration.
 
+### Preview an npm release
+
+In **Settings → Plugins**, enter a package name or an exact version under **Install plugin**, then select **Preview**. A bare name selects the latest release for a new installation and the current version for an installed package. To inspect an available update, select **Preview** beside the update in the plugin row.
+
+The Runtime downloads the selected release with install scripts disabled. It reads the package and checks the entry files without importing the plugin, then removes the temporary copy. Compare versions, the declared author and Runtime API range, and any new, retained, previously revoked or removed permissions. Computed imports and dynamic manifests can make this list incomplete. A preview cannot establish that a publisher or package is trustworthy.
+
+Cancel to leave the installation untouched. Continuing uses the version shown even if a newer release has appeared. The Runtime still checks the package and requests any required approvals. If another client replaces the installation or changes its grants, open a fresh preview.
+
 ### Runtime compatibility
 
 `hhPlugin.runtimeApi` is an optional npm SemVer range. The current Runtime plugin API is `1.2.0`. Choose the range for the host APIs your plugin uses. The desktop release, npm SDK version and plugin's own version are independent. Packages that omit the field keep their existing behavior.

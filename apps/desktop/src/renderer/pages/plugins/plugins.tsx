@@ -19,6 +19,7 @@ import {
 import type { JsonValue, PluginCatalogEntry, PluginView } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { PluginDetailsDialog } from './plugin-details.js';
+import { PackagePreviewDetails } from './package-preview-details.js';
 import { LocalPluginTrial } from './local-plugin-trial.js';
 import type { usePluginUpdates } from './plugin-updates.js';
 
@@ -75,6 +76,10 @@ export function PluginsPanel({
   const installProgress =
     busy?.kind === 'install' ? <LoadingLabel>{t('plugins.installing')}</LoadingLabel> : undefined;
   const {
+    preview,
+    previewPackage,
+    applyPreview,
+    closePreview,
     installing,
     setInstalling,
     installSpec,
@@ -270,6 +275,20 @@ export function PluginsPanel({
               closeInstall();
             }
           }}
+          leadingAction={
+            <button
+              className="pill"
+              type="button"
+              disabled={disabled || !installSpec.trim()}
+              onClick={() => void previewPackage(installSpec.trim())}
+            >
+              {busy?.kind === 'preview' ? (
+                <LoadingLabel>{t('plugins.preview.loading')}</LoadingLabel>
+              ) : (
+                t('plugins.preview.show')
+              )}
+            </button>
+          }
           onSubmit={() => submitInstall(installSpec.trim())}
           submitLabel={installProgress ?? t('plugins.installSubmit')}
           busy={Boolean(busy)}
@@ -291,6 +310,27 @@ export function PluginsPanel({
           </label>
           <p className="plugin-note">{t('plugins.trustedCode')}</p>
           {errorToast}
+        </SettingsFormDialog>
+      )}
+      {preview && (
+        <SettingsFormDialog
+          className="plugin-details-dialog"
+          title={t('plugins.preview.title')}
+          description={t('plugins.preview.description')}
+          onClose={closePreview}
+          onSubmit={async () => {
+            await applyPreview(preview);
+          }}
+          submitLabel={t(
+            preview.target.action === 'install'
+              ? 'plugins.preview.install'
+              : 'plugins.preview.update',
+            { version: preview.result.version },
+          )}
+          submitDisabled={disabled}
+        >
+          <PackagePreviewDetails data={preview.result} />
+          <p className="plugin-note">{t('plugins.trustedCode')}</p>
         </SettingsFormDialog>
       )}
       {review && (
@@ -529,6 +569,32 @@ export function PluginsPanel({
                         {t('plugins.stopTrial')}
                       </button>
                     )}
+                    {hint &&
+                      hint.status === 'available' &&
+                      hint.latestVersion &&
+                      installationId && (
+                        <button
+                          type="button"
+                          className="settings-row-action"
+                          disabled={disabled}
+                          aria-label={t('plugins.preview.release', {
+                            name,
+                            version: hint.latestVersion,
+                          })}
+                          onClick={() =>
+                            void previewPackage(
+                              hint.name + '@' + hint.latestVersion,
+                              installationId,
+                            )
+                          }
+                        >
+                          {busy?.kind === 'preview' && busy.installationId === installationId ? (
+                            <LoadingLabel>{t('plugins.preview.loading')}</LoadingLabel>
+                          ) : (
+                            t('plugins.preview.show')
+                          )}
+                        </button>
+                      )}
                     {removable && packageName && installationId && (
                       <button
                         type="button"

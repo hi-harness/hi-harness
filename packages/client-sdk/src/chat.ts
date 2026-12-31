@@ -784,6 +784,12 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
           ...(allow && { allow }),
         },
       ),
+    previewPluginPackage: (spec: string, installationId: string | null) =>
+      request<import('@hi-harness/contracts').PluginPackagePreview | PluginInstallFailure>(
+        '/v1/plugins/install',
+        'POST',
+        { preview: spec, installationId },
+      ),
     inspectPluginTrial: (trial: PluginTrialInput) =>
       request<PluginTrialReview>('/v1/plugins/install', 'POST', { trial, inspect: true }),
     startPluginTrial: (trial: PluginTrialInput) =>

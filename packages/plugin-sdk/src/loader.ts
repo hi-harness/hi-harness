@@ -801,7 +801,7 @@ export function inspectServerManifest(
 }
 
 // Display the author's name only. npm author strings may contain contact details.
-function packageInfo(raw: Record<string, unknown>) {
+export function packageInfo(raw: Record<string, unknown>) {
   const author = raw.author;
   const name =
     typeof author === 'string'

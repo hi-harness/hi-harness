@@ -343,6 +343,11 @@ export interface PluginHost {
   outputs(context: RequestContext): Promise<OutputChannel[]>;
   tools: ToolService;
   catalog(context?: RequestContext): readonly import('./registry.js').PluginCatalogEntry[];
+  previewPackage(
+    context: RequestContext,
+    spec: string,
+    installationId: string | null,
+  ): Promise<import('@hi-harness/contracts').PluginPackagePreview>;
   install(
     context: RequestContext,
     spec: string,

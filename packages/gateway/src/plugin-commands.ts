@@ -83,6 +83,17 @@ export async function dispatchPluginCommand(
     const trial = parsePluginTrialInput(input.trial);
     return input.inspect ? inspectPluginTrial(trial) : host.startTrial(context, trial);
   }
+  if ('preview' in input) {
+    const parsed = pluginCommandSchemas.preview.safeParse(input);
+    if (!parsed.success) throw invalid();
+    try {
+      return await host.previewPackage(context, parsed.data.preview, parsed.data.installationId);
+    } catch (error) {
+      if (error instanceof PluginInstallError)
+        return { state: 'failed', ...error.failure } satisfies PluginInstallFailure;
+      throw error;
+    }
+  }
   const command = pluginCommandSchemas.install.safeParse(input).data;
   if (!command || (command.rollback && command.installationId === null)) throw invalid();
   const { spec, allow, installationId } = command;

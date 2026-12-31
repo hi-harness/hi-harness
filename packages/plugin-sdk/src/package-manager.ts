@@ -13,7 +13,7 @@ import {
   type JsonValue,
   type RequestContext,
 } from '@hi-harness/contracts';
-import { removeDirectory } from '@hi-harness/fs';
+import { readPackageAsset, removeDirectory } from '@hi-harness/fs';
 import { prepareExtension, type ExtensionSource } from './loader.js';
 import type { PluginHost } from './api.js';
 import type { PluginHostDependencies } from './ports.js';
@@ -49,7 +49,7 @@ export function createPackageManager(
     | 'onError'
     | 'validateActivation'
   >,
-): Pick<PluginHost, 'install' | 'rollback' | 'update' | 'uninstall'> {
+): Pick<PluginHost, 'install' | 'previewPackage' | 'rollback' | 'update' | 'uninstall'> {
   const { mutate, entriesFor, available, reserved, activate, dispose, newInstance, save } =
     lifecycle;
   async function removeSettings(
@@ -106,6 +106,20 @@ export function createPackageManager(
       });
     });
   }
+  async function downloadPackage(
+    packages: NonNullable<PluginHostDependencies['packages']>,
+    spec: string,
+    target: string,
+  ) {
+    try {
+      await packages.install(spec, target);
+    } catch (error) {
+      if (error instanceof ApplicationError) throw error;
+      throw new PluginInstallError('unavailable', 'Could not install npm package', {
+        error: 'download_failed',
+      });
+    }
+  }
   async function deployPackage(
     context: RequestContext,
     packages: NonNullable<PluginHostDependencies['packages']>,
@@ -120,14 +134,7 @@ export function createPackageManager(
     const directory = randomUUID();
     const target = resolve(packages.root, directory);
     try {
-      try {
-        await packages.install(version ? name + '@' + version : name, target);
-      } catch (error) {
-        if (error instanceof ApplicationError) throw error;
-        throw new PluginInstallError('unavailable', 'Could not install npm package', {
-          error: 'download_failed',
-        });
-      }
+      await downloadPackage(packages, version ? name + '@' + version : name, target);
       available();
       if (command.action === 'update') command.assertCurrent();
       const prepared = await prepareExtension(
@@ -290,6 +297,78 @@ export function createPackageManager(
   }
 
   return {
+    async previewPackage(context, spec, installationId) {
+      const request = pluginPackageSpec(spec);
+      if (!request)
+        throw new ApplicationError(
+          'invalid_request',
+          'Expected an npm package name and optional exact version',
+        );
+      const packages = deps.packages;
+      if (!packages)
+        throw new ApplicationError('not_implemented', 'Package management unavailable');
+      await lifecycle.initialize(context);
+      // Share the assistant's staging queue without locking live instances during download.
+      return lifecycle.stageUpdate(context, async () => {
+        const current = () =>
+          [...entriesFor(context).values()].find(
+            (item) => item.settings.source?.name === request.name,
+          );
+        available();
+        const selected = current();
+        checkInstallation(selected, installationId);
+        // Match install: a bare name reuses an existing version.
+        const version = request.version ?? selected?.settings.source?.version;
+        const target = resolve(packages.root, randomUUID());
+        try {
+          await downloadPackage(
+            packages,
+            version ? request.name + '@' + version : request.name,
+            target,
+          );
+          const root = resolve(target, 'node_modules', request.name);
+          const { validatePluginFiles } = await import('./validate.js');
+          const result = await validatePluginFiles((path) => readPackageAsset(root, path), {
+            directory: false,
+            preview: true,
+          }).catch((error) => {
+            if (error instanceof PluginRuntimeCompatibilityError) throw error;
+            throw new PluginInstallError('invalid_request', 'Could not validate plugin package', {
+              error: 'invalid_package',
+            });
+          });
+          if (result.name !== request.name || (version && version !== result.version))
+            throw new PluginInstallError('invalid_request', 'Unexpected plugin release', {
+              error: 'invalid_package',
+            });
+          available();
+          const entry = current();
+          checkInstallation(entry, installationId);
+          const old = entry?.settings.source;
+          return {
+            state: 'preview' as const,
+            name: result.name,
+            version: result.version,
+            kind: result.kind,
+            permissions: result.permissions,
+            checkedFiles: result.checkedFiles,
+            runtimeChecks: result.warnings.length > 0,
+            ...(result.pluginId && { pluginId: result.pluginId }),
+            ...(result.author && { author: result.author }),
+            ...(result.runtimeApi && { runtimeApi: result.runtimeApi }),
+            ...(old && {
+              installed: {
+                version: old.version,
+                permissions: packagePermissions(old),
+                revoked: entry?.settings.revoked ?? [],
+              },
+            }),
+          };
+        } finally {
+          await removeDirectory(target);
+        }
+      });
+    },
     update: createPackageUpdates(lifecycle, deps, deployPackage),
     async rollback(context, name, version, allow, installationId) {
       const packages = deps.packages;

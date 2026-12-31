@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pluginPackageSpec } from '@hi-harness/contracts';
 import { runtime, token, other } from '../support/npm-runtime.mjs';
@@ -62,6 +62,98 @@ async function fixtures(t) {
   );
   return { service, registry, chat: service.chat() };
 }
+
+test('preview statically checks an exact release and removes staging without loading the entry or installing', async (t) => {
+  const targets = [];
+  const service = await runtime(t, async (spec, target) => {
+    targets.push(target);
+    const version = pluginPackageSpec(spec).version;
+    const folder = join(target, 'node_modules', name);
+    await mkdir(folder, { recursive: true });
+    if (version === '4.0.0') throw new Error('private registry diagnostic');
+    const files = plugin(version === '3.0.0' ? '1.0.0' : version);
+    if (version === '5.0.0') files['index.mjs'] = 'export default createPlugin();';
+    if (version === '6.0.0')
+      files['package.json'] = files['package.json'].replace('^1.0.0', '^99.0.0');
+    files['index.mjs'] = 'throw Error("preview must not execute code");\n' + files['index.mjs'];
+    for (const [filename, data] of Object.entries(files))
+      await writeFile(join(folder, filename), data);
+  });
+  const chat = service.chat();
+  await assert.rejects(service.chat(other).previewPluginPackage(name, null), { status: 403 });
+  await assert.rejects(
+    service.gateway().request('POST', '/v1/plugins/install', {
+      preview: name,
+      installationId: null,
+      allow: ['secrets:manage'],
+    }),
+    { status: 400 },
+  );
+  assert.equal(targets.length, 0);
+  await assert.rejects(chat.previewPluginPackage(name + '@latest', null), { status: 400 });
+  const preview = await chat.previewPluginPackage(name + '@1.0.0', null);
+  assert.deepEqual(preview, {
+    state: 'preview',
+    name,
+    version: '1.0.0',
+    kind: 'extension',
+    author: 'Fixture Author',
+    runtimeApi: '^1.0.0',
+    pluginId: id,
+    checkedFiles: 2,
+    runtimeChecks: false,
+    permissions: ['secrets:manage', ...basic],
+  });
+  assert.deepEqual(await chat.previewPluginPackage(name + '@3.0.0', null), {
+    state: 'failed',
+    error: 'invalid_package',
+  });
+  assert.deepEqual(await chat.previewPluginPackage(name + '@4.0.0', null), {
+    state: 'failed',
+    error: 'download_failed',
+  });
+  assert.equal(await view(chat), undefined);
+  const dynamic = await chat.previewPluginPackage(name + '@5.0.0', null);
+  assert.equal(dynamic.state, 'preview');
+  assert.equal(dynamic.runtimeChecks, true);
+  assert.equal(dynamic.pluginId, undefined);
+  assert.deepEqual(dynamic.permissions, ['hooks:listen', 'storage:intercept:demo']);
+  const incompatible = await chat.previewPluginPackage(name + '@6.0.0', null);
+  assert.equal(incompatible.error, 'incompatible_runtime');
+  assert.equal(incompatible.requiredRuntimeApi, '^99.0.0');
+  assert.equal(targets.length, 5);
+  for (const dir of targets) await assert.rejects(stat(dir), { code: 'ENOENT' });
+});
+
+test('preview compares a selected installation and a pinned update still requests newly required permissions', async (t) => {
+  const { chat, registry } = await fixtures(t);
+  await chat.installPlugin(name, ['secrets:manage']);
+  const before = await view(chat);
+  const { installationId } = before;
+  await assert.rejects(chat.previewPluginPackage(name + '@2.0.0', null), { status: 409 });
+  const same = await chat.previewPluginPackage(name, installationId);
+  assert.equal(same.version, '1.0.0');
+  const next = await chat.previewPluginPackage(name + '@2.0.0', installationId);
+  assert.deepEqual(next.installed, {
+    version: '1.0.0',
+    permissions: ['secrets:manage', ...basic],
+    revoked: [],
+  });
+  assert.deepEqual(next.permissions, ['hooks:listen', 'storage:intercept:demo', ...basic]);
+  assert.deepEqual(await view(chat), before);
+  registry.latest = '3.0.0';
+  const [review] = await chat.updatePlugins({ name, installationId, version: next.version });
+  assert.equal(review.error, 'approval_required');
+  assert.deepEqual(review.requiredPermissions, ['hooks:listen', 'storage:intercept:demo']);
+  assert.deepEqual(registry.calls, [name, name + '@1.0.0', name + '@2.0.0', name + '@2.0.0']);
+  assert.equal((await view(chat)).manifest.version, '1.0.0');
+  const revoked = await chat.revokePluginPermissions(id, ['secrets:manage'], installationId);
+  assert.deepEqual(
+    (await chat.previewPluginPackage(name + '@1.0.0', revoked.installationId)).installed.revoked,
+    ['secrets:manage'],
+  );
+  await assert.rejects(chat.previewPluginPackage(name + '@2.0.0', installationId), { status: 409 });
+});
 
 test('details and rollback use only successful assistant-local releases, require lost grants and preserve disabled state', async (t) => {
   const { service, registry, chat } = await fixtures(t);

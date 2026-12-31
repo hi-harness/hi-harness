@@ -161,6 +161,18 @@ export interface PluginTrialReview {
   pluginId?: string;
 }
 
+export interface PluginPackagePreview extends PluginTrialReview {
+  state: 'preview';
+  author?: string;
+  checkedFiles: number;
+  runtimeChecks: boolean;
+  installed?: {
+    version: string;
+    permissions: readonly string[];
+    revoked: readonly string[];
+  };
+}
+
 export interface PluginView {
   /** Opaque confirmation target for a managed instance in the current Runtime. */
   installationId?: string;
@@ -357,6 +369,7 @@ export const pluginCommandSchemas = {
     installationId: installationId.optional(),
   }),
   toggle: z.strictObject({ installationId: installationId.optional() }),
+  preview: z.strictObject({ preview: z.string(), installationId: installationId.nullable() }),
   install: z.strictObject({
     spec: z.string(),
     allow: pluginGrantsSchema.optional(),
@@ -415,7 +428,7 @@ export interface PluginUpdateOptions {
   allow?: string[];
   name?: string;
   checkOnly?: boolean;
-  /** Apply a named grant only to the version the user reviewed. */
+  /** Pin a named update to the version reviewed for this installation or permission grant. */
   version?: string;
 }
 

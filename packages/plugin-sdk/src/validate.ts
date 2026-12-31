@@ -2,7 +2,12 @@ import { isBuiltin } from 'node:module';
 import { matchesGlob, posix, resolve } from 'node:path';
 import { readNpmArchive, readPackageAsset } from '@hi-harness/fs';
 import { checkAuthorDependencies, dependencyName } from './author-boundary.js';
-import { checkPermissions, inspectPluginPackage, inspectServerManifest } from './loader.js';
+import {
+  checkPermissions,
+  inspectPluginPackage,
+  inspectServerManifest,
+  packageInfo,
+} from './loader.js';
 import { pluginRuntimeApiVersion } from './runtime-compatibility.js';
 import { parseModule, staticManifest } from './static-entry.js';
 
@@ -107,7 +112,7 @@ export async function validatePluginPackage(input: string) {
 /** The desktop shares the offline CLI checks and executes only self-contained, reviewed files. */
 export async function validatePluginFiles(
   load: ReadSource,
-  options: { directory: boolean; trial?: boolean },
+  options: { directory: boolean; trial?: boolean; preview?: boolean },
 ) {
   const checked = new Set<string>();
   const warnings = new Set<string>();
@@ -155,7 +160,7 @@ export async function validatePluginFiles(
     } else {
       const manifest = inspectServerManifest(value, kind, version);
       checkPermissions({ manifest: { ...manifest, ...(ui && { ui }) }, ...policy });
-      if (options.trial)
+      if (options.trial || options.preview)
         for (const capability of manifest.capabilities ?? [])
           if (capability !== 'storage:intercept' && !permissions.includes(capability))
             permissions.push(capability);
@@ -166,6 +171,7 @@ export async function validatePluginFiles(
     for (const file of checked) if (file !== 'package.json') checkFiles(raw.files, file);
   }
   return {
+    ...(options.preview && packageInfo(raw)),
     valid: true,
     name,
     version,

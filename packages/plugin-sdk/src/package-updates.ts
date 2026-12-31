@@ -86,11 +86,11 @@ export function createPackageUpdates(
       throw new ApplicationError('invalid_request', 'Expected an installed npm package name');
     if (
       version !== undefined &&
-      (!allow || pluginPackageSpec(name + '@' + version)?.version !== version)
+      ((!allow && !installationId) || pluginPackageSpec(name + '@' + version)?.version !== version)
     )
       throw new ApplicationError(
         'invalid_request',
-        'Expected an exact version for a named permission grant',
+        'Expected an exact version for a reviewed installation or permission grant',
       );
     await initialize(context);
     available();

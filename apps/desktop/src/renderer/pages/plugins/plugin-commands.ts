@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { pluginPackageSpec } from '@hi-harness/contracts/plugin';
-import type { PluginInstallFailure, PluginUpdateResult, PluginView } from '@hi-harness/contracts';
+import type {
+  PluginInstallFailure,
+  PluginUpdateResult,
+  PluginView,
+  PluginPackagePreview,
+} from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { t } from '../../i18n/locale.js';
 
@@ -43,6 +48,11 @@ type InstallTarget =
   | { action: 'install'; installationId: string | null }
   | { action: 'rollback'; installationId: string };
 
+type PreviewTarget =
+  | { action: 'install'; installationId: string | null }
+  | { action: 'update'; installationId: string };
+type PackagePreview = { result: PluginPackagePreview; target: PreviewTarget };
+
 type PermissionReview = {
   name: string;
   version: string;
@@ -54,6 +64,7 @@ type PermissionReview = {
 );
 
 export type PackageAction =
+  | { kind: 'preview'; installationId: string | null }
   | { kind: 'install' | 'rollback' }
   | { kind: 'update'; installationId: string }
   | { kind: 'reapprove'; id: string };
@@ -66,10 +77,54 @@ export function usePackageCommands(
 ) {
   const [installing, setInstalling] = useState(false);
   const [installSpec, setInstallSpec] = useState('');
+  const [preview, setPreview] = useState<PackagePreview>();
   const [review, setReview] = useState<PermissionReview>();
   function closeInstall() {
     setInstalling(false);
     setInstallSpec('');
+  }
+  function previewPackage(spec: string, updateId?: string) {
+    const pkg = pluginPackageSpec(spec);
+    if (!pkg) {
+      setError({ message: t('plugins.installInvalidSpec') });
+      return;
+    }
+    const target: PreviewTarget = updateId
+      ? { action: 'update', installationId: updateId }
+      : {
+          action: 'install',
+          installationId:
+            instances.find((v) => v.removable && v.packageName === pkg.name)?.installationId ??
+            null,
+        };
+    return action({ kind: 'preview', installationId: target.installationId }, async () => {
+      try {
+        const result = await client.previewPluginPackage(spec, target.installationId);
+        if (result.state === 'failed') setError({ message: packageError(pkg.name, result) });
+        else {
+          setInstalling(false);
+          setPreview({ result, target });
+        }
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          (error.message === 'conflict' || error.message === 'forbidden')
+        )
+          throw error;
+        setError({ message: t('plugins.preview.failed') });
+      }
+      return 'unchanged';
+    });
+  }
+  function applyPreview({ result, target }: PackagePreview) {
+    setPreview(undefined);
+    if (target.action === 'update')
+      return updatePlugin(result.name, target.installationId, result.version);
+    return submitInstall(result.name + '@' + result.version, undefined, target);
+  }
+  function closePreview() {
+    if (preview?.target.action === 'install') setInstalling(true);
+    setPreview(undefined);
   }
   async function submitInstall(spec: string, allow?: string[], target?: InstallTarget) {
     const pkg = pluginPackageSpec(spec);
@@ -167,6 +222,10 @@ export function usePackageCommands(
     });
   }
   return {
+    preview,
+    previewPackage,
+    applyPreview,
+    closePreview,
     installing,
     setInstalling,
     installSpec,
