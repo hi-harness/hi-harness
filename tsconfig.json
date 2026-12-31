@@ -77,6 +77,9 @@
       "path": "./packages/jev-client"
     },
     {
+      "path": "./packages/mcp-client"
+    },
+    {
       "path": "./packages/notifications"
     },
     {
@@ -119,7 +122,13 @@
       "path": "./plugins/channels/webhook"
     },
     {
+      "path": "./plugins/channels/mcp"
+    },
+    {
       "path": "./plugins/channels/feishu"
+    },
+    {
+      "path": "./plugins/channels/feishu-project"
     },
     {
       "path": "./plugins/channels/macos-notifications"

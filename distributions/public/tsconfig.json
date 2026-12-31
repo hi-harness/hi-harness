@@ -30,6 +30,12 @@
       "path": "../../plugins/channels/feishu"
     },
     {
+      "path": "../../plugins/channels/feishu-project"
+    },
+    {
+      "path": "../../plugins/channels/mcp"
+    },
+    {
       "path": "../../plugins/channels/dingtalk"
     },
     {
