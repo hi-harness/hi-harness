@@ -10,7 +10,7 @@
 
 成功登录或恢复已验证的桌面账号会话后，通知 Runtime Service 后台预热当前 PA 的技能目录。登录、会话响应和鉴权不等待预热。
 
-`POST /v1/conversations/:id/artifacts` 在账号与 PA 鉴权后委托 Conversations 批量保存产物，返回 HTTP 200 和按顺序回填 id 的数组。沿用 JSON 128 KiB 上限、错误格式及请求排空；不接受原生工具专用凭据。字段和追加语义见[会话产物上报](../../docs/api/conversation-artifacts.md)。
+`POST /v1/conversations/:id/artifacts` 在账号与 PA 鉴权后委托 Conversations 批量保存产物，返回 HTTP 200 和按顺序回填 id 的数组。沿用 JSON 128 KiB 上限、错误格式及请求排空；不接受原生工具专用凭据。请求与返回字段见[会话产物上报契约](../contracts/src/conversation-artifact.ts)。
 
 `GET /v1/pets?petApiVersion=1` 和按版本/digest 定位的 Pet 素材接口使用普通账号鉴权，拒绝 Runtime extension 凭据；Pet 端口由 Runtime 合并发行目录与账号导入目录后注入。资源响应为 `no-store` / `nosniff`，不暴露模块或文件系统路径。
 
@@ -48,11 +48,11 @@ WS 默认保留完整事件模式。桌面原生桥和开发代理在 auth 中�
 
 Controller 与功能中间件统一沿用入口生成的 requestId/traceId，响应 X-Request-Id 可关联业务上下文和访问日志。功能路由有独立模板表，保留外部 `/v1/chat` 前缀；新增功能路由须同步模板与日志验收。已识别接口的认证失败、参数错误和对象不存在仍使用该模板，未知路径使用 unmatched。
 
-AccountController 提供本机注册、登录、退出与登录状态；注册使用 username 字段传递邮箱，可附带 displayName 和 agentName，先校验，再为新账号保存昵称及首个 PA 名称，随后启动会话恢复；POST /v1/auth/profile 修改当前账号的显示昵称，POST /v1/auth/password 验证旧密码并返回轮换后的登录凭据。两者均经过账号认证，正文不能指定目标账号；创建 Agent 时确保唯一主聊。POST /v1/agents/:agentId/name 通过 Identity 校验账号归属并持久改名，不改变已有会话绑定。认证入口使用 Identity 的持久会话，正文不能指定归属。见 [桌面账号与 PA](../../docs/api/desktop-accounts.md)。
+AccountController 提供本机注册、登录、退出与登录状态；注册使用 username 字段传递邮箱，可附带 displayName 和 agentName，先校验，再为新账号保存昵称及首个 PA 名称，随后启动会话恢复；POST /v1/auth/profile 修改当前账号的显示昵称，POST /v1/auth/password 验证旧密码并返回轮换后的登录凭据。两者均经过账号认证，正文不能指定目标账号；创建 Agent 时确保唯一主聊。POST /v1/agents/:agentId/name 通过 Identity 校验账号归属并持久改名，不改变已有会话绑定。认证入口使用 Identity 的持久会话，正文不能指定归属。见 [桌面账号与 PA](../identity/README.md)。
 
-[HTTP/WS 协议](../../docs/api/gateway-conversations-mvp.md) · [插件](../../docs/api/plugins-mvp.md) · [身份与日志](../../docs/api/logging-and-isolation.md)。云端登录、远程配对、TLS、跨机器服务尚未实现。
+[HTTP/WS 协议](../../docs/zh/reference/sdk.md#网关与客户端-sdk) · [插件](../../docs/zh/developers/plugin.md) · [HTTP 请求身份与日志](src/http.ts)。云端登录、远程配对、TLS、跨机器服务尚未实现。
 
-插件 UI 发现 `/v1/plugins/ui` 和版本化资源路由沿普通账号认证，独立于管理授权；仅当前 Agent 已启用项可下发资源，清单路径白名单、SHA-256 与 activationId 共同控制有效资源。协议见 [插件装载与 UI](../../docs/api/plugin-loading-ui.md)。
+插件 UI 发现 `/v1/plugins/ui` 和版本化资源路由沿普通账号认证，独立于管理授权；仅当前 Agent 已启用项可下发资源，清单路径白名单、SHA-256 与 activationId 共同控制有效资源。协议见 [桌面 UI 入口与资源声明](../../docs/zh/developers/plugin.md#添加桌面设置页)。
 
 POST /v1/goals/:goalId/edit 接受 title、description、完整 rules 数组和 expectedRevision，一次保存进行中或已暂停的目标，空数组清空规则。冲突或目标已结束返回 409。保存成功后若 notificationUnconfirmed 非空，保留新版本并提示对应会话尚未确认收到变更。
 
@@ -76,7 +76,7 @@ GET /v1/notifications 在账号与 PA 认证后，通过 Notifications 包从已
 
 页面模型管理：GET/POST /v1/model-configurations、POST /v1/model-configurations/:id/delete（expectedRevision）、GET /v1/model-providers、GET /v1/model-providers/:id/models。配置归当前账号/PA/主体；客户端不能提交账号鉴权 Header。保存/删除使用 revision 防止覆盖并发修改，原生插件凭据不能访问这些页面接口。
 
-Pet 目录支持账号级导入。POST /v1/pets/archive/inspect、/archive/import 接收最大 20 MiB 的 ZIP，/:id/delete 根据摘要删除，/archive/:id/export 返回 ZIP 字节。详见[二进制 ZIP 和预览传输](../../docs/development/pet-plugins.md#用户导入更新与导出)。
+Pet 目录支持账号级导入。POST /v1/pets/archive/inspect、/archive/import 接收最大 20 MiB 的 ZIP，/:id/delete 根据摘要删除，/archive/:id/export 返回 ZIP 字节。详见[Pet ZIP 导入与导出测试](../../tests/plugins/pet-package-lifecycle.integration.test.mjs)。
 
 会话引用使用 `GET /v1/chat/references`、`POST /v1/chat/references/list` 和 `/prepare`，共用账号及 Agent 认证。prepare 只接受来源 ID 和会话 ID/URL 二选一，拒绝客户端覆盖身份。材料随人工消息 text 进入队列，displayText 仅控制气泡展示；重复投递同时核对两者。
 
@@ -102,11 +102,11 @@ POST /v1/goals/:goalId/rules 新增时传 append: true、text、expectedRevision
 
 判断设置使用 GET/POST /v1/decision-settings、GET /v1/decision-settings/providers 和 POST /v1/decision-settings/test，按当前认证账号/PA/主体隔离。test 只发送合成样例，不保存设置或创建事件；凭据不返回客户端。
 
-GET /v1/chat/sidechats 与 POST /v1/chat/sidechats 使用既有账号/Agent 认证，写入通过 SidechatCommandSchema 校验。旧 codex-workspace、history-sessions/list 和 history-sessions/open 路由已移除；history-sessions/create 保留 hi harness 草稿创建。见 [旁聊 API](../../docs/api/sidechats.md)。
+GET /v1/chat/sidechats 与 POST /v1/chat/sidechats 使用既有账号/Agent 认证，写入通过 SidechatCommandSchema 校验。旧 codex-workspace、history-sessions/list 和 history-sessions/open 路由已移除；history-sessions/create 保留 hi harness 草稿创建。见 [旁聊 API](../contracts/src/sidechats.ts)。
 
-本地资源 Memory 使用 POST /v1/memories、POST /v1/memories/recall、GET /v1/memories/:id、POST /v1/memories/:id/delete 和 GET /v1/memory-store/status。仅在装配 memoryStore 时提供，共用账号/Agent 鉴权，不接受原生插件专用凭据。写入返回 202，删除返回墓碑版本；上限 128 KiB，错误返回安全的 code/message/requestId。现有 AGENT.md/USER.md 路由保持独立。见 [Memory Store](../../docs/api/memory-store.md)。
+本地资源 Memory 使用 POST /v1/memories、POST /v1/memories/recall、GET /v1/memories/:id、POST /v1/memories/:id/delete 和 GET /v1/memory-store/status。仅在装配 memoryStore 时提供，共用账号/Agent 鉴权，不接受原生插件专用凭据。写入返回 202，删除返回墓碑版本；上限 128 KiB，错误返回安全的 code/message/requestId。现有 AGENT.md/USER.md 路由保持独立。见 [Memory Store](../contracts/src/memory.ts)。
 
-本地 Memory 增加只读 POST /v1/memories/list、/graph，以及 GET /v1/memories/:memoryId/conflicts，全部复用产品认证和 Agent 归属。详见 [Memory 接入指南](../../docs/api/memory-store-integration.md)。
+本地 Memory 增加只读 POST /v1/memories/list、/graph，以及 GET /v1/memories/:memoryId/conflicts，全部复用产品认证和 Agent 归属。详见 [Memory 客户端接口](../client-sdk/src/memory.ts)。
 
 `POST /v1/memory-store/maintenance` 发起一次 Memory 图谱整理并返回 202；`GET /v1/memory-store/maintenance` 返回最近一次的状态，`trigger` 区分手动请求和新事实入库后的每日自动整理。
 `GET /v1/me/workspace` 按已认证的当前 Agent 返回其定义中的绝对 workspace，供本机原生附件桥保存及读取文件；不接受客户端指定目录或作用域。未配置 Agent 定义服务时明确不可用，不影响原有 `/v1/me` 身份接口。
@@ -133,7 +133,7 @@ POST /v1/tasks/:taskId/confirm 为认证用户的确认入口，接受 confirmat
 
 POST /v1/pets/resolve 接受 PetReleaseReference（petId、releaseId UUID），仅账号认证可用；调用发行注入的 resolvePetArchive，复用 Pet 预检并核对包内 ID/版本，返回原始 ZIP 字节，不安装。未装配返回 not_implemented。
 
-统一输出使用 /v1/outputs 下的渠道、设置、结果、领取和回执接口，复用账号 / Agent 鉴权。/v1/notifications 合入输出账本，新消息以账本决定可展示渠道。完整契约见 [统一输出](../../docs/architecture/runtime/output.md)。
+统一输出使用 /v1/outputs 下的渠道、设置、结果、领取和回执接口，复用账号 / Agent 鉴权。/v1/notifications 合入输出账本，新消息以账本决定可展示渠道。完整契约见 [统一输出](../contracts/src/output.ts)。
 
 桌面 Goal / Task 的读写可由 desktopGoals 独立装配；GET /v1/goals-tasks/version 返回已认证主体的两个不透明集合版本。列表使用自己的 version 与 nextCursor。旧工具宿主可沿用原端口。
 

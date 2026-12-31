@@ -54,7 +54,7 @@ invoke 校验入参并补默认值（goals_list 默认只列 active，limit 默�
 
 Runtime Host 仅适配 ToolService 的 list / invoke；参数校验、默认值、返回结构与 Goal owner / tenant / workspace 授权在本包统一执行。对无权访问的目标及其 Task / Progress 返回 not_found。
 
-[完整工具设计](../../docs/architecture/goals/tools.md)。
+[Goal 与 Task 工具定义](src/goal-definitions.ts)。
 
 `skill` 工具读取技能说明：name 接受 HH/本机个人技能名称，或原生执行器目录给出的 SKILL.md 绝对路径；path 仍是该技能目录内的相对路径。插件或自定义位置无需复制到 hi harness 即可读取，不改变安装和启停范围；文件读取不表示脚本已经执行或数据源已授权。发现与读取边界见 [Skills](../skills/README.md)。
 
@@ -88,7 +88,7 @@ request_output 可在同一 Run 中调用多次，每条需有独立价值并遵
 
 ## 会话产物
 
-`createArtifactToolService({present})` 提供 `present_artifacts`，Schema 由 Zod 统一生成。模型只传 ref/type/title/description，宿主按当前托管 ToolOrigin 绑定会话、Run 和文件预览根目录；未托管调用拒绝。未知副作用异常交给 Runtime 处理，不作为可重试业务失败。协议见 [会话产物](../../docs/api/conversation-artifacts.md)。
+`createArtifactToolService({present})` 提供 `present_artifacts`，Schema 由 Zod 统一生成。模型只传 ref/type/title/description，宿主按当前托管 ToolOrigin 绑定会话、Run 和文件预览根目录；未托管调用拒绝。未知副作用异常交给 Runtime 处理，不作为可重试业务失败。协议见 [会话产物契约](../contracts/src/conversation-artifact.ts)。
 
 goals_create 的说明允许从自然持续托付形成有限职责并创建，已有明确对象不另设创建确认；探索点子或一次性查询不自动创建目标。description 保存路由所需的职责范围，rules 区分用户约束与 Agent 当前工作判断。创建不启动执行，Main 使用 goals_advance 交接当前可推进工作。此次仅更新工具说明，与 hh-goal/产品 Prompt 对齐，不改变字段、状态、授权校验或持久化契约。
 

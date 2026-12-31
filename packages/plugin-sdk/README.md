@@ -31,7 +31,7 @@ Worker 的周期和后台状态通过 `reportSyncStatus(status, kind)` 进入 Ho
 
 采集组 `sourceIds` 映射展示来源，一个来源只能归属一组。插件按可选组键 loadCheckpoint/saveCheckpoint，来源状态布局和旧检查点迁移归插件。状态仅含阶段、时间、计数和安全错误，不得携带消息正文或凭据。分组不改变事件发布和交付契约。
 
-声明式 Pet 通过 `InstalledPlugins.pets(registry)` 暴露只读目录及素材接口；不加载模块或加入 Agent extensions。加载时校验定义、图片、文件哈希和内容 digest，默认 Pet 不可缺失或禁用；可选坏包单独显示不可用。协议及注册步骤见 [Pet 插件指南](../../docs/development/pet-plugins.md)。
+声明式 Pet 通过 `InstalledPlugins.pets(registry)` 暴露只读目录及素材接口；不加载模块或加入 Agent extensions。加载时校验定义、图片、文件哈希和内容 digest，默认 Pet 不可缺失或禁用；可选坏包单独显示不可用。参见 [公版 Pet 注册说明](../../distributions/public/README.md)。
 
 共同工厂为 `PluginDefinition<T, C>.create(context)`，`PluginRegistry` 管理注册元数据和 hh.json 静态策略；分别保留以下宿主，不把不同运行环境强行套入同一个生命周期。
 
@@ -64,11 +64,11 @@ DecisionProvider 的第三个参数 `recordRequest` 接收请求正文原文。H
 
 原生选择题协议使用 `boundedDecisionRequest` 依据各自的请求正文控制总长和单题长度，只裁剪共享输入。
 
-DecisionProviderPlugin.desktop 提供可序列化的显示名、说明、认证方式、默认模型及输入约束；不包含配置回调或凭据。桌面只读取发行安装清单描述，保存由选中插件 parseConfig 验证。ChannelPluginFactory.desktop 承担本插件的安装配置打包和迁移；具体字段见 [装载协议](../../docs/api/plugin-loading-ui.md)。
+DecisionProviderPlugin.desktop 提供可序列化的显示名、说明、认证方式、默认模型及输入约束；不包含配置回调或凭据。桌面只读取发行安装清单描述，保存由选中插件 parseConfig 验证。ChannelPluginFactory.desktop 承担本插件的安装配置打包和迁移；具体字段见 [渠道安装配置接口](src/channel-deployment.ts)。
 
 DecisionProvider 的第三个参数 `recordRequest` 接收请求正文原文。HTTP Provider 将它传给 `createDecisionHttpClient` 返回的发送函数；传输层只序列化一次，等待记录完成后发送同一字符串。记录失败时不发送请求，Header 和凭据不进入记录。
 
-[插件协议与示例](../../docs/api/plugins-mvp.md) · [配置](../../docs/api/configuration.md)。验收覆盖生命周期、跨 Agent 隔离、禁用排空、事务回滚与静态参数保密。
+[插件协议与示例](../../docs/zh/developers/plugin.md) · [Runtime 配置解析](../../apps/runtime-service/src/bootstrap/config.ts)。验收覆盖生命周期、跨 Agent 隔离、禁用排空、事务回滚与静态参数保密。
 
 ChannelPluginContext.publishBatch 原子发布一组独立事件；ChannelDeployment.pollIntervalMs 声明宿主轮询间隔，不提供时按推送或设备来源运行。轮询按账号/PA及连接独立执行，关闭时等待在途工作；来源内部的攒批策略归插件。
 
@@ -76,7 +76,7 @@ AccountLoginProvider 可提供 isAuthenticated(context)，由账号认证边界�
 
 登录完成结果可带 Provider 核实的 email，宿主仅用它识别并升级旧的邮箱默认显示名；不要把客户端声称的邮箱当作 Provider 资料。具体姓名拼接由来源适配器负责，界面与上下文共用最终显示名。
 
-动态安装目录与 UI 协议见 [插件装载与界面扩展](../../docs/api/plugin-loading-ui.md)。`@hi-harness/plugin-sdk/browser` 仅导出浏览器 mount/unmount 契约与贡献组合逻辑，不引入 Node/Storage。插件 UI 支持按端选择独立入口，PC 已实现页面和 Tab 的新增/受限覆盖。插件默认值可被 Agent 持久设置覆盖，强制静态策略仍优先。
+桌面 UI 声明与安装示例见 [添加桌面设置页](../../docs/zh/developers/plugin.md#添加桌面设置页)。`@hi-harness/plugin-sdk/browser` 仅导出浏览器 mount/unmount 契约与贡献组合逻辑，不引入 Node/Storage。插件 UI 支持按端选择独立入口，PC 已实现页面和 Tab 的新增/受限覆盖。插件默认值可被 Agent 持久设置覆盖，强制静态策略仍优先。
 
 Extension 可通过 tools.register 注册工具，PluginHost.tools 并入当前 PA 的统一 ToolService，沿现有 Runtime 工具桥调用。events.get 读取当前调用者可见的原始事件；channels.deliver 和 channels.invokeTool 委托已有 ChannelHost，继续应用连接和身份校验。这些能力各需显式 grant，禁用时随插件调用一起排空。宿主不创建模型会话或执行业务判断。
 

@@ -4,7 +4,7 @@
 
 ## 公开入口
 
-Runtime 通过有待办记录的投影把已提交结果接到下述 Store；生成和索引的失败分别记录。见[接入指南](../../docs/api/memory-store-integration.md)。
+Runtime 通过有待办记录的投影把已提交结果接到下述 Store；生成和索引的失败分别记录。见[生成记忆的投影与重试](src/generation-projection.ts)。
 
 生成器使用 `memory.organize@1.24.0` 一次返回 JSON 数组，直接执行 add、edit、merge、conflict 操作。Codex CLI 用 `operations` 包装数组。旧候选对象仅供兼容，继续经 `memory.adjudicate@1.13.0` 逐条复核。
 
@@ -44,7 +44,7 @@ SQLite 迁移 36 重建列表索引，手工记录和有来源的生成记录不
 
 SQLite 生成记录、Wiki、客户端来源列表保留每条来源的会话定位，Store 的 `source.sourceConversations` 汇总全部引用的原始会话与消息定位；同会话的消息引用去重并合并。记忆详情显示来源会话及可复制的消息/话题 ID，正文与前文保留换行。缺失名称/类型不猜补，不修改旧记录或自动补拉整个聊天历史；超长材料仍按既有预算分段，不能把提供的上下文窗口解释成完整历史。相关回归见[source-provenance.unit.test.mjs](tests/source-provenance.unit.test.mjs)。
 
-近期消息使用 `createRecentMemoryService(storage.recentMemory, storage.recentJsonl)`。可信接收方写入后即可关键词召回；提炼方通过领取和确认接口消费窗口。长期召回可显式追加单独的近期消息结果，详见[短期消息接入](../../docs/api/recent-memory-integration.md)。 调用方选定的 JSONL 窗口可以分批导入本地 SQLite，按导入 ID 分页读取或删除，详见[JSONL 接入](../../docs/api/recent-jsonl.md)。
+近期消息使用 `createRecentMemoryService(storage.recentMemory, storage.recentJsonl)`。可信接收方写入后即可关键词召回；提炼方通过领取和确认接口消费窗口。长期召回可显式追加单独的近期消息结果，详见[短期消息接口](src/recent.ts)。 调用方选定的 JSONL 窗口可以分批导入本地 SQLite，按导入 ID 分页读取或删除，详见[JSONL 数据契约](../contracts/src/recent-memory.ts)。
 
 `src/api.ts` 导出 `MemoryService` 和公共 DTO。使用 `createMemoryService({storage, config, embedding?, graph?, reranker?, authorizeGoal?, onError?})` 创建服务，返回 Promise；完成初始化后才能对外接收请求。`storage` 由 bootstrap 调用 `@hi-harness/memory/sqlite` 的 `attachMemorySqlite` 显式装配。该适配器负责长期和短期 Memory 的专用 SQL，并复用 `@hi-harness/storage` 的同一连接、串行队列、关闭生命周期和0016–0021 迁移。模型依赖由 bootstrap 通过 `createEmbeddingProvider` / `createGraphExtractor` / `createMemoryReranker` 显式装配。
 
@@ -57,7 +57,7 @@ SQLite 生成记录、Wiki、客户端来源列表保留每条来源的会话定
 
 写入可提供任意 `type` 分类字符串（两端 trim、非空、最多 128 字符，保留大小写）；不提供时不保存分类，不从 Markdown frontmatter、内容或 LLM 自动猜测。更新采用完整替换，省略 type 会清除旧分类。活动 GET 和召回 item 总是返回 `type: string | null`，未分类资料返回 null，删除墓碑不保存 type。召回的 `filter.types` 最多 32 项，列表内 OR、精确区分大小写，与其他过滤相交；三路检索均在候选排序/限额之前过滤，未指定时也包含未分类资料。
 
-HTTP、请求/返回类型、配置和示例见[接口文档](../../docs/api/memory-store.md)。对包的使用只通过公开 exports；业务层通过存储端口调用，SQLite 实现集中在本包的 `src/sqlite/`。
+HTTP 客户端配置与调用示例见[Memory API 端到端测试](../../tests/memory/resource-memory-api.e2e.test.mjs)。对包的使用只通过公开 exports；业务层通过存储端口调用，SQLite 实现集中在本包的 `src/sqlite/`。
 
 ## 写入与恢复
 
@@ -83,17 +83,17 @@ HTTP、请求/返回类型、配置和示例见[接口文档](../../docs/api/mem
 
 hybrid 对各路候选做有界放大、RRF 排名融合（关键词加时序，再加向量/图谱语义贡献的较大者，避免同源语义重复投票）、来源时间的有界调整、chunk 去重、重叠片段去重、每资源限额与内容预算裁剪。图谱以事实为节点：实体分 ACTOR/CONCEPT/RESOURCE，谓词为 13 个规范值；种子由实体名或强标识、词面、事实向量三路 RRF 选出，再沿因果、共享实体、时序、语义关系扩展一跳。跨文档连接需要强身份，否定、条件、已取代或已取消的事实不继续扩展。时间只从原文字面量按来源时间解析（`src/time.ts`），上传时间不作锚点。一个图谱路径的全部原文不能装入预算时整组舍弃，不只保留结论。
 
-默认启用保守规则去噪：召回忽略明确空片段，纯链接目录在一般问答中降权，查询明确寻找链接、目录或文档时保留正常权重。原文与关键词、向量索引保持不变；短事实、代码、表格、具体标题和未知格式保留。图谱抽取提前跳过空片段和纯目录，逐条校验模型输出，不合格的条目单独丢弃，并按完整事实内容去重。详细规则与 `memory.retrieval.noiseFilter` 关闭选项见[接口文档](../../docs/api/memory-store.md#131-规则去噪)。
+默认启用保守规则去噪：召回忽略明确空片段，纯链接目录在一般问答中降权，查询明确寻找链接、目录或文档时保留正常权重。原文与关键词、向量索引保持不变；短事实、代码、表格、具体标题和未知格式保留。图谱抽取提前跳过空片段和纯目录，逐条校验模型输出，不合格的条目单独丢弃，并按完整事实内容去重。将 `memory.retrieval.noiseFilter` 设为 `false` 可关闭过滤。详见[空片段与纯目录识别规则](src/noise.ts)。
 
-GTE-small-zh q8 混合召回对正文向量和关键词使用按模型校准的准入门槛。显式配置和请求参数的优先级见[召回接口](../../docs/api/memory-store.md#6-召回接口)。小于 15 的 `topK` 只限制最终条数，保留默认的前置候选窗口。
+GTE-small-zh q8 混合召回对正文向量和关键词使用按模型校准的准入门槛。显式配置和请求参数的优先级见[召回实现](src/retrieval.ts)。小于 15 的 `topK` 只限制最终条数，保留默认的前置候选窗口。
 
-默认流程为关键词＋向量＋图谱混合召回，再调用宿主 JEV 剔除高置信不相关候选。hybrid 的 `includeGraph: 'stored'` 只用已抽取的事实排序，不检查抽取模型是否可用，主聊前台召回使用这一模式，避免等待模型检查。图谱按账号关闭时仍不参与。LLM 只做图谱抽取，默认跟随模型设置中的 Runtime / 自定义模型；图谱和 JEV 不提供关闭开关。缺失模型、登录或供应商失败明确报告状态，保留原文。接口及实测边界见 [Memory API](../../docs/api/memory-store.md)。
+默认流程为关键词＋向量＋图谱混合召回，再调用宿主 JEV 剔除高置信不相关候选。hybrid 的 `includeGraph: 'stored'` 只用已抽取的事实排序，不检查抽取模型是否可用，主聊前台召回使用这一模式，避免等待模型检查。图谱按账号关闭时仍不参与。LLM 只做图谱抽取，默认跟随模型设置中的 Runtime / 自定义模型；图谱和 JEV 不提供关闭开关。缺失模型、登录或供应商失败明确报告状态，保留原文。请求与返回字段见 [Memory API 契约](../contracts/src/memory.ts)。
 
 partial/channels 区分未请求、关闭、不可用、失败与有效零命中；partial 也报告本次 JEV 过滤未完成，不表示所有资料都完成索引。排名分数不代表事实可信度。
 
 ## 验证与限制
 
-怎样测试、单独运行和用真实模型评测见 [Memory 测试指南](../../docs/development/memory-testing.md)。
+离线基线和真实模型评测见 [LongMemEval 运行示例](evals/longmemeval-s/README.md#usage)。
 
 相关回归见[temporal-query.unit.test.mjs](tests/temporal-query.unit.test.mjs)。合成资料只用于发现排序回归，不能代替脱敏真实记忆的评测。这些测试不代表真实 Embedding/LLM 的质量或本机性能。
 
@@ -101,7 +101,7 @@ partial/channels 区分未请求、关闭、不可用、失败与有效零命中
 
 Mac 安装版由桌面宿主装配模型，包含关键词检索及可选的在线或本机向量。安装版选择、授权及下载见[桌面说明](../../apps/desktop/README.md)。
 
-接入方职责、完整替换/CAS、冲突检测边界与整理顺序见 [接入指南](../../docs/api/memory-store-integration.md)。list/graph 提供作用域内浏览，conflicts 仅返回双边证据，不自动覆盖。模型可通过 model-settings 复用已保存的 API 或账号模型。
+完整替换、版本校验、冲突检测与图谱整理见 [Memory 服务实现](src/service.ts)。list/graph 提供作用域内浏览，conflicts 仅返回双边证据，不自动覆盖。模型可通过 model-settings 复用已保存的 API 或账号模型。
 
 图谱整理（`maintain` / `maintenance`）在后台复核实体合并候选和跨资料因果候选，结论记录在存储层，召回、浏览、冲突检测和抽取复用实体时套用。可手动请求；图谱抽取写入新事实、队列处理完后，也会自动整理对应 Agent。自动整理距该 Agent 上次整理开始满 24 小时才运行（记录在进程内，重启后首批新事实即可触发），先经过后台预算准入，用量记为后台。状态的 `trigger` 区分手动和自动。同一个 Agent 同时只跑一次，不监听空闲状态。抽取时会把已有的同名实体交给模型复用。见接口文档 7.1。
 

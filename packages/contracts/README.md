@@ -24,9 +24,9 @@ Schedule 沿用 once/interval/cron 与原 CRUD，执行字段为 target、sessio
 
 RuntimeEvent 的 tool_completed 可携带执行器明确提供的 errorCode；缺省表示未分类，不从 output 文本推断，不改变 failed 或 Run 终态。
 
-聚合入口导出 `ConversationArtifactInputSchema`、`SaveConversationArtifactsInputSchema` 及对应输入和保存结果类型，描述会话产物批量上报的公共契约；数据校验不代替会话归属鉴权。持久化行为和 HTTP 接口见[会话产物上报](../../docs/api/conversation-artifacts.md)。
+聚合入口导出 `ConversationArtifactInputSchema`、`SaveConversationArtifactsInputSchema` 及对应输入和保存结果类型，描述会话产物批量上报的公共契约；数据校验不代替会话归属鉴权。持久化行为和 HTTP 接口见[Gateway 会话产物上报](../gateway/README.md)。
 
-Pet 的声明式 `PetPluginManifest`、`PetDefinition`、目录与资源元数据，以及边界 Schema 和纯帧定位函数在公开入口导出。协议见 [Pet 插件指南](../../docs/development/pet-plugins.md)。
+Pet 的声明式 `PetPluginManifest`、`PetDefinition`、目录与资源元数据，以及边界 Schema 和纯帧定位函数在公开入口导出。协议见 [Pet 定义与校验](src/pet.ts)。
 
 `PetDefinition.clips.sleeping` 是宠物的可选睡眠动作，未提供时宿主使用现有 `working`；其帧与时长遵循同一边界校验。
 
@@ -59,7 +59,7 @@ ChatSnapshot.status 的 queued 表示尚未派发，与 starting/running 区分�
 
 ContextPack 保存服务端 Agent 定义和 Prompt transforms，必须与派发 scope 一致。ModelProviderConfig/Resolver 只供后端配置接入，可能含密钥，禁止放入客户端或 ContextPack。
 
-已使用的接口见 [API 索引](../../docs/api/README.md)。其他 Schedule、完整 Context 等声明仍为草案，不能仅凭类型报告已实现业务能力。
+已使用的接口见 [SDK 与协议](../../docs/zh/reference/sdk.md)。其他 Schedule、完整 Context 等声明仍为草案，不能仅凭类型报告已实现业务能力。
 
 Event.body 保存本次新事实；可选 context 保存来源提供的背景材料，其内部结构由来源插件定义。背景随事件持久化，Decision 和主聊可以使用。Goal 会话只接收事件 ID 和正文。旧事件无需补充该字段。
 
@@ -119,7 +119,7 @@ ChannelPresentation.sources 可用 eventApp 明确关联 Event.client.app；来�
 
 桌面端和服务端通过 `stripSidechatSystemText` 去除旁聊中的系统上下文，按同一段可见 Markdown 定位文件链接。
 
-SidechatCommandSchema 定义 hi harness 旁聊改名、移动、归档及逻辑文件夹创建、改名、移动、删除的严格输入。SidechatWorkspace 返回 hi harness 会话、含父级关系的文件夹、可创建来源和待核验旧绑定数量。见 [旁聊 API](../../docs/api/sidechats.md)。
+SidechatCommandSchema 定义 hi harness 旁聊改名、移动、归档及逻辑文件夹创建、改名、移动、删除的严格输入。SidechatWorkspace 返回 hi harness 会话、含父级关系的文件夹、可创建来源和待核验旧绑定数量。见 [旁聊 API 集成测试](../../tests/conversations/sidechat-management.integration.test.mjs)。
 
 PluginPrompt.recallInput 是宿主选定的外层会话输入（messageId、text），涵盖主聊/旁聊用户文本与按目标过滤后的事件正文；Goal/任务会话和 runtime.system 不提供。ContextPack.nativeInstruction 保留旁聊经过插件转换的本轮输入，避免原生续聊覆盖召回内容。
 

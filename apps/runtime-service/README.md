@@ -39,7 +39,7 @@ Pi 旁聊的原生历史根由装配层设置为 `dataRoot/native/pi`，Runtime 
 
 完整应用和独立采集入口均装配 @hi-harness/diagnostics，通过当前 Storage 事务只读导出诊断记录。桌面宿主可在 dependencies.diagnostics 注入可信运行日志路径和构建信息；这些值不接受 HTTP 请求或普通用户配置覆盖。未注入日志时，压缩包明确标记缺失项。
 
-`loadEnvironment` 读取仓库根 `.env` 或绝对路径 `HH_ENV_FILE`，仅补充服务参数白名单。`loadConfig(env, {cwd?})` 通过 @hi-harness/fs 加载 hh.json；`readConfig(env, file?, {cwd?})` 是不访问文件的解析入口。环境变量覆盖文件；模型凭据只经 `ModelProviderResolver` 传给可选 createExecution 工厂，不进入客户端或 ContextPack。内置 Codex/OpenClaw 仍使用各自原生认证，不把 models 配置自动写入 Harness。见 [配置](../../docs/api/configuration.md)。
+`loadEnvironment` 读取仓库根 `.env` 或绝对路径 `HH_ENV_FILE`，仅补充服务参数白名单。`loadConfig(env, {cwd?})` 通过 @hi-harness/fs 加载 hh.json；`readConfig(env, file?, {cwd?})` 是不访问文件的解析入口。环境变量覆盖文件；模型凭据只经 `ModelProviderResolver` 传给可选 createExecution 工厂，不进入客户端或 ContextPack。内置 Codex/OpenClaw 仍使用各自原生认证，不把 models 配置自动写入 Harness。见 [配置](../../docs/zh/reference/config.md)。
 
 桌面宿主分别提供实际界面语言（`app display language`）和操作系统语言（`System language`）。Main 与 Goal 的语言选择规则见共享 system §1.3。旁聊和运行中追加消息只补充可用的语言信息。
 
@@ -61,9 +61,9 @@ Pi 旁聊的原生历史根由装配层设置为 `dataRoot/native/pi`，Runtime 
 
 默认提供本机账号注册、登录及会话认证；未配置执行依赖时，消息持久排队并显示缺失依赖。显式 Debug 模式使用 Echo。配置 runtimeConfigPath 后接通真实 Runtime Host/Execution，桌面 ChatService 是同一主聊队列的投影。配置 ingestionConfigPath 可同时装配 Event/Decision/渠道，共用数据库；多账号需显式 ingestionScope。自定义 authenticate 装配继续由宿主负责身份，不同时开启内置注册入口。
 
-`hh.json.decision` 统一控制本地采集的判断开关、模型接口和凭据引用，显式配置优先于采集文件中的 captureOnly/decisionConfig。关闭时只持久化事件与待判断队列，之后启用真实 Decision 可继续处理已有队列；未声明时保留旧采集配置。默认不复用主聊 Harness 认证或 models 配置。macOS 新来源默认连接，enabledByDefault=false 可关闭首次自动连接，已保存的暂停状态始终优先。采集启动与系统磁盘权限分别检查。采集配置格式错误时报告文件路径、字段和错误类型，不记录配置值；文件读取失败保留原始错误。配置示例与启用步骤统一见 [配置](../../docs/api/configuration.md)。
+`hh.json.decision` 统一控制本地采集的判断开关、模型接口和凭据引用，显式配置优先于采集文件中的 captureOnly/decisionConfig。关闭时只持久化事件与待判断队列，之后启用真实 Decision 可继续处理已有队列；未声明时保留旧采集配置。默认不复用主聊 Harness 认证或 models 配置。macOS 新来源默认连接，enabledByDefault=false 可关闭首次自动连接，已保存的暂停状态始终优先。采集启动与系统磁盘权限分别检查。采集配置格式错误时报告文件路径、字段和错误类型，不记录配置值；文件读取失败保留原始错误。启用条件与凭据来源见 [Decision 配置解析](src/bootstrap/decisions/decision.ts)。
 
-本机账号令牌映射到 tenant/account，AgentDirectory 校验 Agent 归属。AgentDefineProvider 可从本地或云端取得 PA 配置；local 插件从 agent.config 解析名称、Soul 路径与 PA workspace。Context 准备 PA 目录、读取 Soul，将名称和 PA workspace 编入产品 Prompt；装配层应用插件 Prompt hooks 后冻结本轮配置并交给 Runtime。Codex cwd 和 OpenClaw 原生 workspace 各自由底层配置，独立于 PA workspace。详见 [Agent 配置](../../docs/api/agent-definitions.md)。
+本机账号令牌映射到 tenant/account，AgentDirectory 校验 Agent 归属。AgentDefineProvider 可从本地或云端取得 PA 配置；local 插件从 agent.config 解析名称、Soul 路径与 PA workspace。Context 准备 PA 目录、读取 Soul，将名称和 PA workspace 编入产品 Prompt；装配层应用插件 Prompt hooks 后冻结本轮配置并交给 Runtime。Codex cwd 和 OpenClaw 原生 workspace 各自由底层配置，独立于 PA workspace。详见 [本地 Agent 配置](../../plugins/agent-definitions/local/README.md)。
 
 每次会话编译从当前可信账号读取安全 AccountView，用 conversation.account-identity 渲染显示名称和登录标识，作为 userIdentity 交给 Context；与账号接口共用注册/外部账号及配置 Token 账号的解析。Agent 修改 USER.md 不会改变这份宿主资料，昵称修改在下次编译取得新值。无已知账号资料时省略，不采纳请求体、Agent 名称或文件声称的身份；不把显示昵称推断为真实姓名或团队，也不注入凭据。
 
@@ -91,13 +91,13 @@ Goal 会话每轮编译前按 scope 和 ownerPrincipalId 读取目标、全部�
 
 这里的热更新是进程重启：在途执行可能延迟退出，开发脚本只提示等待，不超时强杀，也不重放消息。WS 客户端使用现有重连与补读，桌面 Chat 在初次快照后按 WS 变化刷新持久记录；unknown_outcome 仍需核对。终端 Ctrl+C 同时停止监听并等待服务退出。`pnpm start` 是不监听的已有产物启动命令。
 
-[Gateway 协议](../../docs/api/gateway-conversations-mvp.md) · [存储启动/迁移](../../docs/api/storage-lifecycle.md) · [Runtime 接入](../../packages/runtime/README.md)。`pnpm dev:debug` 仍运行隔离 Echo 调试台，不包含此进程监听器。
+[Gateway 协议](../../docs/zh/reference/sdk.md#网关与客户端-sdk) · [存储启动/迁移](../../packages/storage/README.md) · [Runtime 接入](../../packages/runtime/README.md)。`pnpm dev:debug` 仍运行隔离 Echo 调试台，不包含此进程监听器。
 
 Goal 的暂存事件按来源批次引用恢复完整正文，兼容旧版本截断的展示文本。模型输入格式见 [Context](../../packages/context/README.md)。
 
 外部账号的登录 Provider 若提供 isAuthenticated，恢复及使用账号会话时先检查该账号的 Provider 登录态；缺失时返回 unauthenticated，由桌面回到登录页。静态本地账号与注册账号沿用原认证。检查由插件提供，通用装配不识别厂商 ID。
 
-业务插件通过安装清单延迟装配；默认清单由独立 distributions 发行包的 plugin-packages.json 构建，hh.json.pluginCatalog 可完整替换。extension 在启用时加载，Agent/Decision/渠道按配置选择，禁用未选中的代码不执行。pluginDefaults 提供可被用户覆盖的首次默认值，plugins 保留强制策略。Agent/Decision 的插件专属配置在选中模块初始化时验证，createConfiguredDecisionProvider 现为异步调用。管理、UI 资源下发与示例见 [装载与 UI 协议](../../docs/api/plugin-loading-ui.md)。
+业务插件通过安装清单延迟装配；默认清单由独立 distributions 发行包的 plugin-packages.json 构建，hh.json.pluginCatalog 可完整替换。extension 在启用时加载，Agent/Decision/渠道按配置选择，禁用未选中的代码不执行。pluginDefaults 提供可被用户覆盖的首次默认值，plugins 保留强制策略。Agent/Decision 的插件专属配置在选中模块初始化时验证，createConfiguredDecisionProvider 现为异步调用。管理、UI 资源下发与示例见 [插件安装与界面扩展](../../docs/zh/developers/plugin.md)。
 
 主聊欢迎和自检计划初始化时同步新版 Prompt 正文，仅更新仍 active/paused 的这两类宿主内置计划，保持任务身份、启停状态和触发时间；创建恢复意图不变。Goal 默认维护冻结首次 create 输入，不做此正文同步。已完成欢迎不重放，用户或 Main 创建的计划不由宿主改写。使用回访由 Main 通过现有 schedules 工具创建和清理，无专属后台流程。
 
@@ -113,9 +113,9 @@ Runtime Model Settings 由 @hi-harness/runtime 提供，本应用装配 Storage�
 
 未注入时沿用原处理链，不启用记录；回调异常不改变入库或投递结果。不自动读取执行、活动或判断材料，不因执行失败单独上报。
 
-独立服务通过 `hh.json.memory` 装配本地资源记忆；Mac 安装版由桌面宿主默认启用并提供 DMG 内置 GTE 配置，用户无需填写。配置通过 @hi-harness/memory 解析，模型在服务端加载，缺本地模型时保留关键词能力并报告 model_not_ready；未提供独立图谱模型时默认读取设置页选择，调用失败明确记录索引状态。HTTP 与 SDK 接口不接业务采集或会话消费，原有 AGENT.md/USER.md 保留。停止先中止模型任务、排空计算再关闭 SQLite，资源关闭失败仍继续清理。见 [接口](../../docs/api/memory-store.md) 与 [本机方案/启动](../../docs/architecture/memory-store.md)。
+独立服务通过 `hh.json.memory` 装配本地资源记忆；Mac 安装版由桌面宿主默认启用并提供 DMG 内置 GTE 配置，用户无需填写。配置通过 @hi-harness/memory 解析，模型在服务端加载，缺本地模型时保留关键词能力并报告 model_not_ready；未提供独立图谱模型时默认读取设置页选择，调用失败明确记录索引状态。HTTP 与 SDK 接口不接业务采集或会话消费，原有 AGENT.md/USER.md 保留。停止先中止模型任务、排空计算再关闭 SQLite，资源关闭失败仍继续清理。见 [HTTP 接口](../../packages/gateway/src/memory-routes.ts) 与 [本机模型配置](src/launch/memory-configuration.ts)。
 
-默认流程为关键词、向量和图谱混合召回，再调用宿主 JEV 剔除高置信不相关候选。图谱抽取优先使用明确配置的模型或设置页所选的自定义及账号模型。图谱可按账号和 Agent 关闭，JEV 继续参与召回。缺失模型、登录或供应商失败时保留原文并报告状态。接口及实测边界见 [Memory API](../../docs/api/memory-store.md)。
+默认流程为关键词、向量和图谱混合召回，再调用宿主 JEV 剔除高置信不相关候选。图谱抽取优先使用明确配置的模型或设置页所选的自定义及账号模型。图谱可按账号和 Agent 关闭，JEV 继续参与召回。缺失模型、登录或供应商失败时保留原文并报告状态。召回策略见 [混合召回与过滤](../../packages/memory/README.md#分块与检索)。
 
 应用包不依赖具体插件。服务 CLI 由发行包入口调用 runRuntimeService；直接使用 API 时提供 installedPlugins 或 pluginCatalog。账号登录和模型 Provider 经 RuntimeServiceDependencies 注入，独立于采集渠道。
 
@@ -146,7 +146,7 @@ Pet 目录合并发行内置资源与 dataRoot 下账号隔离的导入资源；
 
 桌面会话文件预览从已保存的助手回复提取链接，按原执行的工作目录核验路径，复用产物预览的格式、大小与文件读取限制。续聊主聊或 Goal 时，链接位置以旁聊去除系统前缀后的正文为准，仍沿用原执行的权限。旁聊缺少宿主核验的工作目录时拒绝预览，客户端提交的历史目录不能用于授权。
 
-用户输出统一由 `request_output` 经 `bootstrap/conversations/unified-output` 装配，替代 `speak` 与独立卡片、产物入口。宿主核验来源后直接交付或进行独立无工具审核，注册渠道执行并将持久回执交回原会话；后台 Goal 仍通过 `goals_notify` 交给 Main。规则、渠道和本版边界见 [统一输出](../../docs/architecture/runtime/output.md)。
+用户输出统一由 `request_output` 经 `bootstrap/conversations/unified-output` 装配，替代 `speak` 与独立卡片、产物入口。宿主核验来源后直接交付或进行独立无工具审核，注册渠道执行并将持久回执交回原会话；后台 Goal 仍通过 `goals_notify` 交给 Main。规则、渠道和本版边界见 [统一输出服务](../../packages/notifications/README.md)。
 
 页面判断设置由 bootstrap/decisions/decision-settings 管理，按 tenant/account/Agent/principal 保存到 Storage，凭据存入 dataRoot/auth/decision-models.json。尚未保存时沿用部署配置，首次保存后使用 PA 配置；下一次判断读取新值。禁用保留未判断事件与同服务凭据，切换服务或端点要求重新提供凭据。完整服务和独立采集服务提供相同设置接口。
 
@@ -160,9 +160,9 @@ Pet 目录合并发行内置资源与 dataRoot 下账号隔离的导入资源；
 
 会话 Prompt transform 在事件批次解析和目标过滤之后运行。主聊、旁聊与 Goal 会话自动召回当前账号的共享本地记忆并与通知一起注入；Goal 不再按 Goal ID 隔离记忆。旁聊只转换本轮输入和事件材料，通过 nativeInstruction 送入原生会话，不携带 hi harness 主聊的人设与历史。转换不改写 MessageView 或聊天气泡；完整与 continuation 使用同一次召回。原生 subagent 不新增独立召回或工具装配。
 
-默认流程为关键词＋向量＋图谱混合召回，再调用宿主 JEV 剔除高置信不相关候选。LLM 只做图谱抽取，默认跟随模型设置中的 Runtime / 自定义模型；图谱和 JEV 不提供关闭开关。缺失模型、登录或供应商失败明确报告状态，保留原文。接口及实测边界见 [Memory API](../../docs/api/memory-store.md)。
+默认流程为关键词＋向量＋图谱混合召回，再调用宿主 JEV 剔除高置信不相关候选。LLM 只做图谱抽取，默认跟随模型设置中的 Runtime / 自定义模型；图谱和 JEV 不提供关闭开关。缺失模型、登录或供应商失败明确报告状态，保留原文。召回策略见 [混合召回与过滤](../../packages/memory/README.md#分块与检索)。
 
-批次保留重试范围，持续有消息时不延后。事件保留独立准入和窗口。事实、经历、偏好和推断在同一批内整理并进入 Wiki。生成产物按原始来源时间投影到 Memory Store；聊天自动注入使用本地混合召回 Top5，记忆页搜索保留完整混合召回。见 [生成与召回接入](../../docs/api/memory-store-integration.md)。
+批次保留重试范围，持续有消息时不延后。事件保留独立准入和窗口。事实、经历、偏好和推断在同一批内整理并进入 Wiki。生成产物按原始来源时间投影到 Memory Store；聊天自动注入使用本地混合召回 Top5，记忆页搜索保留完整混合召回。见 [生成记忆的投影与召回](../../packages/memory/src/generation-projection.ts)。
 
 任务确认答复保存后立即使用原 Task 所属会话的持久队列接续；启动与 Goal 状态变更恢复尚未交付的确认答复，交付异常按确认 ID 接入共享 Scheduler clock 定向重试；无待恢复工作时不轮询 SQL。保存答复后原 Task 的 open / in_progress 时间索引由变更 hook 更新，失败沿 Task 索引定向重试。暂停 Goal 不唤醒。确认回执使用 conversation.task-confirmation@1.4.0；常驻职责、领域方法和通知规则见 @hi-harness/prompts 与 hh-goal。
 

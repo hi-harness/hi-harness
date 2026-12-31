@@ -31,11 +31,11 @@ hh plugin validate example-hello-harness-0.1.0.tgz
 
 TS 客户端类型化调用、错误转换、重连和游标同步。
 
-`createChatClient(transport).steer(conversationId, runId, text, clientMessageId)` 返回 ChatSnapshot；读取对应消息的 steering.receipt，不将 HTTP 200 当成当前执行已消费。clientMessageId 固定一次提交的身份，不自动重发；message.updated 触发当前会话刷新。协议见 [桌面 API](../../docs/api/gateway-conversations-mvp.md)。
+`createChatClient(transport).steer(conversationId, runId, text, clientMessageId)` 返回 ChatSnapshot；读取对应消息的 steering.receipt，不将 HTTP 200 当成当前执行已消费。clientMessageId 固定一次提交的身份，不自动重发；message.updated 触发当前会话刷新。调用示例见 [steer 幂等与回执测试](../../tests/conversations/steering-idempotency.integration.test.mjs)。
 
 已实现 `createGatewayClient({baseUrl, token, agentId?})`：me/agents/createAgent/main 及类型化主聊请求、结构化错误、WS 首帧认证、事件消费游标、重连退避与游标过期后的快照恢复。回调应用事件成功后才前移游标；认证失败停止重连。客户端复制配置并固定身份，HTTP 自动带 X-Agent-Id，WS auth 带 agentId；省略时使用 default。换账号/Agent 必须新建 client 并丢弃旧 cursor。凭据和连接状态由调用方保管，不写浏览器存储。
 
-`connect({onEvent,onState,onError?,cursor?,reconnect?})` 返回 close/ping/cursor。没有实现离线命令数据库或原生移动 SDK。协议见 [联调文档](../../docs/api/gateway-conversations-mvp.md)。
+`connect({onEvent,onState,onError?,cursor?,reconnect?})` 返回 close/ping/cursor。没有实现离线命令数据库或原生移动 SDK。协议见 [网关与客户端 SDK](../../docs/zh/reference/sdk.md#网关与客户端-sdk)。
 
 `createSyncConnection(transport, options)` 共用浏览器和原生桥的重连状态机。onEvent 支持异步应用，断线时先排空已接收事件，处理失败不跳过游标；过期游标重新取快照，认证失败停止重连，close 后旧连接回调不能推进状态。webSocketTransport 提供标准 WebSocket 适配，原生 Transport 自行持有凭据并发送认证帧。
 
@@ -100,11 +100,11 @@ decisionSettings、decisionProviders、saveDecisionSettings 和 testDecisionSett
 
 侧栏按需调用 `sidechats({limit, before})` 翻页读取未归档旁聊，`nextCursor` 是下一页的锚点；`sidechats({limit: 1, onlyId})` 读取指定旁聊。
 
-sidechats() / manageSidechats(command) 读取及管理 hi harness 旁聊、逻辑文件夹和归档状态。createHistoryDraft 先保存 hi harness 草稿，首轮再绑定原生会话。旧 codexWorkspace、historySessions 和 openHistorySession 产品接口已移除。见 [旁聊 API](../../docs/api/sidechats.md)。
+sidechats() / manageSidechats(command) 读取及管理 hi harness 旁聊、逻辑文件夹和归档状态。createHistoryDraft 先保存 hi harness 草稿，首轮再绑定原生会话。旧 codexWorkspace、historySessions 和 openHistorySession 产品接口已移除。见 [旁聊 API](../contracts/src/sidechats.ts)。
 
-`createMemoryClient(transport)` 提供独立的 upsert/recall/get/remove/status，复用 ChatTransport 的可信账号与 Agent，不自动重试写入或删除。它不调用聊天、采集资料或注入 Prompt。写入使用稳定 operationId 与 expectedRevision；202 只表示接收，get/status 提供各通道索引状态。接口见 [Memory Store](../../docs/api/memory-store.md)。
+`createMemoryClient(transport)` 提供独立的 upsert/recall/get/remove/status，复用 ChatTransport 的可信账号与 Agent，不自动重试写入或删除。它不调用聊天、采集资料或注入 Prompt。写入使用稳定 operationId 与 expectedRevision；202 只表示接收，get/status 提供各通道索引状态。接口见 [Memory Store HTTP 路由](../gateway/src/memory-routes.ts)。
 
-Memory 客户端提供 upsert/get/recall/remove/status 以及 list/graph/conflicts。共用可信 ChatTransport，不复制认证，不自动重试写入。接入顺序见 [Memory 接入指南](../../docs/api/memory-store-integration.md)。
+Memory 客户端提供 upsert/get/recall/remove/status 以及 list/graph/conflicts。共用可信 ChatTransport，不复制认证，不自动重试写入。各方法的请求与返回值见 [Memory 客户端实现](src/memory.ts)。
 
 `createMemoryClient(transport).maintain()` 发起图谱整理并立即返回；`maintenance()` 读取最近一次整理的状态。不自动重试。
 桌面端和 Web 的 Markdown 渲染器共用 `numberFootnoteIdentifiers`，将脚注标识按文档内的出现顺序编号，避免重复引用生成的锚点与用户标签冲突。

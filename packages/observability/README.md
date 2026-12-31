@@ -8,7 +8,7 @@
 
 `configureLogging({ level, sink?, clock? })` 调整进程全局参数，已有 Logger 立即生效；level 支持 debug/info/warn/error/silent，非法值拒绝。Runtime Service 通过 `HH_LOG_LEVEL` 配置。sink 可接入后续日志收集器，sink 异常不影响业务事务；`resetLogging()` 用于测试恢复默认配置。
 
-详情自动转为单行 JSON，限制深度/长度，遮盖 token/password/secret/authorization/cookie 等结构化字段。不能自动识别自由文本内的敏感信息；调用方禁止传入原始请求体、凭据或用户原文。当前未实现指标采集、审计账本、文件轮转或跨进程日志设置。使用示例及 Gateway 字段见 [日志与隔离契约](../../docs/api/logging-and-isolation.md)。
+详情自动转为单行 JSON，限制深度/长度，遮盖 token/password/secret/authorization/cookie 等结构化字段。不能自动识别自由文本内的敏感信息；调用方禁止传入原始请求体、凭据或用户原文。当前未实现指标采集、审计账本、文件轮转或跨进程日志设置。使用示例及 Gateway 字段见 [Gateway HTTP 请求日志](../gateway/src/http.ts)。
 
 通过包公开入口引用；新增共享类型先判断是否属于 contracts，模块内部类型留在本包。
 

@@ -7,7 +7,7 @@ Two concrete DecisionProvider adapters share the same choice semantics:
 
 Both accept `JevConfig`: full endpoint, optional token, headers, model and timeoutMs. A token supplies Bearer authentication; custom headers override defaults. The endpoint must implement the selected protocol. Product instructions come from the context compiler and `@hi-harness/prompts`. Shared transport in `@hi-harness/plugin-sdk` maps HTTP errors and timeouts; malformed responses reject the call. `@hi-harness/events` retains pending inputs.
 
-See [Event and Decision](../../../docs/api/event-decision.md) for configuration, contracts and the runnable demo.
+See [the Decision demo](../../../scripts/dev/decision-demo.mjs) for loading a provider and evaluating an event.
 
 Explicit `max_tokens_exceeded` / `context_length_exceeded` HTTP 400 errors, including JSON errors wrapped by a gateway, become `input_too_large` through the shared transport. Router rejections with `origin: router` and the message beginning “Your input is larger than the context window of the requested model” receive the same classification even without an error code. Only this safe classification and HTTP status cross the boundary; raw error bodies are not logged or stored. The persistent Event service marks that event `discarded` and removes it from the evaluation queue while retaining its original facts and request for inspection. Later events continue independently. A generic parameter error remains `http_error`.
 

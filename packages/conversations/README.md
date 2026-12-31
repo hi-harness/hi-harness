@@ -12,7 +12,7 @@ Main/Goal 新产生的普通 final 保留原始 text，以 `displayText: ''` 隐
 
 普通聊天交付保存客户端提交 ID，并通过聊天快照返回，供桌面合并本地气泡和已入库消息。确认原执行结束且追加未交给执行器时，同一条消息按原 wake 策略入队或留存。
 
-`saveArtifacts(context, conversationId, input)` 在同一 Storage 事务内验证会话归属并批量追加产物元数据，按输入顺序返回带 UUID id 的产物数组；调用时统一校验字段，整批失败则回滚。产物使用独立 `conversation-artifacts` 记录，不创建消息或 Run。每次调用都新增，结果未知不得自动重试。HTTP 协议、字段映射和范围见[会话产物上报](../../docs/api/conversation-artifacts.md)。相关回归见[artifact-storage.integration.test.mjs](../../tests/storage/artifact-storage.integration.test.mjs)。
+`saveArtifacts(context, conversationId, input)` 在同一 Storage 事务内验证会话归属并批量追加产物元数据，按输入顺序返回带 UUID id 的产物数组；调用时统一校验字段，整批失败则回滚。产物使用独立 `conversation-artifacts` 记录，不创建消息或 Run。每次调用都新增，结果未知不得自动重试。HTTP 入口见[Gateway 会话产物上报](../gateway/src/http.ts)。相关回归见[artifact-storage.integration.test.mjs](../../tests/storage/artifact-storage.integration.test.mjs)。
 
 原生提问和人工回答写入同一会话消息序列。`respondUserInput` 匹配会话、Run、原生请求和题号，复核原主体；先保存回答与 unknown 回执，再续接原请求。相同回答重复提交返回原记录，不重复交付；不同回答、跨会话或过期请求拒绝。提问期间普通聊天仍走 deliver/steer。同一会话的原生输入交付串行，消息仍即时落库，重复请求即时读取原回执，较慢的 steer 不会被后来的回答超越；此串行不等待 Agent 整轮完成，不占用存储事务或执行 lane。重启不能恢复原生待答 Promise，未确认回答不得自动重发。
 
@@ -96,7 +96,7 @@ ChatSnapshot 保留 queued，区分等待派发与实际执行；暂停目标的
 
 PA 插件推送走 appendExternalMessage 的幂等/同步链；Storage 和 Prompt 拦截在宿主装配，Conversations 不反向依赖 PluginHost。`@hi-harness/conversations/debug` 仅为 Echo fixture。执行详情和未结清轮次的冻结请求各自独立存储（conversation-run-details、conversation-work-requests）；轮次结清即删除冻结请求，只保留指纹和冻结时的绑定，用于迟到回执与过期绑定校验，见 [ADR](../../docs/adr/proposed/20261105-conversation-work-requests.md)。
 
-公开 API 与依赖见 api.ts / chat-api.ts / ports.ts；[HTTP/WS 协议](../../docs/api/gateway-conversations-mvp.md)。相关回归见[conversation-gateway.integration.test.mjs](../../tests/conversations/conversation-gateway.integration.test.mjs)、[conversation-runtime.integration.test.mjs](../../tests/conversations/conversation-runtime.integration.test.mjs)、[release-data-migration.integration.test.mjs](../../tests/storage/release-data-migration.integration.test.mjs)。
+公开 API 与依赖见 api.ts / chat-api.ts / ports.ts；[HTTP/WS 协议](../../docs/zh/reference/sdk.md#网关与客户端-sdk)。相关回归见[conversation-gateway.integration.test.mjs](../../tests/conversations/conversation-gateway.integration.test.mjs)、[conversation-runtime.integration.test.mjs](../../tests/conversations/conversation-runtime.integration.test.mjs)、[release-data-migration.integration.test.mjs](../../tests/storage/release-data-migration.integration.test.mjs)。
 
 ConversationRun 的 starting 保留排队接纳与原生开始的区别；业务事件按现有当前观察序列去重，不维护云端持久交付 ACK。断线后结果未知的 Run 不因新连接就解除阻塞。
 
@@ -164,7 +164,7 @@ Pi 旁聊复用同一 history 草稿、原生绑定与消息账本。新草稿�
 
 Pi 续聊只发送本轮输入，历史和压缩上下文由原生 SessionManager 恢复；nativeRunId 与 hi harness 执行回执对应，合并原生消息时不重复气泡。与 Codex 一样，Pi 旁聊在已知成功、失败或取消后释放原生会话，避免上下文变化后重复 attach 活跃绑定；结果未知时仍保留原绑定。未发送草稿保存在 hi harness；首轮尚未向 Pi 提交就停止时可能没有原生文件，后续恢复明确报错并保留已取消消息，不自动重建或重发。
 
-ChatService.sidechats / manageSidechats 管理当前账号和 Agent 的 hi harness 旁聊、名称、逻辑文件夹与归档状态。不同 Runtime 的会话可进入同一文件夹；文件夹支持嵌套和移动，事务内验证父级存在及无循环。操作只写 hi harness 存储，不创建目录、不修改底层 Runtime 项目。删除文件夹保留直接包含的会话和子文件夹并上移一级，归档不取消执行。来源识别、迁移和接口见 [旁聊 API](../../docs/api/sidechats.md)。
+ChatService.sidechats / manageSidechats 管理当前账号和 Agent 的 hi harness 旁聊、名称、逻辑文件夹与归档状态。不同 Runtime 的会话可进入同一文件夹；文件夹支持嵌套和移动，事务内验证父级存在及无循环。操作只写 hi harness 存储，不创建目录、不修改底层 Runtime 项目。删除文件夹保留直接包含的会话和子文件夹并上移一级，归档不取消执行。来源识别与接口示例见 [旁聊管理集成测试](../../tests/conversations/sidechat-management.integration.test.mjs)。
 
 新建旁聊先保存 hi harness 草稿及来源标记，首条消息创建并绑定原生会话。首条用户正文生成本地标题，之后保留手动名称；底层 Runtime 标题不覆盖 hi harness 名称。未发送草稿可跨重启保留。
 

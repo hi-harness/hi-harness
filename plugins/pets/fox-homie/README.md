@@ -1,6 +1,6 @@
 # 狐狸 Homie Pet
 
-声明式 Pet 包，只发布 `pet.json` 和透明 PNG 图集，通过公开 `./manifest` 注册到发行装配；不运行插件代码。注册与协议见 [Pet 插件指南](../../../docs/development/pet-plugins.md)。
+声明式 Pet 包，只发布 `pet.json` 和透明 PNG 图集，通过公开 `./manifest` 注册到发行装配；不运行插件代码。参见 [公版 Pet 注册说明](../../../distributions/public/README.md)。
 
 形象依据 Fox Homie 参考图制作：蓝紫色身体、奶油色脸颊与尾尖、卷曲大尾巴和挥爪。包含空闲眨眼、工作点头、等待歪头、异常垂耳、新结果回应、招手及左右拖动八种动作，每段八帧。当前不声明方向注视帧，鼠标移入保持空闲动画，点击仍会招手；减少动态效果时显示静止帧。
 

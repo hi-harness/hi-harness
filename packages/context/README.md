@@ -26,7 +26,7 @@ Goal 列表顺序、序号和 Task/Progress 增量的解释随 goal.delta@1.2.0 
 
 instruction 和 continuation 作为原生轮次输入文本发送；其中的宿主上下文使用 `<system-reminder>` 与用户当前原话分隔。共享的 conversation.system 与 Main/Goal 固定职责由 Runtime Service 编入原生 systemPrompt，不再由 Context 放进 user 输入。Goal 增量按字段和条目发送；规则及完成条件的插入、删除、替换按输出顺序执行，序号相对于每步执行前的列表。Codex/OpenClaw 运行中的压缩通知会清除 Goal 与动态上下文基线，下一轮补发当前快照。补发发生在下一次 hi harness 编译，不是在当前原生循环内立即插入；Pi 同样上报 context_compacted。原生会话仍可续用时，压缩后的下一轮直接读取新增消息并补发当前宿主快照；只有需要恢复历史时才读取旧执行正文和归档。上述追加行为仅指统一 deliver 编译路径，旧显式 chat.steer 仍直接发送输入文本。
 
-See [Event and Decision](../../docs/api/event-decision.md).
+See [event routing and decisions](../events/README.md).
 
 恢复会话时，已接纳的 steer 作为用户历史补充，保留“仅确认接纳”的边界并沿用历史预算；unknown/not_supported 不进入模型上下文，也不在下一轮自动重放。
 

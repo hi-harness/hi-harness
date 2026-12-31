@@ -45,7 +45,7 @@ createTaskConfirmationService 将用户答复交回原 Task 的所属会话，wa
 
 活动目标与工作空间的未结束任务包含待办、进行中、待确认；已关闭不算完成，也不进入主动推进上下文。用户确认/反馈自动接续原 Task 为 in_progress。
 
-人工操作、Agent 工具及内部创建流程的目标边界与迁移验收见 [Goal / Task 业务服务](../../docs/architecture/goals/service.md)。
+人工操作、Agent 工具及内部创建流程的权限与归属校验见 [Goal / Task 业务服务](src/operations.ts)。
 
 createGoalTaskService 统一提供 Goal 和 Task 读写、计数与集合版本查询。服务从可信上下文绑定创建主体。桌面与工具各自校验请求格式；创建和修改 Task 时，服务先检查可信归属，再解析提醒时间与截止时间。未完成计数由 Storage 聚合；保存后的统计失败返回 warning。HTTP 可用集合版本检查是否需要重新取页，工具回执继续使用各自协议。
 

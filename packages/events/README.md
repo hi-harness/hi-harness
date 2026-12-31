@@ -42,7 +42,7 @@ Legacy decided batches preserve their original ID/result with `EventBatch.input:
 
 Event acceptance and frozen delivery are exercised in [event-acceptance.integration.test.mjs](../../tests/events/event-acceptance.integration.test.mjs)、[uncertain-delivery.integration.test.mjs](../../tests/execution/uncertain-delivery.integration.test.mjs).
 
-Use public exports and see [Event and Decision](../../docs/api/event-decision.md).
+Use public exports and see [the Decision contract](../contracts/src/decision.ts).
 
 活动列表 `list` 与事件搜索共用按事件发生时间（event.timestamp）倒序、eventId 倒序的稳定分页。先排序再取页，晚入库的旧事件不会挤占最新页；每页仍支持 1–200 条。nextCursor 为不透明的时间/ID 游标，旧的纯 ID 游标会明确拒绝，升级后应重新读取第一页。新事件通过刷新第一页发现，继续旧游标不会重复已经翻过的较新记录。
 

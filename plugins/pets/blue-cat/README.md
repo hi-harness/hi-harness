@@ -2,7 +2,7 @@
 
 声明式 Pet 包，只提供 `pet.json` 和 PNG 素材，不运行代码。
 
-通过公开 `./manifest` 注册到发行装配，协议与新增步骤见 [Pet 插件指南](../../../docs/development/pet-plugins.md)。
+通过公开 `./manifest` 注册到发行装配，参见 [公版 Pet 注册说明](../../../distributions/public/README.md)。
 
 验收：构建目录校验通过、管理页可预览、浮窗和面板可切换。
 
