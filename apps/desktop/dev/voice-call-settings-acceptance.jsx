@@ -132,10 +132,21 @@ async function verify(language) {
   // response is delayed while held.
   const respond = (held, hold, value) =>
     hold ? new Promise((resolve) => held.push(() => resolve(value))) : value;
+  let callRecords = [];
+  const cancelResults = new Map();
   client.voiceCallProviders = async () => providerCatalog;
   client.voiceCallSettings = async () =>
     respond(heldReads, holdReads, structuredClone(savedSettings));
-  client.voiceCallRecords = async () => ({ items: [] });
+  client.voiceCallRecords = async () => ({ items: structuredClone(callRecords) });
+  client.cancelVoiceCall = async (callId) => {
+    const nextState = cancelResults.get(callId) ?? 'cancelled';
+    callRecords = callRecords.map((record) =>
+      record.callId === callId ? { ...record, state: nextState } : record,
+    );
+    const updated = callRecords.find((record) => record.callId === callId);
+    if (!updated) throw new Error('Missing call record: ' + callId);
+    return structuredClone(updated);
+  };
   client.startVoiceCallVerification = async () => ({ maskedPhoneNumber: '+1******0999' });
   client.confirmVoiceCallVerification = async () => {
     savedSettings = { ...savedSettings, phoneNumberVerified: true };
@@ -367,6 +378,94 @@ async function verify(language) {
     }
     if (!document.body.textContent?.includes(t('settings.voiceCall.phoneVerified'))) {
       throw new Error('The confirmed verification is not shown');
+    }
+
+    // 8. Cancelling a scheduled call checks the returned state: if the call already entered
+    //    dialing or placed, inform the user it was too late to cancel instead of claiming success.
+    const nowIso = new Date().toISOString();
+    callRecords = [
+      {
+        callId: 'vc_dialing_late',
+        idempotencyKey: 'k-dialing',
+        category: 'approval_pending',
+        triggerSource: 'policy',
+        state: 'scheduled',
+        scheduledFor: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        maskedPhoneNumber: '+14*****0999',
+      },
+      {
+        callId: 'vc_placed_late',
+        idempotencyKey: 'k-placed',
+        category: 'urgent_alert',
+        triggerSource: 'agent_request',
+        state: 'scheduled',
+        scheduledFor: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        maskedPhoneNumber: '+14*****0999',
+      },
+      {
+        callId: 'vc_cancel_ok',
+        idempotencyKey: 'k-cancel',
+        category: 'task_attention',
+        triggerSource: 'agent_request',
+        state: 'scheduled',
+        scheduledFor: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        maskedPhoneNumber: '+14*****0999',
+      },
+    ];
+    cancelResults.set('vc_dialing_late', 'dialing');
+    cancelResults.set('vc_placed_late', 'placed');
+    cancelResults.set('vc_cancel_ok', 'cancelled');
+
+    await act(async () => findButton(t('settings.voiceCall.refresh')).click());
+
+    const findCancelButtonForCategory = (categoryText) => {
+      const row = [...document.querySelectorAll('.voice-call-history-row')].find((el) =>
+        el.textContent?.includes(categoryText),
+      );
+      if (!row) throw new Error('Missing history row for: ' + categoryText);
+      const btn = [...row.querySelectorAll('button')].find(
+        (el) => el.textContent === t('settings.voiceCall.cancelCall'),
+      );
+      if (!btn) throw new Error('Missing cancel button for: ' + categoryText);
+      return { row, btn };
+    };
+
+    const dialingTarget = findCancelButtonForCategory(
+      t('settings.voiceCall.category.approvalPending'),
+    );
+    await act(async () => dialingTarget.btn.click());
+    const dialingExpected = t('settings.voiceCall.callTooLateToCancel', {
+      state: t('settings.voiceCall.state.dialing'),
+    });
+    if (!document.body.textContent?.includes(dialingExpected)) {
+      throw new Error('Expected too-late-to-cancel feedback for dialing call: ' + dialingExpected);
+    }
+    if (document.body.textContent?.includes(t('settings.voiceCall.callCancelled'))) {
+      throw new Error('Must not show cancellation success when call is already dialing');
+    }
+
+    const placedTarget = findCancelButtonForCategory(t('settings.voiceCall.category.urgentAlert'));
+    await act(async () => placedTarget.btn.click());
+    const placedExpected = t('settings.voiceCall.callTooLateToCancel', {
+      state: t('settings.voiceCall.state.placed'),
+    });
+    if (!document.body.textContent?.includes(placedExpected)) {
+      throw new Error('Expected too-late-to-cancel feedback for placed call: ' + placedExpected);
+    }
+    if (document.body.textContent?.includes(t('settings.voiceCall.callCancelled'))) {
+      throw new Error('Must not show cancellation success when call is already placed');
+    }
+
+    const okTarget = findCancelButtonForCategory(t('settings.voiceCall.category.taskAttention'));
+    await act(async () => okTarget.btn.click());
+    if (!document.body.textContent?.includes(t('settings.voiceCall.callCancelled'))) {
+      throw new Error('Expected cancellation success feedback when call state is cancelled');
     }
   } finally {
     await act(async () => root.unmount());
