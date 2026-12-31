@@ -563,6 +563,7 @@ export function createMemoryProcessing(deps: {
         });
         const userFile = deps.userFile ? await deps.userFile(context) : undefined;
         const memory = createMemoryService(deps.storage, model, {
+          preserveConflictPreferences: process.env.HH_MEMORY_PRESERVE_CONFLICT_PREFERENCES === '1',
           ...(deps.wikiRoot ? { wikiDir: await deps.wikiRoot(context) } : {}),
           ...(userFile ? { userFile } : {}),
           ...(deps.embedding ? { embedding: deps.embedding } : {}),

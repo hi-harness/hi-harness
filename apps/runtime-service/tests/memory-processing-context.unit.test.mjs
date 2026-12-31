@@ -9,7 +9,7 @@ const context = {
   traceId: 'r',
 };
 
-function createInMemoryStorage() {
+function createInMemoryStorage(onPut) {
   const tables = new Map();
   const table = (name) => {
     let map = tables.get(name);
@@ -30,6 +30,7 @@ function createInMemoryStorage() {
           assert.equal(expectedRevision, current?.revision ?? null);
           const row = { id, revision: (current?.revision ?? 0) + 1, value };
           table(collection).set(id, row);
+          onPut?.(collection, value);
           return row;
         },
         delete: async (collection, id) => {
@@ -38,6 +39,98 @@ function createInMemoryStorage() {
       }),
   };
 }
+
+test(
+  'only an explicit runtime opt-in reviews independent facts across sessions',
+  { timeout: 5000 },
+  async (t) => {
+    const priorFlag = process.env.HH_MEMORY_PRESERVE_CONFLICT_PREFERENCES;
+    t.after(() => {
+      if (priorFlag === undefined) delete process.env.HH_MEMORY_PRESERVE_CONFLICT_PREFERENCES;
+      else process.env.HH_MEMORY_PRESERVE_CONFLICT_PREFERENCES = priorFlag;
+    });
+    const retained = 'I prefer window seats.';
+    const earlier = 'I travel by train. ' + retained;
+    const later = 'I now travel by bus.';
+    const facts = [
+      { fact: retained, support: retained, sourceId: 'message:first', quote: retained },
+    ];
+    for (const [flag, enabled, expectedReviews] of [
+      [undefined, false, []],
+      ['false', false, []],
+      ['1', true, ['propose', 'verify']],
+    ]) {
+      if (flag === undefined) delete process.env.HH_MEMORY_PRESERVE_CONFLICT_PREFERENCES;
+      else process.env.HH_MEMORY_PRESERVE_CONFLICT_PREFERENCES = flag;
+      const completed = Promise.withResolvers();
+      const storage = createInMemoryStorage((collection, value) => {
+        if (collection === 'memory-processing' && value.conversations.recent?.batchedSeq === 1)
+          completed.resolve();
+      });
+      const reviews = [];
+      const processing = createMemoryProcessing({
+        storage,
+        conversations: {
+          syncCursor: async () => 'c1',
+          list: async () => [{ conversationId: 'first' }, { conversationId: 'recent' }],
+          get: async (_, conversationId) => ({ conversationId }),
+          history: async (_, conversationId) => ({
+            items: [
+              {
+                conversationId,
+                messageId: conversationId,
+                seq: 1,
+                role: 'user',
+                text: conversationId === 'first' ? earlier : later,
+                createdAt:
+                  conversationId === 'first' ? '2026-01-01T10:00:00Z' : '2026-01-02T10:00:00Z',
+              },
+            ],
+          }),
+        },
+        model: {
+          model: 'test-model',
+          contextWindow: 128_000,
+          async generate(_, request) {
+            if (request.factUpdate) {
+              reviews.push(request.factUpdate.proposal ? 'verify' : 'propose');
+              return {
+                output: request.factUpdate.proposal ? { keep: [true] } : { facts },
+              };
+            }
+            const [{ sourceId, text }] = request.sessions;
+            return {
+              output: [
+                {
+                  type: 'add',
+                  memory_type: 'user',
+                  title: 'Travel',
+                  description: text,
+                  content: text,
+                  confidence: 0.9,
+                  global: false,
+                  occur_date: null,
+                  valid_to: null,
+                  update_time: '2026-01-02 10:00:00',
+                  evidence: [{ sourceId, quote: text }],
+                  target:
+                    text === later ? [{ type: 'conflict', memory_path: 'M1', global: false }] : [],
+                },
+              ],
+            };
+          },
+        },
+      });
+      t.after(() => processing.close());
+      processing.resume(context);
+      await completed.promise;
+      await processing.close();
+      const docs = [...storage.tables.get('memory-documents').values()].map((r) => r.value.content);
+      assert.deepEqual(docs.sort(), enabled ? [later, retained].sort() : [later]);
+      assert.deepEqual(reviews, expectedReviews, flag);
+    }
+  },
+);
 
 test('incremental session generation attaches read-only prior turns before batchedSeq via conversations.snapshot', async () => {
   const storage = createInMemoryStorage();
