@@ -475,6 +475,47 @@ function applyEntityPut(
     case 'task': {
       const [tenantId, accountId, agentId] = requireDataScope(m.scope, 'task');
       const taskId = typeof s['taskId'] === 'string' ? s['taskId'] : keyString(m.key);
+      const revision = asNumber(s['revision'], 'task.revision');
+      // Either a dependency cleanup or an edit may win the race. Reject stale
+      // updates in both directions. Creation starts at revision 1 and peers replay final state.
+      if (enforceExpectedRevision && revision > 1 && typeof s['goalId'] === 'string') {
+        const previous = prepareCached(
+          db,
+          'SELECT revision FROM tasks WHERE task_id = ? AND goal_id = ? AND tenant_id = ? AND account_id = ? AND agent_id = ?',
+        ).get(taskId, s['goalId'], tenantId, accountId, agentId);
+        if (!previous || previous['revision'] !== revision - 1)
+          throw new ApplicationError('conflict', 'revision_conflict');
+        // Recheck only explicit completions and dependency edits under the write lock.
+        // Unlinking a deleted prerequisite preserves the dependent's recorded state.
+        if (s['checkPrerequisites'] === true) {
+          const blocked = prepareCached(
+            db,
+            `
+            WITH RECURSIVE required(id) AS (
+              SELECT value FROM json_each(?)
+              UNION
+              SELECT d.value FROM required r JOIN tasks t ON t.task_id = r.id
+                JOIN json_each(t.depends_on) d
+              WHERE t.goal_id = ? AND t.tenant_id = ? AND t.account_id = ? AND t.agent_id = ?
+            )
+            SELECT 1 FROM required r LEFT JOIN tasks t ON t.task_id = r.id
+              AND t.goal_id = ? AND t.tenant_id = ? AND t.account_id = ? AND t.agent_id = ?
+            WHERE t.task_id IS NULL OR t.state <> 'done' LIMIT 1
+          `,
+          ).get(
+            JSON.stringify(s['dependsOn']),
+            s['goalId'],
+            tenantId,
+            accountId,
+            agentId,
+            s['goalId'],
+            tenantId,
+            accountId,
+            agentId,
+          );
+          if (blocked) throw new ApplicationError('conflict', 'task_dependency_changed');
+        }
+      }
       prepareCached(
         db,
         `INSERT INTO tasks (
@@ -513,7 +554,7 @@ function applyEntityPut(
         JSON.stringify(s['doneWhen'] ?? []),
         JSON.stringify(s['dependsOn'] ?? []),
         asString(s['state'], 'task.state'),
-        asNumber(s['revision'], 'task.revision'),
+        revision,
         asString(s['createdAt'], 'task.createdAt'),
         asString(s['updatedAt'], 'task.updatedAt'),
         asNullableString(s['checkAt']),

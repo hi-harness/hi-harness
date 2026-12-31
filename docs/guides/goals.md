@@ -14,6 +14,8 @@ For a starting point, select a prompt in **Ideas**. You can close the preview wi
 
 In **Goals**, open a goal and select **Tasks**. Expand a task to check its description and completion criteria, or click **Add task**. Use **Conversation**, **Tracking rules**, and **Schedules** in the same view. **Progress** appears on the right or in a tab when the window is narrow.
 
+Complete prerequisites before marking a dependent task done. If you reopen verification after a release, the release stays recorded as done, but its dependent announcement must wait until verification is complete again. Deleting a prerequisite removes its link from dependent tasks. Their recorded states and other dependencies stay intact.
+
 Choose **Edit goal** from the goal row’s **…** menu to update the title, description and tracking rules together. Titles can contain up to 120 characters. If delivery is uncertain after saving, check the goal conversation before trying again.
 
 An in-progress assistant task shows its current step below the title. For example, a registration task can show that a template number is waiting for the original notice. Once verified, the assistant updates the same task with the confirmed number.

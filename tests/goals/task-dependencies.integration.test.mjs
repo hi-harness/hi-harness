@@ -5,6 +5,10 @@ import { testDirectory } from '../support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import {
+  HUMAN_TASK_NOTICES_COLLECTION,
+  HUMAN_TASK_NOTICES_PENDING_COLLECTION,
+} from '../../packages/storage/dist/index.js';
 import { createGoalToolService } from '../../packages/tools/dist/index.js';
 import { createIssuedMemoryEvidence } from '../../apps/runtime-service/dist/bootstrap/memory/memory-read.js';
 
@@ -104,6 +108,158 @@ test('Dependency edits reject transitive cycles and invalid links; reopening blo
   assert.deepEqual(listed.items.find((task) => task.taskId === b.taskId).blockedBy, [a.taskId]);
   const cleared = await edit(b, { dependsOn: [] });
   assert.deepEqual([cleared.task.dependsOn, cleared.task.blockedBy], [[], []]);
+});
+
+async function releaseTasks(t) {
+  const { storage, root } = await fixture(t);
+  const goal = await storage.goals.create(testScope, goalInput);
+  const create = async (title, dependsOn = []) =>
+    (
+      await storage.tasks.create(testScope, {
+        title,
+        description: 'Release check',
+        owner: { goalId: goal.goalId },
+        dependsOn,
+      })
+    ).task;
+  const get = (id) => storage.tasks.get(testScope, id);
+  const edit = async (task, patch) =>
+    storage.tasks.update(testScope, {
+      taskId: task.taskId,
+      expectedRevision: (await get(task.taskId)).revision,
+      patch,
+    });
+  const verify = await create('Verify'),
+    review = await create('Review'),
+    ship = await create('Ship', [verify.taskId, review.taskId]),
+    announce = await create('Announce', [ship.taskId]);
+  return { storage, root, create, get, edit, verify, review, ship, announce };
+}
+
+test('completion checks the proposed dependencies and leaves blocked tasks unchanged', async (t) => {
+  const { create, get, edit, verify, review, ship, announce } = await releaseTasks(t);
+  assert.equal((await edit(verify, { state: 'done' })).status, 'updated');
+  for (const state of ['open', 'in_progress', 'closed']) {
+    await edit(review, { state });
+    const before = await get(ship.taskId);
+    assert.deepEqual(await edit(ship, { state: 'done', title: 'Moved' }), {
+      status: 'invalid_transition',
+    });
+    assert.deepEqual(await get(ship.taskId), before);
+    assert.deepEqual((await get(announce.taskId)).blockedBy, [ship.taskId]);
+  }
+  const ready = await create('Other');
+  assert.equal(
+    (await edit(ready, { state: 'done', dependsOn: [review.taskId] })).status,
+    'invalid_transition',
+  );
+  assert.equal((await edit(ship, { state: 'done', dependsOn: [verify.taskId] })).status, 'updated');
+  assert.equal((await edit(ship, { dependsOn: [review.taskId] })).status, 'invalid_transition');
+  assert.equal((await edit(verify, { state: 'open' })).status, 'updated');
+  assert.equal((await get(ship.taskId)).state, 'done');
+  assert.equal((await edit(announce, { state: 'done' })).status, 'invalid_transition');
+  assert.equal((await edit(verify, { state: 'done' })).status, 'updated');
+  assert.equal((await edit(announce, { state: 'done' })).status, 'updated');
+});
+
+test('a blocked completion keeps the pending human notice until the chain is done', async (t) => {
+  const { storage, edit, verify, review, ship } = await releaseTasks(t);
+  for (const task of [verify, review, ship])
+    assert.equal((await edit(task, { state: 'done' })).status, 'updated');
+  const principalId = goalInput.ownerPrincipalId;
+  const { task } = await storage.tasks.create(testScope, {
+    owner: { goalId: ship.goalId },
+    title: 'Publish release notes',
+    description: 'Announce the release',
+    worker: 'human',
+    dependsOn: [ship.taskId],
+    pendingNotice: { principalId, conversationId: goalInput.homeConversationId, text: 'Publish' },
+  });
+  const notices = () =>
+    storage.transaction(
+      { scope: testScope, principalId, requestId: 'read', traceId: 'read' },
+      async (tx) => [
+        await tx.get(HUMAN_TASK_NOTICES_COLLECTION, task.taskId),
+        await tx.get(HUMAN_TASK_NOTICES_PENDING_COLLECTION, task.taskId),
+      ],
+    );
+  const before = await notices();
+  assert.equal(before[0].value.status, 'pending');
+  assert.equal(before[1].value.taskId, task.taskId);
+  await edit(verify, { state: 'open' });
+  assert.equal((await edit(task, { state: 'done' })).status, 'invalid_transition');
+  assert.deepEqual(await notices(), before);
+  await edit(verify, { state: 'done' });
+  assert.equal((await edit(task, { state: 'done' })).status, 'updated');
+  assert.deepEqual(await notices(), [null, null]);
+});
+
+test('renaming a completed task accepts unchanged dependencies after a prerequisite reopens', async (t) => {
+  const { create, get, edit, verify, review } = await releaseTasks(t);
+  const task = await create('Sign off', [verify.taskId]);
+  assert.equal(
+    (await edit(task, { state: 'done', dependsOn: [verify.taskId] })).status,
+    'invalid_transition',
+  );
+  assert.equal((await edit(verify, { state: 'done' })).status, 'updated');
+  assert.equal((await edit(task, { state: 'done' })).status, 'updated');
+  assert.equal((await edit(verify, { state: 'open' })).status, 'updated');
+
+  for (const patch of [
+    { title: 'Renamed' },
+    { title: 'Renamed again', dependsOn: [verify.taskId] },
+  ]) {
+    assert.equal((await edit(task, patch)).status, 'updated');
+    const saved = await get(task.taskId);
+    assert.equal(saved.title, patch.title);
+    assert.equal(saved.state, 'done');
+    assert.deepEqual(saved.dependsOn, [verify.taskId]);
+    assert.deepEqual(saved.blockedBy, [verify.taskId]);
+  }
+
+  assert.equal((await edit(verify, { state: 'done' })).status, 'updated');
+  const before = await get(task.taskId);
+  assert.equal(
+    (await edit(task, { title: 'Rejected', dependsOn: [verify.taskId, review.taskId] })).status,
+    'invalid_transition',
+  );
+  assert.deepEqual(await get(task.taskId), before);
+});
+
+test('deleting a dependency preserves completed work when another prerequisite has reopened', async (t) => {
+  const { storage, root, get, edit, verify, review, ship, announce } = await releaseTasks(t);
+  for (const task of [verify, review, ship])
+    assert.equal((await edit(task, { state: 'done' })).status, 'updated');
+  assert.equal((await edit(review, { state: 'open' })).status, 'updated');
+  const before = await get(ship.taskId);
+  // Explicitly changing a completed task still requires the proposed chain to be done.
+  assert.equal((await edit(ship, { dependsOn: [review.taskId] })).status, 'invalid_transition');
+  const removed = await storage.tasks.delete(testScope, {
+    taskId: verify.taskId,
+    expectedRevision: (await get(verify.taskId)).revision,
+    includeDependents: true,
+  });
+  assert.deepEqual(removed, {
+    status: 'deleted',
+    dependents: [{ taskId: ship.taskId, dependsOn: before.dependsOn }],
+  });
+  await storage.close();
+  const reopened = await openSqliteStorage({ dataRoot: root });
+  t.after(() => reopened.close());
+  assert.equal(await reopened.tasks.get(testScope, verify.taskId), null);
+  const saved = await reopened.tasks.get(testScope, ship.taskId);
+  assert.equal(saved.state, 'done');
+  assert.equal(saved.revision, before.revision + 1);
+  assert.deepEqual(saved.dependsOn, [review.taskId]);
+  assert.deepEqual(saved.blockedBy, [review.taskId]);
+  assert.deepEqual(
+    await reopened.tasks.update(testScope, {
+      taskId: announce.taskId,
+      expectedRevision: announce.revision,
+      patch: { state: 'done' },
+    }),
+    { status: 'invalid_transition' },
+  );
 });
 
 test('Progress is durable, scoped and deduplicated across connections; paging loses no records', async (t) => {
