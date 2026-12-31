@@ -212,6 +212,12 @@ On macOS, the Runtime Service appends absolute tool directories from its user’
 
 With the Runtime Service running, set `HH_URL` to its HTTP(S) URL and `HH_API_TOKEN` to an account token. Set `HH_AGENT_ID` to select an Agent. Run `./hh` from the Runtime product directory on macOS or `hh.cmd` on Windows. From the repository root, run `pnpm exec tsc --build packages/client-sdk` once and use `pnpm hh` in place of `./hh`.
 
+Run `./hh status --json` to check the connection before sending a message. The command reads `GET /v1/status` with your account token. It prints only `protocolVersion`, `execution` and `persistence`. Omitting `--json` gives the same output. For scripts in a source checkout, use `pnpm --silent hh status --json` to keep pnpm’s own messages out of stdout.
+
+Exit code 0 means the Gateway returned a valid status. Check `execution` separately. The value `unconfigured` means no executor is configured, `debug_echo` selects simulated replies, and `external` uses an external runtime. The command does not test a model or start a conversation. On failure it exits with code 1 and writes the error to stderr.
+
+Run `./hh connector list` to see saved connections for the selected Agent. Use a returned `connectionId` with `./hh connector status <connectionId>`. For an ID starting with a dash, use the explicit form `./hh connector status --id=-mac`. Both commands print JSON and accept a trailing `--json`. They read the saved state, including any error code and missing permission source IDs, without contacting the provider. A disconnected connection is a valid result. An unknown ID or invalid arguments produce an error on stderr and exit code 1.
+
 ```sh
 ./hh memory generate --profile codex --text "Project Cedarviolet uses checklist R17 for each release."
 ./hh memory recall --query "Cedarviolet checklist" --mode keyword

@@ -8,6 +8,7 @@ import {
   pluginUpdateCommand,
   pluginUpdateOptions,
   type AccountLoginResult,
+  type ChannelConnection,
   type DirectAccessSettingsUpdate,
   type PluginView,
   type RecallMode,
@@ -15,16 +16,24 @@ import {
 import { createChatClient } from './chat.js';
 import { createGatewayClient, GatewayClientError } from './client.js';
 import { createDeviceClient } from './device.js';
+import { createIngestionClient } from './ingestion.js';
 import { createMemoryClient } from './memory.js';
 
+const statusUsage = 'hh status [--json]';
+const connectorUsage = 'hh connector list [--json]';
+const connectorStatusUsage = 'hh connector status <connectionId> [--json]';
 const uninstallUsage = 'hh uninstall <target> [--id|--package] [--purge]';
 const usage = `Usage
+  ${statusUsage}                                       Read the Gateway protocol, execution and storage modes
   hh plugin create <name>                                  Create a new local extension project (name or @scope/name)
   hh plugin list                                           List plugins for the selected assistant
   hh plugin info <id>                                      Inspect a plugin by manifest ID
   hh plugin enable <id>                                    Enable a plugin by manifest ID
   hh plugin disable <id>                                   Disable a plugin by manifest ID
   hh plugin validate [directory|file.tgz]                   Check a built plugin offline (default: current directory)
+  ${connectorUsage}                               List saved connections for the selected Agent
+  ${connectorStatusUsage}               Inspect a saved connection by ID
+  hh connector status --id=<connectionId> [--json]          Accept IDs starting with a dash
   hh install <package>[@version] [--allow=permission,...]    Install and enable a trusted npm plugin
   hh update [package] [--check] [--allow=permission,...]     Grant new permissions only for a named update
   ${uninstallUsage}           Uninstall by plugin ID or package name
@@ -80,7 +89,58 @@ function clients() {
     request: (path: string, method: 'GET' | 'POST' = 'GET', body?: unknown) =>
       gateway.request(method, path, body),
   };
-  return { chat: createChatClient(transport), memory: createMemoryClient(transport) };
+  return {
+    gateway,
+    chat: createChatClient(transport),
+    ingestion: createIngestionClient(transport),
+    memory: createMemoryClient(transport),
+  };
+}
+
+async function serviceStatus() {
+  const status = await clients()
+    .gateway.status()
+    .catch((error: unknown) => {
+      // A remote Gateway can include private data in both its error and its response body.
+      if (error instanceof GatewayClientError)
+        throw new Error(`Gateway request failed (HTTP ${error.status})`);
+      if (error instanceof SyntaxError) throw new Error('Invalid Gateway status response');
+      throw new Error('Could not read Gateway status. Check HH_URL and the Runtime Service.');
+    });
+  if (
+    !status ||
+    status.protocolVersion !== 1 ||
+    !['unconfigured', 'debug_echo', 'external'].includes(status.execution) ||
+    !['sqlite', 'injected'].includes(status.persistence)
+  )
+    throw new Error('Invalid Gateway status response');
+  const { protocolVersion, execution, persistence } = status;
+  return { protocolVersion, execution, persistence };
+}
+
+async function connector(command: string | undefined, args: string[]) {
+  const positionals = args.at(-1) === '--json' ? args.slice(0, -1) : args;
+  const [value] = positionals;
+  const id = value?.startsWith('--id=')
+    ? value.slice(5)
+    : value?.startsWith('-')
+      ? undefined
+      : value;
+  const list = command === 'list' && positionals.length === 0;
+  const status = command === 'status' && positionals.length === 1 && id?.trim();
+  if (!list && !status) throw new Error('Usage: ' + connectorUsage + ' or ' + connectorStatusUsage);
+
+  const connections = await clients().ingestion.connections();
+  if (list) return connections.map(connectionSummary);
+  const connection = connections.find((entry) => entry.connectionId === id);
+  if (!connection) throw new Error('Connection not found for the selected Agent');
+  return connectionSummary(connection);
+}
+
+function connectionSummary(connection: ChannelConnection) {
+  const { connectionId, pluginId, applicationId, state, lastError, missingPermissionSources } =
+    connection;
+  return { connectionId, pluginId, applicationId, state, lastError, missingPermissionSources };
 }
 
 const stringOption = { type: 'string' } as const;
@@ -467,12 +527,22 @@ async function main([group, command, ...args]: string[]) {
     }
     throw new Error('Unknown account command. Run hh --help for usage.');
   }
+  if (group === 'status') {
+    if ((command !== undefined && command !== '--json') || args.length)
+      throw new Error('Usage: ' + statusUsage);
+    console.log(JSON.stringify(await serviceStatus()));
+    return;
+  }
   if (group === 'device') {
     console.log(JSON.stringify(await deviceCommand(command, args)));
     return;
   }
   if (group === 'plugin') {
     console.log(JSON.stringify(await pluginCommand(command, args)));
+    return;
+  }
+  if (group === 'connector') {
+    console.log(JSON.stringify(await connector(command, args)));
     return;
   }
   if (group === 'update') {

@@ -13,7 +13,7 @@ async function serve(t, responses) {
   const remaining = [...responses];
   const server = createServer(async (request, response) => {
     try {
-      const [method, path, output, expectedBody] = remaining.shift();
+      const [method, path, output, expectedBody, status = 200] = remaining.shift();
       assert.equal(request.method, method);
       assert.equal(request.url, path);
       assert.equal(request.headers.authorization, 'Bearer ' + token);
@@ -23,6 +23,7 @@ async function serve(t, responses) {
         for await (const chunk of request) chunks.push(chunk);
         assert.deepEqual(JSON.parse(Buffer.concat(chunks)), expectedBody);
       }
+      response.statusCode = status;
       response.setHeader('content-type', 'application/json');
       response.end(JSON.stringify(output));
     } catch (error) {
@@ -100,6 +101,128 @@ test('generation verifies the exact source message across wiki pages', async (t)
       entries: [generated],
     },
   );
+});
+
+test('status reads the selected Gateway without printing identity or extra fields', async (t) => {
+  const external = { protocolVersion: 1, execution: 'external', persistence: 'sqlite' };
+  const unconfigured = { protocolVersion: 1, execution: 'unconfigured', persistence: 'injected' };
+  const run = await serve(t, [
+    ['GET', '/v1/status', { ...external, scope: { accountId: 'private' }, secret: token }],
+    ['GET', '/v1/status', unconfigured],
+  ]);
+  assert.deepEqual(await run('status', '--json'), external);
+  assert.deepEqual(await run('status'), unconfigured);
+});
+
+test('status rejects invalid responses and keeps Gateway errors private', async (t) => {
+  const error = { code: token, message: 'private', requestId: 'private' };
+  const run = await serve(t, [
+    ['GET', '/v1/status', { protocolVersion: 1, execution: token, persistence: 'sqlite' }],
+    ['GET', '/v1/status', undefined],
+    ['GET', '/v1/status', { error }, undefined, 401],
+  ]);
+  const invalid = { code: 1, stdout: '', stderr: /^Invalid Gateway status response\s*$/ };
+  await assert.rejects(run('status'), invalid);
+  await assert.rejects(run('status', '--json'), invalid);
+  await assert.rejects(run('status', '--json'), {
+    code: 1,
+    stdout: '',
+    stderr: /^Gateway request failed \(HTTP 401\)\s*$/,
+  });
+});
+
+test('status help and argument checks work without a configured Gateway', async () => {
+  const env = { ...process.env, HH_URL: '', HH_API_TOKEN: '' };
+  const run = (...args) => execute(process.execPath, [cli, 'status', ...args], { env });
+  assert.match((await run('--help')).stdout, /hh status \[--json\]/);
+  for (const args of [['extra'], ['--unknown'], ['--json', 'extra']]) {
+    await assert.rejects(run(...args), {
+      code: 1,
+      stdout: '',
+      stderr: /^Usage: hh status \[--json\]\s*$/,
+    });
+  }
+  await assert.rejects(run('--json'), { code: 1, stdout: '', stderr: /HH_URL is required/ });
+});
+
+test('connector lists the selected Agent connections and inspects an exact ID', async (t) => {
+  const path = '/v1/connections';
+  const connected = {
+    connectionId: 'work',
+    pluginId: 'inbox',
+    applicationId: 'mail',
+    state: 'connected',
+  };
+  const expired = {
+    connectionId: 'work-2',
+    pluginId: 'inbox',
+    applicationId: 'mail',
+    state: 'reauthorization_required',
+    lastError: 'insufficient_scope',
+    missingPermissionSources: ['calendar'],
+  };
+  const entries = [
+    { ...connected, identity: { name: 'Private mailbox' } },
+    { ...expired, account: 'Personal account' },
+  ];
+  const run = await serve(t, [
+    ['GET', path, []],
+    ['GET', path, entries],
+    ['GET', path, entries],
+    ['GET', path, entries],
+    ['GET', path, entries],
+  ]);
+  assert.deepEqual(await run('connector', 'list'), []);
+  assert.deepEqual(await run('connector', 'list', '--json'), [connected, expired]);
+  assert.deepEqual(await run('connector', 'status', 'work-2'), expired);
+  assert.deepEqual(await run('connector', 'status', 'work', '--json'), connected);
+  await assert.rejects(run('connector', 'status', 'inbox'), {
+    code: 1,
+    stdout: '',
+    stderr: /Connection not found/,
+  });
+});
+
+test('connector status can address saved IDs that look like options', async (t) => {
+  const entries = ['-mac', '--help', '--json'].map((connectionId) => ({
+    connectionId,
+    pluginId: 'macos-notifications',
+    state: 'disconnected',
+  }));
+  const run = await serve(
+    t,
+    Array.from({ length: 4 }, () => ['GET', '/v1/connections', entries]),
+  );
+  const listed = await run('connector', 'list');
+  assert.deepEqual(listed, entries);
+  for (const entry of listed)
+    assert.deepEqual(
+      await run('connector', 'status', '--id=' + entry.connectionId, '--json'),
+      entry,
+    );
+});
+
+test('connector validates the command, ID and trailing JSON flag before connecting', async (t) => {
+  const run = await serve(t, []);
+  for (const args of [
+    [],
+    ['connect', 'work'],
+    ['list', 'extra'],
+    ['list', '--json', '--json'],
+    ['status'],
+    ['status', '--json'],
+    ['status', '--id='],
+    ['status', '--bad'],
+    ['status', '--id=work', '--id=home'],
+    ['status', ' '],
+    ['status', 'work', '--js'],
+  ]) {
+    await assert.rejects(run('connector', ...args), {
+      code: 1,
+      stdout: '',
+      stderr: /Usage: hh connector/,
+    });
+  }
 });
 
 test('recall preserves partial results and Chat reads only the run started by its message', async (t) => {

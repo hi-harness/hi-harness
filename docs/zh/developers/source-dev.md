@@ -212,6 +212,12 @@ Windows Runtime 会查找 npm 全局安装中的原生 `codex.exe`，包括 `@op
 
 启动 Runtime Service 后，将 `HH_URL` 设为服务的 HTTP(S) 地址，将 `HH_API_TOKEN` 设为账号令牌。可通过 `HH_AGENT_ID` 选择 Agent。在 Runtime 产物目录中运行 macOS 的 `./hh` 或 Windows 的 `hh.cmd`。从源码运行时，在仓库根目录先执行一次 `pnpm exec tsc --build packages/client-sdk`，再用 `pnpm hh` 代替 `./hh`。
 
+发送消息前，可先运行 `./hh status --json` 检查连接。命令使用账号令牌读取 `GET /v1/status`，只输出 `protocolVersion`、`execution` 和 `persistence`。省略 `--json` 时输出相同。脚本从源码仓库调用时，可使用 `pnpm --silent hh status --json`，避免 pnpm 的运行提示混入标准输出。
+
+退出码 0 表示 Gateway 已返回有效状态。请另看 `execution` 的值。`unconfigured` 表示尚未配置执行器，`debug_echo` 表示使用模拟回复，`external` 表示使用外部运行时。命令不会测试模型或创建会话。失败时退出码为 1，错误信息写入标准错误流。
+
+运行 `./hh connector list` 查看所选 Agent 已保存的连接，再将返回的 `connectionId` 传给 `./hh connector status <connectionId>`。ID 以连字符开头时，请使用 `./hh connector status --id=-mac` 这样的写法。两条命令均输出 JSON，末尾可加 `--json`。它们读取已保存的状态，包括已有的错误码和缺少权限的来源 ID，不会联系服务提供方。已断开的连接也会正常返回。ID 不存在或参数错误时，命令向标准错误输出提示，并以退出码 1 结束。
+
 ```sh
 ./hh memory generate --profile codex --text "Cedarviolet 项目每次发布使用 R17 检查清单。"
 ./hh memory recall --query "Cedarviolet 检查清单" --mode keyword
