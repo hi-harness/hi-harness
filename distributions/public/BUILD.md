@@ -38,7 +38,58 @@ pnpm package:win:exe --test-zip
 
 在 `.runtime/windows-dist/` 取 `hi-harness-Setup-<版本>-x64-TEST.zip` 和同名 `.sha256` 文件。ZIP 内只有已签名的 Test EXE。安装器内置公开证书，设备尚未信任它时会显示证书确认并请求 UAC 授权，批准后将证书导入本机「受信任的人」证书库。此流程用于测试分发。正式官网包使用正式签名并运行 `pnpm package:win:exe`。
 
-### 准备 GitHub Release 资产
+## 哪些操作会触发打包
+
+| 操作                                          | 预期结果                                                                                                                          |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| 提交 PR 或推送到 `main`                       | [CI](../../.github/workflows/ci.yml) 按改动范围选择检查，可能构建移动端应用，但不会把安装包上传到 GitHub Release。                |
+| 向上游仓库推送产品版本附注标签（如 `v1.2.2`） | 外部打包服务筛选候选。GitHub 必须能识别标签创建者，且该账号须在服务白名单内。进入候选后，还需查看服务的构建记录确认是否开始构建。 |
+| 推送 `sdk-v*` 标签                            | 触发[插件 SDK 发布流程](../../.github/workflows/publish-sdk.yml)，校验 SDK 版本并测试 npm 包，不构建产品安装包。                  |
+| 为已有标签创建或编辑 GitHub Release           | 更新发布页。仓库没有监听 Release 事件的安装包工作流，发布页本身不能证明已开始打包。                                               |
+| 运行本指南中的本地打包命令                    | 在当前机器生成对应平台的产物，不会自动上传到 Release。                                                                            |
+
+### 发布前检查
+
+1. 确认目标提交的 [desktop-release.json](config/desktop-release.json) 中 `version` 与标签去掉 `v` 后一致。桌面打包脚本从配置读取版本号，打标签不会改写它。
+2. 用 `gh api user --jq '{login, id}'` 核对当前账号，向打包服务维护者确认该账号在白名单内。仓库写权限不能证明打包权限。
+3. 确认版本标签尚未使用。创建附注标签时，使用当前账号的 GitHub noreply 邮箱。下面的命令只创建本地标签，需先设置已核对的 `TAG` 和目标提交 `SHA`。
+
+```sh
+login=$(gh api user --jq .login) &&
+id=$(gh api user --jq .id) &&
+GIT_COMMITTER_NAME="$login" \
+GIT_COMMITTER_EMAIL="$id+$login@users.noreply.github.com" \
+git tag -a "${TAG:?}" "${SHA:?}" -m "Release $TAG"
+```
+
+用 `git show --no-patch "$TAG"` 核对创建者和提交。确认 `origin` 指向 `hi-harness/hi-harness` 后，用 `git push origin "refs/tags/$TAG"` 推送到上游。轻量标签没有独立的 tagger。在标签说明中填写用户名也无法设置 tagger。
+
+### 推送后排查
+
+以下只读查询以 `v1.2.2` 为例。核对其他版本时替换标签名。
+
+```sh
+gh api graphql -f query='
+  query {
+    repository(owner: "hi-harness", name: "hi-harness") {
+      ref(qualifiedName: "refs/tags/v1.2.2") {
+        target {
+          __typename
+          ... on Tag {
+            tagger { user { login } }
+            target { oid }
+          }
+        }
+      }
+    }
+  }'
+```
+
+确认返回的类型为 `Tag`、`tagger.user.login` 为预期账号、内层 `target.oid` 为目标提交。若 `user` 是 `null`，先检查创建标签时使用的邮箱。若身份和提交都正确，向打包服务核对该版本的候选状态和构建记录。
+
+尚无构建记录时，修正署名后，同一提交仍可进入候选。已有记录时，先向服务维护者确认重试方式。不要靠反复删除公开标签重试，删除标签可能使已发布的 Release 变回草稿。
+
+## 准备 GitHub Release 资产
 
 在发布机上选定已签名和公证的 Apple Silicon DMG、已签名的 Windows x64 测试 EXE 和 Android ARM APK。在仓库根目录执行下面的命令，把示例路径换成实际文件。目标目录必须尚未创建。
 
