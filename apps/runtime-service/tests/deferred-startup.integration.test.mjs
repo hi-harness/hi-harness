@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -259,6 +261,74 @@ async function allocateFreePort() {
   );
   return port;
 }
+
+test(
+  'standalone SIGTERM drains the Runtime while a saved harness is still starting',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'hh-standalone-stop-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await createCatalog(root);
+    const scope = { tenantId: 'default', accountId: 'local-user', agentId: 'default' };
+    await writeFile(
+      join(root, 'desktop-harnesses.json'),
+      JSON.stringify([{ kind: 'opencode', scope, port: await allocateFreePort() }]),
+    );
+    const probe = join(root, 'probe');
+    await writeFile(
+      join(root, 'opencode'),
+      [
+        '#!/usr/bin/env node',
+        "if (process.argv.includes('--version')) console.log('1.19.5');",
+        "else if (process.argv.includes('--help')) console.log('serve');",
+        'else {',
+        "  const port = Number(process.argv[process.argv.indexOf('--port') + 1]);",
+        "  require('node:http').createServer((req, res) => {",
+        `    require('node:fs').writeFileSync(${JSON.stringify(probe)}, req.url);`,
+        '    res.end(JSON.stringify({ healthy: false }));',
+        "  }).listen(port, '127.0.0.1');",
+        '  const owner = process.ppid;',
+        '  setInterval(() => { if (process.ppid !== owner) process.exit(1); }, 200);',
+        '}',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    const entry = join(root, 'runtime.mjs');
+    const main = new URL('../dist/main.js', import.meta.url).href;
+    await writeFile(
+      entry,
+      `import { runRuntimeService } from ${JSON.stringify(main)}; runRuntimeService();`,
+    );
+    await writeFile(join(root, '.env'), '');
+    const child = spawn(process.execPath, [entry], {
+      cwd: root,
+      env: {
+        HOME: root,
+        TMPDIR: root,
+        PATH: root + ':' + dirname(process.execPath),
+        HH_ENV_FILE: join(root, '.env'),
+        HH_PLUGIN_CATALOG: join(root, 'plugin-catalog.json'),
+        HH_DATA_DIR: join(root, 'data'),
+        HH_PORT: '0',
+      },
+      stdio: 'ignore',
+    });
+    const closed = once(child, 'close');
+    try {
+      await t.waitFor(async () => assert.equal(await readFile(probe, 'utf8'), '/global/health'), {
+        timeout: 40_000,
+      });
+      child.kill('SIGTERM');
+      assert.deepEqual(
+        await Promise.race([closed, delay(5000, 'still starting', { ref: false })]),
+        [0, null],
+      );
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await closed;
+    }
+  },
+);
 
 test('createManagedHarnesses registerSaved gates waitUntilReady until startSaved becomes healthy or beginClose aborts', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-managed-harnesses-'));

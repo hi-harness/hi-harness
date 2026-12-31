@@ -136,7 +136,11 @@ async function main(
   let restartPending = false;
   const shutdown = (code = 0) => {
     stopping = true;
-    if (!service) return;
+    if (!service) {
+      // Standalone startup waits for saved harnesses before it can return a service handle.
+      harnesses?.beginClose();
+      return;
+    }
     return (closing ??= (async () => {
       if (supervised && process.connected) {
         try {
@@ -195,22 +199,33 @@ async function main(
       process.exitCode = 1;
     });
   };
-  process.once('SIGINT', stop);
-  process.once('SIGTERM', stop);
-  const disconnected = new AbortController();
+  const launchWait = new AbortController();
+  const stopOnSignal = () => {
+    if (supervised && !launch) launchWait.abort('signal');
+    stop();
+  };
+  process.once('SIGINT', stopOnSignal);
+  process.once('SIGTERM', stopOnSignal);
   if (supervised) {
     if (!process.connected) throw new Error('runtime_supervisor_ipc_required');
-    const input = once(process, 'message', { signal: disconnected.signal });
-    process.once('disconnect', () => {
-      disconnected.abort();
+    const input = once(process, 'message', { signal: launchWait.signal });
+    const onDisconnect = () => {
+      launchWait.abort();
       stop();
-    });
-    process.stdin.once('end', () => {
-      disconnected.abort();
-      stop();
-    });
+    };
+    process.once('disconnect', onDisconnect);
+    process.stdin.once('end', onDisconnect);
     process.stdin.resume();
-    const [message] = await input;
+    let message;
+    try {
+      [message] = await input;
+    } catch (error) {
+      // A signal can arrive while the parent still holds both startup pipes open.
+      if (launchWait.signal.reason !== 'signal') throw error;
+      if (process.connected) process.disconnect?.();
+      process.stdin.destroy();
+      return;
+    }
     if (message?.type !== 'hh.launch') throw new Error('runtime_launch_input_required');
     launch = message.input as RuntimeLaunchInput;
   } else {
@@ -320,6 +335,7 @@ async function main(
         }),
     });
     harnesses = createManagedHarnesses(directory, bundledResources, installations);
+    if (stopping) harnesses.beginClose();
     startupPhase('codex_provision');
     monitoring = supervised ? startRuntimeMonitoring() : undefined;
     const migrationReporter =
