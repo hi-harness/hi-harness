@@ -136,6 +136,7 @@ function Workspace(
   useEffect(() => {
     if (session === 'demo') return;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let awaitingCatalog = false;
     const sync = session.connection.forAgent(id).connect({
       onEvent: (event) => {
         if (event.type === 'pong') return;
@@ -146,7 +147,15 @@ function Workspace(
           setState('unauthorized');
           return;
         }
-        if (event.type === 'invalidate' && !event.conversationIds) refreshCatalog((n) => n + 1);
+        // A cursor resume skips the baseline invalidation, even when new chats were created.
+        if (event.type === 'ready') awaitingCatalog = true;
+        if (
+          (event.type === 'invalidate' && !event.conversationIds) ||
+          (event.type === 'caught_up' && awaitingCatalog)
+        ) {
+          awaitingCatalog = false;
+          refreshCatalog((n) => n + 1);
+        }
         if (!timer)
           timer = setTimeout(() => {
             timer = undefined;
