@@ -22,6 +22,7 @@ import { SettingsChoice } from './settings-choice.js';
 import { SettingsFieldGroup } from './settings-field-group.js';
 import { SettingsFormRow } from './settings-form-row.js';
 import { SettingsTimeSelect } from './settings-time-select.js';
+import { voiceCallCancelFeedback } from './voice-call-feedback.js';
 import {
   applyVoiceCallUpdateToDrafts,
   initialVoiceCallDrafts,
@@ -453,9 +454,13 @@ export function VoiceCallSettings() {
     setBusy(true);
     setFeedback(null);
     try {
-      await client.cancelVoiceCall(callId);
+      const updated = await client.cancelVoiceCall(callId);
       await refreshRecords();
-      setFeedback({ tone: 'default', text: t('settings.voiceCall.callCancelled') });
+      const outcome = voiceCallCancelFeedback(updated.state);
+      setFeedback({
+        tone: outcome.tone,
+        text: t(outcome.messageKey, { state: formatState(updated.state) }),
+      });
     } catch (error) {
       setFeedback({
         tone: 'danger',
