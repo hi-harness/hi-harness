@@ -241,11 +241,163 @@ async function verifyChatFeedback(language) {
       throw Error('The send error should only appear on the message');
     await setDraft('Follow up with Enter');
     const input = document.querySelector('.composer [role="textbox"]');
-    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
-    await act(async () => input.dispatchEvent(enter));
+    const enter = (field) =>
+      act(async () =>
+        field.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+        ),
+      );
+    await enter(input);
     if (sent.length !== 2 || sent[0] !== 'One more thing' || sent[1] !== 'Follow up with Enter')
       throw Error('Click and Enter should each send one follow-up to the running chat');
+
+    const quote = (index) =>
+      act(async () => {
+        const label = t('desktop.quotes.quoteMessage');
+        document.querySelectorAll(`.message-actions [aria-label="${label}"]`)[index].click();
+      });
+    await setDraft('Compare both');
+    await quote(1);
+    await quote(0);
+    const attempts = [];
+    let reply = Promise.withResolvers();
+    client.send = (_chat, _text, _id, _display, _references, quotes) => {
+      attempts.push(quotes.map((q) => q.messageId));
+      return reply.promise;
+    };
+    await act(async () => expectAction('arrow').click());
+    await setDraft('Temporary edit');
+    await setDraft('');
+    await act(async () => reply.reject(Error('runtime_upgrade_required')));
+    if (
+      drafts.get(chat.conversationId).text !== 'Compare both' ||
+      !document.querySelector('.draft-quote-count') ||
+      document.querySelector('.sent-quote') ||
+      !document.body.textContent.includes(t('desktop.chat.runtimeUpgradeRequired'))
+    )
+      throw Error(
+        'An unsupported Runtime should restore the quoted draft and show the upgrade prompt',
+      );
+
+    reply = Promise.withResolvers();
+    await act(async () => expectAction('arrow').click());
+    await quote(2);
+    await act(async () => reply.reject(Error('runtime_upgrade_required')));
+    if (
+      attempts.length !== 2 ||
+      attempts.some((ids) => ids.join(',') !== '1,0') ||
+      drafts.get(chat.conversationId).text ||
+      document.querySelector('.draft-quote-count')?.textContent !== t('desktop.quotes.one')
+    )
+      throw Error('A manual retry should keep quote order and leave newer quotes alone');
+
+    const renderGoal = (inConversation) =>
+      act(async () =>
+        root.render(
+          <ChatView
+            key="goal"
+            goal={{ goalId: 'goal', title: 'Goal' }}
+            agentName="Fixture"
+            initialChat={{ ...chat, purpose: 'goal', messages }}
+            composerDrafts={drafts}
+            embedded={{
+              backToChat: inConversation,
+              historyOpen: false,
+              onHistoryChange: noop,
+              onOpenChat: noop,
+            }}
+            onOpenSettings={noop}
+            harnessRevision={0}
+            modelSettingsRevision={0}
+          />,
+        ),
+      );
+    const comments = () =>
+      [...document.querySelectorAll('.draft-quote-comment')].map((node) => node.textContent);
+    const deliveries = [];
+    client.send = async (_id, _text, _clientId, _display, _refs, quotes) => {
+      deliveries.push(quotes);
+      return { messages };
+    };
+    for (const submit of ['Enter', 'button']) {
+      await renderGoal(true);
+      for (const [index, comment] of ['Drop', 'Keep'].entries()) {
+        await quote(index);
+        const editor = document.querySelector('.quote-editor textarea');
+        editor.value = comment;
+        await enter(editor);
+      }
+      await renderGoal(false);
+      await setDraft('Compare');
+      const count = document.querySelector('.draft-quote-count');
+      if (count?.textContent !== t('desktop.quotes.count', { count: 2 }))
+        throw Error('Docking the Goal composer hid the pending quotes');
+      await act(async () => count.click());
+      if (comments().join() !== 'Drop,Keep') throw Error('Missing docked previews');
+      await act(async () =>
+        document
+          .querySelector(`.draft-quote-actions [aria-label="${t('desktop.quotes.remove')}"]`)
+          .click(),
+      );
+      if (comments().join() !== 'Keep') throw Error('Removed the wrong quote');
+      await act(async () => count.click());
+      if (submit === 'Enter') await enter(document.querySelector('.reference-composer'));
+      else await act(async () => expectAction('arrow').click());
+      const quotes = deliveries.shift();
+      if (
+        deliveries.length ||
+        quotes?.length !== 1 ||
+        quotes[0].messageId !== '1' ||
+        quotes[0].comment !== 'Keep'
+      )
+        throw Error(submit + ' should send only the remaining quote');
+    }
   } finally {
+    await act(async () => root.unmount());
+  }
+}
+
+async function verifySentQuoteFocus() {
+  const quote = {
+    mode: 'message',
+    messageId: 'earlier',
+    role: 'assistant',
+    text: 'Earlier answer',
+    createdAt: '2026-12-10T10:00:00Z',
+  };
+  const initialChat = {
+    ...chat,
+    hasEarlier: true,
+    messages: [{ id: 'reply', role: 'user', text: 'Compare', createdAt: quote.createdAt, quote }],
+  };
+  const root = createRoot(document.querySelector('#root'));
+  const get = client.get;
+  try {
+    await act(async () =>
+      root.render(
+        <>
+          <ChatWithSettings initialChat={initialChat} />
+          <DesktopToastLayer />
+        </>,
+      ),
+    );
+    client.get = async () => {
+      throw Error('History unavailable');
+    };
+    const trigger = document.querySelector('.sent-quote');
+    trigger.focus();
+    await act(async () => trigger.click());
+    const row = document.querySelector('.sent-quote-list .draft-quote-jump');
+    row.focus();
+    await act(async () => row.click());
+    // The popover restores focus after unmount.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    if (!document.body.textContent.includes(t('desktop.chat.originalMessageUnavailable')))
+      throw Error('A failed history lookup should show the original message error');
+    if (document.activeElement !== trigger)
+      throw Error('A failed history lookup should return focus to the sent quote');
+  } finally {
+    client.get = get;
     await act(async () => root.unmount());
   }
 }
@@ -368,5 +520,6 @@ for (const language of ['zh-CN', 'en']) {
   for (const replyAt of ['chat', 'settings', 'after-close']) await verify(language, replyAt);
   await verifyMissingRuntime(language);
   await verifyChatFeedback(language);
+  await verifySentQuoteFocus();
 }
 document.documentElement.dataset.verification = 'passed';

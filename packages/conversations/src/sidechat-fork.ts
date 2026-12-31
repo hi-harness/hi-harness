@@ -59,7 +59,7 @@ export async function forkTranscript(
   });
   const messages = rows
     .map(({ value }) => value)
-    .filter((m) => m.role === 'system' || m.displayText !== '' || m.quote);
+    .filter((m) => m.role === 'system' || m.displayText !== '' || m.quote || m.quotes?.length);
   const included = new Set<string>();
   const questions: string[] = [];
   const possiblyStopped = new Set<string>();

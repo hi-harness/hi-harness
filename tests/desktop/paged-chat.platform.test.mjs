@@ -56,7 +56,7 @@ async function pages({ pagedOnly = false } = {}) {
   ];
 }
 
-test('Windows account pipe forwards only authorized SDK chat pages to the upstream', async (t) => {
+test('Windows account pipe forwards only authorized SDK chat pages and sends', async (t) => {
   const calls = [];
   const upstream = createServer((req, res) => {
     calls.push([
@@ -101,6 +101,17 @@ test('Windows account pipe forwards only authorized SDK chat pages to the upstre
   headers['x-hh-identity'] = JSON.parse((await send('GET', '/hh-account/session')).body).revision;
   calls.length = 0;
   const cases = await pages();
+  const messages = '/v1/chat/v2/conversations/side-1/messages';
+  cases.push(
+    ['POST', messages, true],
+    ['POST', messages + '?response=receipt', true],
+    ['GET', messages, false],
+    ['GET', messages + '?response=receipt', false],
+    ['POST', messages + '?response=other', false],
+    ['POST', messages + '?response=receipt&extra=1', false],
+    ['POST', '/v1/chat/v2/conversations/side-1/steer', false],
+    ['POST', '/v1/chat/v2/conversations//messages', false],
+  );
   const statuses = [];
   for (const [method, path] of cases) statuses.push((await send(method, '/hh-api' + path)).status);
   assert.deepEqual(
@@ -115,7 +126,7 @@ test('Windows account pipe forwards only authorized SDK chat pages to the upstre
     calls,
     cases
       .filter(([, , valid]) => valid)
-      .map(([, path]) => ['GET', path, 'Bearer fixture', undefined]),
+      .map(([method, path]) => [method, path, 'Bearer fixture', undefined]),
   );
 });
 

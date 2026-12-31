@@ -24,6 +24,29 @@ v1.3.0 支持通过以下接口分别管理 Antigravity 和 Gemini CLI 的 Gemin
 
 旧版本可能在准备超时后结束轮次。这些失败消息会带有 `preparationTimedOut: true`，仍需执行时请手动重发。两种标记都不能作为交付结果不确定时重放请求的依据。
 
+## 发送消息引用
+
+`send` 的第六个参数接收有序数组。原来传单条引用的调用方改为传 `[quote]`。无引用或只有一条无批注的引用时，SDK 使用 V1。只发附件、不写文字时也遵循这条规则。
+
+```ts
+await chat.send(id, '比较一下', clientMessageId, undefined, undefined, [
+  { mode: 'message', messageId: firstId },
+  { mode: 'selection', messageId: secondId, text: '每天备份', comment: '改成每周可以吗？' },
+]);
+```
+
+多条引用或带非空批注的引用需要 Runtime 支持 `POST /v1/chat/v2/conversations/:id/messages`。V2 用非空数组 `quotes` 代替 `quote`，保留顺序和重复项。V1 和 V2 都要求合并附件后的正文非空且不能全是空白。若传入 `displayText`，合并附件后也要满足相同要求。批注和隐藏上下文不能代替可见正文。路由不存在时返回 HTTP 404 和 `not_found`，会话或附件等资源不存在时返回 HTTP 404 和 `resource_not_found`。仅 V2 返回 `not_found` 时，SDK 抛出 `Error('runtime_upgrade_required')`，原始错误保存在 `cause` 中。其他错误原样抛出，SDK 不会改用 V1 重发。
+
+当 Runtime 缺少 V2 接口时，桌面端会提示升级。若仍在原会话，且输入框没有文字、附件、会话引用或消息引用，桌面端会恢复原草稿，保留引用顺序和逐条评论。恢复后不会自动重发。
+
+重试时请沿用相同的 `clientMessageId` 和消息内容。Runtime 随消息保存有序的引用快照。使用同一 ID 更改引用顺序、选区或批注会返回 HTTP 409（`conflict`）。编辑后发送请使用新的 ID。
+
+展示聊天记录时优先使用 `quotes`，旧消息没有这个字段时再使用 `quote`。V2 也将首条引用放在 `quote` 中，供旧客户端展示。再次引用整条消息时只取可见正文，不附带之前的引文和批注。
+
+引用本地会话或在旁聊中切换 Runtime 时，历史记录会在可见正文后按顺序列出 V2 引文，每条批注紧跟对应的引文。例如，「改成每周可以吗？」会紧跟在「每天备份」之后。历史记录不包含发送时附加的隐藏上下文。
+
+在桌面端的空输入框中按 ↑，可以恢复上一条用户消息的正文、全部引用及对应批注。引用顺序保持不变，附件不会重新添加。
+
 ## 登录 WorkBuddy
 
 通过 `GET /v1/harness-installations/workbuddy/status` 检查安装。安装或更新 CLI 时，本机管理员可调用 `POST /v1/harness-installations/workbuddy/install` 或客户端 SDK 的 `installHarness('workbuddy')`。每次安装都会解析 npm 的 `latest` 标签，成功后返回已验证的 CLI 版本。查询状态不会触发更新。服务在正式目录验证新入口后才切换版本，升级失败时保留原入口。另行通过 `POST /v1/harness-installations/workbuddy/configure` 发起登录。使用客户端 SDK 时调用 `startWorkBuddyLogin()`。已有有效登录态时，模型发现成功后返回 `completed`。收到 `started` 时，将返回的 `authorizationUrl` 显示为浏览器链接，轮询 `harnessSetupStatus('workbuddy')`，直到 `actionPending` 变为假。请勿将链接写入日志或持久化存储。调用 `cancelWorkBuddyLogin()` 可以取消正在进行的登录。登录状态只对应当前 CLI 入口。重启后读取状态会检查已有凭据，不会启动交互式登录。若无法验证旁聊保存的原生会话，聊天状态会报告 `runtime_session_validation_unavailable`，服务不会发送本轮提示。

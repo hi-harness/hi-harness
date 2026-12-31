@@ -3,12 +3,7 @@ import { stripSidechatSystemText } from '@hi-harness/contracts';
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import { t } from '../../i18n/locale.js';
 import { referenceDraftText } from './references/reference-draft.js';
-import type {
-  ChatMessage,
-  ChatSnapshot,
-  ConversationRunSummary,
-  MessageQuoteInput,
-} from '@hi-harness/contracts';
+import type { ChatMessage, ChatSnapshot, ConversationRunSummary } from '@hi-harness/contracts';
 
 export type SubmittedMessage = {
   conversationId: string;
@@ -92,18 +87,20 @@ function isUserPrompt(message: ChatMessage) {
   );
 }
 
+export function savedMessageQuotes(message: ChatMessage) {
+  return message.quotes ?? (message.quote ? [message.quote] : undefined);
+}
+
 export function previousComposerInput(messages: readonly ChatMessage[]) {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!;
     if (!isUserPrompt(message)) continue;
     const body = extractAttachmentLinks(message.text).text;
     const text = referenceDraftText(body, message.references ?? []);
-    const preview = message.quote;
-    if (!preview) return text ? { text } : undefined;
-    const { mode, messageId } = preview;
-    const input: MessageQuoteInput =
-      mode === 'selection' ? { mode, messageId, text: preview.text } : { mode, messageId };
-    return { text, quote: { input, preview } };
+    const saved = savedMessageQuotes(message);
+    if (!text && !saved?.length) return;
+    const quotes = saved?.map((preview) => ({ localId: crypto.randomUUID(), preview })) ?? [];
+    return { text, quotes };
   }
 }
 
@@ -176,10 +173,19 @@ export function sidechatDisplayMessages(messages: readonly ChatMessage[]): ChatM
   return messages.flatMap((message) => {
     const text = stripSidechatSystemText(message.text);
     const quoteText = message.quote && stripSidechatSystemText(message.quote.text);
-    if (text === message.text && quoteText === message.quote?.text) return [message];
+    let cleaned: ChatMessage['quotes'];
+    message.quotes?.forEach((quote, index, all) => {
+      const visible = stripSidechatSystemText(quote.text);
+      if (visible === quote.text) return;
+      cleaned ??= all.slice();
+      cleaned[index] = { ...quote, text: visible };
+    });
+    if (text === message.text && quoteText === message.quote?.text && !cleaned) return [message];
+    const quotes = cleaned ?? message.quotes;
     if (
       !text &&
       !quoteText &&
+      !quotes?.some((q) => q.text || q.comment) &&
       !message.references?.length &&
       !message.card &&
       !message.cardResponse &&
@@ -192,6 +198,7 @@ export function sidechatDisplayMessages(messages: readonly ChatMessage[]): ChatM
       {
         ...message,
         text,
+        ...(quotes && { quotes }),
         ...(message.quote && quoteText !== undefined
           ? { quote: { ...message.quote, text: quoteText } }
           : {}),

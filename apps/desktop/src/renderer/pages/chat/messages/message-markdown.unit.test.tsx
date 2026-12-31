@@ -3,9 +3,10 @@ import { attachmentMarkdown } from '../attachments.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MessageMarkdown } from './message-markdown.js';
+import { QuoteList } from './quote-list.js';
+import { MessageMarkdown, QuoteExcerpt } from './message-markdown.js';
 import { UserMessage } from './message-reference-chips.js';
-import type { ChatAttachmentView } from '@hi-harness/contracts';
+import type { ChatAttachmentView, MessageQuote } from '@hi-harness/contracts';
 
 function renderUser(text: string, attachments: ChatAttachmentView[] = []) {
   return renderToStaticMarkup(
@@ -16,6 +17,55 @@ function renderUser(text: string, attachments: ChatAttachmentView[] = []) {
     />,
   );
 }
+
+test('quote previews show plain text for assistant replies and keep selections literal', () => {
+  const text =
+    '## Plan\n\n**keep** [source](https://example.org) ![chart](https://example.org/plot)';
+  const quote = {
+    messageId: 'a',
+    createdAt: '',
+    role: 'assistant',
+    mode: 'message',
+    text,
+  } as const;
+  const html = renderToStaticMarkup(<QuoteExcerpt quote={quote} />);
+  assert.equal(html, 'Plan\nkeep source chart');
+  const visibleText = 'Plan\nkeep source chart\n\n**literal**';
+  for (const mode of ['message', 'selection'] as const) {
+    const preview =
+      mode === 'message' ? (
+        <QuoteExcerpt quote={quote} visibleText={visibleText} />
+      ) : (
+        <QuoteExcerpt quote={{ ...quote, mode, text: visibleText }} />
+      );
+    assert.equal(renderToStaticMarkup(preview), visibleText);
+  }
+  assert.equal(
+    renderToStaticMarkup(<QuoteExcerpt quote={{ ...quote, mode: 'selection' }} />),
+    text,
+  );
+  assert.equal(renderToStaticMarkup(<QuoteExcerpt quote={{ ...quote, role: 'user' }} />), text);
+});
+
+test('a sent quote shows the first excerpt and counts only the additional quotes', () => {
+  const first = {
+    messageId: 'a',
+    createdAt: '',
+    role: 'assistant',
+    mode: 'message',
+    text: '## Original',
+    comment: 'First comment',
+  } as const;
+  const next = { ...first, mode: 'selection', text: 'Other text' } as const;
+  const render = (items: readonly MessageQuote[]) =>
+    renderToStaticMarkup(<QuoteList items={items} onJump={() => assert.fail()} />);
+  const single = render([first]);
+  assert.match(single, />Original<\/span>/);
+  assert.doesNotMatch(single, /First comment|##|\+1/);
+  const multiple = render([first, next, next]);
+  assert.match(multiple, />Original<\/span>.*>\+2<\/span>/);
+  assert.doesNotMatch(multiple, /First comment|Other text/);
+});
 
 test('assistant Markdown renders readable structure with inert source HTML and web-only links', () => {
   const text = [

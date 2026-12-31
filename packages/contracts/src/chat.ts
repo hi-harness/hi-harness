@@ -60,7 +60,10 @@ export interface ChatMessage {
   inlineFileImages?: readonly { url: string; index: number }[];
   attachments?: import('./chat-attachment.js').ChatAttachmentView[];
   references?: import('./session-reference.js').MessageReference[];
+  /** For older clients, also carries the first entry when quotes is present. */
   quote?: import('./message-quote.js').MessageQuote;
+  /** Ordered snapshots. Render these instead of quote when present. */
+  quotes?: import('./message-quote.js').MessageQuote[];
   eventReference?: import('./event.js').MessageEventReference;
   recalledMemories?: RecalledMemorySummary[];
   runId?: string;

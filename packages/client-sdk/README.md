@@ -86,7 +86,9 @@ modelConfigurations / saveModelConfiguration / deleteModelConfiguration 管理�
 
 `schedules(cursor?, goalId?)` 按一次性、重复、暂停、历史的顺序分页读取计划，每组内按创建时间倒序。继续翻页时原样传回 nextCursor。goalId 按创建该计划的 Goal 筛选，不解析指令正文中的名称或会话标识。
 
-引用随服务端 ChatSnapshot 恢复，不自动补发失败请求。
+`send` 的第六个参数为 `readonly ChatQuoteInput[]`。单条引用传 `[quote]`。无引用或只有一条无批注的引用时使用 V1，即使只附图、不写文字也一样。多条引用或带非空批注的引用，SDK 直接请求 `POST /v1/chat/v2/conversations/:id/messages`，需要 Runtime 支持该路由。
+
+服务端合并附件后，引用消息的可见正文必须非空。批注和隐藏上下文不能代替正文。仅 V2 返回 `not_found` 时，SDK 抛出 `Error('runtime_upgrade_required')`，原始错误保存在 `cause`。V2 应将 `not_found` 保留给路由缺失，会话或附件等资源不存在时返回 `resource_not_found`，由 SDK 原样抛出。SDK 不查询版本、不降级、不自动补发。`steer` 保持原有签名。
 
 `updateGoalRule(goalId, number, text, expectedRevision)` 保存单条 Goal 规则；序号从 1 开始，版本取自开始编辑时的 Goal，失败不自动重发。
 

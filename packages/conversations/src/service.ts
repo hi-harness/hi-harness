@@ -34,6 +34,7 @@ import {
   dataScopeKey,
   type ConversationChange,
   type ConversationView,
+  type MessageQuote,
   type MessageView,
   type RequestContext,
   type TurnView,
@@ -200,6 +201,10 @@ async function copyForkTranscript(
   // Copy display data only. Never clone work, approvals, deliveries or tool calls.
   const rows = await forkTranscript(state.tx, context, end);
   const ids = new Map<string, string>();
+  const remapQuote = (quote: MessageQuote) => ({
+    ...quote,
+    messageId: ids.get(quote.messageId) ?? quote.messageId,
+  });
   let seq = 0;
   for (const { message: row, runId: forkSourceRunId } of rows) {
     const messageId = randomUUID();
@@ -214,9 +219,8 @@ async function copyForkTranscript(
       ...(row.messageId === end.messageId && { forkedFromConversationId: end.conversationId }),
       createdAt: row.createdAt,
       ...(forkSourceRunId && { forkSourceRunId }),
-      ...(row.quote && {
-        quote: { ...row.quote, messageId: ids.get(row.quote.messageId) ?? row.quote.messageId },
-      }),
+      ...(row.quote && { quote: remapQuote(row.quote) }),
+      ...(row.quotes && { quotes: row.quotes.map(remapQuote) }),
       ...(row.references && { references: row.references }),
       ...(row.eventReference && { eventReference: row.eventReference }),
     };
@@ -385,6 +389,7 @@ function deliveryFingerprint(
     context.delegationRef ?? null,
     ...(input.displayText === undefined ? [] : [input.displayText]),
     ...(input.references === undefined ? [] : [input.references]),
+    ...(input.quotes ? [input.quotes] : []),
     ...(input.eventReference === undefined ? [] : [input.eventReference]),
     ...(input.sidechatDispatch ? ['sidechat-dispatch'] : []),
     ...(input.sidechatResult
@@ -3141,6 +3146,7 @@ export function createManagedConversationService(
             message.displayText !== input.displayText ||
             JSON.stringify(message.references) !== JSON.stringify(input.references) ||
             JSON.stringify(message.quote) !== JSON.stringify(input.quote) ||
+            JSON.stringify(message.quotes) !== JSON.stringify(input.quotes) ||
             JSON.stringify(message.eventReference) !== JSON.stringify(input.eventReference) ||
             JSON.stringify(oldWork.trigger) !== JSON.stringify(input.trigger)
           )
@@ -3161,6 +3167,7 @@ export function createManagedConversationService(
               : { references: structuredClone(input.references) }),
             ...(input.eventReference ? { eventReference: input.eventReference } : {}),
             ...(input.quote ? { quote: input.quote } : {}),
+            ...(input.quotes ? { quotes: input.quotes } : {}),
             sourceRef: input.sourceRef,
           };
           if (input.wake !== 'next' || oldExternal.digest !== digest(original))
@@ -3272,6 +3279,8 @@ export function createManagedConversationService(
         await input.bindAttachments?.(state.tx);
         const origin =
           input.trigger && input.trigger.kind !== 'human' ? input.trigger.kind : undefined;
+        // Older Runtimes read and fork only quote. Keep this alias out of the request fingerprint.
+        const quote = input.quotes?.[0] ?? input.quote;
         const message = await append(state, {
           conversationId: input.conversationId,
           text: input.text,
@@ -3280,7 +3289,8 @@ export function createManagedConversationService(
             ? {}
             : { references: structuredClone(input.references) }),
           ...(input.eventReference ? { eventReference: input.eventReference } : {}),
-          ...(input.quote ? { quote: input.quote } : {}),
+          ...(quote ? { quote } : {}),
+          ...(input.quotes ? { quotes: input.quotes } : {}),
           role: origin || input.sourceRef ? 'system' : 'user',
           ...(input.transcriptOnly && { transcriptOnly: true }),
           ...(origin ? { origin } : {}),

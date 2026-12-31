@@ -623,6 +623,13 @@ export const promptManifest = [
     templatePath: 'templates/conversation/message-quote.v1.1.md',
     variables: ['quote', 'message'],
   },
+  {
+    id: 'conversation.message-quotes',
+    version: '2.0.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/message-quotes.v2.md',
+    variables: ['quotes', 'message'],
+  },
 
   {
     id: 'conversation.steer',
