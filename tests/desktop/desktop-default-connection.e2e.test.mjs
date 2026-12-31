@@ -765,8 +765,12 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
           access.push(JSON.parse(line.slice(line.indexOf('[{') + 1, -1)));
       },
     });
+    const finishFourth = () => writeFile(rpcLog + '.finish', '');
     t.after(async () => {
       resetLogging();
+      // A failed assertion or test timeout can leave the mock turn blocked.
+      // Release it before shutdown waits for the active run to drain.
+      await finishFourth();
       await gateway?.close();
       await assembled?.close();
       await storage.close();
@@ -911,16 +915,17 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       );
       assert.equal(recorded[attached].thread, thread);
     }
-    const fourth = send('fourth');
-    await t.waitFor(async () =>
-      assert.ok(
-        (await events()).some((e) => e.method === 'turn/start' && e.turnLabel === 'fourth'),
-      ),
-    );
-    entry = 'B';
-    await assembled.runtimes.invalidateManagedEntry('codex');
-    await writeFile(rpcLog + '.finish', '');
-    await fourth;
+    const switchEntry = async () => {
+      await t.waitFor(async () =>
+        assert.ok(
+          (await events()).some((e) => e.method === 'turn/start' && e.turnLabel === 'fourth'),
+        ),
+      );
+      entry = 'B';
+      await assembled.runtimes.invalidateManagedEntry('codex');
+      await finishFourth();
+    };
+    await Promise.all([send('fourth'), switchEntry()]);
     const fifth = await send('fifth');
     assert.ok(fifth.messages.some((message) => message.clientMessageId === 'first'));
     const switched = (await events()).filter((e) => e.method === 'turn/start');
