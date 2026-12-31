@@ -92,6 +92,42 @@ test('cumulative snapshots replace, replays are ignored, models remain attribute
   assert.equal(f.errors.length, 0);
 });
 
+test('a new usage snapshot replaces optional subsets while a terminal event preserves it', async (t) => {
+  const f = await fixture(t);
+  const save = (sequence, usage) =>
+    f.usage.record(context, { ...identity('corrected'), sequence, usage });
+  const original = {
+    inputTokens: 100,
+    outputTokens: 30,
+    cachedInputTokens: 75,
+    cacheWriteTokens: 25,
+    reasoningOutputTokens: 20,
+  };
+  await save(1, original);
+  await save(2, { inputTokens: 10, outputTokens: 4 });
+  await save(1, original);
+  await save(3);
+  await f.restart();
+
+  const { totals } = await f.usage.report(context, query);
+  assert.equal(totals.totalTokens, 14);
+  assert.equal(totals.cacheCalls, 0);
+  assert.equal(totals.cachedInputTokens, null);
+  assert.equal(totals.cacheWriteTokens, null);
+  assert.equal(totals.reasoningOutputTokens, null);
+  assert.equal(totals.cacheEligibleInputTokens, null);
+  assert.equal(totals.cacheHitRate, null);
+
+  await save(4, { ...original, cachedInputTokens: 0 });
+  await save(5);
+  const updated = await f.usage.report(context, query);
+  assert.equal(updated.totals.cacheCalls, 1);
+  assert.equal(updated.totals.cacheHitRate, 0);
+  assert.equal(updated.totals.cacheWriteTokens, 25);
+  assert.equal(updated.totals.reasoningOutputTokens, 20);
+  assert.deepEqual(f.errors, []);
+});
+
 test('tenant/account/agent isolation and local calendar boundaries are applied before aggregation', async (t) => {
   const f = await fixture(t);
   for (const field of ['tenantId', 'accountId', 'agentId']) {

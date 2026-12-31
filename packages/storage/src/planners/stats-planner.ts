@@ -284,9 +284,12 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
               provider: observation.provider ?? existing.provider,
               inputTokens: u?.inputTokens ?? existing.inputTokens,
               outputTokens: u?.outputTokens ?? existing.outputTokens,
-              cachedInputTokens: u?.cachedInputTokens ?? existing.cachedInputTokens,
-              cacheWriteTokens: u?.cacheWriteTokens ?? existing.cacheWriteTokens,
-              reasoningOutputTokens: u?.reasoningOutputTokens ?? existing.reasoningOutputTokens,
+              // A cumulative snapshot replaces all counts. Events without usage keep the last snapshot.
+              cachedInputTokens: u ? (u.cachedInputTokens ?? null) : existing.cachedInputTokens,
+              cacheWriteTokens: u ? (u.cacheWriteTokens ?? null) : existing.cacheWriteTokens,
+              reasoningOutputTokens: u
+                ? (u.reasoningOutputTokens ?? null)
+                : existing.reasoningOutputTokens,
               source: existing.source,
             },
           });
