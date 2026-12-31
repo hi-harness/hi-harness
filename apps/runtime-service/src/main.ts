@@ -120,6 +120,22 @@ async function main(
   accountEmbedding?: Parameters<typeof runtimeMemoryConfiguration>[2],
 ) {
   const supervised = process.argv[2] === '--supervised';
+  const command = process.argv[2];
+  const development = command === '--local-plugin' || command?.startsWith('--local-plugin=');
+  if (!supervised && command !== undefined && !development) {
+    const { standaloneCommand } = await import('./launch/standalone-command.js');
+    const result = await standaloneCommand(process.argv.slice(2));
+    if (result.action === 'fail') {
+      console.error(result.error);
+      process.exitCode = 1;
+      return;
+    }
+    if (result.action === 'print') {
+      console.log(result.text);
+      return;
+    }
+    if (result.config) process.env.HH_CONFIG = result.config;
+  }
   if (supervised) {
     configureLogging({ sink: (line) => void process.stderr.write(line + '\n') });
     process.on('uncaughtExceptionMonitor', (error) =>

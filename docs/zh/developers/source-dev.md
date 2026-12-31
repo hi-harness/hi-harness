@@ -204,6 +204,24 @@ Windows Runtime 会查找 npm 全局安装中的原生 `codex.exe`，包括 `@op
 
 运行 `pnpm build:runtime`，将整个 `.runtime/products/runtime/` 目录复制到操作系统和架构相同的机器上，保留符号链接。目录中包含 Node.js、选定的 Harness 插件和发行资源。
 
+### 初始化并检查独立服务
+
+在 Runtime 产物目录中运行以下命令。请为服务指定现有可写父目录下的一个新目录。Windows 上将命令名换成 `hh-runtime.cmd`。
+
+```sh
+./hh-runtime init --directory ./assistant --port 4317
+./hh-runtime check-config --config ./assistant/hh.json
+./hh-runtime start --config ./assistant/hh.json
+```
+
+`init` 遇到已有目录或链接时会拒绝创建。新目录中只写入 `hh.json`。主监听地址为 `127.0.0.1`，首次启动时服务数据存放在配置文件旁的 `data` 目录。默认端口为 4317，指定 0 时由系统选取可用端口。初始配置不含凭据。若需用已知账号连接 CLI，在检查和启动前通过服务环境提供至少 16 个字符的私密随机 `HH_API_TOKEN`。CLI 环境使用同一账号令牌。安装执行器的权限需单独授予，参见[配置与数据](../reference/config.md)。
+
+`check-config` 需要可读的配置文件。选取顺序为 `--config`、`HH_CONFIG`、工作目录中的 `hh.json`。核对主监听端口及其是否仅限本机、直连设置、账号数、模型供应商数和识别到的环境设置。例如，`HH_DATA_DIR` 会覆盖初始数据目录。该命令只加载启动环境并解析服务设置，不启动服务、打开存储、校验引用的配置档文件、占用端口或访问供应商。
+
+`start` 在前台运行。将启动日志中的网址设为 `HH_URL`。按 Ctrl+C 停止，等进程退出后再重启。不带参数运行 `hh-runtime` 时仍按原有默认设置启动。
+
+### 使用已有配置启动
+
 在服务主机配置账号凭据和 Harness 配置档。macOS 上进入产物目录，运行 `HH_CONFIG=/absolute/path/hh.json ./hh-runtime`。Windows 上将 `HH_CONFIG` 设置为配置文件的绝对路径，再启动 `hh-runtime.cmd`。直接提供 HTTPS 时，参见[配置与数据](../reference/config.md)。
 
 在 macOS 上，Runtime Service 启动本地 Codex、Pi、OpenCode 和 OpenClaw 时，会从服务用户的交互式登录 zsh 读取 `PATH`，把其中的绝对目录追加到执行器原有的搜索路径后面。这样从桌面启动服务时，任务也能找到在 `~/.zshrc` 中配置的 `pnpm` 等工具。服务只读取 `PATH`，成功后缓存到服务重启。若 shell 出错或超时，执行器会使用原有环境启动。

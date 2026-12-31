@@ -204,6 +204,24 @@ The Windows Runtime looks for the native `codex.exe` in global npm installations
 
 Run `pnpm build:runtime` and copy the entire `.runtime/products/runtime/` directory, preserving symbolic links, to a machine with the same operating system and architecture. It contains Node.js, the selected Harness plugins, and the distribution's resources.
 
+### Initialize and check a standalone host
+
+From the Runtime product directory, create a new private directory under an existing writable parent. On Windows use `hh-runtime.cmd` for the same commands.
+
+```sh
+./hh-runtime init --directory ./assistant --port 4317
+./hh-runtime check-config --config ./assistant/hh.json
+./hh-runtime start --config ./assistant/hh.json
+```
+
+`init` refuses existing directories and links. It writes only `hh.json`, binds the primary listener to `127.0.0.1` and places service data in `data` beside the configuration on first launch. Port 0 asks the OS to choose a port. The default port is 4317. The starter contains no credentials. For a known CLI account, supply a private random `HH_API_TOKEN` of at least 16 characters through the service environment before checking and starting. Use the same account token in the CLI environment. For installation permissions, see [Runtime installation administrators](../reference/config.md#runtime-installation-administrators).
+
+`check-config` requires a readable file. Selection follows `--config`, then `HH_CONFIG`, then `hh.json` in the working directory. Review the primary port and loopback setting, direct access setting, account and provider counts, and recognized environment settings. For example, `HH_DATA_DIR` overrides the starter's data directory. This check loads the launch environment and parses service settings without starting the server. It does not open storage, check referenced profile files, reserve the port, or contact providers.
+
+`start` runs in the foreground. Use the URL from the startup log as `HH_URL`. Press Ctrl+C to stop and wait for shutdown before restarting. Running `hh-runtime` with no arguments keeps the existing launch defaults.
+
+### Start from an existing configuration
+
 Configure account credentials and Harness profiles on the service host. From the product directory on macOS, run `HH_CONFIG=/absolute/path/hh.json ./hh-runtime`. On Windows, set `HH_CONFIG` to the absolute configuration path and start `hh-runtime.cmd`. For direct HTTPS, see [Configuration and data](../reference/config.md).
 
 On macOS, the Runtime Service appends absolute tool directories from its user’s interactive login zsh to the `PATH` of local Codex, Pi, OpenCode, and OpenClaw processes. This lets tasks find tools configured in `~/.zshrc`, such as `pnpm`, when the service starts from the desktop. Existing search paths take precedence. The service reads only `PATH` and caches a successful lookup until it restarts. If the shell fails or times out, the harness starts with its existing environment.
