@@ -31,7 +31,7 @@ import type { FailedSendItem } from '../../state/app-state';
 import { linkedArtifact } from '../../ui/markdown';
 import { RuntimeIcon } from './RuntimeIcon';
 import { sidechatKind, sidechatMatcher, sidechatSource } from './sidechats';
-import { runLinks, visibleReplyIds } from './chat-projection';
+import { groupArtifactsByRun, runLinks, visibleReplyIds } from './chat-projection';
 import { createImageViewport } from './image-viewport';
 import {
   AssistantMessage,
@@ -142,6 +142,7 @@ export function MessageList({
     return results;
   }, [messages, matchThreads]);
   const links = useMemo(() => runLinks(messages), [messages]);
+  const artifactsByRun = useMemo(() => groupArtifactsByRun(artifacts), [artifacts]);
   const frames = useRef(new Map<string, { y: number; height: number }>());
   const acknowledged = useRef(new Set<string>());
   const viewport = useRef({ top: 0, height: 0 });
@@ -299,7 +300,7 @@ export function MessageList({
               />
             );
           }
-          const msgArtifacts = runId ? artifacts.filter((art) => art.runId === runId) : [];
+          const msgArtifacts = runId ? artifactsByRun.get(runId) : undefined;
           return (
             <AssistantMessage
               key={msg.id}
@@ -339,7 +340,7 @@ export function MessageList({
                 scheduleRead();
               }}
               assistantName={assistantName}
-              artifacts={msgArtifacts}
+              artifacts={msgArtifacts ?? noArtifacts}
               onOpenArtifact={onOpenArtifact}
               onViewSteps={viewSteps}
               onCopy={onCopyMessage ? () => onCopyMessage(msg) : undefined}
