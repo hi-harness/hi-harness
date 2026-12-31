@@ -1,3 +1,4 @@
+import { retryKey } from './retry-key.js';
 import { z } from 'zod';
 import {
   goalTitleLimit,
@@ -159,6 +160,7 @@ export const goalToolInputs = {
       .meta({ minProperties: 1 }),
   }),
   goals_publish_progress: z.strictObject({
+    retryKey,
     goalId,
     kind: z
       .enum(['update', 'risk', 'insight'])
