@@ -1851,6 +1851,21 @@ describe('MultiWriteExecutor + HybridPeerQueue + TopologyCoordinator (E2)', () =
     assert.equal(locks.activeCount, 0);
   });
 
+  for (const exclusive of [true, false]) {
+    it(`keeps the initial batch IDs across asynchronous reads (exclusive=${exclusive})`, async () => {
+      const primary = createMockBackend('p1');
+      await primary.writer.apply(makeRecordBatch('batch', 'saved', 1, { n: 1 }));
+      const gateway = new PrimaryReadGateway(() => primary.reader, { exclusive });
+      const ids = ['saved', 'missing', 'saved'];
+      const reading = gateway.getManyRecords(scopeA, 'docs', ids);
+      ids.length = 0;
+      assert.deepEqual(
+        (await reading).map((r) => r.id),
+        ['saved', 'saved'],
+      );
+    });
+  }
+
   it('PrimaryReadGateway.getManyRecords handles deduplication and independent copies cleanly', async () => {
     const primary = createMockBackend('p1');
     await primary.writer.apply(

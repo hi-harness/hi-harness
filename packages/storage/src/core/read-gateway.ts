@@ -297,6 +297,17 @@ export class PrimaryReadGateway {
     return this.getPrimaryReader();
   }
 
+  private resolveReadTarget(input: RecordScope, collection: string) {
+    // The caller may reuse its context while the backend read or version check is pending.
+    const { tenantId, accountId, agentId } = input;
+    const scope = { tenantId, accountId, agentId };
+    return {
+      reader: this.getPrimaryReader(),
+      scope,
+      streamKey: resolveRecordStreamKey(scope, collection),
+    };
+  }
+
   private getStreamWriteGeneration(streamKey: StreamKey): number {
     return this.streamWriteGenerations.get(streamKey) ?? 0;
   }
@@ -385,12 +396,11 @@ export class PrimaryReadGateway {
   }
 
   async getRecord<T = JsonValue>(
-    scope: RecordScope,
+    requestedScope: RecordScope,
     collection: string,
     id: string,
   ): Promise<StoredRecord<T> | null> {
-    const reader = this.getPrimaryReader();
-    const streamKey = resolveRecordStreamKey(scope, collection);
+    const { reader, scope, streamKey } = this.resolveReadTarget(requestedScope, collection);
     if (this.exclusive) {
       const cached = this.cache.get<T>(scope, collection, id);
       if (cached) return cached;
@@ -425,14 +435,13 @@ export class PrimaryReadGateway {
   }
 
   async getRecordItem<T, R>(
-    scope: RecordScope,
+    requestedScope: RecordScope,
     collection: string,
     id: string,
     selector: (value: T, key: string) => R,
     itemKey: string,
   ): Promise<StoredRecord<R> | null> {
-    const reader = this.getPrimaryReader();
-    const streamKey = resolveRecordStreamKey(scope, collection);
+    const { reader, scope, streamKey } = this.resolveReadTarget(requestedScope, collection);
     if (this.exclusive) {
       const cached = this.cache.getItem(scope, collection, id, selector, itemKey);
       if (cached) return cached;
@@ -485,13 +494,12 @@ export class PrimaryReadGateway {
   }
 
   async canReuseRecord(
-    scope: RecordScope,
+    requestedScope: RecordScope,
     collection: string,
     id: string,
     revision: number,
   ): Promise<boolean> {
-    const reader = this.getPrimaryReader();
-    const streamKey = resolveRecordStreamKey(scope, collection);
+    const { reader, scope, streamKey } = this.resolveReadTarget(requestedScope, collection);
     if (this.exclusive) {
       const cached = this.cache.getRaw(scope, collection, id);
       if (cached) return cached.revision === revision;
@@ -507,13 +515,13 @@ export class PrimaryReadGateway {
   }
 
   async getManyRecords<T = JsonValue>(
-    scope: RecordScope,
+    requestedScope: RecordScope,
     collection: string,
-    ids: readonly string[],
+    requestedIds: readonly string[],
   ): Promise<StoredRecord<T>[]> {
+    const ids = [...requestedIds];
     if (ids.length === 0) return [];
-    const reader = this.getPrimaryReader();
-    const streamKey = resolveRecordStreamKey(scope, collection);
+    const { reader, scope, streamKey } = this.resolveReadTarget(requestedScope, collection);
     const canUseCache = this.exclusive || (await this.validateStreamVersion(reader, streamKey));
     const found = new Map<string, StoredRecord<T>>();
     const missing: string[] = [];

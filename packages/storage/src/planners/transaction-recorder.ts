@@ -1601,9 +1601,10 @@ export class TransactionRecorder implements StorageService {
 
         getMany: async <R>(
           collection: string,
-          ids: readonly string[],
+          requestedIds: readonly string[],
         ): Promise<StoredRecord<R>[]> => {
           check();
+          const ids = [...requestedIds];
           if (ids.length === 0) return [];
           const unbufferedIds: string[] = [];
           const unbufferedSeen = new Set<string>();

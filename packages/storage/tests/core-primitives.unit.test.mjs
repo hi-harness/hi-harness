@@ -818,6 +818,41 @@ describe('RecordCache & PrimaryReadGateway', () => {
     assert.equal(dbReads, 3);
   });
 
+  for (const exclusive of [true, false]) {
+    it(`keeps in-flight reads scoped when the caller reuses its context (exclusive=${exclusive})`, async () => {
+      const row = (scope, id) => ({
+        id,
+        revision: scope.agentId === scopeA.agentId ? 1 : 2,
+        value: { owner: scope.agentId },
+      });
+      const reader = {
+        dataVersion: async () => 1,
+        records: {
+          get: async (scope, _collection, id) => row(scope, id),
+          getMany: async (scope, _collection, ids) => ids.map((id) => row(scope, id)),
+          getRevision: async (scope, _collection, id) => row(scope, id).revision,
+        },
+      };
+      const gateway = new PrimaryReadGateway(() => reader, { exclusive });
+      const scope = { ...scopeA };
+      const pending = Promise.all([
+        gateway.getRecord(scope, 'docs', 'record'),
+        gateway.getRecordItem(scope, 'docs', 'item', (value, key) => value[key], 'owner'),
+        gateway.getManyRecords(scope, 'docs', ['batch']),
+        gateway.canReuseRecord(scope, 'docs', 'revision', 1),
+      ]);
+      Object.assign(scope, scopeB);
+      const [record, item, batch, reusable] = await pending;
+      assert.deepEqual(record, row(scopeA, 'record'));
+      assert.equal(item.value, scopeA.agentId);
+      assert.deepEqual(batch, [row(scopeA, 'batch')]);
+      assert.equal(reusable, true);
+      for (const id of ['record', 'item', 'batch']) {
+        assert.deepEqual(await gateway.getRecord(scope, 'docs', id), row(scopeB, id));
+      }
+    });
+  }
+
   it('fences late async reads from overwriting newer cached writes or post-switchPrimary cache', async () => {
     let releaseGet;
     const getGate = new Promise((resolve) => {

@@ -1322,6 +1322,30 @@ describe('TransactionRecorder, DomainCommandPlanners, and StorageManager (E3)', 
       await manager.close();
     });
 
+    it('keeps batch order when the caller reuses the ID list during a transaction', async () => {
+      const { manager } = createManagerPair();
+      try {
+        await manager.transaction(ctxA, async (tx) => {
+          await tx.put('docs', { id: 'saved', expectedRevision: null, value: { n: 1 } });
+        });
+        await manager.transaction(ctxA, async (tx) => {
+          await tx.put('docs', { id: 'pending', expectedRevision: null, value: { n: 2 } });
+          const ids = ['saved', 'missing', 'pending', 'saved'];
+          const reading = tx.getMany('docs', ids);
+          ids.splice(0, ids.length, 'pending');
+          const rows = await reading;
+          assert.deepEqual(
+            rows.map((r) => r.id),
+            ['saved', 'pending', 'saved'],
+          );
+          rows[0].value.n++;
+          assert.equal(rows[2].value.n, 1);
+        });
+      } finally {
+        await manager.close();
+      }
+    });
+
     it('provides WriteBuffer RYW inside tx, drops buffer on throw, and enforces OCC conflicts', async () => {
       const { manager, primary, peer } = createManagerPair();
 
