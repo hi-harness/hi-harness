@@ -155,6 +155,53 @@ for (const action of ['deny', 'interrupt'])
     await h.dispose();
   });
 
+for (const accepted of [true, false])
+  test(`approval received during ${accepted ? 'an accepted' : 'a refused'} interrupt`, async () => {
+    const done = Promise.withResolvers();
+    let decision;
+    const { h, driver } = setup(async (_id, _input, _invoke, signal, execution) => {
+      driver.interrupt = async () => {
+        decision = execution.approve({
+          id: 'approval',
+          source: 'native',
+          scope: 'session',
+          continuation: 'native-followup',
+          kind: 'command',
+          callId: 'call',
+          details: {},
+        });
+        if (!accepted) throw new Error('Interrupt refused');
+      };
+      execution.started('one');
+      await done.promise;
+      return { nativeId: 'one', status: signal.aborted ? 'cancelled' : 'completed', text: '' };
+    });
+    const handle = h.startRun((await h.createConversation()).id, 'hello');
+    const events = collect(handle.events());
+    const deny = () => h.respondApproval(handle.id, 'approval', 'deny');
+    try {
+      if (accepted) {
+        assert.deepEqual(await h.interrupt(handle.id), { status: 'accepted' });
+        assert.throws(deny, /expired/);
+      } else {
+        await assert.rejects(h.interrupt(handle.id), /Interrupt refused/);
+        await deny();
+      }
+      assert.equal(await decision, 'deny');
+      assert.throws(() => h.releaseRun(handle.id), /still observed/);
+    } finally {
+      done.resolve();
+      await handle.result;
+      await h.dispose();
+    }
+    assert.deepEqual(
+      (await events)
+        .filter((event) => event.type === 'approval.resolved')
+        .map((event) => event.decision),
+      [accepted ? 'expired' : 'deny'],
+    );
+  });
+
 test('unsupported steer returns next-turn disposition without sending or enqueueing another run', async () => {
   const done = Promise.withResolvers();
   const { h, driver, calls } = setup(async (id, input, invoke, signal, execution) => {

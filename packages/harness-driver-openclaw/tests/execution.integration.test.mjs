@@ -108,6 +108,123 @@ test('OpenClaw retains a late exact terminal event for read-only reconciliation'
   );
 });
 
+test('OpenClaw keeps one pending abort when chat.send is accepted during cancellation', async () => {
+  const controller = new AbortController();
+  let accept;
+  let stop;
+  await gateway(
+    ({ method, id, params }, reply, send) => {
+      if (method === 'sessions.create') return reply({ key: params.key, sessionId: params.key });
+      if (method === 'chat.send') {
+        const runId = params.idempotencyKey;
+        if (params.message === 'cancel') {
+          accept = () => reply({ runId });
+          controller.abort();
+          return;
+        }
+        reply({ runId });
+        return send({
+          type: 'event',
+          event: 'chat',
+          payload: { runId, sessionKey: params.sessionKey, state: 'final' },
+        });
+      }
+      assert.equal(method, 'chat.abort');
+      if (stop)
+        return send({
+          type: 'res',
+          id,
+          ok: false,
+          error: { code: 'INVALID_REQUEST', message: 'Already stopping' },
+        });
+      stop = () => {
+        reply({ aborted: true, runIds: [params.runId] });
+        send({ type: 'event', event: 'chat', payload: { ...params, state: 'aborted' } });
+      };
+      accept();
+    },
+    async (h, requests) => {
+      const session = await h.createConversation();
+      const other = await h.createConversation();
+      const run = h.startRun(session.id, 'cancel', { signal: controller.signal });
+      const receipt = await run.accepted;
+      // A second session can finish while the original cancellation is in flight.
+      const result = await h.run(other.id, 'continue');
+      stop();
+      assert.equal((await run.result).status, 'cancelled');
+      assert.equal(result.status, 'completed');
+      assert.deepEqual(
+        requests.filter((r) => r.method === 'chat.abort').map((r) => r.params),
+        [{ sessionKey: session.nativeId, runId: receipt.nativeRunId }],
+      );
+    },
+  );
+});
+
+test('OpenClaw retries an early abort if the refusal arrives after chat.send acceptance', async () => {
+  const controller = new AbortController();
+  let accept;
+  let refuse;
+  let finish;
+  await gateway(
+    ({ method, params }, reply, send) => {
+      if (method === 'sessions.create') return reply({ key: params.key, sessionId: params.key });
+      if (method === 'chat.send') {
+        accept = () => reply({ runId: params.idempotencyKey });
+        controller.abort();
+        return;
+      }
+      assert.equal(method, 'chat.abort');
+      if (finish) return reply({ aborted: true, runIds: [params.runId] });
+      finish = () =>
+        send({ type: 'event', event: 'chat', payload: { ...params, state: 'aborted' } });
+      refuse = () => reply({ aborted: false, runIds: [] });
+      accept();
+    },
+    async (h, requests) => {
+      const session = await h.createConversation();
+      const run = h.startRun(session.id, 'stop', { signal: controller.signal });
+      await run.accepted;
+      refuse();
+      // Flush the refusal before delivering the terminal event.
+      await h.createConversation();
+      finish();
+      assert.equal((await run.result).status, 'cancelled');
+      await h.createConversation();
+      const aborts = requests.filter((r) => r.method === 'chat.abort');
+      assert.equal(aborts.length, 2);
+      assert.deepEqual(aborts[0].params, aborts[1].params);
+    },
+  );
+});
+
+test('OpenClaw concurrent interrupts share the native receipt and still wait for a terminal', async () => {
+  let finish;
+  await gateway(
+    ({ method, params }, reply, send) => {
+      if (method === 'sessions.create') return reply({ key: params.key, sessionId: 'native' });
+      if (method === 'chat.send') return reply({ runId: params.idempotencyKey });
+      assert.equal(method, 'chat.abort');
+      if (finish) return reply({ aborted: false, runIds: [] });
+      finish = () => send({ type: 'event', event: 'chat', payload: { ...params, state: 'final' } });
+      reply({ aborted: true, runIds: [params.runId] });
+    },
+    async (h, requests) => {
+      const session = await h.createConversation();
+      const run = h.startRun(session.id, 'stop');
+      await run.accepted;
+      const controls = await Promise.allSettled([h.interrupt(run.id), h.interrupt(run.id)]);
+      finish();
+      assert.equal((await run.result).status, 'completed');
+      assert.deepEqual(controls, [
+        { status: 'fulfilled', value: { status: 'accepted' } },
+        { status: 'fulfilled', value: { status: 'accepted' } },
+      ]);
+      assert.equal(requests.filter((r) => r.method === 'chat.abort').length, 1);
+    },
+  );
+});
+
 test('OpenClaw references stay with one agent and read older pages without binding a writer', async () => {
   const current = { key: 'agent:work:chat', sessionId: 'native', derivedTitle: 'Release' };
   const other = { key: 'agent:other:chat', sessionId: 'foreign' };

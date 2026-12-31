@@ -83,7 +83,14 @@ export class OpenClawDriver implements DriverPort {
   private readonly sdkTools = new Map<string, Set<string>>();
   private readonly activeRuns = new Map<
     string,
-    { key: string; execution?: DriverExecution; interrupted: boolean; unknown(): void }
+    {
+      key: string;
+      execution?: DriverExecution;
+      accepted: boolean;
+      interrupted: boolean;
+      interruptReceipt?: Promise<void>;
+      unknown(): void;
+    }
   >();
   private handshakeSettled = false;
   private readonly sessions = new Map<string, string>();
@@ -573,20 +580,38 @@ export class OpenClawDriver implements DriverPort {
     const run = this.activeRuns.get(nativeRunId);
     if (!run || run.key !== this.sessions.get(nativeSessionId))
       throw new Error('Native run not active');
-    if (run.interrupted) return;
-    let receipt: { aborted?: boolean; runIds?: string[] };
-    try {
-      receipt = await this.client.request('chat.abort', {
+    if (run.interruptReceipt) return run.interruptReceipt;
+    const early = !run.accepted;
+    run.interruptReceipt = this.client
+      .request<{ aborted?: boolean; runIds?: string[] }>('chat.abort', {
         sessionKey: run.key,
         runId: nativeRunId,
-      });
-    } catch (error) {
-      run.unknown();
-      throw error;
-    }
-    if (receipt.aborted !== true || !receipt.runIds?.includes(nativeRunId))
-      throw new Error('Native cancellation was not accepted for this run');
-    run.interrupted = true;
+      })
+      .then(
+        (receipt) => {
+          if (receipt?.aborted === true && receipt.runIds?.includes(nativeRunId)) {
+            run.interrupted = true;
+            return;
+          }
+          delete run.interruptReceipt;
+          // A signal may reach the Gateway before chat.send registers the run.
+          // Retry only if acceptance crossed that negative reply and the run is still live.
+          if (
+            early &&
+            run.accepted &&
+            receipt?.aborted === false &&
+            this.activeRuns.has(nativeRunId) &&
+            !this.executions.get(nativeSessionId)?.result
+          )
+            return this.interrupt(nativeSessionId, nativeRunId);
+          throw new Error('Native cancellation was not accepted for this run');
+        },
+        (error: unknown) => {
+          run.unknown();
+          throw error;
+        },
+      );
+    return run.interruptReceipt;
   }
 
   validateExtension(extension: Extension): void {
@@ -842,12 +867,14 @@ export class OpenClawDriver implements DriverPort {
     const runId = randomUUID();
     this.executions.set(nativeId, { runId });
     const stored = this.executions.get(nativeId)!;
-    this.activeRuns.set(runId, {
+    const active = {
       key: sessionKey,
+      accepted: false,
       interrupted: false,
       unknown: () => unknown(),
       ...(execution ? { execution } : {}),
-    });
+    };
+    this.activeRuns.set(runId, active);
     let streamedText = '';
     let finish: (result: RunResult) => void = () => {};
     const done = new Promise<RunResult>((resolve) => {
@@ -884,7 +911,7 @@ export class OpenClawDriver implements DriverPort {
     this.listeners.add(listener);
     this.disconnects.add(unknown);
     const abort = () => {
-      void this.interrupt(nativeId, runId).catch(() => {});
+      if (!stored.result) void this.interrupt(nativeId, runId).catch(() => {});
     };
     signal?.addEventListener('abort', abort, { once: true });
     const timer = setTimeout(() => unknown('runtime_timeout'), this.options.timeoutMs ?? 120000);
@@ -900,6 +927,7 @@ export class OpenClawDriver implements DriverPort {
             if (accepted.runId !== runId)
               return { nativeId: runId, status: 'unknown' as const, text: '' };
             clearTimeout(timer);
+            active.accepted = true;
             execution?.started(runId);
             if (signal?.aborted) abort();
             return done;

@@ -828,6 +828,8 @@ export class Harness {
     execution.denyPending();
     await this.driver.interrupt(execution.nativeSessionId, execution.nativeRunId);
     execution.controller.abort();
+    // Requests can arrive while the native interrupt is in flight.
+    execution.denyPending();
     return { status: 'accepted' }; // Native cancellation terminal is a separate event.
   }
   steer(id: string, input: string, options?: SteerOptions): Promise<ControlReceipt> {
