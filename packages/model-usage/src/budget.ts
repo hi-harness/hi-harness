@@ -187,17 +187,26 @@ export function createBackgroundBudgetService(options: {
   async function observe(
     context: RequestContext,
     includeUnlimitedUsage: false,
+    purpose?: 'notification',
   ): Promise<BackgroundBudgetSnapshot | UnlimitedBudgetPolicy>;
   async function observe(
     context: RequestContext,
+    includeUnlimitedUsage: false,
+    purpose: 'admission',
+  ): Promise<BackgroundBudgetSnapshot | UnlimitedBudgetPolicy | 'paused'>;
+  async function observe(
+    context: RequestContext,
     includeUnlimitedUsage: boolean,
-  ): Promise<BackgroundBudgetSnapshot | UnlimitedBudgetPolicy> {
+    purpose?: 'admission' | 'notification',
+  ): Promise<BackgroundBudgetSnapshot | UnlimitedBudgetPolicy | 'paused'> {
     assertDataScope(context.scope);
     // Optimistic read: usage SQL never runs inside Storage's transaction queue. A concurrent
     // config/cycle edit retries the scalar read; no stale response can undo newer configuration.
     for (;;) {
       const at = now();
       const row = await read(context, at);
+      // A concurrent edit can restart the observation after a user has paused the account.
+      if (purpose === 'admission' && row.value.pausedByUser) return 'paused';
       if (!includeUnlimitedUsage && row.value.limit === null) {
         return {
           allowed: true,
@@ -215,6 +224,7 @@ export function createBackgroundBudgetService(options: {
         context,
         new Date(row.value.start).toISOString(),
         new Date(row.value.end).toISOString(),
+        purpose ? 'background' : undefined,
       );
       const result = await options.storage.accountTransaction(context, async (tx) => {
         const latest = await tx.get<State>(collection, id);
@@ -282,12 +292,14 @@ export function createBackgroundBudgetService(options: {
     if ((await read(context, now())).value.pausedByUser)
       return { allowed: false, reason: 'background_paused_by_user' };
     for (;;) {
-      const observed = await executionPolicy(context);
+      const observed = await observe(context, false, 'admission');
+      if (observed === 'paused') return { allowed: false, reason: 'background_paused_by_user' };
       if (observed.limit === null || observed.allowed || observed.usedTokens === null)
         return { allowed: true };
       const { cycleStart, cycleEnd, limit, usedTokens, timezone, observedAt } = observed;
-      const recorded = await options.storage.accountTransaction(context, async (tx) => {
+      const decision = await options.storage.accountTransaction(context, async (tx) => {
         const row = await tx.get<State>(collection, id);
+        if (row?.value.pausedByUser) return 'paused';
         if (
           !row ||
           row.value.start !== Date.parse(cycleStart) ||
@@ -295,16 +307,17 @@ export function createBackgroundBudgetService(options: {
           row.value.limit !== limit ||
           now() >= row.value.end
         )
-          return false;
+          return 'retry';
         if (!row.value.paused)
           await tx.put(collection, {
             id,
             expectedRevision: row.revision,
             value: { ...row.value, paused: true },
           });
-        return true;
+        return 'exhausted';
       });
-      if (recorded)
+      if (decision === 'paused') return { allowed: false, reason: 'background_paused_by_user' };
+      if (decision === 'exhausted')
         return {
           allowed: false,
           reason: 'background_budget_exhausted',
@@ -320,7 +333,7 @@ export function createBackgroundBudgetService(options: {
       return (await checkAdmission(context)).allowed;
     },
     async claimPauseNotification(context, cycleStart) {
-      const observed = await executionPolicy(context);
+      const observed = await observe(context, false, 'notification');
       if (observed.allowed || !observed.pausedThisCycle || observed.cycleStart !== cycleStart)
         return false;
       return options.storage.accountTransaction(context, async (tx) => {

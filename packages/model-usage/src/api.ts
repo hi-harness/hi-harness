@@ -43,11 +43,15 @@ export interface UsageAggregate {
   totals: ModelUsageTotals;
 }
 export interface ModelUsageStore {
-  /** Scalar, account-wide totals for one budget cycle, without materializing report groups. */
+  /**
+   * Scalar account totals for one cycle. When onlySource is supplied, callers read
+   * only that source so stores can skip the other aggregates.
+   */
   accountTotals(
     context: RequestContext,
     start: string,
     end: string,
+    onlySource?: ModelUsageSource,
   ): Promise<Record<ModelUsageSource, BackgroundBudgetUsage>>;
   upsert(context: RequestContext, observation: UsageObservation): Promise<void>;
   recordCall(context: RequestContext, observationId: string, call: ModelUsageCall): Promise<void>;

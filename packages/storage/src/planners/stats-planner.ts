@@ -62,6 +62,7 @@ export interface PlannedModelUsageStore {
     context: RequestContext,
     start: string,
     end: string,
+    onlySource?: ModelUsageSource,
   ): Promise<Record<ModelUsageSource, BackgroundBudgetUsage>>;
   upsert(context: RequestContext, observation: PlannedUsageObservation): Promise<void>;
   recordCall(context: RequestContext, observationId: string, call: ModelUsageCall): Promise<void>;
@@ -190,9 +191,9 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
   }
 
   const usage: PlannedModelUsageStore = {
-    accountTotals(context, start, end) {
+    accountTotals(context, start, end, onlySource) {
       assertDataScope(context.scope);
-      return readGateway.reader.stats.accountTotals(context, start, end);
+      return readGateway.reader.stats.accountTotals(context, start, end, onlySource);
     },
 
     operations(context, start, end, filters) {

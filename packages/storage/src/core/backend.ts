@@ -737,6 +737,7 @@ export interface StatsBackendReader {
     context: RequestContext,
     start: string,
     end: string,
+    onlySource?: ModelUsageSource,
   ): Promise<Record<ModelUsageSource, BackgroundBudgetUsage>>;
   operations(
     context: RequestContext,

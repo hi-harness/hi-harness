@@ -94,6 +94,7 @@ export function createSqliteStatsReader(
       context: RequestContext,
       start: string,
       end: string,
+      onlySource?: ModelUsageSource,
     ): Promise<Record<ModelUsageSource, BackgroundBudgetUsage>> {
       const result = {} as Record<ModelUsageSource, BackgroundBudgetUsage>;
       for (const usageSource of modelUsageSources) {
@@ -102,6 +103,7 @@ export function createSqliteStatsReader(
       const dbs = await source.listAccountDbs(context.scope.tenantId, context.scope.accountId);
       for (const db of dbs) {
         for (const usageSource of modelUsageSources) {
+          if (onlySource !== undefined && usageSource !== onlySource) continue;
           const row = prepareCached(
             db,
             `SELECT COUNT(*) AS calls, COUNT(input_tokens) AS usageCalls,
