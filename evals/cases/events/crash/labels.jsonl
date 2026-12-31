@@ -1,0 +1,1 @@
+{"id":"before-ack","checks":[{"stage":"event-restore","unitId":"release","predicate":"frozen","expected":true},{"stage":"event-redelivery","unitId":"release","predicate":"resumed","expected":true}]}

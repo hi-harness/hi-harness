@@ -1,0 +1,1 @@
+{"id":"before-ack","input":{"event":{"request_id":"ship","timestamp":"2026-10-30T10:00:00Z","client":{"os":"service","app":"webhook","detail":{}},"body":{"text":"Review the release checklist before shipping."}}}}

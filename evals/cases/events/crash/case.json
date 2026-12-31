@@ -1,0 +1,16 @@
+{
+  "id": "events.crash",
+  "revision": 1,
+  "suites": ["events", "recovery", "offline"],
+  "scope": "stage",
+  "adapter": "event-crash",
+  "environment": "./environment.json",
+  "dataset": {
+    "id": "events.crash",
+    "revision": 1,
+    "inputs": "./inputs.jsonl",
+    "labels": "./labels.jsonl"
+  },
+  "grader": { "ref": "event-crash", "revision": 1 },
+  "window": { "deadlineMs": 15000, "observeUntilMs": 15000 }
+}

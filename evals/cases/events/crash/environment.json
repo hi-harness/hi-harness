@@ -1,0 +1,17 @@
+{
+  "builder": "event-crash",
+  "snapshot": {
+    "routing_rules": [
+      {
+        "target": { "type": "goal_session", "id": "release" },
+        "title": "Release review",
+        "description": "Track launch readiness.",
+        "progress": "",
+        "todo": []
+      }
+    ],
+    "subscriptions": { "subscribed": [], "available": [] },
+    "user_profile": "I coordinate product releases."
+  },
+  "mergeWindowMs": 0
+}
