@@ -1645,6 +1645,15 @@ export function createMemoryService(
         const proposalKeys = new Set<string>();
         // Candidates whose quotes cannot be found in their sources; the rest of the batch still counts.
         const ungrounded = new Set<string>();
+        const incomplete = new Set<string>();
+        const profileTarget = (id: string) => {
+          const doc = all.get(id);
+          return doc?.type === 'user' || doc?.global || base.state.promotedIds.includes(id);
+        };
+        const profilePath = (path: string) => {
+          const doc = operations?.docs.get(path);
+          return doc && profileTarget(doc.memoryId);
+        };
         let grounded = 0;
         const removedTarget = (path: string) => {
           const doc = operations?.docs.get(path);
@@ -1714,39 +1723,29 @@ export function createMemoryService(
             throw new Error('memory_invalid_time_interval');
           }
           let evidence: { sourceId: string; quote: string }[] = [];
-          const cited = operations
-            ? memory.evidence
-                .map((ref) => {
-                  for (const source of evidenceSources) {
-                    if (source.sourceId !== ref.sourceId) continue;
-                    const quotes = groundQuote(ref.quote, source.text);
-                    if (quotes) {
-                      for (const quote of quotes)
-                        evidence.push({ sourceId: source.sourceId, quote });
-                      return true;
-                    }
-                  }
-                  for (const source of evidenceSources) {
-                    const quotes = groundQuote(ref.quote, source.text);
-                    if (quotes) {
-                      for (const quote of quotes)
-                        evidence.push({ sourceId: source.sourceId, quote });
-                      return true;
-                    }
-                  }
-                  return false;
-                })
-                .some(Boolean) && evidence.length > 0
-            : memory.evidence.every((ref) =>
-                evidenceSources.some((source) => {
-                  if (source.sourceId !== ref.sourceId) return false;
-                  const quotes = groundQuote(ref.quote, source.text);
-                  for (const quote of quotes ?? [])
-                    evidence.push({ sourceId: ref.sourceId, quote });
-                  return Boolean(quotes);
-                }),
-              );
-          if (!cited) {
+          // Reject the entire replacement before planning either its targets or its addition.
+          const requiresComplete =
+            (op?.edit_target && profilePath(op.edit_target)) ||
+            op?.target.some((target) => profilePath(target.memory_path));
+          let complete = true;
+          for (const ref of memory.evidence) {
+            const recover = (source: (typeof evidenceSources)[number]) => {
+              const match = groundQuote(ref.quote, source.text);
+              if (!match) return false;
+              for (const quote of match.quotes) evidence.push({ sourceId: source.sourceId, quote });
+              if (!match.complete) complete = false;
+              return true;
+            };
+            if (evidenceSources.some((s) => s.sourceId === ref.sourceId && recover(s))) continue;
+            complete = false;
+            // Ordinary operations can salvage a citation attributed to the wrong source.
+            if (operations && !requiresComplete) evidenceSources.some(recover);
+            else {
+              evidence = [];
+              break;
+            }
+          }
+          if (!evidence.length || (requiresComplete && !complete)) {
             ungrounded.add(key);
             skipped++;
             operations?.byKey.delete(key);
@@ -1757,6 +1756,7 @@ export function createMemoryService(
             });
             continue;
           }
+          if (!operations && !complete) incomplete.add(key);
           grounded++;
           const usesHistory = evidence.some(
             (ref) => !batch.sources.some((s) => s.sourceId === ref.sourceId),
@@ -1989,6 +1989,21 @@ export function createMemoryService(
             : undefined;
           const { relation, strength = 0, reason } = adjudication;
           const prior = similar.find((item) => item.memoryId === adjudication.previousId);
+          // Legacy candidates may only acquire a profile target during adjudication.
+          if (
+            incomplete.has(proposal.key) &&
+            ((adjudication.previousId && profileTarget(adjudication.previousId)) ||
+              adjudication.conflictMemoryIds.some(profileTarget) ||
+              result.supersede.some(
+                (a) => a.replacementKey === proposal.key && profileTarget(a.previousId),
+              ) ||
+              result.conflicts.some(
+                (c) => c.memoryIds.includes(proposal.key) && c.memoryIds.some(profileTarget),
+              ))
+          ) {
+            skipped++;
+            continue;
+          }
           if (adjudication.revisedContent) proposal.content = adjudication.revisedContent;
           if (relation === 'repeat') adjudication.decision = 'skip';
           if (adjudication.decision !== 'skip' && relation === 'correct' && adjudication.previousId)
@@ -2421,8 +2436,11 @@ export function createMemoryService(
               active,
               requestedTarget,
             );
-            if (target === undefined || (target && !base.versions.has(target.memoryId))) {
-              // Ambiguity or another accepted rule in this batch. Keep the existing behavior.
+            if (
+              target === undefined ||
+              (target && (incomplete.has(key) || !base.versions.has(target.memoryId)))
+            ) {
+              // Only update an unambiguous, versioned target with complete evidence.
               skipped++;
               continue;
             }

@@ -1374,3 +1374,97 @@ test('an unrelated profile edit preserves indented code after the generated bloc
   assert.equal(saved, '# Updated\n\n## Preferences\n- Short replies\n\n' + code);
   assert.equal(archiveDocumentContent('user', saved, template).editable, saved);
 });
+
+const undecided = '我再想想。';
+const correction = '以后改用英文回复。';
+const complete = undecided + '想好了，' + correction;
+const span = undecided + '…' + correction;
+for (const [name, text, quote, applies] of [
+  ['pending-conflict', undecided, span, false],
+  ['partial-conflict', undecided, span, false],
+  ['absent-conflict', undecided, correction, false],
+  ['valid-conflict', correction, correction, true],
+  ['complete-span-conflict', complete, span, true],
+  ['reversed-conflict', correction + undecided, span, false],
+  ['partial-edit', undecided, span, false],
+  ['complete-edit', complete, undecided + '...以后改用英文回复.', true],
+]) {
+  test(`${name} requires ordered evidence only for the profile mutation`, async (t) => {
+    const { send, corroborate, list, user } = await setup(t);
+    const old = '用中文回复。';
+    const meeting = '周三有项目例会。';
+    const pending = name === 'pending-conflict';
+    if (pending) await send('seed', old, [{ global: true, confidence: 0.9 }]);
+    else await corroborate('seed', old, '请一直用中文。', [{ global: true }]);
+    const before = await user();
+    const [original] = await list();
+    assert.equal(original.global, !pending);
+    const edit = name.endsWith('-edit');
+    await send(
+      'u',
+      text,
+      [
+        {
+          ...(edit
+            ? { type: 'edit', edit_target: 'M1' }
+            : { target: [{ memory_path: 'M1', type: 'conflict', global: false }] }),
+          content: correction,
+          description: correction,
+          confidence: 0.9,
+          global: true,
+          evidence: [{ sourceId: 'u', quote }],
+        },
+        {
+          memory_type: 'observation',
+          content: meeting,
+          evidence: [{ sourceId: 'u-confirmation', quote: meeting + '…未核实。' }],
+        },
+      ],
+      {},
+      meeting,
+    );
+    const items = await list();
+    assert.deepEqual(
+      items.filter((m) => m.type === 'observation').map((m) => m.content),
+      [meeting],
+    );
+    const prefs = items.filter((m) => m.type === 'user');
+    assert.equal(prefs.length, 1);
+    assert.equal(prefs[0].content, applies ? correction : old);
+    assert.equal(prefs[0].memoryId === original.memoryId, !applies || edit);
+    if (!applies) {
+      assert.equal(prefs[0].confidence, 0.9);
+      assert.equal(await user(), before);
+    } else {
+      assert.equal(prefs[0].global, true);
+      assert.ok((await user()).includes(correction));
+    }
+  });
+}
+
+test('a global observation merge needs every citation from its declared source', async (t) => {
+  const { send, corroborate, list, root, svc, user, calls } = await setup(t);
+  const original = '我负责项目评审。';
+  await corroborate('seed', original, '项目评审由我负责。', [
+    { memory_type: 'observation', global: true },
+  ]);
+  const base = await user();
+  const edited = '# Notes\n\n- Custom role\n';
+  await svc.saveUserProfile(ctx, () => writeMemory({ workspace: root }, 'user', edited, base));
+  const [before] = await list();
+  assert.equal(before.global, true);
+  assert.equal(before.review.promoted, false);
+  await send('u', '我还负责发布。', [
+    {
+      memory_type: 'observation',
+      target: [{ memory_path: 'M1', type: 'merge', global: false }],
+      evidence: [
+        { sourceId: 'u', quote: '我还负责发布。' },
+        { sourceId: 'other', quote: '负责发布。' },
+      ],
+    },
+  ]);
+  assert.equal(calls[1].existing_memories[0].memory_path, 'M1');
+  assert.equal(await user(), edited);
+  assert.deepEqual(await list(), [before]);
+});

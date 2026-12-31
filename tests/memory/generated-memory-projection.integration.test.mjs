@@ -219,6 +219,7 @@ test('one inferred preference is searchable without promotion, support updates i
   });
   const projection = createMemoryGenerationProjection(storage, db);
   const content = 'readingpaperbacks';
+  const corrections = ['contradict', 'correct'];
   const model = {
     model: 'fixture',
     contextWindow: 128000,
@@ -227,9 +228,11 @@ test('one inferred preference is searchable without promotion, support updates i
         assert.ok(r.outputSchema.properties.preference.anyOf.some((t) => t.type === 'object'));
         assert.equal(r.outputSchema.properties.mergedExperience.type, 'null');
         const previous = r.adjudication.similar[0];
+        const id = r.adjudication.candidate.evidence[0].sourceId;
+        if (corrections.includes(id)) assert.ok(previous);
         return {
           output: {
-            relation: previous ? 'support' : 'new',
+            relation: corrections.includes(id) ? id : previous ? 'support' : 'new',
             strength: 0.4,
             decision: 'keep',
             previousId: previous?.memoryId ?? null,
@@ -241,6 +244,7 @@ test('one inferred preference is searchable without promotion, support updates i
         };
       }
       const source = r.sessions[0];
+      const correction = corrections.includes(source.sourceId);
       return {
         output: {
           memories: source.text.startsWith('forget ')
@@ -250,12 +254,17 @@ test('one inferred preference is searchable without promotion, support updates i
                   key: 'p',
                   type: 'user',
                   title: content,
-                  content,
+                  content: correction ? 'readingebooks' : content,
                   certainty: 'inferred',
                   confidence: 0.55,
                   preferenceScope: 'situational',
                   applicability: 'user',
-                  evidence: [{ sourceId: source.sourceId, quote: source.text }],
+                  evidence: [
+                    {
+                      sourceId: source.sourceId,
+                      quote: correction ? source.text + '…I only read ebooks.' : source.text,
+                    },
+                  ],
                   originalTime: null,
                   occurredAt: null,
                   validFrom: null,
@@ -309,6 +318,14 @@ test('one inferred preference is searchable without promotion, support updates i
   const expected = 0.55 + (1 - 0.55) * (0.4 * 0.55);
   assert.equal(page.items[0].confidence, expected);
   assert.ok(Math.abs(two.rankScore / one.rankScore - expected / 0.55) < 1e-8);
+  for (const correction of corrections) {
+    await ingest(correction, 'I am still deciding about ' + correction + '.');
+    const after = await service.search(context, { limit: 10 });
+    assert.equal(after.total, 1);
+    assert.equal(after.items[0].memoryId, page.items[0].memoryId);
+    assert.equal(after.items[0].confidence, expected);
+    assert.equal(after.items[0].content, content);
+  }
   await ingest('d', 'forget ' + content);
   assert.deepEqual(await recall(), []);
   assert.equal((await service.search(context, { limit: 10 })).total, 0);
