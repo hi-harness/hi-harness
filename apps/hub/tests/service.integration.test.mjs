@@ -140,6 +140,58 @@ test(
   },
 );
 
+test(
+  'a replacement host releases pending work before the old socket closes',
+  { timeout: 10000 },
+  async (t) => {
+    const { url, hostUrl, hostToken, stats } = await setup(t);
+    const connect = () => new WebSocket(hostUrl, { headers: auth(hostToken) });
+    const previous = connect();
+    await once(previous, 'open');
+    const opened = once(previous, 'message');
+    const stream = new WebSocket(
+      url.replace('http:', 'ws:') + '/v1/relay/stream?hostId=' + hostId + '&deviceId=' + deviceId,
+    );
+    await Promise.all([opened, once(stream, 'open')]);
+    const streamClosed = once(stream, 'close');
+    const request = () =>
+      fetch(url + '/v1/relay/rpc', {
+        method: 'POST',
+        body: JSON.stringify({
+          targetHostId: hostId,
+          deviceId,
+          envelope: { ciphertext: 'opaque' },
+        }),
+      });
+    const received = once(previous, 'message');
+    const pending = request();
+    await received;
+
+    // Hold the old socket's close handshake open while the new host takes over.
+    previous.pause();
+    const previousClosed = once(previous, 'close');
+    const current = connect();
+    try {
+      await once(current, 'open');
+      assert.equal(stats().summary.activeStreams, 0);
+      assert.equal(stats().summary.onlineDevices, 0);
+      const res = await pending;
+      assert.equal(res.status, 503);
+      assert.deepEqual(await res.json(), { error: 'host_offline' });
+      await streamClosed;
+    } finally {
+      previous.resume();
+    }
+    await previousClosed;
+
+    const forwarded = once(current, 'message');
+    const next = request();
+    const { reqId, envelope } = JSON.parse((await forwarded)[0]);
+    current.send(JSON.stringify({ kind: 'rpc_res', reqId, status: 200, envelope }));
+    assert.equal((await next).status, 200);
+  },
+);
+
 test('recent activity is bounded and expires independently from hourly rollups', async (t) => {
   const { createAnalytics } = await import('../dist/analytics.js');
   let time = Date.UTC(2026, 1, 1);

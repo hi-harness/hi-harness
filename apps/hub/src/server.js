@@ -459,6 +459,8 @@ export async function startHubRelayServer({
       wss.handleUpgrade(req, socket, head, (ws) => {
         const prev = hostEntries.get(hostId);
         if (prev && prev.ws !== ws) {
+          // The old socket can no longer route replies, even if its close handshake stalls.
+          prev.detach();
           try {
             prev.ws.close();
           } catch {}
@@ -476,6 +478,7 @@ export async function startHubRelayServer({
           frameCount: prev?.frameCount ?? 0,
           bytesRelayed: prev?.bytesRelayed ?? 0,
           devices: prev?.devices ?? new Map(),
+          detach,
         };
         hostEntries.set(hostId, entry);
         analytics.record('host_online', hostId);
@@ -546,7 +549,8 @@ export async function startHubRelayServer({
             }
           }
         });
-        ws.on('close', () => {
+        function detach() {
+          ws.off('close', detach);
           clearTimeout(entry.expiry);
           if (hostEntries.get(hostId)?.ws === ws) hostEntries.delete(hostId);
           analytics.record('host_offline', hostId);
@@ -565,7 +569,8 @@ export async function startHubRelayServer({
               } catch {}
             }
           }
-        });
+        }
+        ws.on('close', detach);
         if (grant) scheduleExpiry(hostId, entry, grant.expiresAt);
       });
       return;
