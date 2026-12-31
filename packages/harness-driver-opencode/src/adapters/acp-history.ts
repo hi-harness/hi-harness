@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { recordedInstructions } from '@hi-harness/harness-adapter/driver-acp';
-import { WorkspaceError, type RunResult } from '@hi-harness/harness-adapter/driver';
+import {
+  WorkspaceError,
+  type RunResult,
+  type SubagentResultRange,
+} from '@hi-harness/harness-adapter/driver';
 import type { OpenCodeAcpOptions } from '../contract.js';
 import {
   nativeMessages,
@@ -212,6 +216,59 @@ export async function childResult(
   if (!terminal) return null;
   const text = replies.reverse().join('\n');
   return { nativeId: terminal.id, status: terminalStatus(terminal.outcome), text };
+}
+
+// OpenCode identifies a completed child turn by its idle record, not a user-message ID.
+export async function childResultsSince(
+  options: OpenCodeAcpOptions,
+  id: string,
+  afterNativeId: string,
+): Promise<SubagentResultRange> {
+  const before = await sessionInfo(options, id);
+  const results: RunResult[] = [];
+  const ids = new Set<string>();
+  let terminal: Message | undefined;
+  let replies: string[] = [];
+  const finish = () => {
+    if (!terminal) return;
+    results.push({
+      nativeId: terminal.id,
+      status: terminalStatus(terminal.outcome),
+      text: replies.reverse().join('\n'),
+    });
+    terminal = undefined;
+    replies = [];
+  };
+  let latestNativeId: string | undefined;
+  for await (const { row } of nativeMessages(options, id, 'desc', {
+    token: null,
+    skip: 0,
+    size: 32,
+  })) {
+    if (!row.id || ids.has(row.id)) return null;
+    ids.add(row.id);
+    if (row.type === 'idle') {
+      finish();
+      if (terminalStatus(row.outcome) === 'unknown') return null;
+      if (row.id === afterNativeId) {
+        if ((await sessionInfo(options, id)).time.updated !== before.time.updated) return null;
+        return results.reverse();
+      }
+      latestNativeId ??= row.id;
+      terminal = row;
+    } else if (!terminal) {
+      if (!latestNativeId || row.type === 'user' || row.type === 'assistant') return null;
+    } else if (row.type === 'user') finish();
+    else {
+      const reply = visibleMessage(row);
+      if (reply) replies.push(reply.text);
+    }
+    if (ids.size === 512) break;
+  }
+  // A cursor can lead to an empty final page. Check the stamp after iteration ends.
+  if (!latestNativeId || (await sessionInfo(options, id)).time.updated !== before.time.updated)
+    return null;
+  return { status: 'gap', latestNativeId };
 }
 
 export interface TurnReceipt {
