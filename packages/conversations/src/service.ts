@@ -2,7 +2,7 @@ import { withModelUsageSource } from '@hi-harness/model-usage';
 import { extractAttachmentLinks } from '@hi-harness/contracts/chat-attachment';
 import { forkTranscript, requireSidechatOwner } from './sidechat-fork.js';
 import { indexTranscriptMessage } from './session-transcript.js';
-import { rowOutputMessages } from './output-context.js';
+import { chatEvidenceSources, rowOutputMessages } from './output-context.js';
 import { conversationMessageKey } from '@hi-harness/storage';
 import { attentionInput } from './attention-input.js';
 import { restoreEventSettings, selectEventRuntime } from './event-recovery.js';
@@ -3472,6 +3472,11 @@ export function createManagedConversationService(
       input = structuredClone(input);
       await deps.authorizeDispatch(context);
       return enqueueMessage(context, input, policy, expectedTarget);
+    },
+    chatEvidenceSources(context, ids) {
+      if (!ids.length || ids.length > 30 || ids.some((id) => !id || id.length > 160))
+        throw new ApplicationError('invalid_request', 'Invalid evidence references');
+      return read(context, (state) => chatEvidenceSources(state, context, [...new Set(ids)]));
     },
     outputMessages: (context, query) =>
       read(context, (state) => rowOutputMessages(state, context, query)),

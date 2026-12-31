@@ -19,7 +19,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { GoalSummary, Task } from '@hi-harness/contracts';
+import type { ChatEvidenceSource, GoalSummary, Task } from '@hi-harness/contracts';
 import { Checkbox } from '@heroui/react/checkbox';
 import { ToggleButton } from '@heroui/react/toggle-button';
 import { ToggleButtonGroup } from '@heroui/react/toggle-button-group';
@@ -59,6 +59,7 @@ function statusHeading(state: Task['state']) {
 }
 
 export function ItemsPage({
+  onOpenMessage,
   agentName,
   versions,
   goals,
@@ -70,6 +71,7 @@ export function ItemsPage({
   latestDelta,
   active,
 }: {
+  onOpenMessage?: ((source: ChatEvidenceSource) => void) | undefined;
   agentName: string;
   goals: readonly GoalSummary[];
   versions?: { goalsVersion: string; tasksVersion: string } | undefined;
@@ -564,6 +566,7 @@ export function ItemsPage({
   if (!active) return <section className="page card-tab items-page" hidden />;
   const detail = selected && (
     <InboxTaskDetail
+      onOpenMessage={onOpenMessage}
       key={selected.taskId}
       task={selected}
       readOnly={!canEdit(selected)}

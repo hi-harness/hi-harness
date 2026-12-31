@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import type { Task } from '@hi-harness/contracts';
+import type { ChatEvidenceSource, Task } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { t } from '../../i18n/locale.js';
 import type { ProgressFeedDelta } from './goal-updates.js';
@@ -10,6 +10,7 @@ import { WorkspaceTaskSheet, type WorkspaceDrafts } from './workspace-task-sheet
 import type { TaskSaveResult } from './goal-task-editor.js';
 
 export function InboxTaskDetail({
+  onOpenMessage,
   readOnly,
   task,
   tasks,
@@ -27,6 +28,7 @@ export function InboxTaskDetail({
   onCompose,
   latestDelta,
 }: {
+  onOpenMessage?: ((source: ChatEvidenceSource) => void) | undefined;
   readOnly: boolean;
   task: Task;
   tasks: readonly Task[];
@@ -81,7 +83,7 @@ export function InboxTaskDetail({
         <div className="item-detail-scroll">
           {compact && editable && origin}
           {sheet}
-          <TaskHistory task={task} latestDelta={latestDelta} />
+          <TaskHistory onOpenMessage={onOpenMessage} task={task} latestDelta={latestDelta} />
         </div>
         <div className="item-footer" ref={footerRef}>
           {editing ? controls : footer}

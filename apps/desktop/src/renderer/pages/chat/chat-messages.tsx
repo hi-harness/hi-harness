@@ -139,6 +139,9 @@ export function ChatMessages({
     let frame = 0;
     function update() {
       frame = 0;
+      // Switching between a citation and live chat can detach the list before effect cleanup.
+      const container = layout.current;
+      if (!container || scroller.current !== element) return;
       const viewport = element.clientHeight;
       const content = element.scrollHeight;
       if (
@@ -150,7 +153,7 @@ export function ChatMessages({
       const railContainer = rail.current?.offsetParent;
       // Exclude the animated inset itself. Counting it can repeatedly move
       // the message actions across the full rail's 8 + 40 + 8 px breakpoint.
-      const inset = parseFloat(getComputedStyle(layout.current!).paddingLeft);
+      const inset = parseFloat(getComputedStyle(container).paddingLeft);
       const hasSpace =
         !!railContainer &&
         track.current!.getBoundingClientRect().left - inset >=

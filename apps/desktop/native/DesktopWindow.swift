@@ -1753,6 +1753,8 @@ private final class DesktopTitlebarDragView: NSView {
                   (path.count < 600 && (
                       (verb == "POST" && path.range(of: #"\A/v1/conversations/[a-zA-Z0-9_-]+/turns/[a-f0-9-]{36}/cancel\z"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && path.range(of: #"\A/v1/chat/conversations/[a-zA-Z0-9_-]+/preview-file\z"#, options: .regularExpression) != nil) ||
+                      (verb == "POST" && path == "/v1/chat/message-sources") ||
+                      (verb == "GET" && path.range(of: #"^/v1/chat/conversations/[a-zA-Z0-9_-]+\?limit=(?:[1-9][0-9]?|1[0-9]{2}|200)&beforeSeq=[1-9][0-9]{0,15}&paged=1&source=conversation$"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && path.range(of: #"^/v1/goals/[a-zA-Z0-9_-]+/edit$"#, options: .regularExpression) != nil) ||
                       DesktopLocation.allowsWorkBuddyRoute(verb: verb, path: path) ||
                       (verb == "POST" && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")) ||

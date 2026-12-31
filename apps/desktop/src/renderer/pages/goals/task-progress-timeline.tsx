@@ -1,7 +1,7 @@
 import { findScrollParent } from '../../ui/scroll-loader.js';
 import { deliveryWarning } from './goal-detail.js';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { GoalUpdateV2FeedItem, Task } from '@hi-harness/contracts';
+import type { ChatEvidenceSource, GoalUpdateV2FeedItem, Task } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { t, useDesktopLanguage } from '../../i18n/locale.js';
 import { Icon } from '../../ui/components.js';
@@ -26,9 +26,11 @@ import './task-progress-timeline.css';
 const PAGE_LIMIT = 20;
 
 export function TaskHistory({
+  onOpenMessage,
   task,
   latestDelta,
 }: {
+  onOpenMessage?: ((source: ChatEvidenceSource) => void) | undefined;
   task: Task;
   latestDelta?: ProgressFeedDelta | undefined;
 }) {
@@ -36,6 +38,7 @@ export function TaskHistory({
     <section className="item-history">
       <h4>{t('desktop.items.updates')}</h4>
       <TaskProgressTimeline
+        onOpenMessage={onOpenMessage}
         key={task.taskId}
         taskId={task.taskId}
         goalId={task.goalId ?? undefined}
@@ -47,11 +50,13 @@ export function TaskHistory({
 }
 
 export function TaskProgressTimeline({
+  onOpenMessage,
   compact = false,
   taskId,
   goalId,
   latestDelta,
 }: {
+  onOpenMessage?: ((source: ChatEvidenceSource) => void) | undefined;
   compact?: boolean;
   taskId: string;
   goalId?: string | undefined;
@@ -75,7 +80,7 @@ export function TaskProgressTimeline({
   const lastAppliedDeltaSeqRef = useRef(0);
   const timeId = useId();
 
-  const { openUpdate, openAttachmentFromCard, overlays } = useProgressOverlays({});
+  const { openUpdate, openAttachmentFromCard, overlays } = useProgressOverlays({ onOpenMessage });
 
   // Load this Task's published progress on demand (no eager prefetch across tasks, no extra polling).
   useEffect(() => {
@@ -282,6 +287,7 @@ export function TaskProgressTimeline({
 }
 
 export function GoalTaskDetailPanel({
+  onOpenMessage,
   readOnly,
   task,
   tasks,
@@ -294,6 +300,7 @@ export function GoalTaskDetailPanel({
   onChanged,
   onBack,
 }: {
+  onOpenMessage?: ((source: ChatEvidenceSource) => void) | undefined;
   readOnly: boolean;
   task: Task;
   tasks: readonly Task[];
@@ -372,7 +379,7 @@ export function GoalTaskDetailPanel({
           )}
         />
       )}
-      <TaskHistory task={task} latestDelta={latestDelta} />
+      <TaskHistory onOpenMessage={onOpenMessage} task={task} latestDelta={latestDelta} />
     </div>
   );
 }
