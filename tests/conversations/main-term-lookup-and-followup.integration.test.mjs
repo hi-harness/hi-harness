@@ -235,13 +235,16 @@ test('a pending channel event stays out of automatic recall and reaches Main thr
   });
 });
 
-test('Main creates, completes and reports a standalone agent Task with doneWhen', async (t) => {
+test('Main keeps a standalone follow-up open across a distractor and reports it once on confirmation', async (t) => {
   const toolsSeen = new Set();
   let createdTaskId;
-  let createdTaskRevision;
+  const updates = [];
+  const title = 'Follow up on GMV_NET metric definition and notify user';
   const request = 'Tell me once the GMV_NET metric definition is decided.';
   const confirmation = 'Finance finalized GMV_NET: gross GMV minus cancellations and refunds.';
-  // Keep the scheduled check after both scripted user turns, even across time zones.
+  const distractor = 'Finance finalized GMV_GROSS only. GMV_NET is still pending.';
+  const result = 'GMV_NET is now finalized: gross GMV minus cancellations and refunds.';
+  // Keep the scheduled check after all scripted user turns, even across time zones.
   const checkDate = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
 
   const harness = await startMainHarness(t, {
@@ -258,7 +261,7 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
             'tasks_create',
             {
               worker: 'agent',
-              title: 'Follow up on GMV_NET metric definition and notify user',
+              title,
               description:
                 'Track the finalized GMV_NET metric definition and report back once confirmed.',
               doneWhen: ['GMV_NET metric definition is finalized and delivered to the user'],
@@ -267,13 +270,33 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
             },
           ]);
         }
-        if (input.includes(confirmation)) {
+        if (!input.includes(distractor) && !input.includes(confirmation)) {
+          return writeSseTurn(res, model);
+        }
+
+        // Read the same receipts Pi sees. Only the first update gets the task board delta.
+        const receipt = (id) => {
+          const tool = messages.find((m) => m.role === 'tool' && m.tool_call_id === id);
+          return tool && JSON.parse(messageText(tool));
+        };
+        const task = receipt('complete-followup-task') ?? receipt('create-followup-task');
+        const delivery = receipt('deliver-followup-result');
+        updates.push({ messages, task, delivery });
+        if (input.includes(distractor) || delivery) {
+          const text = delivery ? 'Already reported.' : 'Still tracking GMV_NET.';
+          return writeSseTurn(res, model, [
+            delivery ? 'ack-replay' : 'ack-distractor',
+            'request_output',
+            { reason: 'direct_reply', content: { type: 'text', text } },
+          ]);
+        }
+        if (task) {
           return writeSseTurn(res, model, [
             'complete-followup-task',
             'tasks_edit',
             {
-              taskId: createdTaskId,
-              expectedRevision: createdTaskRevision,
+              taskId: task.taskId,
+              expectedRevision: task.revision,
               patch: { state: 'done' },
             },
           ]);
@@ -282,7 +305,6 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
       if (latest?.tool_call_id === 'create-followup-task') {
         const created = JSON.parse(messageText(latest));
         createdTaskId = created.taskId;
-        createdTaskRevision = created.revision;
         return writeSseTurn(res, model, [
           'ack-followup-task',
           'request_output',
@@ -296,23 +318,19 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
         ]);
       }
       if (latest?.tool_call_id === 'complete-followup-task') {
+        if (JSON.parse(messageText(latest)).state !== 'done') return writeSseTurn(res, model);
         return writeSseTurn(res, model, [
           'deliver-followup-result',
           'request_output',
-          {
-            reason: 'direct_reply',
-            content: {
-              type: 'text',
-              text: 'GMV_NET is now finalized: gross GMV minus cancellations and refunds.',
-            },
-          },
+          { reason: 'direct_reply', content: { type: 'text', text: result } },
         ]);
       }
       return writeSseTurn(res, model, undefined, 'Done.');
     },
   });
 
-  await harness.sendAndWait(request, 'ask-followup-gmv-net');
+  const { chat, conversationId, gateway, sendAndWait, service } = harness;
+  await sendAndWait(request, 'ask-followup-gmv-net');
 
   assert.ok(toolsSeen.has('tasks_create'), [...toolsSeen].join(','));
   assert.ok(toolsSeen.has('tasks_edit'), [...toolsSeen].join(','));
@@ -320,13 +338,18 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
   assert.ok(toolsSeen.has('request_output'), [...toolsSeen].join(','));
   assert.ok(createdTaskId);
 
-  const taskList = await harness.gateway.request('GET', '/v1/tasks?limit=100');
-  const created = taskList.items.find((item) => item.taskId === createdTaskId);
-  assert.ok(created, 'agent follow-up task should be persisted');
+  const tasks = async () => (await gateway.request('GET', '/v1/tasks?limit=100')).items;
+  const deliveries = (snapshot) =>
+    snapshot.messages.filter((m) => m.role === 'assistant' && m.text === result).map((m) => m.id);
+  const initial = await tasks();
+  assert.equal(initial.length, 1);
+  const [created] = initial;
+  assert.equal(created.taskId, createdTaskId);
+  assert.deepEqual(deliveries(await chat.get(conversationId)), []);
   assert.equal(created.worker, 'agent');
   assert.equal(created.state, 'open');
   assert.equal(created.goalId, null);
-  assert.equal(created.conversationId, harness.conversationId);
+  assert.equal(created.conversationId, conversationId);
   assert.deepEqual(created.doneWhen, [
     'GMV_NET metric definition is finalized and delivered to the user',
   ]);
@@ -334,18 +357,62 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
   assert.equal(created.dueAt, null);
 
   // No dedicated Goal was needed for a standalone follow-up question.
-  const goals = await harness.gateway.request('GET', '/v1/goals');
+  const goals = await gateway.request('GET', '/v1/goals');
   assert.equal(goals.items.length, 0);
 
-  await harness.sendAndWait(confirmation, 'resolve-followup-gmv-net');
+  await sendAndWait(distractor, 'unrelated-finance-update');
+  assert.deepEqual(
+    (await tasks()).map(({ taskId, state }) => [taskId, state]),
+    [[created.taskId, 'open']],
+  );
+  assert.deepEqual(deliveries(await chat.get(conversationId)), []);
 
-  const completed = await harness.chat.task(createdTaskId);
+  await sendAndWait(confirmation, 'resolve-followup-gmv-net');
+  assert.equal(updates.length, 2);
+  for (const { messages, task, delivery } of updates) {
+    const inputs = messages.filter((m) => m.role === 'user').map(messageText);
+    assert.ok(
+      inputs.some((text) => text.includes(request)),
+      'original request missing',
+    );
+    assert.ok(
+      inputs.some((text) => text.includes(created.taskId) && text.includes(title)),
+      'open task missing from the board',
+    );
+    assert.equal(task?.taskId, created.taskId);
+    assert.equal(task.revision, created.revision);
+    assert.equal(delivery, undefined);
+  }
+  const completed = await chat.task(created.taskId);
   assert.equal(completed.state, 'done');
-  const snapshot = await harness.chat.get(harness.conversationId);
-  const finalReply = snapshot.messages.filter((m) => m.role === 'assistant').at(-1);
-  assert.match(finalReply?.text ?? '', /gross GMV minus cancellations and refunds/);
+  const delivered = deliveries(await chat.get(conversationId));
+  assert.equal(delivered.length, 1);
+  assert.ok(delivered[0]);
 
-  await t.waitFor(async () => assert.equal(await harness.service.tryPauseForRestart(), true), {
+  // Use a new client key so the replay reaches Pi instead of hitting transport deduplication.
+  await sendAndWait(confirmation, 'repeat-finance-update');
+  assert.equal(updates.length, 3);
+  const { task, delivery } = updates[2];
+  assert.equal(task?.taskId, created.taskId);
+  assert.equal(task.state, 'done');
+  assert.equal(task.revision, completed.revision);
+  assert.equal(delivery?.expression?.conversation, result);
+  assert.equal(
+    delivery.deliveries.find((d) => d.channelId === 'conversation')?.messageId,
+    delivered[0],
+  );
+  const replay = await chat.get(conversationId);
+  assert.deepEqual(
+    replay.messages.filter((m) => m.role === 'user').map((m) => m.text),
+    [request, distractor, confirmation, confirmation],
+  );
+  assert.deepEqual(deliveries(replay), delivered);
+  assert.deepEqual(
+    (await tasks()).map(({ taskId, revision }) => [taskId, revision]),
+    [[created.taskId, completed.revision]],
+  );
+
+  await t.waitFor(async () => assert.equal(await service.tryPauseForRestart(), true), {
     timeout: 10_000,
   });
 });
