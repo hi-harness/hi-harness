@@ -1799,7 +1799,7 @@ export async function routeRuntime(
     return true;
   }
   if (parts.length !== 4 || request.method !== 'POST') return false;
-  if (parts[3] === 'messages') {
+  if (parts[3] === 'messages' || parts[3] === 'follow-ups') {
     const projection = url.searchParams.get('response');
     if (projection !== null && projection !== 'receipt') throw new ChannelError('invalid_input');
     const v = await input();
@@ -1859,6 +1859,7 @@ export async function routeRuntime(
       clientMessageId,
       text: combinedText,
       ...(prepared ? { bindAttachments: prepared.bind } : {}),
+      ...(parts[3] === 'follow-ups' && { followUp: true as const }),
       ...(combinedDisplayText === undefined ? {} : { displayText: combinedDisplayText }),
       ...(v.references === undefined ? {} : { references: references.data! }),
       ...(quote !== undefined ? { quote } : {}),
@@ -1869,6 +1870,18 @@ export async function routeRuntime(
         ? await conversations.append(context, message, 'receipt')
         : await conversations.append(context, message),
     );
+    return true;
+  }
+  if (parts[3] === 'steer-follow-up') {
+    const v = await input();
+    if (Object.keys(v).some((key) => key !== 'runId' && key !== 'messageId'))
+      throw new ChannelError('invalid_input');
+    const status = await conversations.steerFollowUp(context, {
+      conversationId: id,
+      runId: text(v.runId),
+      messageId: text(v.messageId),
+    });
+    send({ status });
     return true;
   }
   if (parts[3] === 'steer') {

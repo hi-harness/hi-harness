@@ -72,6 +72,8 @@ export interface ConversationBinding {
 }
 /** Queue state before submission; thereafter a projection of Execution's state. */
 export interface TurnView {
+  /** User chose a separate turn. Only such a queued turn can be redirected to an active run. */
+  followUp?: true;
   turnId: string;
   conversationId: string;
   messageId: string;

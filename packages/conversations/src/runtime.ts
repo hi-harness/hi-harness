@@ -1973,8 +1973,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const conversation = state.conversations.find((c) => c.conversationId === id);
     if (!conversation) return null;
     const details = (state.runtimeRuns ?? []).filter((d) => d.run.conversationId === id);
-    const turns = state.turns.filter((t) => t.conversationId === id);
+    const turns = state.turns.filter(
+      (t) => t.conversationId === id && t.reason !== 'follow_up_steered',
+    );
     const mainTurns = turns.filter((t) => !t.isolatedBackground);
+    const queuedFollowUpIds = turns
+      .filter((t) => t.followUp && t.state === 'queued' && t.reason !== 'steering_follow_up')
+      .map((t) => t.messageId);
     const isPausedTurn = (turn: (typeof turns)[number]) =>
       turn.state === 'queued' && isBackgroundPauseReason(turn.reason);
     const pausedTurn = mainTurns.find(isPausedTurn) ?? turns.find(isPausedTurn);
@@ -2465,6 +2470,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ...(runAttachments && { runAttachments }),
       status,
       ...(latest ? { turnMessageId: latest.messageId } : {}),
+      ...(queuedFollowUpIds.length && { queuedFollowUpIds }),
       ...(latest?.state === 'queued' &&
         latest.reason === retryingPreparation && {
           retryingPreparationTurnId: latest.turnId,
@@ -3017,6 +3023,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   ) {
     const { message } = await conversations.deliver(context, {
       ...(await quotedInput(context, input)),
+      ...(input.followUp && { followUp: true, steer: false }),
       wake: 'now',
     });
     if (response === 'receipt') {
@@ -3556,6 +3563,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       await conversations.respondUserInput(context, input);
       return (await snapshot(context, input.conversationId))!;
     },
+    steerFollowUp: (context, input) => conversations.steerFollowUp(context, input),
     async steer(context, input) {
       await conversations.steer(context, {
         ...(await quotedInput(context, input)),

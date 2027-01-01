@@ -1,0 +1,41 @@
+.follow-up-queue {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--hh-chat-content-width, 800px);
+  margin: 0 auto calc(2 * var(--spacing));
+  padding: 0 calc(3 * var(--spacing));
+  color: var(--foreground);
+  font-size: var(--hh-font-size-sm);
+}
+.follow-up-heading,
+.follow-up-index {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.follow-up-heading {
+  margin-bottom: var(--spacing);
+}
+.follow-up-queue ol {
+  max-height: min(20vh, 8rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.follow-up-queue li {
+  display: flex;
+  align-items: center;
+  min-height: var(--hh-button-height-sm);
+  gap: calc(2 * var(--spacing));
+  padding-block: 2px;
+}
+.follow-up-line {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.follow-up-queue button {
+  flex: none;
+}

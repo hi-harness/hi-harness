@@ -79,6 +79,8 @@ export interface DeliverMessageInput {
   wake: 'now' | 'next';
   /** Queue this delivery after the active turn when it needs its own trigger and reply. */
   steer?: false;
+  /** A user-submitted follow-up that may later be explicitly steered. */
+  followUp?: true;
   trigger?: RunTrigger;
   sourceRef?: string;
   parentRunId?: string;
@@ -273,6 +275,10 @@ export interface ConversationService {
       answers: import('@hi-harness/contracts').RuntimeUserInputAnswers;
     },
   ): Promise<MessageView>;
+  steerFollowUp(
+    context: RequestContext,
+    input: { conversationId: string; messageId: string; runId: string },
+  ): Promise<import('@hi-harness/contracts').RuntimeControlReceipt['status']>;
   steer(context: RequestContext, input: SendMessageInput & { runId: string }): Promise<MessageView>;
   applySteerReceipt?(
     context: RequestContext,

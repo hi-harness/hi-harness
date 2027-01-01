@@ -139,6 +139,8 @@ export interface ChatSnapshot {
   writerBlocked?: true;
   /** Trigger of the turn represented by status, including queued turns without a Run ID. */
   turnMessageId?: string;
+  /** Saved user inputs waiting for separate turns, in admission order. */
+  queuedFollowUpIds?: string[];
   /** The original sidechat input is still queued while preparation retries. */
   retryingPreparationTurnId?: string;
   /** Queued automatic work is waiting for admission; user input remains available. */

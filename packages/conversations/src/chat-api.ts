@@ -10,6 +10,7 @@ import type {
 } from '@hi-harness/contracts';
 
 export interface AppendMessageInput {
+  followUp?: true;
   bindAttachments?: import('./api.js').DeliverMessageInput['bindAttachments'];
   quote?: import('@hi-harness/contracts').MessageQuoteInput;
   conversationId: string;
@@ -144,6 +145,7 @@ export interface ChatService {
       answers: import('@hi-harness/contracts').RuntimeUserInputAnswers;
     },
   ): Promise<ChatSnapshot>;
+  steerFollowUp: import('./api.js').ConversationService['steerFollowUp'];
   steer(
     context: RequestContext,
     input: AppendMessageInput & { runId: string },

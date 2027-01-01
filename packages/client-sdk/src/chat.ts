@@ -1006,6 +1006,27 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     run: (id: string, runId: string) =>
       request<ConversationRun>(path(id) + '/runs/' + encodeURIComponent(runId)),
     send,
+    queueFollowUp: (
+      id: string,
+      text: string,
+      clientMessageId: string,
+      displayText?: string,
+      references?: import('@hi-harness/contracts').MessageReference[],
+      quote?: import('@hi-harness/contracts').MessageQuoteInput,
+    ) =>
+      request<ChatSnapshot>(path(id) + '/follow-ups', 'POST', {
+        text,
+        clientMessageId,
+        displayText,
+        references,
+        quote,
+      }),
+    steerFollowUp: (id: string, runId: string, messageId: string) =>
+      request<{ status: import('@hi-harness/contracts').RuntimeControlReceipt['status'] }>(
+        path(id) + '/steer-follow-up',
+        'POST',
+        { runId, messageId },
+      ),
     submitCard: (id: string, response: import('@hi-harness/contracts').CardResponse) =>
       request<ChatSnapshot>(path(id) + '/card-response', 'POST', response),
     respondUserInput: (

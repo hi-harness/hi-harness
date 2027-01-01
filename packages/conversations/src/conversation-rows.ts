@@ -35,6 +35,8 @@ export type Delivery = {
   status: 'queued' | 'held' | 'steering';
   receipt?: RuntimeControlReceipt;
   steer?: {
+    /** Reuse this exact work row if delivery is definitively rejected. */
+    followUp?: { turnId: string; runId: string };
     wake: 'now' | 'next';
     clientMessageId: string;
     trigger?: RunTrigger;

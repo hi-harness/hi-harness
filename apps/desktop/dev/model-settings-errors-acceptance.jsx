@@ -157,7 +157,7 @@ async function verifyChatFeedback(language) {
   client.watch = () => ({ close: noop, refresh: noop });
   const drafts = new ConversationDrafts();
   const sent = [];
-  client.send = async (_, text) => {
+  client.queueFollowUp = async (_, text) => {
     sent.push(text);
     throw Error('fixture');
   };
@@ -192,7 +192,8 @@ async function verifyChatFeedback(language) {
       ),
     );
     function expectAction(icon) {
-      const action = icon === 'arrow' ? 'send' : 'stopRun';
+      const label = icon === 'arrow' ? 'desktop.followUp.queue' : 'desktop.chat.stopRun';
+      const tooltip = icon === 'arrow' ? 'desktop.followUp.hint' : 'desktop.chat.stopRun';
       const buttons = document.querySelectorAll(
         '.composer button[type="submit"], .composer .stop-execution',
       );
@@ -202,9 +203,8 @@ async function verifyChatFeedback(language) {
         button.disabled ||
         button.textContent ||
         !button.querySelector(`svg[data-icon="${icon}"]`) ||
-        button.getAttribute('aria-label') !== t('desktop.chat.' + action) ||
-        button.dataset.uiTooltip !==
-          t('desktop.chat.' + (icon === 'arrow' ? 'sendEnter' : action)) ||
+        button.getAttribute('aria-label') !== t(label) ||
+        button.dataset.uiTooltip !== t(tooltip) ||
         document.querySelector('.connection-hint')
       )
         throw Error('Expected only the ' + icon + ' action');

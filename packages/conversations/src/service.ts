@@ -378,6 +378,7 @@ function deliveryFingerprint(
         : []),
     input.wake,
     ...(input.steer === false ? [false] : []),
+    ...(input.followUp ? ['follow-up'] : []),
     ...(transcriptOnly ? ['transcriptOnly'] : []),
     input.trigger ?? null,
     input.sourceRef ?? null,
@@ -677,6 +678,7 @@ export function createManagedConversationService(
       conversationId: string;
       clientMessageId: string;
       trigger?: RunTrigger;
+      followUp?: true;
     },
     message: MessageView,
     background?: BackgroundRunPolicy,
@@ -689,6 +691,7 @@ export function createManagedConversationService(
       conversationId: input.conversationId,
       messageId: message.messageId,
       state: 'queued',
+      ...(input.followUp && { followUp: true }),
       ...(pause ? { reason: pause.reason, backgroundPause: pause } : {}),
       updatedAt: now(),
     };
@@ -873,10 +876,17 @@ export function createManagedConversationService(
     conversationId: string,
     requestKey: string,
     attemptId: string,
+    followUpTurnId?: string,
   ) {
     return transaction(context, async (state) => {
       const steering = await state.get('conversation-steering', requestKey);
       if (steering?.phase !== 'pending') return false;
+      if (followUpTurnId) {
+        // Cancellation can race the context compiler before any native call.
+        const turn = await state.get('conversation-work', followUpTurnId);
+        if (!turn || turn.cancelRequested || turn.phase !== 'blocked')
+          throw new ApplicationError('conflict', 'Follow-up is no longer waiting for delivery');
+      }
       steering.phase = 'sending';
       steering.attemptId = attemptId;
       if (steering.runId) {
@@ -993,7 +1003,31 @@ export function createManagedConversationService(
     // An uncertain steer is already visible. If rejected, detach it before its wake policy
     // can move it to a different session. Replayed receipts repair the same index entry.
     await indexTranscriptMessage(state.tx, message, { remove: receipt.status === 'not_supported' });
-    if (receipt.status === 'not_supported' && delivery?.steer) {
+    if (delivery?.steer?.followUp) {
+      const followUp = await state.get('conversation-work', delivery.steer.followUp.turnId);
+      if (
+        !followUp ||
+        followUp.view.messageId !== input.inputId ||
+        followUp.view.conversationId !== input.conversationId
+      )
+        throw new ApplicationError('conflict', 'Missing queued turn');
+      // A lost acknowledgement may mean the run already consumed this input.
+      // Only definitive rejection permits its independent turn to run.
+      if (receipt.status === 'not_supported') {
+        delete message.steering;
+        await state.deleteSteering(requestKey);
+        delivery.status = 'queued';
+        if (!followUp.cancelRequested) {
+          followUp.phase = 'queued';
+          await update(state, followUp, { state: 'queued', reason: '' });
+          shouldWake = true;
+        }
+      } else {
+        message.steering.receipt = receipt;
+        followUp.phase = 'settled';
+        await update(state, followUp, { state: 'cancelled', reason: 'follow_up_steered' });
+      }
+    } else if (receipt.status === 'not_supported' && delivery?.steer) {
       delete message.steering;
       await state.deleteSteering(requestKey);
       delivery.status = delivery.steer.wake === 'now' ? 'queued' : 'held';
@@ -2313,6 +2347,112 @@ export function createManagedConversationService(
     return reconcileDuplicate(context, receipt);
   }
 
+  // Direct deliveries and explicitly promoted follow-ups use identical context,
+  // dispatch markers, late receipts and restart recovery. The caller owns the input lane.
+  async function steerAdmittedInput(
+    context: RequestContext,
+    input: DeliverMessageInput,
+    requestKey: string,
+    admitted: {
+      runId: string;
+      messageId: string;
+      runTrigger: RunTrigger;
+      activeRequest: string;
+      followUpTurnId?: string;
+    },
+  ) {
+    const runId = admitted.runId;
+    const attemptId = randomUUID();
+    let receipt: RuntimeControlReceipt;
+    let dispatched = false;
+    let stage = '检查当前轮追加能力';
+    try {
+      const execution = deps.execution;
+      if (
+        !execution?.steer ||
+        (!input.cardResponse && !(await execution.canSteerCurrent?.(context, runId)))
+      ) {
+        receipt = { status: 'not_supported', reason: 'current_run_steer_unavailable' };
+      } else {
+        stage = '准备追加上下文';
+        const payload = await read(context, async (state) => {
+          const trigger = (await state.message(input.conversationId, admitted.messageId))!;
+          const binding = await state.get('conversation-bindings', input.conversationId);
+          return {
+            conversation: await withRuntimeSelection(
+              state,
+              await requireConversation(state, input.conversationId),
+            ),
+            trigger,
+            messages: [trigger],
+            runTrigger: admitted.runTrigger,
+            inputTrigger: input.trigger ?? { kind: 'human', messageId: trigger.messageId },
+            activeRequest: admitted.activeRequest,
+            ...(binding ? { binding } : {}),
+          };
+        });
+        // Use the same Context compiler as a new loop, but send only its increment.
+        const pack = deps.context
+          ? await withModelUsageSource(
+              context,
+              modelUsageSourceForTrigger(payload.inputTrigger),
+              () => deps.context!.compile(context, payload),
+            )
+          : undefined;
+        if (
+          pack &&
+          (dataScopeKey(pack.scope) !== dataScopeKey(context.scope) ||
+            pack.owner.kind !== 'conversation' ||
+            pack.owner.conversationId !== input.conversationId)
+        )
+          throw new ApplicationError('conflict', 'Context owner mismatch');
+        stage = 'persisting steering attempt';
+        if (
+          !(await markSending(
+            context,
+            input.conversationId,
+            requestKey,
+            attemptId,
+            admitted.followUpTurnId,
+          ))
+        )
+          return;
+        dispatched = true;
+        stage = '调用执行控制';
+        receipt = await execution.steer(context, runId, pack?.continuation ?? input.text, pack, {
+          inputId: admitted.messageId,
+          attemptId,
+        });
+      }
+    } catch (error) {
+      // Only a failure before dispatch proves that the input was never sent.
+      receipt = dispatched
+        ? { status: 'unknown' }
+        : { status: 'not_supported', reason: 'input_preparation_failed' };
+      deps.onError?.(
+        new Error(
+          `会话追加消息失败；阶段：${stage}；交付回执：${receipt.status}\n` +
+            `conversationId=${input.conversationId}; runId=${runId}; messageId=${admitted.messageId}\n` +
+            `requestId=${context.requestId}; traceId=${context.traceId}; wake=${input.wake}`,
+          { cause: error instanceof Error ? error : new Error(String(error)) },
+        ),
+        context,
+        input.conversationId,
+        'conversation.steer',
+      );
+    }
+    await transaction(context, async (state) => {
+      await applySteerReceiptInTx(state, {
+        conversationId: input.conversationId,
+        runId,
+        inputId: admitted.messageId,
+        ...(dispatched ? { attemptId } : {}),
+        requestKey,
+        receipt,
+      });
+    });
+  }
+
   const service: ConversationService = {
     async saveSidechatFork(context, input, creationKey, nativeSessionId) {
       identifier(nativeSessionId);
@@ -3062,6 +3202,16 @@ export function createManagedConversationService(
       }
       if (input.wake !== 'now' && input.wake !== 'next')
         throw new ApplicationError('invalid_request', 'Invalid wake policy');
+      if (
+        input.followUp &&
+        (input.steer !== false ||
+          input.wake !== 'now' ||
+          input.trigger ||
+          input.sidechatDispatch ||
+          input.sourceRef ||
+          input.cardResponse)
+      )
+        throw new ApplicationError('invalid_request', 'Expected a separate user turn');
       if (input.transcriptOnly && (input.wake !== 'next' || input.steer !== false))
         throw new ApplicationError(
           'invalid_request',
@@ -3333,7 +3483,7 @@ export function createManagedConversationService(
           duplicate: false,
           queryMessage: message,
           ...(turn?.backgroundPause ? { pausedTurnId: turn.turnId } : {}),
-          ...(runId
+          target: runId
             ? {
                 runId,
                 messageId: message.messageId,
@@ -3344,102 +3494,19 @@ export function createManagedConversationService(
                 activeRequest: (await state.message(input.conversationId, work!.view.messageId))!
                   .text,
               }
-            : {}),
+            : undefined,
         };
       });
       if (admitted.legacy) return admitted.legacy;
       if ('pausedTurnId' in admitted && admitted.pausedTurnId && pause)
         logBackgroundBlock(admitted.pausedTurnId, pause);
-      if ('queryMessage' in admitted && (input.wake === 'now' || admitted.runId))
+      if ('queryMessage' in admitted && (input.wake === 'now' || admitted.target))
         observeQuery(context, admitted.queryMessage, input.trigger);
-      if ('runId' in admitted && admitted.runId)
-        await orderedInput(context, input.conversationId, async () => {
-          const runId = admitted.runId!;
-          const attemptId = randomUUID();
-          let receipt: RuntimeControlReceipt;
-          let dispatched = false;
-          let stage = '检查当前轮追加能力';
-          try {
-            const execution = deps.execution;
-            if (
-              !execution?.steer ||
-              (!input.cardResponse && !(await execution.canSteerCurrent?.(context, runId)))
-            ) {
-              receipt = { status: 'not_supported', reason: 'current_run_steer_unavailable' };
-            } else {
-              stage = '准备追加上下文';
-              const payload = await read(context, async (state) => {
-                const trigger = (await state.message(input.conversationId, admitted.messageId!))!;
-                const binding = await state.get('conversation-bindings', input.conversationId);
-                return {
-                  conversation: await withRuntimeSelection(
-                    state,
-                    await requireConversation(state, input.conversationId),
-                  ),
-                  trigger,
-                  messages: [trigger],
-                  runTrigger: admitted.runTrigger!,
-                  inputTrigger: input.trigger ?? { kind: 'human', messageId: trigger.messageId },
-                  activeRequest: admitted.activeRequest!,
-                  ...(binding ? { binding } : {}),
-                };
-              });
-              // Use the same Context compiler as a new loop, but send only its increment.
-              const pack = deps.context
-                ? await withModelUsageSource(
-                    context,
-                    modelUsageSourceForTrigger(payload.inputTrigger),
-                    () => deps.context!.compile(context, payload),
-                  )
-                : undefined;
-              if (
-                pack &&
-                (dataScopeKey(pack.scope) !== dataScopeKey(context.scope) ||
-                  pack.owner.kind !== 'conversation' ||
-                  pack.owner.conversationId !== input.conversationId)
-              )
-                throw new ApplicationError('conflict', 'Context owner mismatch');
-              stage = 'persisting steering attempt';
-              if (!(await markSending(context, input.conversationId, requestKey, attemptId)))
-                return;
-              dispatched = true;
-              stage = '调用执行控制';
-              receipt = await execution.steer(
-                context,
-                runId,
-                pack?.continuation ?? input.text,
-                pack,
-                { inputId: admitted.messageId!, attemptId },
-              );
-            }
-          } catch (error) {
-            // Only a failure before dispatch proves that the input was never sent.
-            receipt = dispatched
-              ? { status: 'unknown' }
-              : { status: 'not_supported', reason: 'input_preparation_failed' };
-            deps.onError?.(
-              new Error(
-                `会话追加消息失败；阶段：${stage}；交付回执：${receipt.status}\n` +
-                  `conversationId=${input.conversationId}; runId=${runId}; messageId=${admitted.messageId}\n` +
-                  `requestId=${context.requestId}; traceId=${context.traceId}; wake=${input.wake}`,
-                { cause: error instanceof Error ? error : new Error(String(error)) },
-              ),
-              context,
-              input.conversationId,
-              'conversation.steer',
-            );
-          }
-          await transaction(context, async (state) => {
-            await applySteerReceiptInTx(state, {
-              conversationId: input.conversationId,
-              runId,
-              inputId: admitted.messageId!,
-              ...(dispatched ? { attemptId } : {}),
-              requestKey,
-              receipt,
-            });
-          });
-        });
+      const target = 'target' in admitted ? admitted.target : undefined;
+      if (target)
+        await orderedInput(context, input.conversationId, () =>
+          steerAdmittedInput(context, input, requestKey, target),
+        );
       wake(context);
       const receipt = await read(context, async (state) =>
         deliveryReceipt(state, input.conversationId, requestKey, admitted.duplicate),
@@ -3796,7 +3863,11 @@ export function createManagedConversationService(
             'conflict',
             'Legacy native execution requires external reconciliation',
           );
-        if (work.phase === 'blocked' && !work.outcomeUnconfirmed)
+        if (
+          work.phase === 'blocked' &&
+          !work.outcomeUnconfirmed &&
+          work.view.reason !== 'steering_follow_up'
+        )
           work.phase = work.requestRef ? 'dispatching' : 'queued';
         return work.view;
       });
@@ -3929,6 +4000,96 @@ export function createManagedConversationService(
           await change(state, { type: 'message.updated', message: structuredClone(message) });
           return message;
         });
+      });
+    },
+    async steerFollowUp(context, { conversationId, messageId, runId }) {
+      identifier(conversationId);
+      identifier(messageId);
+      identifier(runId);
+      await deps.authorizeDispatch(context);
+      return orderedInput(context, conversationId, async () => {
+        const admitted = await transaction(context, async (state) => {
+          await requireConversation(state, conversationId);
+          const message = await state.message(conversationId, messageId);
+          if (!message || !humanMessage(message) || !message.clientMessageId)
+            throw new ApplicationError('not_found', 'Follow-up not found');
+          const requestKey = digest([conversationId, message.clientMessageId]);
+          const delivery = await state.get('conversation-deliveries', requestKey);
+          if (
+            !delivery ||
+            delivery.messageId !== messageId ||
+            !sameAuthority(delivery.origin, context)
+          )
+            throw new ApplicationError('forbidden', 'Follow-up owner mismatch');
+          if (delivery.steer?.followUp?.runId === runId)
+            return { previous: delivery.receipt?.status ?? 'unknown' } as const;
+          const [queued] = await state.work({ conversationId, messageIds: [messageId], limit: 1 });
+          if (
+            delivery.status !== 'queued' ||
+            message.steering ||
+            !queued?.view.followUp ||
+            queued.phase !== 'queued' ||
+            queued.requestRef ||
+            queued.cancelRequested ||
+            queued.background ||
+            queued.trigger ||
+            !sameAuthority(queued.origin, context)
+          )
+            throw new ApplicationError('conflict', 'Input is no longer queued');
+          const [active] = await state.work({ conversationId, runIds: [runId], limit: 1 });
+          if (
+            !active ||
+            active.phase !== 'submitted' ||
+            active.background ||
+            !['running', 'awaiting_approval'].includes(active.view.state)
+          )
+            throw new ApplicationError('conflict', 'Run is no longer accepting instructions');
+          if (!sameAuthority(active.origin, context))
+            throw new ApplicationError('forbidden', 'Run owner mismatch');
+
+          // Keep the original row in place until the execution receipt is known.
+          // A rejected instruction must not move behind later follow-ups.
+          queued.phase = 'blocked';
+          await update(state, queued, { reason: 'steering_follow_up' });
+          delivery.status = 'steering';
+          delete delivery.receipt;
+          delivery.steer = {
+            wake: 'now',
+            clientMessageId: message.clientMessageId,
+            followUp: { turnId: queued.view.turnId, runId },
+          };
+          message.steering = { runId, receipt: { status: 'unknown' } };
+          await admitSteer(state, requestKey, context.principalId, message, runId);
+          await change(state, { type: 'message.updated', message: structuredClone(message) });
+          return {
+            requestKey,
+            input: {
+              conversationId,
+              clientMessageId: message.clientMessageId,
+              text: message.text,
+              wake: 'now',
+            } as const,
+            target: {
+              runId,
+              messageId,
+              followUpTurnId: queued.view.turnId,
+              runTrigger: active.trigger ?? {
+                kind: 'human' as const,
+                messageId: active.view.messageId,
+              },
+              activeRequest: (await state.message(conversationId, active.view.messageId))!.text,
+            },
+          };
+        });
+        if (admitted.previous) return admitted.previous;
+        await steerAdmittedInput(context, admitted.input, admitted.requestKey, admitted.target);
+        wake(context);
+        return read(
+          context,
+          async (state) =>
+            (await state.get('conversation-deliveries', admitted.requestKey))?.receipt?.status ??
+            'unknown',
+        );
       });
     },
     async steer(context, input) {

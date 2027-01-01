@@ -10,7 +10,7 @@ const source = {
 };
 const frozenId = 'a'.repeat(64);
 const contextText = 'A decision recorded in the archived conversation';
-let sent;
+const sent = [];
 const archive = {
   id: 'archived',
   title: 'Archived session',
@@ -18,6 +18,7 @@ const archive = {
 };
 
 export function configureDshReferenceChat(purpose) {
+  sent.length = 0;
   const chat = {
     conversationId: 'fixture-' + purpose,
     kind: 'dsh',
@@ -54,8 +55,8 @@ export function configureDshReferenceChat(purpose) {
             nextCursor: 'older',
           };
     },
-    send: async (conversationId, text, _clientMessageId, displayText, references) => {
-      sent = { conversationId, text, displayText, references };
+    queueFollowUp: async (conversationId, text, _clientMessageId, displayText, references) => {
+      sent.push({ conversationId, text, displayText, references });
       return chat;
     },
     prepareReference: async ({ sourceId, id }) => {
@@ -119,12 +120,14 @@ export async function verifyDshReferences(waitFor, changeLanguage, purpose) {
       ?.textContent.includes(archive.title),
   );
   (await waitFor(() => document.querySelector('button.send:not(:disabled)'))).click();
-  await waitFor(() => sent);
+  await waitFor(() => sent.length > 0);
+  const [message] = sent;
   if (
-    sent.conversationId !== 'fixture-' + purpose ||
-    sent.references[0]?.id !== frozenId ||
-    !sent.text.includes(contextText) ||
-    sent.displayText.includes(contextText)
+    sent.length !== 1 ||
+    message.conversationId !== 'fixture-' + purpose ||
+    message.references[0]?.id !== frozenId ||
+    !message.text.includes(contextText) ||
+    message.displayText.includes(contextText)
   )
     throw Error('The reference text did not reach the active chat');
 }

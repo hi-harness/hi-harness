@@ -172,6 +172,26 @@ export function chatNavigationTurns(
   return result;
 }
 
+/** Keep pending inputs in service order even if the current history page is shorter. */
+export function separateFollowUps(
+  messages: readonly ChatMessage[],
+  ids: readonly string[] | undefined,
+) {
+  if (!ids?.length) return { timeline: messages, queued: [] };
+  const pending = new Set(ids);
+  const saved = new Map<string, ChatMessage>();
+  const timeline = messages.filter((message) => {
+    if (message.role !== 'user' || message.steering || !pending.has(message.id)) return true;
+    saved.set(message.id, message);
+    return false;
+  });
+  const queued = ids.map((id) => {
+    const message = saved.get(id);
+    return message ? { id, message } : { id };
+  });
+  return { timeline, queued };
+}
+
 export function sidechatDisplayMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   return messages.flatMap((message) => {
     const text = stripSidechatSystemText(message.text);

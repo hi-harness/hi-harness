@@ -55,7 +55,7 @@ function exerciseDesktop(publicBuild, sidebar) {
     canSend: true,
   };
   let sent = 0;
-  async function postMessage({ method, path }) {
+  async function postMessage({ method, path, verb }) {
     if (method === 'reportMonitoring') errors.push(arguments[0].message);
     if (method === 'account')
       return {
@@ -88,7 +88,11 @@ function exerciseDesktop(publicBuild, sidebar) {
     if (sidebar && /^\/v1\/chat\/conversations\/(one|two)/.test(path))
       return { ...chat, purpose: 'history', conversationId: path.split('/')[4].split('?')[0] };
     if (path.startsWith('/v1/chat/conversations/private-conversation')) {
-      if (path.endsWith('/messages')) sent++;
+      if (verb === 'POST') {
+        if (path !== '/v1/chat/conversations/private-conversation/follow-ups')
+          throw new Error('unavailable');
+        sent++;
+      }
       return chat;
     }
     if (path.startsWith('/v1/runtime-profiles?'))

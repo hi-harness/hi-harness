@@ -13,6 +13,8 @@ import { createRuntimeConversationService } from '../../packages/conversations/d
 import { compileConversationContext } from '../../packages/context/dist/index.js';
 import { acpReferences } from '../../packages/runtime/dist/index.js';
 import { conversationMessageKey } from '../../packages/storage/dist/index.js';
+import { startGateway } from '../../packages/gateway/dist/index.js';
+import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
 
 const owner = {
   scope: { tenantId: 'default', accountId: 'default', agentId: 'default' },
@@ -119,7 +121,12 @@ async function createHarnessFixture(t, customDir) {
   const { chat, conversations, referenceProviders } = createRuntimeConversationService({
     storage,
     runtimes: host,
-    context: { compile: compileConversationContext },
+    context: {
+      async compile(...args) {
+        await calls.beforeCompile?.();
+        return compileConversationContext(...args);
+      },
+    },
   });
   const api = {
     main: (profileId) => chat.main(owner, profileId),
@@ -175,6 +182,246 @@ async function waitForTerminal(api, id, minRuns = 1) {
   }
   throw new Error('Timed out waiting for terminal');
 }
+
+async function followUpFixture(t) {
+  const f = await createHarnessFixture(t);
+  const gateway = await startGateway(
+    { host: '127.0.0.1', port: 0 },
+    {
+      conversations: f.conversations,
+      services: { conversations: f.chat },
+      authenticate: async () => owner,
+      status: { protocolVersion: 1, persistence: 'sqlite', execution: 'external' },
+    },
+  );
+  t.after(() => gateway.close());
+  const transport = createGatewayClient({
+    baseUrl: gateway.url,
+    token: 'synthetic-follow-up-test',
+  });
+  const client = createChatClient({
+    request: (path, method = 'GET', body) => transport.request(method, path, body),
+  });
+  const { conversationId: id } = await f.api.main('codex');
+  await client.queueFollowUp(id, 'First task', 'p1');
+  const { runId } = await waitForRunning(f.api, id);
+  const enqueue = (text, key) => client.queueFollowUp(id, text, key);
+  return { ...f, id, runId, client, transport, enqueue };
+}
+
+test('follow-ups wait for separate turns in order and replaying the submission keeps its original place', async (t) => {
+  const f = await followUpFixture(t);
+  const first = await f.enqueue('Second task', 'p2');
+  const second = await f.enqueue('Third task', 'p3');
+  const repeated = await f.enqueue('Second task', 'p2');
+  const ids = second.messages
+    .filter((message) => ['p2', 'p3'].includes(message.clientMessageId))
+    .map((message) => message.id);
+  assert.equal(ids.length, 2);
+  assert.deepEqual(first.queuedFollowUpIds, [ids[0]]);
+  assert.deepEqual(repeated.queuedFollowUpIds, ids);
+  assert.deepEqual((await f.client.get(f.id)).queuedFollowUpIds, ids);
+  assert.equal(f.calls.steers.length, 0);
+  assert.equal(f.calls.dispatch, 1);
+  f.resolveRun();
+  await t.waitFor(() => assert.equal(f.calls.dispatch, 2));
+  assert.match(f.calls.inputs[1], /Second task/);
+  assert.doesNotMatch(f.calls.inputs[1], /Third task/);
+  assert.deepEqual((await f.api.get(f.id)).queuedFollowUpIds, [ids[1]]);
+  await assert.rejects(f.client.steerFollowUp(f.id, f.runId, ids[1]), { status: 409 });
+  f.resolveRun();
+  await t.waitFor(() => assert.equal(f.calls.dispatch, 3));
+  assert.match(f.calls.inputs[2], /Third task/);
+  f.resolveRun();
+  const done = await waitForTerminal(f.api, f.id, 3);
+  assert.equal(done.queuedFollowUpIds, undefined);
+  assert.equal(f.calls.steers.length, 0);
+});
+
+test('Steer claims a saved input exactly once across concurrent clicks and response retries', async (t) => {
+  const f = await followUpFixture(t);
+  const queued = await f.client.queueFollowUp(f.id, 'Stored instruction', 'p2', 'Display label');
+  const [messageId] = queued.queuedFollowUpIds;
+  const promote = () => f.client.steerFollowUp(f.id, f.runId, messageId);
+  const first = promote();
+  await f.calls.steerStarted.promise;
+  const second = promote();
+  assert.equal(f.calls.steers[0].options.inputId, messageId);
+  assert.match(f.calls.steers[0].input, /Stored instruction/);
+  assert.equal((await f.client.get(f.id)).queuedFollowUpIds, undefined);
+  f.calls.steerGate.resolve();
+  for (const result of await Promise.all([first, second, promote()]))
+    assert.deepEqual(result, { status: 'accepted' });
+  const repeated = await f.client.queueFollowUp(f.id, 'Stored instruction', 'p2', 'Display label');
+  assert.equal(repeated.messages.filter((m) => m.id === messageId).length, 1);
+  assert.equal(
+    repeated.messages.find((m) => m.id === messageId).steering.receipt.status,
+    'accepted',
+  );
+  f.resolveRun();
+  const done = await waitForTerminal(f.api, f.id);
+  assert.equal(done.status, 'succeeded');
+  assert.equal(f.calls.steers.length, 1);
+  assert.equal(f.calls.dispatch, 1);
+});
+
+test('an interrupted transport after dispatch leaves a single unconfirmed message and no fallback turn', async (t) => {
+  const f = await followUpFixture(t);
+  f.calls.receipt = () => {
+    throw new Error('connection closed after writing');
+  };
+  f.calls.steerGate.resolve();
+  const {
+    queuedFollowUpIds: [messageId],
+  } = await f.enqueue('Only once', 'p2');
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual(await f.client.steerFollowUp(f.id, f.runId, messageId), { status: 'unknown' });
+  f.resolveRun();
+  const done = await waitForTerminal(f.api, f.id);
+  assert.equal(done.queuedFollowUpIds, undefined);
+  assert.equal(done.messages.find((m) => m.id === messageId).steering.receipt.status, 'unknown');
+  assert.equal(f.calls.steers.length, 1);
+  assert.equal(f.calls.dispatch, 1);
+});
+
+test('cancelling a follow-up while context is being prepared prevents a native Steer call', async (t) => {
+  const f = await followUpFixture(t);
+  const {
+    queuedFollowUpIds: [messageId],
+  } = await f.enqueue('Stop before delivery', 'p2');
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  f.calls.beforeCompile = () => {
+    started.resolve();
+    return release.promise;
+  };
+  const result = f.client.steerFollowUp(f.id, f.runId, messageId);
+  await started.promise;
+  try {
+    const { turns } = await f.conversations.runtimeState(owner, f.id);
+    const { turnId } = turns.find((turn) => turn.messageId === messageId);
+    await f.conversations.cancelTurn(owner, f.id, turnId);
+  } finally {
+    release.resolve();
+    f.calls.steerGate.resolve();
+  }
+  assert.deepEqual(await result, { status: 'not_supported' });
+  f.resolveRun();
+  const done = await waitForTerminal(f.api, f.id);
+  assert.equal(done.queuedFollowUpIds, undefined);
+  assert.equal(f.calls.steers.length, 0);
+  assert.equal(f.calls.dispatch, 1);
+});
+
+test('cancellation during Steer prevents a late rejection from reviving the queued turn', async (t) => {
+  const f = await followUpFixture(t);
+  f.calls.receipt = { status: 'not_supported' };
+  const {
+    queuedFollowUpIds: [messageId],
+  } = await f.enqueue('Do not replay', 'p2');
+  const result = f.client.steerFollowUp(f.id, f.runId, messageId);
+  await f.calls.steerStarted.promise;
+  const { turns } = await f.conversations.runtimeState(owner, f.id);
+  const { turnId } = turns.find((turn) => turn.messageId === messageId);
+  await f.conversations.cancelTurn(owner, f.id, turnId);
+  f.calls.steerGate.resolve();
+  assert.deepEqual(await result, { status: 'not_supported' });
+  f.resolveRun();
+  const done = await waitForTerminal(f.api, f.id);
+  assert.equal(done.queuedFollowUpIds, undefined);
+  assert.equal(f.calls.dispatch, 1);
+});
+
+test('a rejected Steer keeps the original turn ahead of later follow-ups', async (t) => {
+  const f = await followUpFixture(t);
+  f.calls.receipt = { status: 'not_supported' };
+  f.calls.steerGate.resolve();
+  await f.enqueue('Second task', 'p2');
+  const { queuedFollowUpIds: ids } = await f.enqueue('Third task', 'p3');
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual(await f.client.steerFollowUp(f.id, f.runId, ids[0]), {
+      status: 'not_supported',
+    });
+  assert.equal(f.calls.steers.length, 1);
+  assert.deepEqual((await f.client.get(f.id)).queuedFollowUpIds, ids);
+  f.resolveRun();
+  await t.waitFor(() => assert.equal(f.calls.dispatch, 2));
+  assert.match(f.calls.inputs[1], /Second task/);
+  assert.doesNotMatch(f.calls.inputs[1], /Third task/);
+  f.resolveRun();
+  await t.waitFor(() => assert.equal(f.calls.dispatch, 3));
+  assert.match(f.calls.inputs[2], /Third task/);
+  f.resolveRun();
+  await waitForTerminal(f.api, f.id, 3);
+});
+
+test('an uncertain Steer does not run twice and only a definitive late rejection restores the queued turn', async (t) => {
+  const f = await followUpFixture(t);
+  f.calls.receipt = { status: 'unknown' };
+  f.calls.steerGate.resolve();
+  const {
+    queuedFollowUpIds: [messageId],
+  } = await f.enqueue('Follow-up task', 'p2');
+  const promote = () => f.client.steerFollowUp(f.id, f.runId, messageId);
+  assert.deepEqual(await promote(), { status: 'unknown' });
+  assert.deepEqual(await promote(), { status: 'unknown' });
+  const page = await f.client.get(f.id);
+  assert.equal(page.queuedFollowUpIds, undefined);
+  assert.equal(page.messages.find((m) => m.id === messageId).steering.receipt.status, 'unknown');
+  assert.equal(f.calls.steers.length, 1);
+  const { inputId, attemptId } = f.calls.steers[0].options;
+  for (let i = 0; i < 2; i++)
+    f.calls.executions[0].emit({
+      type: 'steer.updated',
+      inputId,
+      attemptId,
+      receipt: { status: 'not_supported' },
+    });
+  await t.waitFor(async () =>
+    assert.deepEqual((await f.api.get(f.id)).queuedFollowUpIds, [messageId]),
+  );
+  f.resolveRun();
+  await t.waitFor(() => assert.equal(f.calls.dispatch, 2));
+  f.resolveRun();
+  await waitForTerminal(f.api, f.id, 2);
+  assert.equal(f.calls.dispatch, 2);
+});
+
+test('Steer rejects other principals, stale runs and edited payloads, and cannot redirect an ordinary turn', async (t) => {
+  const f = await followUpFixture(t);
+  const {
+    queuedFollowUpIds: [messageId],
+  } = await f.enqueue('Next task', 'p2');
+  await assert.rejects(
+    f.chat.steerFollowUp(
+      { ...owner, principalId: 'other' },
+      { conversationId: f.id, runId: f.runId, messageId },
+    ),
+    { code: 'forbidden' },
+  );
+  await assert.rejects(f.client.steerFollowUp(f.id, 'stale', messageId), { status: 409 });
+  await assert.rejects(
+    f.transport.request('POST', '/v1/chat/conversations/' + f.id + '/steer-follow-up', {
+      messageId,
+      runId: f.runId,
+      text: 'Altered',
+    }),
+    { status: 400 },
+  );
+  const regular = await f.conversations.deliver(owner, {
+    conversationId: f.id,
+    clientMessageId: 'other',
+    text: 'Reserved',
+    wake: 'now',
+    steer: false,
+  });
+  await assert.rejects(f.client.steerFollowUp(f.id, f.runId, regular.message.messageId), {
+    status: 409,
+  });
+  assert.equal(f.calls.steers.length, 0);
+  assert.deepEqual((await f.api.get(f.id)).queuedFollowUpIds, [messageId]);
+  await f.chat.interrupt(owner, f.id);
+});
 
 test('late steer_updated not_supported after unknown timeout queues wake=now once and ignores duplicates', async (t) => {
   const f = await createHarnessFixture(t);
@@ -390,10 +637,6 @@ test('confirmed non-delivery holds wake=next messages and moves only visible inp
 
 test('restart recovery: sending recovers to unknown without resend; pending recovers to queued once', async (t) => {
   const dir = await mkdtemp(tmpdir() + '/hh-steer-restart-');
-  t.after(async () => {
-    await rm(dir, { recursive: true, force: true });
-  });
-
   const f1 = await createHarnessFixture(t, dir);
   const { conversationId: id } = await f1.api.main('codex');
   await f1.api.send(id, 'Initial task', 'p1');
@@ -473,6 +716,10 @@ test('restart recovery: sending recovers to unknown without resend; pending reco
 
   // Phase 2: Boot a fresh service instance on the same SQLite directory.
   const f2 = await createHarnessFixture(t, dir);
+  // Release the second SQLite handle before unlinking the directory on Windows.
+  t.after(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
   f2.calls.steerGate.resolve();
 
   await f2.api.get(id);

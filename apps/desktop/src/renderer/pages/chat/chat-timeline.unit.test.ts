@@ -11,6 +11,7 @@ import {
   chatTimeline,
   mergeSubmissions,
   sidechatDisplayMessages,
+  separateFollowUps,
   sidechatRunPresentation,
 } from './chat-timeline.js';
 
@@ -22,6 +23,22 @@ const message = (id: string, fields: Partial<ChatMessage> = {}): ChatMessage => 
   createdAt: at,
   ...fields,
 });
+test('pending follow-ups use service order and do not duplicate bubbles or infer the text of older rows', () => {
+  const notice = message('notice');
+  const next = message('first', { role: 'user', text: 'Visible question' });
+  const last = message('second', { role: 'user', text: 'Next task' });
+  const items = [notice, last, next];
+  const { timeline, queued } = separateFollowUps(items, ['past', next.id, last.id]);
+  assert.deepEqual(timeline, [notice]);
+  assert.deepEqual(queued, [
+    { id: 'past' },
+    { id: next.id, message: next },
+    { id: last.id, message: last },
+  ]);
+  assert.equal(separateFollowUps(items, undefined).timeline, items);
+  assert.deepEqual(separateFollowUps(items, [last.id]).timeline, [notice, next]);
+});
+
 const mainRun: ConversationRunSummary = {
   runId: 'main-run',
   sessionId: 'main-session',

@@ -128,6 +128,14 @@ In a side chat, delay the send request and switch to another chat. The pending m
 
 In a desktop chat, send a multiline message. Press ↑ in the empty composer to restore the last user message as editable text with the cursor at the end. Try both a whole-message quote and a text selection. Verify that ↑ restores the original quote alongside the text without resending the message or reattaching files. Switch chats and check that ↑ only recalls text from the current chat. It should leave an existing draft alone.
 
+### Queue follow-ups and steer an active run
+
+Start a long task in Main Chat, a Goal or a sidechat. While the assistant works, type a follow-up and press Enter. Send a second one with the arrow. Both appear in **Up next** above the composer. Switch conversations and return. The Runtime keeps the order and starts one turn at a time after the current task finishes. An idle conversation still starts immediately.
+
+Use **Steer** beside a queued message when it should change the current task. The Runtime uses the saved instruction and its original references. Acceptance removes that turn from the queue. Rejection restores its position. If the executor cannot confirm delivery, check the message status before taking further action. The service waits for a definitive rejection before it can run the instruction separately.
+
+The Client SDK exposes `queueFollowUp` and `steerFollowUp`. The latter takes the conversation ID, active run ID and saved message ID. A stale run cannot redirect an instruction into a newer run. The existing `send` and `steer` calls keep their delivery behavior.
+
 ### Desktop pet
 
 On a fresh public install, **Settings → Pets** should list only hi. Import another pet and select it. In the session list, hover over the Main Chat portrait and click it. The portrait stays still while the floating pet and the chat header can animate.
