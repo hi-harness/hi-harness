@@ -34,7 +34,7 @@ const messages = {
   ],
   setupDetail: [
     '仅需订阅用户身份的文档评论事件。快捷配置可能同时勾选机器人事件和卡片回调，请先核对。',
-    'Only the user comment event is needed. Check the quick setup for additional bot events or card callbacks.',
+    'Subscribe to document comments for your account. Before saving, check for any extra bot events or card callbacks selected by quick setup.',
   ],
   authDetail: [
     '请检查应用权限和账号授权。',

@@ -18,6 +18,7 @@ import { SkillsPanel } from '../src/renderer/pages/skills/skills.js';
 import { HarnessSettingsPanel } from '../src/renderer/pages/harnesses/harness-settings.js';
 import { OnboardingGate } from '../src/renderer/pages/onboarding/onboarding.js';
 import { onboardingKey } from '../src/renderer/pages/onboarding/onboarding-state.js';
+import { accountsPanel } from '../../../plugins/channels/dingtalk/ui/accounts.js';
 
 const connected = { reconnecting: false, revision: 0 };
 const scanRequests = [];
@@ -500,6 +501,8 @@ function App() {
         <SkillsPanel />
       ) : screen === 'onboarding' ? (
         <OnboardingGate session={onboardingSession} onUpdated={() => {}} />
+      ) : screen === 'dingtalk' ? (
+        <div data-dingtalk-accounts />
       ) : (
         <HarnessSettingsPanel
           scope={{ tenantId: 'fixture', accountId: 'fixture', agentId: 'fixture' }}
@@ -577,6 +580,95 @@ const closeToast = () =>
   document.querySelector(
     'button[data-slot="toast-close-button"], button[data-slot="toast-close"], button[aria-label="Close toast"]',
   );
+
+async function verifyDingTalk() {
+  const element = await waitFor(() => root.querySelector('[data-dingtalk-accounts]'));
+  await changeLanguage('en');
+  const requests = [];
+  const connectionChanges = [];
+  const stop = new AbortController();
+  const future = Date.now() + 60_000;
+  let accounts = [
+    { id: 'active', accountName: '测试账号一', authorizationExpiresAt: future },
+    {
+      id: 'expired',
+      accountName: '测试账号二',
+      authorizationExpired: true,
+      authorizationExpiresAt: future - 120_000,
+    },
+  ];
+  const panel = accountsPanel(element, {
+    locale: document.documentElement.lang,
+    signal: stop.signal,
+    client: {
+      async request(method, path, input) {
+        if (method !== 'POST' || path !== '/accounts') throw Error('Unexpected account route');
+        requests.push(input);
+        if (input.action === 'refresh')
+          accounts = accounts.map((account) =>
+            account.id === input.profile
+              ? { ...account, authorizationExpired: false, authorizationExpiresAt: future }
+              : account,
+          );
+        if (input.action === 'logout')
+          accounts = accounts.filter((account) => account.id !== input.profile);
+        return {
+          accounts,
+          authenticated: accounts.some((account) => !account.authorizationExpired),
+          cliName: 'fixture',
+        };
+      },
+    },
+    setConnectionActive: async (active) => connectionChanges.push(active),
+  });
+  try {
+    const row = (name) =>
+      [...element.querySelectorAll('.channel-account-profile')].find((entry) =>
+        entry.textContent.includes(name),
+      );
+    const click = async (name, label) =>
+      (
+        await waitFor(() =>
+          [...(row(name)?.querySelectorAll('button') ?? [])].find(
+            (button) => button.textContent === label || button.getAttribute('aria-label') === label,
+          ),
+        )
+      ).click();
+    await click('测试账号一', 'Refresh authorization status');
+    await waitFor(() => requests.filter(({ action }) => action === 'status').length >= 2);
+    assert(
+      !requests.some(({ action }) => action === 'refresh'),
+      'Status refresh started authorization',
+    );
+    await click('测试账号二', 'Reauthorize');
+    await waitFor(() =>
+      requests.some(({ action, profile }) => action === 'refresh' && profile === 'expired'),
+    );
+    await click('测试账号一', 'Sign out');
+    assert(!requests.some(({ action }) => action === 'logout'), 'Logout skipped confirmation');
+    await click('测试账号一', 'Yes, sign out');
+    await waitFor(() => !row('测试账号一') && row('测试账号二'));
+    assert(
+      requests.some(({ action, profile }) => action === 'logout' && profile === 'active'),
+      'Sign out did not target the selected profile',
+    );
+    assert(
+      connectionChanges.length === 2 && connectionChanges.every(Boolean),
+      'Signing out one profile disconnected the other account',
+    );
+    await click('测试账号二', 'Sign out');
+    await click('测试账号二', 'Yes, sign out');
+    await waitFor(() => !row('测试账号二') && connectionChanges.at(-1) === false);
+    assert(
+      requests.filter(({ action }) => action === 'logout').length === 2 &&
+        requests.at(-1).profile === 'expired',
+      'The last sign-out did not target the remaining profile',
+    );
+  } finally {
+    stop.abort();
+    panel.unmount();
+  }
+}
 
 async function openItem(title) {
   const button = item('.item-open', title);
@@ -1180,6 +1272,7 @@ async function verify() {
     assert(ready.checked && row().dataset.state === 'ready', 'Lost the selected profile');
     return;
   }
+  if (screen === 'dingtalk') return verifyDingTalk();
   if (mode === 'antigravity')
     return verifyAntigravity(screen, waitFor, changeLanguage, scanRequests);
   if (screen === 'opencode-chat') return verifyOpenCodeModelPicker(waitFor, changeLanguage);
@@ -1356,7 +1449,7 @@ async function verify() {
     if (mode !== 'search')
       match(
         root.querySelector('.skill-description').textContent,
-        /^Queries and one-off collaboration do not require creating a goal\. Create, advance, update, and report on goals\./,
+        /^Create, advance, update, and report on goals\.[\s\S]*Questions and one-off collaboration don’t require a goal\.$/,
       );
     async function findGoalSkill() {
       searchSkills('no-such-skill-description');

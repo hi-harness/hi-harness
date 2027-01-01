@@ -11,7 +11,7 @@ const messages = {
   en: {
     page: 'Plugin extension page',
     status: 'Plugin runtime status',
-    detail: 'This page is loaded from plugin resources. Actions apply to the current PA.',
+    detail: 'This page is loaded from plugin resources. Actions apply to the current agent.',
     error: 'Could not load plugin status.',
   },
 };

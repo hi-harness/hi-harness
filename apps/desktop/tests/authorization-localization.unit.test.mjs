@@ -37,6 +37,14 @@ test('authorization and reference labels follow the App language while source la
   assert.deepEqual(authorizationChoiceText(current), choose('Choose a project'));
   assert.deepEqual(authorizationChoiceText(legacy), choose('External setup'));
   assert.equal(
+    connectionFailure(new Error('insufficient_scope')),
+    'Check that the required permissions were granted, then connect again.',
+  );
+  assert.equal(
+    connectionFailure(new Error('browser_unavailable')),
+    'Couldn’t open the authorization page. Select Connect to try again.',
+  );
+  assert.equal(
     connectionFailure(new Error('unauthorized')),
     'Could not authorize this connection. Check your account or try connecting again.',
   );

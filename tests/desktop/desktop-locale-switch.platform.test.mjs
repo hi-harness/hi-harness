@@ -58,6 +58,7 @@ onunhandledrejection = e => { document.querySelector('#result').textContent = St
     ['runs', 'completion'],
     ['tasks', 'toast'],
     ['tasks', 'confirmation'],
+    ['dingtalk', 'accounts'],
     ['runtime', 'error'],
     ['runtime', 'windows-codex-local'],
     ['runtime', 'windows-codex-external'],
