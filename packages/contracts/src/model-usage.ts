@@ -26,8 +26,15 @@ export function modelUsageSourceForTrigger(trigger: RunTrigger | undefined): Mod
     case 'human':
     case 'session':
       return 'user';
-    case 'event':
     case 'platform':
+      return trigger.userAction === 'task_confirmation' ||
+        trigger.userAction === 'goal_edit' ||
+        trigger.userAction === 'task_edit' ||
+        trigger.userAction === 'restart_reply' ||
+        trigger.userAction === 'reply_reminder'
+        ? 'user'
+        : 'background';
+    case 'event':
       return 'background';
     default:
       return 'unknown';

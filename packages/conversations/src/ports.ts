@@ -182,7 +182,7 @@ export interface ConversationDependencies {
     context: RequestContext,
     input: { conversation: ConversationView; message: MessageView; trigger?: RunTrigger },
   ): void | Promise<void>;
-  /** Soft admission for new automatic work only; already submitted Runs continue. */
+  /** Check account pauses and, for automatic work, quota. Already submitted Runs continue. */
   canStartBackground?: import('@hi-harness/contracts').BackgroundAdmissionCheck;
   storage: StorageService;
   execution?: ConversationExecutionPort;

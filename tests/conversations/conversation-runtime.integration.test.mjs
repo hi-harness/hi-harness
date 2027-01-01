@@ -10,6 +10,11 @@ import {
   createConversationService,
   createRuntimeConversationService,
 } from '../../packages/conversations/dist/index.js';
+import { createTaskConfirmationService, notifyGoalEdit } from '../../packages/goals/dist/index.js';
+import {
+  createBackgroundBudgetService,
+  createModelUsageService,
+} from '../../packages/model-usage/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createApplicationHandler } from '../../packages/gateway/dist/routes.js';
 import {
@@ -75,6 +80,7 @@ function fakeRuntimes({
   beforeSession,
   unknown = false,
   wakeFailure = false,
+  usage,
   shutdown,
   persisted,
 } = {}) {
@@ -119,6 +125,7 @@ function fakeRuntimes({
         ...value,
       });
       yield event({ type: 'started' });
+      if (usage) yield event({ type: 'token_usage', usage });
       if (shutdown) {
         await approval.promise;
         yield event({ type: 'terminal', state: shutdown });
@@ -185,6 +192,120 @@ function fakeRuntimes({
   };
   return runtimes;
 }
+
+async function exhaustBackgroundQuota(modelUsage) {
+  await modelUsage.record(owner, {
+    id: 'earlier-run',
+    source: 'background',
+    scenario: 'main_chat',
+    sessionId: 'main',
+    title: 'Earlier work',
+    sequence: 1,
+    occurredAt: new Date().toISOString(),
+    usage: { inputTokens: 99_999_999, outputTokens: 1 },
+  });
+}
+
+test('a saved task decision runs once at the quota limit and charges only user usage', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const budget = createBackgroundBudgetService({ storage, usage: storage.stats.usage });
+  const modelUsage = createModelUsageService({ store: storage.stats.usage, onError: assert.fail });
+  const runtimes = fakeRuntimes({
+    usage: { inputTokens: 71, cachedInputTokens: 60, outputTokens: 9 },
+  });
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    modelUsage,
+    runtimeProfileId: 'codex',
+    canStartBackground: budget.checkAdmission,
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  await exhaustBackgroundQuota(modelUsage);
+  const { conversations } = bundle;
+  const { conversationId } = await conversations.main(owner);
+  const goal = await storage.goals.create(owner.scope, {
+    ownerPrincipalId: owner.principalId,
+    homeConversationId: conversationId,
+    title: 'Review',
+    description: 'Check the release',
+    kind: 'ongoing',
+  });
+  await notifyGoalEdit(
+    conversations,
+    owner,
+    goal,
+    'goals_edit',
+    { patch: { title: 'Updated' } },
+    { ...goal, title: 'Updated' },
+  );
+  const edits = await conversations.snapshot(owner);
+  assert.equal(edits.turns.length, 0);
+  assert.equal(edits.messages.length, 2);
+  for (const edit of edits.messages) assert.equal(edit.displayText, '');
+
+  const { task } = await storage.tasks.create(owner.scope, {
+    owner: { conversationId },
+    worker: 'agent',
+    title: 'Review',
+    description: 'Check the release',
+  });
+  const { task: waiting } = await storage.tasks.update(owner.scope, {
+    taskId: task.taskId,
+    expectedRevision: task.revision,
+    patch: {
+      confirmation: {
+        question: 'Use the draft?',
+        context: 'The draft is ready.',
+        recommendation: 'Check the draft.',
+        nextAction: 'Read the release notes.',
+      },
+    },
+  });
+  const reply = {
+    confirmationId: waiting.confirmation.confirmationId,
+    expectedRevision: waiting.revision,
+    decision: 'revise',
+    feedback: 'Check the final version.',
+  };
+  const decisions = createTaskConfirmationService(storage, conversations);
+  const confirm = () => decisions.respond(owner, task.taskId, reply);
+  assert.equal((await confirm()).delivery, 'delivered');
+  await eventually(
+    async () => (await conversations.snapshot(owner)).turns[0]?.state === 'succeeded',
+  );
+  assert.equal((await confirm()).delivery, 'delivered');
+  const { messages, turns } = await conversations.snapshot(owner);
+  assert.equal(turns.length, 1);
+  const message = messages.find((item) => item.messageId === turns[0].messageId);
+  assert.equal(message.role, 'system');
+  assert.equal(message.origin, 'platform');
+  assert.ok(message.displayText.includes(reply.feedback));
+  assert.equal(runtimes.calls.length, 1);
+  const observed = await budget.snapshot(owner);
+  assert.equal(observed.usedTokens, 100_000_000);
+  assert.deepEqual(observed.usage.user, { calls: 1, usageCalls: 1, totalTokens: 80 });
+  assert.equal(observed.pausedThisCycle, false);
+  assert.equal(await budget.claimPauseNotification(owner, observed.cycleStart), false);
+
+  // A matching source ID and message body are not evidence of a user decision.
+  const automatic = await conversations.deliver(owner, {
+    conversationId,
+    clientMessageId: 'automatic',
+    wake: 'now',
+    text: message.text,
+    trigger: {
+      kind: 'platform',
+      sourceId: 'task-confirmation:' + reply.confirmationId,
+      summary: 'Review',
+    },
+  });
+  assert.equal(automatic.turn.reason, 'background_budget_exhausted');
+  assert.equal(await budget.claimPauseNotification(owner, observed.cycleStart), true);
+});
 
 test('a buffered runtime stream yields to the event loop before draining', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
@@ -2077,14 +2198,16 @@ test('reuse background turns continue without re-injecting prompt and keep first
   assert.match(humanCall.context.instruction, /You are Assistant, the user/);
 });
 
-for (const [shutdown, persisted] of [
+for (const [shutdown, persisted, sidechat] of [
   ['unknown_outcome', { state: 'succeeded', text: 'original reply' }],
   ['unknown_outcome', { state: 'succeeded', text: '' }],
   ['unknown_outcome', { state: 'unknown_outcome' }],
   ['cancelled', undefined],
+  ['unknown_outcome', { state: 'unknown_outcome' }, true],
 ]) {
   test(
-    'restart recovers a user reply once: ' + (persisted?.text || persisted?.state || shutdown),
+    'restart recovers a user reply once: ' +
+      (sidechat ? 'paused side chat' : persisted?.text || persisted?.state || shutdown),
     async (t) => {
       const dataRoot = await directory(t);
       const storage = await openSqliteStorage({ dataRoot });
@@ -2095,13 +2218,12 @@ for (const [shutdown, persisted] of [
         runtimeProfileId: 'codex',
         pollIntervalMs: 10,
       });
-      const { conversationId } = await original.chat.main(owner, 'codex');
+      const { conversationId } = sidechat
+        ? await original.chat.createHistoryDraft(owner, 'codex', randomUUID())
+        : await original.chat.main(owner, 'codex');
+      const input = { conversationId, clientMessageId: 'original', text: 'finish the task' };
       try {
-        await original.chat.append(owner, {
-          conversationId,
-          clientMessageId: 'original',
-          text: 'finish the task',
-        });
+        await original.chat.append(owner, input);
         await eventually(
           async () => (await original.chat.get(owner, conversationId)).status === 'running',
         );
@@ -2109,11 +2231,18 @@ for (const [shutdown, persisted] of [
         await original.close();
         await storage.close();
       }
-      const after = fakeRuntimes({ persisted });
+      const after = fakeRuntimes({
+        persisted,
+        usage: { inputTokens: 71, cachedInputTokens: 60, outputTokens: 9 },
+      });
       const db = await openSqliteStorage({ dataRoot });
+      const budget = createBackgroundBudgetService({ storage: db, usage: db.stats.usage });
+      const modelUsage = createModelUsageService({ store: db.stats.usage, onError: assert.fail });
       const restored = createRuntimeConversationService({
         storage: db,
         runtimes: after,
+        modelUsage,
+        canStartBackground: budget.checkAdmission,
         runtimeProfileId: 'codex',
         pollIntervalMs: 10,
       });
@@ -2121,18 +2250,60 @@ for (const [shutdown, persisted] of [
         await restored.close();
         await db.close();
       });
+      await exhaustBackgroundQuota(modelUsage);
+      if (sidechat) await budget.update(owner, { paused: true });
       await restored.conversations.resume(owner);
-      await eventually(
-        async () => (await restored.chat.get(owner, conversationId)).status === 'succeeded',
-      );
+      if (sidechat) {
+        await eventually(
+          async () =>
+            (await restored.chat.get(owner, conversationId)).backgroundPause?.reason ===
+            'background_paused_by_user',
+        );
+        assert.equal(after.calls.length, 0);
+        await budget.update(owner, { paused: false });
+      }
+      await eventually(async () => {
+        const chat = await restored.chat.get(owner, conversationId);
+        return chat.status === 'succeeded' || chat.backgroundPauseReason;
+      });
       await restored.conversations.resume(owner);
       const snapshot = await restored.chat.get(owner, conversationId);
+      assert.equal(snapshot.backgroundPauseReason, undefined);
+      assert.equal(snapshot.status, 'succeeded');
       assert.deepEqual(
         snapshot.messages.filter((m) => m.role === 'assistant').map((m) => m.text),
         [persisted?.text || 'answer'],
       );
-      assert.equal(after.calls.length, persisted?.text ? 0 : 1);
       assert.equal(snapshot.messages.filter((m) => m.role === 'user').length, 1);
+      const recoveryRuns = persisted?.text ? 0 : 1;
+      assert.equal(after.calls.length, recoveryRuns);
+      const observed = await budget.snapshot(owner);
+      assert.equal(observed.usedTokens, 100_000_000);
+      assert.equal(observed.pausedThisCycle, false);
+      assert.equal(observed.usage.user.totalTokens, recoveryRuns ? 80 : null);
+      if (sidechat) {
+        await Promise.all([restored.chat.append(owner, input), restored.chat.append(owner, input)]);
+        const { messages, turns } = await restored.conversations.snapshot(owner, conversationId);
+        assert.equal(turns.length, 2);
+        const recovery = messages.find((message) => message.messageId === turns[1].messageId);
+        assert.equal(recovery.origin, 'platform');
+        assert.equal(recovery.displayText, '');
+        assert.equal(after.calls.length, 1);
+
+        // A separate platform delivery cannot claim the same exemption by matching the source.
+        const automatic = await restored.conversations.deliver(owner, {
+          conversationId,
+          clientMessageId: 'automatic',
+          text: recovery.text,
+          wake: 'now',
+          trigger: {
+            kind: 'platform',
+            sourceId: 'hh.wake-continue',
+            summary: 'Resume interrupted work',
+          },
+        });
+        assert.equal(automatic.turn.reason, 'background_budget_exhausted');
+      }
     },
   );
 }

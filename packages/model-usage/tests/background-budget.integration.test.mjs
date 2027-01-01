@@ -130,6 +130,8 @@ test('pause notification requires a denied admission and is claimed once per acc
   await f.record(100_000_000);
   const observed = await f.budget.snapshot(context);
   const cycle = observed.cycleStart;
+  assert.deepEqual(await f.budget.checkAdmission(context, 'pause_only'), { allowed: true });
+  assert.equal((await f.budget.snapshot(context)).pausedThisCycle, false);
   assert.equal(await f.budget.claimPauseNotification(context, cycle), false);
   assert.deepEqual(await f.budget.checkAdmission(context), {
     allowed: false,
@@ -193,6 +195,7 @@ test('a user pause holds every admission until resumed, across Agents, restarts 
     now: () => Date.parse('2026-11-25T00:00:00Z'),
   });
   assert.deepEqual(await unreadableUsage.checkAdmission(context), held);
+  assert.deepEqual(await unreadableUsage.checkAdmission(context, 'pause_only'), held);
 
   await f.restart();
   f.setTime('2026-11-26T00:00:00Z');
@@ -220,6 +223,7 @@ test('switching to unlimited resumes admission and uses normal execution policy 
     now: () => Date.parse('2026-11-25T00:00:00Z'),
   });
   await assert.rejects(budget.checkAdmission(context), /usage query failed/);
+  assert.deepEqual(await budget.checkAdmission(context, 'pause_only'), { allowed: true });
   assert.equal(usageQueries, 1);
 
   const saved = await f.budget.update(context, { limit: null });

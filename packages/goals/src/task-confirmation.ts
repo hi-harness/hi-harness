@@ -53,6 +53,7 @@ export function createTaskConfirmationService(
       conversationId,
       clientMessageId: `task-confirmation:${receipt.confirmationId}`,
       wake: 'now',
+      userAction: 'task_confirmation',
       text,
       displayText: `任务「${receipt.taskTitle}」：${receipt.decision === 'approve' ? '确认并继续' : '反馈并调整'}${receipt.feedback ? `\n${receipt.feedback}` : ''}`,
       sourceRef: `task-confirmation:${receipt.taskId}`,

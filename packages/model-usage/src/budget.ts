@@ -140,7 +140,7 @@ export function createBackgroundBudgetService(options: {
   now?: () => number;
   defaultTimezone?: string;
 }): BackgroundBudgetService & {
-  checkAdmission(context: RequestContext): Promise<BackgroundAdmission>;
+  checkAdmission(context: RequestContext, mode?: 'pause_only'): Promise<BackgroundAdmission>;
   executionPolicy(
     context: RequestContext,
   ): Promise<BackgroundBudgetSnapshot | UnlimitedBudgetPolicy>;
@@ -276,11 +276,15 @@ export function createBackgroundBudgetService(options: {
   }
   const snapshot = (context: RequestContext) => observe(context, true);
   const executionPolicy = (context: RequestContext) => observe(context, false);
-  async function checkAdmission(context: RequestContext): Promise<BackgroundAdmission> {
+  async function checkAdmission(
+    context: RequestContext,
+    mode?: 'pause_only',
+  ): Promise<BackgroundAdmission> {
     assertDataScope(context.scope);
     // A user pause needs no usage query, so it holds even when usage cannot be read.
     if ((await read(context, now())).value.pausedByUser)
       return { allowed: false, reason: 'background_paused_by_user' };
+    if (mode === 'pause_only') return { allowed: true };
     for (;;) {
       const observed = await executionPolicy(context);
       if (observed.limit === null || observed.allowed || observed.usedTokens === null)

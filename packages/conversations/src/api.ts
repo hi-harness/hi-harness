@@ -80,6 +80,8 @@ export interface DeliverMessageInput {
   /** Queue this delivery after the active turn when it needs its own trigger and reply. */
   steer?: false;
   trigger?: RunTrigger;
+  /** Host-only attribution for a saved platform action. Keep it outside the delivery identity. */
+  userAction?: Extract<RunTrigger, { kind: 'platform' }>['userAction'];
   sourceRef?: string;
   parentRunId?: string;
   cardResponse?: import('@hi-harness/contracts').CardResponse;

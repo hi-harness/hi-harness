@@ -101,6 +101,16 @@ Each time you open Usage, the panel requests the remaining percentages and reset
 
 Open **Model usage → Background quota** in Settings to see the current cycle's usage, quota, and next reset. Use the refresh button to check immediately, or expand the usage breakdown for the remaining tokens and source totals. Save changes to the daily quota or reset time with **Save budget**. Changes to **Background savings prompts** take effect immediately. The quota applies to automatic background work across assistants on the same local account.
 
+Saving a delivery receipt for a reply does not start another turn or trigger a quota pause notification. Automatic work still checks the quota before it runs.
+
+When you approve a task or send feedback on its confirmation card, the resulting work counts toward user usage. It can start even if the background quota is exhausted. If you manually pause automatic work or pause the goal, the saved answer waits until you resume.
+
+If the app restarts while answering a message you sent in Main Chat, a side chat, or a goal, it checks the original run first. If it needs a new turn to finish the reply, that turn counts as user usage and can start even when the background quota is exhausted. A manual pause still applies. Cancelling your request stops this recovery.
+
+If Main Chat or a goal finishes working on your message without sending a reply, the app can make one more attempt to deliver it. That attempt counts toward user usage, including messages confirmed for the current turn. A follow-up that the assistant might still process in the next turn is left out of the retry. A manual pause still holds it. This does not change the quota for the original run.
+
+Changes you make on the Goals or Tasks page update the conversation without starting a new run. An edit never changes which quota applies to work already in progress.
+
 ## Harness setup by provider
 
 For Gemini CLI, open **Settings → Runtime → Gemini CLI**. Use the existing CLI sign-in or [configure a Gemini API key](../reference/runtimes.md#antigravity-and-gemini-cli-credentials). Development builds from `main` also support Qwen Code (`qwen`) and [Kimi Code CLI](../reference/runtimes.md#kimi-code-cli) (`kimi`).

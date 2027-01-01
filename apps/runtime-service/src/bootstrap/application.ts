@@ -168,7 +168,7 @@ import {
   ApplicationError,
   dataScopeKey,
   hostTimezone,
-  type BackgroundAdmission,
+  type BackgroundAdmissionCheck,
   type HarnessInstallationStatus,
   type DataScope,
   type RequestContext,
@@ -945,9 +945,9 @@ async function startWithProvider(
     storage,
     usage: modelUsageStore,
   });
-  const canStartBackground = async (context: RequestContext): Promise<BackgroundAdmission> => {
+  const canStartBackground: BackgroundAdmissionCheck = async (context, mode) => {
     try {
-      return await backgroundBudget.checkAdmission(context);
+      return await backgroundBudget.checkAdmission(context, mode);
     } catch {
       return { allowed: false, reason: 'background_budget_unavailable' };
     }

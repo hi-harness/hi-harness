@@ -69,6 +69,8 @@ export type BackgroundAdmission = { allowed: true } | ({ allowed: false } & Back
 /** Boolean callbacks are retained for integrations written before structured admission. */
 export type BackgroundAdmissionCheck = (
   context: RequestContext,
+  /** Verified user actions still respect a manual pause, without recording a quota denial. */
+  mode?: 'pause_only',
 ) => Promise<boolean | BackgroundAdmission>;
 
 export function backgroundPauseFor(

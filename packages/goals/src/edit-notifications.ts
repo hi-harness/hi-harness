@@ -56,6 +56,7 @@ export async function notifyConversationTaskState(
         conversationId,
         clientMessageId: `${sourceRef}:${revision}`,
         wake: 'next',
+        userAction: 'task_edit',
         displayText: '',
         sourceRef,
         trigger: { kind: 'platform', sourceId: sourceRef, summary: 'User changed task state' },
@@ -266,6 +267,7 @@ export async function notifyGoalEdit(
                 conversationId,
                 clientMessageId: `${operationId}-${offset}`,
                 wake: 'next',
+                userAction: 'goal_edit',
                 displayText: '',
                 sourceRef: `user-goal-edit:${before.goalId}`,
                 trigger: {
