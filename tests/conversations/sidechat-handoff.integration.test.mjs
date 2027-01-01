@@ -570,3 +570,26 @@ test('auto-settled sidechat results are marked seen without hiding later follow-
   assert.equal(afterFollowUp.find((item) => item.runId === reportedRunId)?.seen, true);
   assert.equal(afterFollowUp.find((item) => item.runId !== reportedRunId)?.seen, undefined);
 });
+
+test('an agent settle request settles its own finished turn and later work undoes it', async (t) => {
+  const f = await fixture(t);
+  const id = await f.dispatch('Review A');
+  await f.idle(id);
+  const runId = (await f.conversations.snapshot(owner, id)).turns.at(-1).runId;
+  assert.equal((await f.row(id)).autoSettled, undefined);
+
+  await f.conversations.selfSettle(owner, { conversationId: id, runId });
+  const settled = await f.row(id);
+  assert.equal(settled.autoSettled, true);
+  assert.equal(settled.settledReason, 'task_done');
+
+  // A request for another run does not settle the conversation.
+  await f.conversations.selfSettle(owner, { conversationId: id, runId: 'other-run' });
+  assert.equal((await f.row(id)).autoSettled, undefined);
+
+  // A follow-up question is a newer turn, so the old request no longer settles it.
+  await f.conversations.selfSettle(owner, { conversationId: id, runId });
+  await f.ask(id, 'Anything else?');
+  await f.idle(id);
+  assert.equal((await f.row(id)).autoSettled, undefined);
+});

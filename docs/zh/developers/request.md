@@ -93,6 +93,10 @@ v1.3.0 支持通过以下接口分别管理 Antigravity 和 Gemini CLI 的 Gemin
 
 旁聊列表不展示 hi harness 之外的原生 Codex 会话。打开列表时不会扫描 Codex 历史目录。
 
+## 按要求归置会话
+
+用户明确表示处理完毕（例如「这事儿完了」「settle 掉」）时，主聊以外的会话可无参调用 `settle_conversation`。Runtime 记录与当前 run 绑定的请求，只有该轮成功结束且仍是最新一轮时，该会话才会自动归入已处理（`autoSettled` 为 `true`，`settledReason` 为 `"task_done"`）。等待审批、失败或结果未知的轮次状态为 `attention`，不会归入已处理。之后任何新一轮都会使该请求失效，需要再次明确提出。主聊中不可调用该工具，agent 也不会自行发起。
+
 ## 预览点子
 
 预览消息时，桌面端使用启动点子时的界面语言和通过校验的选项。以下内置点子不需要填写参数。

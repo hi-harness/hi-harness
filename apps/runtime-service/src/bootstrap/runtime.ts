@@ -73,6 +73,7 @@ import {
   createSidechatResultDelivery,
   sidechatHandoffReminder,
 } from './conversations/sidechat-dispatch-tools.js';
+import { createSidechatSelfSettleToolService } from './conversations/sidechat-self-settle-tools.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { bindGoalTools } from './goals/goal-tool-binding.js';
 import { withGoalContext } from './goals/goal-context.js';
@@ -881,12 +882,17 @@ export async function assembleRuntime(
     }),
     sidechats: (ctx, page) => bundle.chat.sidechats(ctx, page),
   });
+  const sidechatSelfSettleTools = createSidechatSelfSettleToolService({
+    mainConversation: (ctx) => bundle.chat.mainConversation(ctx),
+    selfSettle: (ctx, input) => bundle.conversations.selfSettle(ctx, input),
+  });
   const combined = combineToolServices(() => [
     boundTools,
     conversationTools,
     voiceCallTools,
     artifactTools,
     sidechatDispatchTools,
+    sidechatSelfSettleTools,
     createConversationHistoryToolService({
       history: (request, query, startedAt) => {
         const source = integration?.storage ?? storage;
