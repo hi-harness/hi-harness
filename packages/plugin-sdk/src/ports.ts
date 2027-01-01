@@ -12,6 +12,12 @@ import type {
 import type { StorageService } from '@hi-harness/storage';
 
 export interface PluginHostDependencies {
+  /** Only for host-selected bundled tools inside a direct managed invocation. */
+  visualInference?(
+    pluginId: string,
+    context: RequestContext,
+    call: import('@hi-harness/contracts').ToolInvocation,
+  ): import('./api.js').VisualInference | undefined;
   devices?(
     context: RequestContext,
     adapter: string,
@@ -60,6 +66,10 @@ export interface PluginHostDependencies {
   storage: StorageService;
   getEvent?(context: RequestContext, id: string): Promise<Event | null>;
   deliver?(context: RequestContext, input: ChannelDelivery): Promise<ChannelDeliveryReceipt>;
+  notify?(
+    context: RequestContext,
+    input: { messageKey: string; text: string; sourceRef: string },
+  ): Promise<{ status: string; requestId: string }>;
   pushMessage(
     context: RequestContext,
     input: {
