@@ -1,7 +1,12 @@
 import { observePreparation, observePreparationSync } from '@hi-harness/observability';
 import path from 'node:path';
 import { localFileRevision, publishPrivateTextSnapshot } from '@hi-harness/fs';
-import type { AgentDefinition, ConversationRun, MessageContent } from '@hi-harness/contracts';
+import type {
+  AgentDefinition,
+  ConversationRun,
+  MessageContent,
+  MessageView,
+} from '@hi-harness/contracts';
 
 /** Character budget of the history restored into a new native session. */
 export const restoredHistoryMaxChars = 64_000;
@@ -116,6 +121,16 @@ const triggerLabel = (run: ConversationRun) =>
       ? `Event: ${run.trigger.summary}`
       : `Other session: ${run.trigger.summary}`;
 
+function handoffSource(message: MessageView) {
+  const goal = message.sourceRef?.startsWith('goal:') && message.sourceRef.split(':')[1];
+  if (!goal) return 'Other session';
+  return (
+    'Goal ID: ' +
+    goal +
+    (message.goalEventId ? ' · Trigger eventId: ' + message.goalEventId + ' (lookup only)' : '')
+  );
+}
+
 interface Line {
   run: number;
   order: number;
@@ -131,26 +146,79 @@ interface Line {
 export function restoredHistory(
   runs: readonly ConversationRun[],
   budget = restoredHistoryMaxChars,
+  handoffs?: { messages: readonly MessageView[]; held: ReadonlySet<string> },
 ): string {
   const ordered = [...runs].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const recentFrom = Math.max(0, ordered.length - restoredRunsInFull);
   const lines: Line[] = [];
+  // Accepted additions and held facts do not have their own Run. Restore them
+  // together in message order so an earlier steer cannot override a correction.
+  const updates: MessageView[] = [];
+  const messages = new Map<string, MessageView>();
+  for (const m of handoffs?.messages ?? []) {
+    messages.set(m.messageId, m);
+    if (m.steering) {
+      if (m.steering.receipt.status === 'accepted') updates.push(m);
+    } else if (m.origin === 'session' && m.role === 'system') {
+      if (handoffs?.held.has(m.messageId)) updates.push(m);
+    }
+  }
+  let cursor = 0;
+  function addUpdates(index: number, trigger?: MessageView, startedAt?: string) {
+    while (cursor < updates.length) {
+      const m = updates[cursor]!;
+      // A queued trigger can start after a later correction. Only older transcripts
+      // without a matching trigger need the run timestamp as a fallback.
+      if (trigger ? m.seq > trigger.seq : startedAt && m.createdAt > startedAt) break;
+      cursor++;
+      const human = m.role === 'user' && !m.origin;
+      const source = human
+        ? 'User input during execution'
+        : m.origin === 'event'
+          ? 'Event update'
+          : handoffSource(m);
+      const status = m.steering
+        ? 'accepted, execution unconfirmed; do not replay'
+        : 'historical update, no new request';
+      const text =
+        !human && m.text.length > earlierMessageMaxChars && index < recentFrom
+          ? m.text.slice(0, earlierMessageMaxChars) + '…'
+          : m.text;
+      lines.push({
+        run: index,
+        order: lines.length,
+        human,
+        text: `[${m.createdAt} · ${source} · ${status}] ${text}`,
+      });
+    }
+  }
   ordered.forEach((run, index) => {
+    const trigger = run.messages[0] && messages.get(run.messages[0].id);
+    addUpdates(index, trigger, run.startedAt);
     const recent = index >= recentFrom;
+    const report =
+      run.trigger.kind === 'session' &&
+      trigger?.origin === 'session' &&
+      trigger.role === 'system' &&
+      trigger.sourceRef?.startsWith('goal:')
+        ? trigger
+        : undefined;
     lines.push({
       run: index,
       order: lines.length,
       human: true,
-      text: `## ${run.startedAt} · ${triggerLabel(run)} · ${run.status}`,
+      text: `## ${run.startedAt} · ${report ? handoffSource(report) : triggerLabel(run)} · ${run.status}`,
     });
     for (const message of run.messages) {
       const human = message.origin.kind === 'human';
-      let text = `${message.role}: ${message.content.map(contentText).join(' ')}`;
+      const role = message.origin.kind === 'session' ? 'Other session' : message.role;
+      let text = `${role}: ${message.content.map(contentText).join(' ')}`;
       if (!recent && !human && text.length > earlierMessageMaxChars)
         text = text.slice(0, earlierMessageMaxChars) + '…';
       lines.push({ run: index, order: lines.length, human, text });
     }
   });
+  addUpdates(ordered.length);
   const size = (line: Line) => line.text.length + 1;
   const kept = new Set<Line>();
   let used = 0;

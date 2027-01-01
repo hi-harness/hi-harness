@@ -161,6 +161,36 @@ test('steering labels keep the original Run initiator separate from the arriving
   }
 });
 
+test('a held correction follows the queued trigger even when the run starts later', async () => {
+  const { restoredHistory } = await import('../dist/index.js');
+  const original = {
+    ...trigger,
+    messageId: 'report',
+    role: 'system',
+    origin: 'session',
+    text: 'ORIGINAL',
+  };
+  const held = { ...original, messageId: 'change', seq: 2, text: 'CORRECTION' };
+  const run = {
+    startedAt: '2026-11-01T00:00:15Z',
+    trigger: { kind: 'session', summary: 'Report' },
+    status: 'succeeded',
+    messages: [
+      {
+        id: original.messageId,
+        role: 'user',
+        origin: { kind: 'session' },
+        content: [{ type: 'text', text: original.text }],
+      },
+    ],
+  };
+  const history = restoredHistory([run], undefined, {
+    messages: [original, held],
+    held: new Set([held.messageId]),
+  });
+  assert.match(history, /ORIGINAL[\s\S]*CORRECTION/);
+});
+
 test('restored history keeps the last five loops whole, then human messages, within budget', async () => {
   const { restoredHistory } = await import('../dist/index.js');
   const run = (i, kind = 'human', reply = 'r' + i) => ({
@@ -217,6 +247,56 @@ test('restored history keeps the last five loops whole, then human messages, wit
   assert.match(tight, /问7/);
   assert.doesNotMatch(tight, /问1/);
   assert.match(tight, /\d+ older or longer records omitted/);
+});
+
+test('restored history including its omission notice stays inside the prompt budget', async (t) => {
+  const { restoredHistoryMaxChars } = await import('../dist/index.js');
+  const workspace = await mkdtemp(join(tmpdir(), 'hh-restore-bounds-'));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const runs = Array.from({ length: 500 }, (_, i) => ({
+    runId: String(i),
+    conversationId: 'main',
+    sessionId: 'session',
+    status: 'succeeded',
+    trigger: { kind: 'human', messageId: 'question' + i },
+    startedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+    messages: [
+      {
+        id: 'question' + i,
+        seq: i + 1,
+        role: 'user',
+        origin: { kind: 'human', id: 'owner' },
+        content: [{ type: 'text', text: 'Which of the outstanding estimates should we use? ' + i }],
+      },
+      {
+        id: 'answer' + i,
+        seq: i + 2,
+        role: 'assistant',
+        origin: { kind: 'agent', id: 'agent' },
+        content: [
+          {
+            type: 'text',
+            text:
+              'The signed estimate governs once both parties have signed. Check for a change order. ' +
+              i,
+          },
+        ],
+      },
+    ],
+  }));
+  const pack = await compileConversationContext(context, {
+    conversation: conversation('main'),
+    trigger,
+    messages: [trigger],
+    agentDefinition: { scope: context.scope, name: 'Hi', workspace },
+    runs,
+  });
+  const history = pack.instruction
+    .split('Current skill versions take precedence.')[1]
+    .split('</system-reminder>')[0]
+    .trim();
+  assert.match(history, /Which of the outstanding estimates should we use[?] 499/);
+  assert.ok(history.length <= restoredHistoryMaxChars, String(history.length));
 });
 
 test('restored history omits successful skill bodies but keeps calls, errors and business results', async (t) => {

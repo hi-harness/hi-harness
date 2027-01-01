@@ -98,6 +98,10 @@ export interface ConversationContextPort {
       /** Trusted runtime-selected skill source. */
       additionalSkillWorkspace?: string;
       goalContext?: GoalContext;
+      /** Lazy, scoped to this compilation. Do not serialize this into the prompt. */
+      inactiveEventGoals?: () => Promise<
+        readonly Pick<Goal, 'title' | 'homeConversationId' | 'ownerPrincipalId' | 'state'>[]
+      >;
       /** Brief owned active Goals for the first Main input, not ongoing state injection. */
       activeGoals?: readonly Pick<Goal, 'goalId' | 'title' | 'description'>[];
       /**
@@ -118,6 +122,8 @@ export interface ConversationContextPort {
       previousMemoryContext?: readonly string[];
       /** Persisted conversation-level sliding window of recently injected memories. */
       previousMemoryContextWindow?: MemoryContextWindow;
+      /** Direct Main requests require a receipt in this context. Null means a cold start. */
+      memoryEpoch?: string | null;
       /** A brief steering notice was already accepted into this Run's current native context. */
       steeringNoticeSent?: boolean;
       /** Last confirmed budget feedback state within the active Run; absent after context loss. */
@@ -133,6 +139,8 @@ export interface ConversationContextPort {
       eventPaging?: boolean;
       /** Rendered together with held deliveries; the original batch remains available to host services. */
       eventBatchText?: string;
+      /** Host-framed source evidence for this user input only. */
+      eventCitation?: string;
       runTrigger?: RunTrigger;
       /** Trusted source of the newly arriving input, independent of the active Run. */
       inputTrigger?: RunTrigger;
@@ -145,6 +153,8 @@ export interface ConversationContextPort {
       messages: readonly MessageView[];
       /** Earlier Main chat messages eligible for optional memory recall. */
       recentMainMessages?: readonly MessageView[];
+      /** Already admitted session updates that had no Run of their own. */
+      heldSessionIds?: readonly string[];
       trigger: MessageView;
       binding?: ConversationBinding;
       /** Recorded Agent loops of this conversation, for rebuilding a lost native session. */

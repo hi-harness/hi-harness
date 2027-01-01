@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   candidateSchema,
+  projectCodes,
   type MemoryCandidate,
   type MemoryDocument,
   type MemoryGenerationC4bTargetTrace,
@@ -8,6 +9,7 @@ import {
   type MemorySource,
 } from './generation-api.js';
 import {
+  allGroupsOwner,
   conflictDeletionThreshold,
   globalPromotionMinConfidence,
   independentSources,
@@ -31,6 +33,12 @@ const operation = z.strictObject({
   type: z.enum(['add', 'edit']),
   memory_type: candidateSchema.shape.type,
   check_scope: z.string().nullish(),
+  check_source: z
+    .strictObject({
+      kind: z.enum(['quoted_group', 'quoted_resource', 'unresolved', 'all_groups']),
+      quote: z.string().min(1),
+    })
+    .nullish(),
   description: z.string().trim().min(1).max(150),
   content: candidateSchema.shape.content,
   confidence: z.number().min(0.4).max(0.95),
@@ -66,6 +74,7 @@ export const operationsSchema = z
         global: z.boolean(),
         edit_target: operation.shape.edit_target.unwrap(),
         check_scope: operation.shape.check_scope.unwrap(),
+        check_source: operation.shape.check_source.unwrap(),
       }),
       deletion,
     ]),
@@ -123,6 +132,12 @@ export function operationContext(request: MemoryRequest) {
     memory_path: `M${index + 1}`,
     memory_type: m.type,
     check_scope: m.checkScope,
+    ...(m.checkGroup !== undefined
+      ? {
+          group_restriction:
+            m.checkGroup === 'all_groups' ? 'all_groups' : m.checkGroup ? 'bound' : 'unresolved',
+        }
+      : {}),
     title: m.title,
     description: m.description,
     content: m.content,
@@ -272,6 +287,15 @@ export function parseOperations(output: unknown, request: MemoryRequest) {
       op.edit_target = null;
     }
 
+    // A group check must never become resident in the global user profile,
+    // even when an organizer labels a later correction as global.
+    if (
+      op.memory_type === 'user' &&
+      (op.check_source ||
+        edit?.checkGroup !== undefined ||
+        op.target.some((t) => docs.get(t.memory_path)?.checkGroup !== undefined))
+    )
+      op.global = false;
     byKey.set(key, op);
     const sources = allSources.filter((s) => op.evidence.some((e) => s.sourceId === e.sourceId));
     const first = sources.find((s) => s.sourceId === op.evidence[0]?.sourceId) ?? allSources[0];
@@ -318,6 +342,75 @@ export function parseOperations(output: unknown, request: MemoryRequest) {
   });
   const visibleIds = suggested.size ? new Set(eligible.map((m) => m.memoryId)) : undefined;
   return { memories, byKey, docs, suggested, visibleIds };
+}
+
+// A shorter literal can name the same project. A mixed title is insufficient
+// evidence to transfer a binding, but also cannot remove the restriction.
+function correctionScope(previous?: string, next?: string) {
+  if (
+    !previous ||
+    !next ||
+    previous.normalize('NFKC').toLowerCase() === next.normalize('NFKC').toLowerCase()
+  )
+    return 'same';
+  const before = projectCodes(previous);
+  const after = projectCodes(next);
+  if (before.length === 1 && after.length === 1)
+    return before[0] === after[0] ? 'same' : 'different';
+  return 'ambiguous';
+}
+
+export function verifiedCheckOwner(doc: MemoryDocument) {
+  const { checkGroup, inheritedCheckBinding } = doc;
+  if (!checkGroup || checkGroup === 'all_groups') return;
+  return doc.sources.find(
+    (s) =>
+      s.followupOwner &&
+      (s.followupGroup === checkGroup ||
+        (inheritedCheckBinding?.group === checkGroup &&
+          inheritedCheckBinding.sourceId === s.sourceId)) &&
+      !s.goalId &&
+      isTrustedUserSource(s) &&
+      s.sourceId.startsWith('message:') &&
+      doc.evidence.some((e) => e.sourceId === s.sourceId && e.quote.trim()),
+  )?.followupOwner;
+}
+
+// A grounded quotation may have been recovered from a different message.
+// Such recovery must never change the source restriction of a check.
+function checkAuthor(op: Operation, candidate: MemoryCandidate, sources: readonly MemorySource[]) {
+  const phrase = op.check_source?.quote;
+  const subject = op.check_scope?.trim();
+  // The subject itself is not independent evidence of a source condition.
+  if (
+    !phrase?.trim() ||
+    phrase.trim().normalize('NFKC').toLowerCase() === subject?.normalize('NFKC').toLowerCase()
+  )
+    return;
+  const latest = Math.max(
+    ...sources.filter(isTrustedUserSource).map((s) => Date.parse(s.sourceTime)),
+  );
+  const matches = sources.filter((source) => {
+    if (
+      !isTrustedUserSource(source) ||
+      source.goalId ||
+      !source.sourceId.startsWith('message:') ||
+      Date.parse(source.sourceTime) !== latest ||
+      !source.text.includes(phrase)
+    )
+      return false;
+    const cited = (ref: MemoryCandidate['evidence'][number]) =>
+      ref.sourceId === source.sourceId && ref.quote.includes(phrase);
+    return (
+      op.evidence.some(cited) &&
+      candidate.evidence.some(cited) &&
+      (!subject ||
+        candidate.evidence.some(
+          (ref) => ref.sourceId === source.sourceId && ref.quote.includes(subject),
+        ))
+    );
+  });
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 export function planOperation(
@@ -383,6 +476,26 @@ export function planOperation(
     candidate.evidence.some(({ quote }) => quote.includes(scope))
   )
     result.checkScope = scope;
+  // The host supplies the group ID. The model cites the author's condition.
+  const author = checkAuthor(op, candidate, sources);
+  if (op.check_source && op.memory_type === 'user' && op.global === false) {
+    const { kind } = op.check_source;
+    const key = author?.followupGroup;
+    const resource = key?.includes(':');
+    result.checkGroup =
+      kind === 'all_groups' && author && allGroupsOwner(sources)
+        ? 'all_groups'
+        : key && kind === (resource ? 'quoted_resource' : 'quoted_group')
+          ? key
+          : null;
+  } else if (
+    result.checkScope &&
+    op.check_source === undefined &&
+    sources.some((s) => s.followupGroup !== undefined)
+  ) {
+    // A legacy organizer cannot distinguish a scoped reply from an ordinary one.
+    result.checkGroup = null;
+  }
   const targets = [...op.target];
   if (op.edit_target && !targets.some((t) => t.memory_path === op.edit_target))
     targets.push({
@@ -397,6 +510,8 @@ export function planOperation(
       targets.some((t) => t.memory_path === op.edit_target && t.type === 'conflict'),
   );
   let obsolete = false;
+  let inheritedGroup: string | null | undefined;
+  let inheritedOwner: string | undefined;
   for (const t of targets) {
     const old = docs.get(t.memory_path)!;
     if (forgotten.has(old.memoryId)) continue;
@@ -432,7 +547,55 @@ export function planOperation(
     }
     const isNewer = hasCurrentSource || restored;
     const prior = old.confidence ?? old.initialConfidence ?? initialConfidence(old);
+    // The group restriction survives either side of the deletion threshold.
+    if (isNewer && !merge && old.checkGroup !== undefined) {
+      const relation = correctionScope(old.checkScope, result.checkScope);
+      if (relation !== 'different') {
+        const owner = verifiedCheckOwner(old);
+        if (
+          relation === 'ambiguous' ||
+          (inheritedGroup !== undefined && old.checkGroup !== inheritedGroup) ||
+          (inheritedOwner && owner && owner !== inheritedOwner)
+        ) {
+          inheritedGroup = null;
+        } else {
+          inheritedGroup = old.checkGroup;
+          inheritedOwner ??= owner;
+        }
+      }
+    }
     if (!isNewer) {
+      // The very same sentence can point at a new group when quoted in a new
+      // reply. Record the changed binding without counting extra support.
+      const moved = !!(
+        author &&
+        t.type === 'merge' &&
+        t.memory_path === op.edit_target &&
+        result.checkScope &&
+        old.checkScope === result.checkScope &&
+        old.sources.some((s) => s.text.trim() === author.text.trim()) &&
+        result.checkGroup &&
+        old.checkGroup !== result.checkGroup &&
+        author.followupGroup === result.checkGroup &&
+        Date.parse(author.sourceTime) > latest &&
+        old.sources.every(
+          (s) =>
+            s.sourceId !== author.sourceId &&
+            (!author.sourceRef || s.sourceRef !== author.sourceRef),
+        )
+      );
+      if (moved && author && result.checkGroup) {
+        changes.push({
+          ...old,
+          updatedAt: now,
+          checkGroup: result.checkGroup,
+          sources: [...old.sources, author],
+          evidence: [
+            ...old.evidence,
+            ...candidate.evidence.filter((e) => e.sourceId === author.sourceId),
+          ],
+        });
+      }
       if (t.type === 'conflict') obsolete = true;
       targetDetails.push({
         targetMemoryId: old.memoryId,
@@ -440,7 +603,7 @@ export function planOperation(
         priorConfidence: prior,
         afterConfidence: prior,
         deletedByThreshold: false,
-        isNewer,
+        isNewer: moved,
         obsolete: t.type === 'conflict',
       });
       continue;
@@ -506,6 +669,14 @@ export function planOperation(
         ...candidate.evidence.filter((e) => fresh.some((s) => s.sourceId === e.sourceId)),
       ],
     };
+    if (
+      edit &&
+      old.checkGroup !== undefined &&
+      author &&
+      (!fresh.some((s) => s.sourceId === author.sourceId) ||
+        Date.parse(author.sourceTime) <= latest)
+    )
+      change.checkGroup = old.checkGroup;
     if (edit && op.global == null) delete change.global;
     if (edit && op.global) {
       change.global = qualifiesForPromotion(change.sources, confidence);
@@ -516,11 +687,34 @@ export function planOperation(
       change.global = false;
       if (change.type === 'user') change.preferenceScope = 'situational';
     }
+    if (change.checkGroup !== undefined) {
+      change.global = false;
+      change.preferenceScope = 'situational';
+    }
     if (edit || !merge) delete change.automaticPreference;
     if (!merge || (edit && !result.checkScope)) delete change.checkScope;
     changes.push(change);
   }
   if (obsolete) return { changes: [], removals: [], addition: undefined, targetDetails };
+  if (result.type === 'user' && result.checkGroup === undefined && inheritedGroup !== undefined) {
+    result.checkGroup = inheritedGroup;
+    if (inheritedGroup && inheritedOwner) {
+      // A correction may quote another room. Preserve that locator verbatim,
+      // and tie the inherited restriction to the correcting author's evidence.
+      if (
+        sources.some(
+          (s) => s.followupOwner !== inheritedOwner || s.goalId || !isTrustedUserSource(s),
+        )
+      ) {
+        result.checkGroup = null;
+      } else {
+        const ref = result.evidence.find(
+          (e) => e.quote.trim() && sources.some((s) => s.sourceId === e.sourceId),
+        );
+        if (ref) result.inheritedCheckBinding = { group: inheritedGroup, sourceId: ref.sourceId };
+      }
+    }
+  }
   return {
     changes,
     removals,

@@ -51,6 +51,10 @@ export interface MessageView {
   eventReference?: import('./event.js').MessageEventReference;
   createdAt: string;
   originRunId?: string;
+  /** Goal report lookup hint. Does not grant delivery or source authority. */
+  goalEventId?: string;
+  /** Host-verified event delivery behind this particular Main output. */
+  eventDeliveryId?: string;
   /** Groups inherited questions and replies by their original run, never a live run binding. */
   forkSourceRunId?: string;
   /** Only the final inherited reply links to the immediate parent side chat. */

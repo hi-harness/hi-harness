@@ -9,6 +9,7 @@ import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import {
   createConversationService,
   createRuntimeConversationService,
+  readRunEventChecks,
 } from '../../packages/conversations/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createApplicationHandler } from '../../packages/gateway/dist/routes.js';
@@ -21,6 +22,7 @@ import { ApplicationError, ChannelError } from '../../packages/contracts/dist/in
 import { assembleRuntime } from '../../apps/runtime-service/dist/bootstrap/runtime.js';
 import { withGoalContext } from '../../apps/runtime-service/dist/bootstrap/goals/goal-context.js';
 import {
+  createConversationEventReceiver,
   liveDecisionSnapshot,
   withEventContext,
 } from '../../apps/runtime-service/dist/bootstrap/events/event-routing.js';
@@ -33,7 +35,9 @@ import {
 import { createRuntimeHost } from '../../apps/runtime-service/dist/harnesses.js';
 import { createHarnessRuntime } from '../../packages/execution/dist/index.js';
 import { attachmentMarkdown } from '../../packages/contracts/dist/chat-attachment.js';
-import { createAttentionReader } from '../../packages/notifications/dist/index.js';
+import { createAttentionReader, notifyGoal } from '../../packages/notifications/dist/index.js';
+import { eventIdFromRequestId } from '../../packages/contracts/dist/event-id.js';
+import { advanceGoal } from '../../packages/goals/dist/index.js';
 import { acpReferences } from '../../packages/runtime/dist/index.js';
 import { createChatInlineImages } from '../../apps/runtime-service/dist/bootstrap/conversations/chat-inline-images.js';
 import {
@@ -45,6 +49,7 @@ import { runPluginCommandFromChat } from '../../apps/runtime-service/dist/plugin
 import { userEvidence, memoryInput } from '../support/automatic-preference.mjs';
 import { createUnifiedOutput } from '../../apps/runtime-service/dist/bootstrap/conversations/unified-output.js';
 import { transformConversationPrompt } from '../../apps/runtime-service/dist/bootstrap/conversations/conversation-prompts.js';
+import { eventGroup } from '../../apps/runtime-service/dist/bootstrap/events/followup-group.js';
 import { mainEventFollowup } from '../../apps/runtime-service/dist/bootstrap/events/main-followups.js';
 import { createMemoryService } from '../../packages/memory/dist/generation.js';
 
@@ -1449,6 +1454,131 @@ function largeEventBatch(target) {
   };
 }
 
+test('Goal reports carry a single event lookup hint without turning the report into an event', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const deliveries = new Map();
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: withGoalContext(
+      storage,
+      withEventContext(() => ({ getDelivery: async (_, id) => deliveries.get(id) }), {
+        compile: compileConversationContext,
+      }),
+    ),
+  });
+  const { conversations } = bundle;
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId: main } = await conversations.main(owner);
+  const goal = await storage.goals.create(owner.scope, {
+    ownerPrincipalId: owner.principalId,
+    homeConversationId: main,
+    title: 'Review',
+    description: 'Review requests',
+    kind: 'outcome',
+    rules: [],
+    doneWhen: ['Reviewed'],
+  });
+  const target = { type: 'goal_session', id: goal.goalSessionId };
+  const receiver = createConversationEventReceiver(storage, conversations);
+  const deliver = async (...requests) => {
+    const batch = largeEventBatch(target);
+    const id = randomUUID();
+    batch.batch_id = id;
+    batch.events = requests.map((request_id) => ({
+      ...batch.events[0],
+      event: { ...batch.events[0].event, request_id, body: 'Same title' },
+    }));
+    const delivery = { target, deliveryId: id, parentBatchId: id, batch, summary: 'Same title' };
+    deliveries.set(id, delivery);
+    const { status } = await receiver.accept(owner, delivery);
+    assert.equal(status, 'accepted');
+  };
+  const reports = [];
+  const adapter = await runtimes.acquire();
+  const send = adapter.send;
+  const summary = 'Please review this item.';
+  adapter.send = async (input) => {
+    assert.equal(input.context.goalEventId, undefined);
+    if (input.context.runTrigger.kind === 'event') {
+      // Native tools can run before submit has returned to the queue.
+      const report = {
+        summary,
+        wake: 'now',
+        origin: {
+          conversationId: input.context.owner.conversationId,
+          runId: input.runId,
+          trigger: input.context.runTrigger,
+        },
+        operationId: randomUUID(),
+      };
+      const receipt = await notifyGoal({ storage, conversations }, owner, report);
+      reports.push({ receipt, report });
+    }
+    return send(input);
+  };
+  const finish = async (count) =>
+    eventually(
+      async () =>
+        runtimes.calls.length === count &&
+        !(await conversations.snapshot(owner)).turns.some((t) => t.state !== 'succeeded'),
+    );
+  const decision = 'Already chose the second attachment.';
+  await advanceGoal({ storage, conversations }, owner, {
+    instruction: decision,
+    goalId: goal.goalId,
+    wake: 'next',
+    origin: { conversationId: main, runId: 'manual' },
+    operationId: randomUUID(),
+  });
+  const first = randomUUID();
+  await deliver(first);
+  await finish(2);
+  const expected = eventIdFromRequestId(first);
+  assert.ok(
+    runtimes.calls
+      .find((c) => c.context.owner.conversationId !== main)
+      .context.instruction.includes(decision),
+  );
+  const incoming = runtimes.calls.find((c) => c.context.owner.conversationId === main).context;
+  assert.equal(incoming.runTrigger.kind, 'session');
+  assert.ok(incoming.instruction.includes('Trigger eventId: ' + expected));
+  assert.equal(incoming.eventChecks, undefined);
+  const { receipt, report } = reports[0];
+  assert.deepEqual(await notifyGoal({ storage, conversations }, owner, report), receipt);
+
+  await deliver(randomUUID(), randomUUID());
+  await finish(4);
+  const messages = (await conversations.snapshot(owner, main)).messages.filter(
+    (m) => m.origin === 'session',
+  );
+  assert.deepEqual(
+    messages.map((m) => m.text),
+    [summary, summary],
+  );
+  assert.equal(messages[0].goalEventId, expected);
+  assert.equal(messages[0].eventReference, undefined);
+  assert.equal(messages[0].eventDeliveryId, undefined);
+  assert.equal(messages[1].goalEventId, undefined);
+  // A reference to this same delivery with the wrong Run cannot claim its event.
+  const other = await notifyGoal({ storage, conversations }, owner, {
+    ...report,
+    wake: 'next',
+    operationId: randomUUID(),
+    origin: { ...report.origin, runId: reports[1].report.origin.runId },
+  });
+  const final = (await conversations.snapshot(owner, main)).messages.find(
+    (m) => m.messageId === other.messageId,
+  );
+  assert.equal(final.goalEventId, undefined);
+});
+
 async function sendLargeEvent(queue, conversationId) {
   const { turn } = await queue.enqueueBackground(owner, {
     conversationId,
@@ -1464,56 +1594,140 @@ async function sendLargeEvent(queue, conversationId) {
   );
 }
 
-for (const phase of ['review', 'desktop', 'unrelated', 'title']) {
-  test('Main rechecks a cited project rule at delivery: ' + phase, async (t) => {
+for (const [phase, kind, edit, steered = false] of [
+  ['review'],
+  ['desktop'],
+  ['unrelated'],
+  ['title'],
+  ['title', 'group'],
+  ['unchanged', 'group'],
+  ['claim', 'group'],
+  ['review', 'group', 'move', true],
+  ['desktop', 'group', 'move', true],
+  ['unchanged', 'group', 'keep', true],
+  ['review', 'group', 'move', 'late'],
+  ['desktop', 'group', 'move', 'late'],
+  ['review', 'group', 'return', 'late'],
+  ['desktop', 'group', 'return', 'late'],
+  ['unchanged', 'group', 'keep', 'late'],
+  ['rejected', 'group', 'keep', 'late'],
+  ['review', 'group', 'return'],
+  ['desktop', 'document', 'return'],
+  ['review', 'mail_thread', 'confirm'],
+  ['desktop', 'mail', 'confirm'],
+  ...['group', 'document', 'mail_thread', 'mail'].flatMap((kind) => [
+    ['review', kind],
+    ['desktop', kind],
+  ]),
+]) {
+  test(`Main rechecks a cited project rule at delivery: ${steered === 'late' ? 'late steer ' : steered ? 'steered ' : ''}${phase} (${kind ?? 'unbound'}${edit ? ' ' + edit : ''})`, async (t) => {
     const storage = await openSqliteStorage({ dataRoot: await directory(t) });
-    const runtimes = fakeRuntimes();
+    const runtimes = fakeRuntimes(steered ? { shutdown: 'succeeded' } : {});
+    let accepted;
+    let attempt;
+    if (steered) {
+      const adapter = await runtimes.acquire();
+      const capabilities = await adapter.capabilities();
+      adapter.capabilities = async () => ({
+        ...capabilities,
+        supportsCurrentRunSteer: true,
+        supportsSteer: true,
+      });
+      adapter.steer = async (_handle, instruction, options) => {
+        accepted = instruction;
+        attempt = options;
+        return { status: steered === 'late' ? 'unknown' : 'accepted' };
+      };
+      if (steered === 'late') {
+        adapter.observe = async function* ({ nativeRunId }) {
+          yield { nativeRunId, sequence: 1, type: 'started' };
+          await runtimes.approval.promise;
+          const update = { nativeRunId, type: 'steer_updated', ...attempt };
+          const accepted = { status: 'accepted' };
+          yield { ...update, sequence: 2, attemptId: 'wrong', receipt: accepted };
+          yield {
+            ...update,
+            sequence: 3,
+            receipt: phase === 'rejected' ? { status: 'not_supported' } : accepted,
+          };
+          yield { ...update, sequence: 4, receipt: accepted };
+          yield { nativeRunId, sequence: 5, type: 'terminal', state: 'succeeded' };
+        };
+      }
+    }
     const createdAt = new Date(Date.now() - 60000).toISOString();
-    const text = 'Only compare RX42 conversion for paying accounts.';
-    const sourceId = 'message:rule';
+    const text = kind
+      ? 'Only here, compare RX42 conversion for paying accounts.'
+      : 'Only compare RX42 conversion for paying accounts.';
+    const client = (id, title = 'Renewals') => ({
+      app: 'office',
+      os: 'cloud',
+      detail: {
+        plugin_id: 'adapter',
+        connection_id: 'work',
+        ...(kind === 'group'
+          ? {
+              source_conversation_id: id,
+              source_conversation: { app: 'office', id, kind, title },
+            }
+          : { source_resource: { kind, id } }),
+      },
+    });
+    const source = (id) => eventGroup({ client: client(id) });
+    let editTarget = null;
     const memory = createMemoryService(storage, {
       model: 'fixture',
       contextWindow: 128000,
-      generate: async () => ({
+      generate: async (_, { sessions: [message] }) => ({
         output: [
           {
-            type: 'add',
+            type: editTarget ? 'edit' : 'add',
             memory_type: 'user',
             title: 'RX42',
             description: text,
             content: text,
             confidence: 0.9,
             check_scope: 'RX42',
+            ...(kind && {
+              check_source: {
+                kind: kind === 'group' ? 'quoted_group' : 'quoted_resource',
+                quote: 'Only here',
+              },
+            }),
             global: false,
-            edit_target: null,
+            edit_target: editTarget,
             target: [],
             occur_date: null,
             valid_to: null,
-            update_time: createdAt.slice(0, 19).replace('T', ' '),
-            evidence: [{ sourceId, quote: text }],
+            update_time: message.sourceTime.slice(0, 19).replace('T', ' '),
+            evidence: [{ sourceId: message.sourceId, quote: text }],
           },
         ],
       }),
     });
     let batch;
+    let initial;
     const bundle = createRuntimeConversationService({
       storage,
       runtimes,
       runtimeProfileId: 'codex',
       pollIntervalMs: 10,
-      context: withEventContext(() => ({ getDelivery: async () => ({ batch }) }), {
-        async compile(ctx, input) {
-          const followup = await mainEventFollowup(memory.recentFollowupSources, ctx, input);
-          const pack = await compileConversationContext(ctx, input);
-          return transformConversationPrompt(
-            { transformPrompt: async (_, p) => ({ ...p, applied: [], memoryRecalls: [] }) },
-            ctx,
-            input,
-            { ...pack, eventChecks: followup?.eventChecks },
-            { followup },
-          );
+      context: withEventContext(
+        () => ({ getDelivery: async (_, id) => ({ batch: id === 'initial' ? initial : batch }) }),
+        {
+          async compile(ctx, input) {
+            const followup = await mainEventFollowup(memory.recentFollowupSources, ctx, input);
+            const pack = await compileConversationContext(ctx, input);
+            return transformConversationPrompt(
+              { transformPrompt: async (_, p) => ({ ...p, applied: [], memoryRecalls: [] }) },
+              ctx,
+              input,
+              { ...pack, eventChecks: followup?.eventChecks },
+              { followup },
+            );
+          },
         },
-      }),
+      ),
     });
     const { conversations } = bundle;
     const release = Promise.withResolvers();
@@ -1538,36 +1752,112 @@ for (const phase of ['review', 'desktop', 'unrelated', 'title']) {
     });
     t.after(async () => {
       release.resolve();
+      runtimes.approval.resolve();
       await outputs.close();
       await bundle.close();
       await storage.close();
     });
     const { conversationId } = await conversations.main(owner);
-    const batchInput = memoryInput([
-      userEvidence('rule', text, { conversationId, sourceTime: createdAt, receivedAt: createdAt }),
-    ]);
-    batchInput.environment.now = createdAt;
-    await memory.generate(owner, batchInput);
-    const [{ memoryId }] = await memory.bySource(owner, sourceId);
+    async function quote(id, time, locator = id) {
+      const request = memoryInput([
+        userEvidence(id, id === 'confirm' ? text + ' Confirmed.' : text, {
+          conversationId: kind ? 'original-main' : conversationId,
+          sourceTime: time,
+          receivedAt: time,
+          ...(kind && { followupOwner: owner.principalId, followupGroup: source(locator) }),
+        }),
+      ]);
+      request.environment.now = time;
+      await memory.generate(owner, request);
+    }
+    await quote('rule', createdAt);
+    const [original] = await memory.bySource(owner, 'message:rule');
+    const { memoryId } = original;
     batch = largeEventBatch({ type: 'main_session', id: conversationId });
+    if (kind) {
+      assert.ok(original.checkGroup && original.checkGroup === source('rule'));
+      batch.events[0].event.client = client('rule', 'Renamed');
+    }
     batch.events[0].event.body = 'RX42 paid conversion 8%, previously 9%.';
-    const trigger = { kind: 'event', sourceId: 'test', summary: 'Conversion update' };
+    const trigger = {
+      kind: 'event',
+      sourceId: steered ? 'initial' : 'test',
+      summary: 'Conversion update',
+    };
+    if (steered) {
+      initial = largeEventBatch({ type: 'main_session', id: conversationId });
+      initial.batch_id = 'initial';
+      initial.events[0].event.client = client('other');
+      initial.events[0].event.body = 'Other group report.';
+      await storage.transaction(
+        owner,
+        async (tx) => {
+          for (const snapshot of [initial, batch]) {
+            const id = snapshot.batch_id;
+            await tx.put('event_deliveries', {
+              id,
+              expectedRevision: null,
+              value: {
+                deliveryId: id,
+                target: { type: 'main_session', id: conversationId },
+                batch: snapshot,
+              },
+            });
+          }
+        },
+        { stream: 'events' },
+      );
+      await conversations.deliver(owner, {
+        conversationId,
+        clientMessageId: 'first',
+        text: trigger.summary,
+        sourceRef: 'event:initial',
+        wake: 'now',
+        trigger,
+      });
+      await eventually(
+        async () => (await conversations.eventDeliveryAdmission(owner, conversationId)).runId,
+      );
+    }
     await conversations.deliver(owner, {
       conversationId,
       clientMessageId: 'delivery',
       text: trigger.summary,
-      wake: 'now',
-      trigger,
+      wake: phase === 'rejected' ? 'next' : 'now',
+      sourceRef: 'event:test',
+      trigger: { ...trigger, sourceId: 'test' },
     });
+    if (steered) {
+      assert.ok(accepted?.includes(text));
+      assert.ok(!accepted.includes(memoryId) && !accepted.includes(original.checkGroup));
+      if (steered === 'late') {
+        const pending = await storage.transaction(owner, (tx) =>
+          readRunEventChecks(tx, owner, runtimes.calls[0].runId),
+        );
+        assert.equal(pending, undefined);
+      }
+      runtimes.approval.resolve();
+    }
     await eventually(
       async () =>
         runtimes.calls.length &&
         !(await conversations.activeTurns(owner, conversationId)).turns.length,
     );
     const { runId, context: sent } = runtimes.calls[0];
-    assert.ok(sent.instruction.includes(text));
+    assert.equal(runtimes.calls.length, 1);
+    assert.equal(sent.instruction.includes(text), !steered);
+    assert.equal(runtimes.sessions[0].context.eventChecks, undefined);
     assert.equal(sent.eventChecks, undefined);
     assert.ok(!sent.instruction.includes(memoryId));
+    if (kind) assert.ok(!sent.instruction.includes(original.checkGroup));
+    if (steered === 'late') {
+      const checks = await storage.transaction(owner, (tx) => readRunEventChecks(tx, owner, runId));
+      assert.deepEqual(
+        checks?.map((c) => c.memoryId) ?? [],
+        phase === 'rejected' ? [] : [memoryId],
+      );
+      if (phase === 'rejected') return;
+    }
     const input = {
       reason: 'update',
       evidenceRefs: [phase === 'unrelated' ? 'different' : 'rule'],
@@ -1576,16 +1866,90 @@ for (const phase of ['review', 'desktop', 'unrelated', 'title']) {
     const call = { origin: { conversationId, runId, trigger }, callId: 'notify' };
     const { requestId } = await outputs.request(owner, input, call);
     await eventually(() => reviewing);
-    if (phase === 'title') await memory.update(owner, memoryId, null, { title: 'RX42 renewals' });
-    else if (phase !== 'desktop') await memory.remove(owner, memoryId, null);
+    async function change() {
+      if (phase === 'title')
+        return memory.update(owner, memoryId, null, { title: 'RX42 renewals' });
+      if (!kind) {
+        if (steered && result.status === 'written') {
+          const history = await conversations.history(owner, conversationId, {
+            afterSeq: 0,
+            limit: 20,
+          });
+          const output = history.items.find((m) => m.sourceRef?.startsWith('speak:'));
+          assert.equal(output?.eventDeliveryId, 'test');
+        }
+        if (phase === 'claim') {
+          // The snapshot read follows the initial check but precedes the atomic claim.
+          const read = conversations.outputMessages.bind(conversations);
+          t.mock.method(
+            conversations,
+            'outputMessages',
+            async (...args) => {
+              await change();
+              return read(...args);
+            },
+            { times: 1 },
+          );
+        }
+        if (phase === 'desktop')
+          return memory.update(owner, memoryId, null, { content: 'Compare all RX42 accounts.' });
+        return memory.remove(owner, memoryId, null);
+      }
+      // Same document, project and exact words. Only the quoted source changes.
+      editTarget = memoryId.replaceAll(':', '-') + '.md';
+      if (edit === 'confirm') {
+        await quote('confirm', new Date(Date.now() - 1000).toISOString(), 'rule');
+        const confirmed = await memory.get(owner, memoryId);
+        assert.equal(confirmed.checkGroup, original.checkGroup);
+        assert.equal(confirmed.content, original.content);
+        assert.ok(confirmed.sources.some((s) => s.sourceId === 'message:confirm'));
+        return;
+      }
+      await quote('other', new Date(Date.now() - 2000).toISOString());
+      const moved = await memory.get(owner, memoryId);
+      assert.equal(moved.checkScope, original.checkScope);
+      assert.equal(moved.content, original.content);
+      assert.equal(moved.checkGroup, source('other'));
+      assert.notEqual(moved.checkGroup, original.checkGroup);
+      if (edit === 'return') {
+        await quote('back', new Date(Date.now() - 1000).toISOString(), 'rule');
+        const restored = await memory.get(owner, memoryId);
+        assert.equal(restored.checkGroup, original.checkGroup);
+        assert.equal(restored.content, original.content);
+      }
+    }
+    if (['review', 'title', 'unrelated'].includes(phase)) await change();
     release.resolve();
     await eventually(() => outputs.isIdle());
     const result = await outputs.get(owner, requestId);
-    assert.equal(result.status, phase === 'review' ? 'cancelled' : 'written');
-    if (phase === 'desktop')
-      await memory.update(owner, memoryId, null, { content: 'Compare all RX42 accounts.' });
+    assert.equal(result.status, phase === 'review' && edit !== 'confirm' ? 'cancelled' : 'written');
+    if (steered && result.status === 'written') {
+      const history = await conversations.history(owner, conversationId, {
+        afterSeq: 0,
+        limit: 20,
+      });
+      const output = history.items.find((m) => m.sourceRef?.startsWith('speak:'));
+      assert.equal(output?.eventDeliveryId, 'test');
+    }
+    if (phase === 'claim') {
+      // The snapshot read follows the initial check but precedes the atomic claim.
+      const read = conversations.outputMessages.bind(conversations);
+      t.mock.method(
+        conversations,
+        'outputMessages',
+        async (...args) => {
+          await change();
+          return read(...args);
+        },
+        { times: 1 },
+      );
+    }
+    if (phase === 'desktop') await change();
     const claim = await outputs.claim(owner, requestId, 'desktop_notification');
-    assert.equal(!!claim.deliveryId, phase === 'unrelated' || phase === 'title');
+    assert.equal(
+      !!claim.deliveryId,
+      phase === 'unchanged' || phase === 'unrelated' || phase === 'title' || edit === 'confirm',
+    );
     assert.equal((await outputs.request(owner, input, call)).requestId, requestId);
   });
 }

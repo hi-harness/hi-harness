@@ -101,6 +101,8 @@ export interface MemoryContextWindowEntry {
   hash: string;
   /** Host-only identity of the local passage that supplied this excerpt. Absent on older windows. */
   local?: { passageHash: string; revision: number };
+  /** Host receipt for the live native context that received this entry. Absent on older windows. */
+  memoryEpoch?: string;
   /** Conversation turn index when this memory was actually injected. */
   turn: number;
   /** ISO-8601 timestamp when this memory was actually injected, or empty when undated. */
@@ -170,6 +172,8 @@ export interface ContextPack {
   initialMemoryContext?: readonly string[];
   /** Persisted conversation-level sliding window of recently injected memories; never model input. */
   memoryContextWindow?: MemoryContextWindow;
+  /** A direct Main request omitted memory present in this live context. Host only. */
+  requiredMemoryEpoch?: string;
   /** Display summaries for memories injected into continuation input. */
   recalledMemories?: readonly import('./chat.js').RecalledMemorySummary[];
   /** Display summaries for memories injected into initial input when starting a fresh session. */
@@ -178,6 +182,8 @@ export interface ContextPack {
   backgroundBudgetStage?: BackgroundBudgetReminderStage;
   /** UTF-16 lengths of the memory prefix in the two hi harness instruction variants, for local inspection. */
   promptMemoryPrefix?: { initial: number; continuation: number };
+  /** Single actionable event delivered to a Goal. Consumed by the queue before dispatch. */
+  goalEventId?: string;
   /** Local proof of checks offered to this Main event run. Never sent to the runtime. */
   eventChecks?: readonly {
     deliveryId: string;

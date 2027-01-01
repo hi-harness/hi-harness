@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { WikiCheckFilter } from '@hi-harness/storage';
 import type { RequestContext, Page, PageQuery } from '@hi-harness/contracts';
 import { SourceConversationSchema } from '@hi-harness/contracts';
 
@@ -13,6 +14,10 @@ export const sourceSchema = z.strictObject({
   conversationId: z.string().optional(),
   goalId: z.string().optional(),
   sourceConversation: SourceConversationSchema.optional(),
+  /** Host-only key of a quoted source. Null means no single source was verified. */
+  followupGroup: z.string().nullish(),
+  /** Only the host can associate a verified Main citation with its principal. */
+  followupOwner: z.string().optional(),
   harness: z.string().optional(),
   workspace: z.string().optional(),
   sandbox: z.string().optional(),
@@ -95,10 +100,42 @@ export interface MemoryDocument extends MemoryCandidate {
   updateTime?: string;
   profileReason?: string;
   automaticPreference?: AutomaticPreference;
+  /** An opaque source key, "all_groups" for group updates only, or null if unresolved. */
+  checkGroup?: string | null;
+  /** The corrected check retains its verified source independently of the new message's quote. */
+  inheritedCheckBinding?: { group: string; sourceId: string };
+  /** Changes only when a saved check moves between sources, including back to an earlier one. */
+  checkBindingRevision?: number;
+  /** The user renamed a verified check without editing its criterion. */
+  userTitledCheck?: true;
   /** Literal subject of a reusable check in the user's own words. */
   checkScope?: string;
   changes?: { at: string; previousTitle: string; previousContent: string }[];
 }
+// Match a stable identifier even when the organizer kept surrounding
+// punctuation in the user's literal subject. Do not split compound IDs.
+export function projectCodes(text: string) {
+  return [
+    ...new Set(
+      (
+        text
+          .normalize('NFKC')
+          .toLowerCase()
+          .match(/[a-z0-9]+(?:[._:/-][a-z0-9]+)*/g) ?? []
+      ).filter((x) => x.length >= 4 && /[a-z]/.test(x) && /\d/.test(x)),
+    ),
+  ];
+}
+
+/** Manual lookup has no event constraint. Automatic reuse needs a verified
+ * group for both a particular room and an explicit all-groups condition. */
+export function matchesCheckGroup(restriction: string | null | undefined, group: string | null) {
+  return (
+    restriction === undefined ||
+    (!!group && ((restriction === 'all_groups' && !group.includes(':')) || restriction === group))
+  );
+}
+
 export function isMemoryRecallEligible(record: MemoryDocument): boolean {
   return record.origin === 'user' || record.evidence.length > 0;
 }
@@ -253,6 +290,7 @@ export interface MemoryService {
   recentFollowupSources(
     context: RequestContext,
     conversationId: string,
+    filter?: WikiCheckFilter,
   ): Promise<
     readonly {
       sourceId: string;
@@ -260,6 +298,10 @@ export interface MemoryService {
       createdAt: string;
       memoryId?: string;
       checkScope?: string;
+      followupGroup?: string;
+      checkBindingRevision?: number;
+      /** The host verified an exact source and its owner at extraction. */
+      sourceMains?: readonly string[];
     }[]
   >;
   scopedPreferences(

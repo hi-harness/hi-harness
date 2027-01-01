@@ -259,6 +259,65 @@ export type OutputIndexQuery =
   | { kind: 'textByRun'; runIds: readonly string[] }
   | { kind: 'resume'; after: string };
 
+/** Match normalized project names and codes both when selecting Wiki keys
+ * for a batch and when assigning a check to one event. */
+export function matchesWikiCheckSubject(
+  scope: string,
+  normalized: string,
+  terms: ReadonlySet<string>,
+) {
+  const word = /^[a-z0-9]+$/.test(scope);
+  if (word && !terms.has(scope)) return false;
+  const code = /^\w+(?:[.:/-]\w+)*$/.test(scope) && /[a-z]/.test(scope) && /[0-9]/.test(scope);
+  if (!word && !code) return normalized.includes(scope);
+  // Tokenization also returns components of RX42_trial. Check the original
+  // text, allowing report:DX99-2:12% but keeping RX42-WEST intact.
+  for (let at = normalized.indexOf(scope); at >= 0; at = normalized.indexOf(scope, at + 1)) {
+    const end = at + scope.length;
+    if (/\w/.test(normalized.charAt(at - 1)) || /\w/.test(normalized.charAt(end))) continue;
+    if (
+      code &&
+      (/\w-$/.test(normalized.slice(Math.max(0, at - 2), at)) ||
+        /^-\w/.test(normalized.slice(end, end + 2)))
+    )
+      continue;
+    return true;
+  }
+  return false;
+}
+
+/** Short-lived event input. The predicate tests the subject against the
+ * body of a matching source before a row uses the disjoint source budget. */
+export interface WikiCheckFilter {
+  terms?: readonly string[];
+  body?: string;
+  /** Complete ASCII terms per room. Resource identities and compound names use the fallback. */
+  roomTerms?: ReadonlyMap<string, ReadonlySet<string>>;
+  matchesSource?(key: string, subject: string): boolean;
+}
+
+export interface WikiPageQuery {
+  type?: string;
+  offset: number;
+  limit: number;
+  superseded: string[];
+  includeCounts?: boolean;
+  /** Main check lookup only. Never used to browse or count Wiki documents. */
+  checks?: WikiCheckFilter & {
+    conversationId: string;
+    linkedIds: readonly string[];
+    /** Extra slots reserved for source-bound checks in the same event window. */
+    sourceLimit?: number;
+    now?: string;
+  };
+}
+export interface WikiPage {
+  ids: string[];
+  counts: { type: string; count: number }[];
+  /** Check documents behind the current direct-input cache, independent of the page. */
+  linkedChecks?: string[];
+}
+
 export interface StorageTransaction {
   /** Ownership-only keys for channel cleanup. Interceptors still govern each delete. */
   channelGroupIds(
@@ -297,16 +356,7 @@ export interface StorageTransaction {
   /** Batch read in input order, omitting missing IDs. */
   getMany<T>(collection: string, ids: readonly string[]): Promise<StoredRecord<T>[]>;
   /** Omitted when a read interceptor can change the visible memory type or eligibility. */
-  wikiPage?(query: {
-    type?: string;
-    offset: number;
-    limit: number;
-    superseded: string[];
-    includeCounts?: boolean;
-  }): Promise<{
-    ids: string[];
-    counts: { type: string; count: number }[];
-  }>;
+  wikiPage?(query: WikiPageQuery): Promise<WikiPage>;
   searchEvents(query: EventSearchQuery): Promise<Page<StoredRecord<EventRecord>>>;
   listScheduleTiming(query: StoredScheduleQuery): Promise<Page<ScheduleTiming>>;
   listSchedules<T>(query: StoredScheduleQuery): Promise<Page<StoredRecord<T>>>;

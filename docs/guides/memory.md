@@ -30,15 +30,29 @@ Open **Memory → Memory library** to see the result. Forgetting a saved entry r
 
 With local Memory and event processing enabled, a new message from a connected source can help Main answer an earlier question or suggest a next step for a meeting decision. For example, if your interview plan was waiting for an interpreter, a confirmed time slot can make a shorter pilot possible. You do not need a new Goal.
 
-If you change or delete a saved check while a private update is waiting, Main skips the update when it can link it to that outdated check. If the update is already in the chat, it stays there, but a pending desktop notification can still be stopped.
+If you change or delete a saved check while a private update is waiting, Main skips the update when it can link it to that outdated check. Moving the same check to another source counts as a change even if you keep the wording. Renaming the group or the saved check keeps the binding. Switching back to an earlier source does not resend its old reminders. If the update is already in the chat, it stays there, but a pending desktop notification can still be stopped.
 
 You can also tell Main how you check a recurring report. For example, “For Harbor bids, always include required first-year fees.” If a new Harbor quote reverses which supplier costs less, Main can privately show the comparison. A routine result or a quote with missing figures should stay quiet.
 
-Main checks a limited set of direct questions, saved checks and confirmed event notes from the last two weeks. Matching context may go to the configured model for routing and a private reply. A shared topic alone is insufficient. The usual notification review still applies. This feature does not poll for news, book a slot, create a document or post to a group.
+Suppose you later ask Main to include installation costs as well. When another Harbor quote arrives, Main can use the revised check even if you have worked on other projects since then. It matches project names or codes before looking up saved checks.
+
+Main checks a limited set of direct questions, saved checks and confirmed event notes from the last two weeks. A saved check tied to a verified source can also be found after that window, even in a new Main conversation. Matching context may go to the configured model for routing and a private reply. A shared topic alone is insufficient. The usual notification review still applies. This feature does not poll for news, book a slot, create a document or post to a group.
+
+To limit a check to one group, quote a Main Chat update from that group and say which check belongs there. For example, “Only in this group, include installation in Harbor bid comparisons.” Main can reuse the group behind that update without asking you to select it again. A group rename keeps the link. Another group with the same name does not match. If you correct the check using a shorter project name, Main keeps the group restriction when the project code is unambiguous. A reminder that combines several updates can establish a group only when the delivered content points to one source.
+
+If you correct a check for the same project while quoting another group, the original group still applies unless you change the restriction. To apply a check to all groups, ask in Main chat. Only your own verified instructions can enable that option. A Goal report can include an event ID for lookup, but that ID alone cannot activate a group check.
+
+You can also follow up on an event from Activity. For example, “Only on this document, flag changes to the Harbor delivery date.” A channel can identify a document, an email or a thread. If it only identifies one email, a later email with the same subject is not a match.
+
+When you select an event with a saved decision, Main receives its original text and event ID alongside the earlier decision requests. Even if two groups have the same name and post identical messages, the selection identifies one event.
+
+Quoting alone does not limit a check. If a source restriction is recognized but the source cannot be verified, the saved check stays out of automatic follow-ups. An inactive Goal in the original or current Main conversation also stops a matching source check when it can be identified by its title or a distinct project code. Older checks without a saved source keep their previous behavior. You can still look up your own notes directly.
 
 ## See which memories were recalled
 
-When Main chat adds memories to a reply's context, **Memories in context** appears below the reply with the entry count. Expand it to see titles and excerpts. **Local memory** comes from the connected Runtime's memory store. **Remote memory** comes from a connected memory backend. Memories already injected in the same conversation are deduplicated within a sliding window (recent 6 turns and 30 minutes) across restarts and session changes, and become eligible again once the window expires, the memory content changes, or the conversation context compacts.
+When Main chat adds memories to a reply's context, **Memories in context** appears below the reply with the entry count. Expand it to see titles and excerpts. **Local memory** comes from the connected Runtime's memory store. **Remote memory** comes from a connected memory backend.
+
+When you ask a question in Main chat or the app resumes an interrupted reply, the Runtime skips a matching memory if the current model session received it within the last 6 turns and 30 minutes. If the Runtime starts a new model session or the context is compacted, it checks which memories are still relevant and can include them again. Automatic events and background tasks keep their conversation-wide deduplication window across restarts.
 
 If you change a local memory from “paid accounts” to “all accounts” and then back to “paid accounts”, the earlier wording can appear again as soon as the correction is relevant. Saving the same wording again does not reset the window.
 

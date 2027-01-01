@@ -122,9 +122,9 @@ export const promptManifest = [
   },
   {
     id: 'memory.organize',
-    version: '1.24.0',
+    version: '1.26.0',
     status: 'draft',
-    templatePath: 'templates/memory/organize.v1.24.md',
+    templatePath: 'templates/memory/organize.v1.26.md',
     variables: [],
   },
   {
@@ -744,6 +744,13 @@ export const promptManifest = [
     status: 'draft',
     templatePath: 'templates/conversation/event-followups.v1.1.md',
     variables: ['checks', 'evidence'],
+  },
+  {
+    id: 'conversation.event-reference',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/event-reference.v1.md',
+    variables: ['original', 'requests'],
   },
   {
     id: 'conversation.events',

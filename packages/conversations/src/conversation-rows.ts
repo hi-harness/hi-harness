@@ -1,5 +1,6 @@
 import type {
   BackgroundRunPolicy,
+  ContextPack,
   ConversationBinding,
   ConversationChange,
   ConversationView,
@@ -27,6 +28,8 @@ export type Steering = {
   runId?: string;
   phase?: SteerDeliveryPhase;
   attemptId?: string;
+  /** Retained only while this run, message and attempt await a definitive receipt. */
+  pendingEventChecks?: ContextPack['eventChecks'];
 };
 export type Delivery = {
   fingerprint: string;
@@ -56,6 +59,8 @@ export interface Work {
   /** Permission confirmed by Main for this worker turn only. */
   dispatchPermission?: import('@hi-harness/contracts').RuntimePermission | null;
   phase: 'queued' | 'dispatching' | 'submitted' | 'blocked' | 'settled';
+  /** Sole event in the compiled Goal input, before any mid-run additions. */
+  goalEventId?: string;
   /** Frozen request lives in `conversation-work-requests` until the turn settles. */
   requestRef?: WorkRequestRef;
   /** Bound re-preparation when a background input changes repeatedly before admission. */

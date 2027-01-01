@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planOperation, wikiFileName } from '../dist/generation-operations.js';
+import { parseOperations, planOperation, wikiFileName } from '../dist/generation-operations.js';
 
 function makeDoc(memoryId, content, sourceTime = '2026-12-01T10:00:00.000Z', confidence = 0.9) {
   return {
@@ -402,4 +402,173 @@ test('an edit can withdraw global eligibility from an existing observation', () 
   const old = { ...makeDoc('obs', 'Project ownership'), global: true };
   const [updated] = planPreference([first], { old, promoted: true, global: null }).changes;
   assert.equal(updated.global, undefined);
+});
+
+function planCheck(
+  sources,
+  condition,
+  { old, replace, siblings = [], confidence = 0.9, global = false, cited, forgotten } = {},
+) {
+  const { text, sourceTime } = sources[0];
+  const evidence = sources.map(({ sourceId, text }) => ({ sourceId, quote: text }));
+  const edit = old && !replace;
+  const op = {
+    type: edit ? 'edit' : 'add',
+    memory_type: 'user',
+    title: 'RX42 pricing',
+    description: text,
+    content: text,
+    confidence,
+    check_scope: 'RX42',
+    check_source: condition,
+    global,
+    edit_target: edit ? 'M1' : null,
+    target: replace
+      ? [old, ...siblings].map((doc) => ({
+          memory_path: wikiFileName(doc.memoryId),
+          type: 'conflict',
+          global: false,
+        }))
+      : [],
+    occur_date: null,
+    valid_to: null,
+    update_time: '2026-12-10 10:00:00',
+    evidence: cited ?? evidence,
+  };
+  const { byKey, memories, docs } = parseOperations([op], {
+    sessions: sources,
+    events: [],
+    environment: { now: sourceTime, timezone: 'UTC' },
+    existingContext: { memories: old ? [old, ...siblings] : [], superseded: {}, promotedIds: [] },
+  });
+  const [candidate] = memories;
+  return planOperation(
+    byKey.get(candidate.key),
+    { ...candidate, evidence },
+    sources,
+    docs,
+    'batch',
+    old ? 'replacement' : 'initial',
+    sourceTime,
+    new Set(forgotten ? [old.memoryId] : []),
+    new Set(),
+  );
+}
+
+const thisGroup = { kind: 'quoted_group', quote: 'only in this group' };
+const allGroups = { kind: 'all_groups', quote: 'all groups' };
+const check = {
+  ...makeSource('Count RX42 fees only in this group.', '2026-12-01T10:00:00.000Z', 'message:1'),
+  followupGroup: 'room-a',
+};
+
+test('a quoted update identifies a group only when the user explicitly limits the check', () => {
+  const ordinary = { ...check, text: 'Count RX42 fees.' };
+  assert.equal(planCheck([ordinary], null).addition.checkGroup, undefined);
+  for (const kind of ['quoted_group', 'quoted_resource', 'all_groups']) {
+    assert.equal(planCheck([ordinary], { kind, quote: 'RX42' }).addition.checkGroup, null);
+  }
+  // A legacy organizer cannot say whether the author intended a restriction.
+  assert.equal(planCheck([check], undefined).addition.checkGroup, null);
+  const bound = planCheck([check], thisGroup, { global: true }).addition;
+  assert.equal(bound.checkGroup, 'room-a');
+  assert.equal(bound.global, false);
+  for (const override of [
+    { followupGroup: null },
+    { sourceId: 'event:1' },
+    { goalId: 'private' },
+    { role: 'assistant' },
+    { preferenceEligible: false },
+    { origin: 'event' },
+  ]) {
+    assert.equal(planCheck([{ ...check, ...override }], thisGroup).addition.checkGroup, null);
+  }
+});
+
+test('a newer identical instruction can move a check without adding corroboration', () => {
+  const old = planCheck([check], thisGroup).addition;
+  const next = { ...makeSource(check.text, undefined, 'message:2'), followupGroup: 'room-b' };
+  const [moved] = planCheck([next], thisGroup, { old }).changes;
+  assert.equal(moved.memoryId, old.memoryId);
+  assert.equal(moved.checkGroup, 'room-b');
+  assert.equal(moved.confidence, old.confidence);
+  assert.equal(moved.evidence.at(-1).sourceId, next.sourceId);
+  assert.deepEqual(planCheck([check], thisGroup, { old: moved }).changes, []);
+  const stale = { ...check, sourceId: 'message:3' };
+  assert.deepEqual(planCheck([stale], thisGroup, { old: moved }).changes, []);
+  const withdrawn = planCheck([next], thisGroup, { old, forgotten: true });
+  assert.deepEqual(withdrawn.changes, []);
+  assert.equal(withdrawn.addition, undefined);
+});
+
+test('edits and replacements preserve the restriction until the user changes it', () => {
+  const old = planCheck([check], thisGroup).addition;
+  const correction = makeSource('Count RX42 shipping too.', undefined, 'message:2');
+  const [edited] = planCheck([correction], null, { old, global: true }).changes;
+  assert.equal(edited.checkGroup, 'room-a');
+  assert.equal(edited.global, false);
+  const replaced = planCheck([correction], null, { old, replace: true });
+  assert.equal(replaced.removals[0].memoryId, old.memoryId);
+  assert.equal(replaced.addition.checkGroup, 'room-a');
+  const broaden = makeSource('Count RX42 fees in all groups.', undefined, 'message:3');
+  assert.equal(planCheck([broaden], allGroups).addition.checkGroup, null);
+  assert.equal(planCheck([broaden], allGroups, { old }).changes[0].checkGroup, null);
+  const direct = { ...broaden, followupOwner: 'alice' };
+  const owned = planCheck([{ ...check, followupOwner: 'alice' }], thisGroup).addition;
+  assert.equal(planCheck([direct], allGroups, { old: owned }).changes[0].checkGroup, 'all_groups');
+  const event = { ...broaden, role: 'event', origin: 'event' };
+  assert.deepEqual(planCheck([event], allGroups, { old }).changes, []);
+});
+
+test('a recovered quote or an earlier question cannot broaden a check', () => {
+  const old = planCheck([check], thisGroup).addition;
+  const question = makeSource('RX42 in all groups?', '2026-12-05T10:00:00.000Z', 'message:2');
+  const reply = makeSource('No, keep RX42 here.', undefined, 'message:3');
+  const earlier = planCheck([reply, question], allGroups, { old });
+  assert.equal(earlier.changes[0].checkGroup, null);
+  // Evidence recovery matched the text in a different message from the one originally cited.
+  const cited = [{ sourceId: reply.sourceId, quote: question.text }];
+  const recovered = planCheck([question], allGroups, { old, cited });
+  assert.equal(recovered.changes[0].checkGroup, null);
+});
+
+test('corrections inherit only applicable restrictions, even when a conflicted rule survives', () => {
+  const old = planCheck([check], thisGroup).addition;
+  const correction = makeSource('Count RX42 shipping instead.', undefined, 'message:2');
+  const other = { ...old, memoryId: 'other', checkGroup: 'room-b', checkScope: 'LY97' };
+  for (const confidence of [0.6, 0.9]) {
+    const replace = (target, siblings = []) =>
+      planCheck([correction], null, { old: target, siblings, replace: true, confidence });
+    assert.equal(replace(other).addition.checkGroup, undefined);
+    assert.equal(
+      replace({ ...old, checkScope: '「Marina」ＲＸ４２' }).addition.checkGroup,
+      'room-a',
+    );
+    assert.equal(replace({ ...old, checkScope: 'RX42 / LY97' }).addition.checkGroup, null);
+    assert.equal(replace({ ...old, checkScope: 'RX42-US' }).addition.checkGroup, undefined);
+    assert.equal(replace(old, [other]).addition.checkGroup, 'room-a');
+    assert.equal(replace(old, [{ ...other, checkScope: 'ｒｘ４２' }]).addition.checkGroup, null);
+    assert.equal(replace({ ...old, checkGroup: null }).addition.checkGroup, null);
+    // An intervening edit can clear the project tag while retaining its group.
+    assert.equal(replace({ ...old, checkScope: undefined }).addition.checkGroup, 'room-a');
+  }
+});
+
+test('a conflict cannot borrow a verified source from another principal or invent an owner', () => {
+  const old = planCheck([{ ...check, followupOwner: 'alice' }], thisGroup).addition;
+  const correction = makeSource('Count RX42 shipping instead.', undefined, 'message:2');
+  const replace = (followupOwner) =>
+    planCheck([{ ...correction, followupOwner }], null, { old, replace: true }).addition;
+  for (const owner of ['bob', undefined]) {
+    const denied = replace(owner);
+    assert.equal(denied.checkGroup, null);
+    assert.equal(denied.sources[0].followupGroup, undefined);
+  }
+  const corrected = replace('alice');
+  assert.deepEqual(corrected.sources, [{ ...correction, followupOwner: 'alice' }]);
+  assert.deepEqual(corrected.inheritedCheckBinding, {
+    group: 'room-a',
+    sourceId: correction.sourceId,
+  });
+  assert.deepEqual(corrected.evidence, [{ sourceId: correction.sourceId, quote: correction.text }]);
 });

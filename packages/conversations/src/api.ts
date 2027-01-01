@@ -29,6 +29,10 @@ export interface ExternalMessageInput {
   /** Host-only. Deliver a managed run's final answer through unified output. */
   replyFallback?: true;
   transcriptOnly?: true;
+  /** Resolve the source once, in the transaction creating the output. */
+  resolveEventDelivery?: (
+    tx: import('@hi-harness/storage').StorageTransaction,
+  ) => Promise<string | undefined>;
   /** Evidence cited by a Main Chat output. Results named here are marked as reported. */
   evidenceRefs?: readonly string[];
 }
@@ -65,6 +69,8 @@ export interface DeliverMessageInput {
    * with the message, and clientMessageId must be `sidechatResultRef(turnId)`.
    */
   sidechatResult?: { conversationId: string; turnId: string };
+  /** Trusted goals_notify source delivery. Resolve its event only when first appending the report. */
+  goalEventDeliveryId?: string;
   /** Trusted Event receiver's admission token, revalidated atomically before enqueuing. */
   eventAdmission?: { runId: string | null };
   /** 仅控制聊天展示：省略显示 text，非空替换文案，空串隐藏无引用消息；模型仍使用 text。 */

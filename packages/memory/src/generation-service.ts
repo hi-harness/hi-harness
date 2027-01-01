@@ -49,6 +49,7 @@ import {
   type EvaluatedPreference,
 } from './preference-policy.js';
 import {
+  allGroupsOwner,
   conflictDeletionThreshold,
   globalPromotionMinConfidence,
   meetsGlobalPromotionThreshold,
@@ -57,7 +58,12 @@ import {
   independentSources,
   untrustedMaxConfidence,
 } from './confidence.js';
-import { parseOperations, planOperation, wikiFileName } from './generation-operations.js';
+import {
+  parseOperations,
+  planOperation,
+  verifiedCheckOwner,
+  wikiFileName,
+} from './generation-operations.js';
 import { forgetSubject, planForgetting } from './generation-forget.js';
 import { groundQuote } from './generation-evidence.js';
 import type { MemoryGenerationProjection } from './generation-projection.js';
@@ -188,8 +194,15 @@ function recentUserSources(sources: readonly MemorySource[]): MemorySource[] {
 }
 
 // Ignore metadata-only edits and a repeated confirmation of the same criterion.
-export function eventCheckVersion(scope: string | undefined, text: string) {
-  return fingerprint([scope, text]);
+export function eventCheckVersion(
+  scope: string | undefined,
+  text: string,
+  group?: MemoryDocument['checkGroup'],
+  checkBindingRevision?: number,
+) {
+  // Keep existing fingerprints until the binding actually changes.
+  const criterion = group === undefined ? [scope, text] : [scope, text, group];
+  return fingerprint(checkBindingRevision ? [...criterion, checkBindingRevision] : criterion);
 }
 
 function retiredCheck(state: MemoryState | undefined, id: string) {
@@ -233,7 +246,8 @@ export async function changedEventCheck(
     !!doc &&
     (doc.type !== 'user' ||
       !currentFollowup(doc, now) ||
-      eventCheckVersion(doc.checkScope, doc.content) !== version)
+      eventCheckVersion(doc.checkScope, doc.content, doc.checkGroup, doc.checkBindingRevision) !==
+        version)
   );
 }
 
@@ -1239,19 +1253,22 @@ export function createMemoryService(
         await flushWiki(context);
       }
     },
-    async recentFollowupSources(context, conversationId) {
+    async recentFollowupSources(context, conversationId, filter) {
       return storage.transaction(context, async (tx) => {
         const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value ?? emptyState();
-        const direct = (source: MemorySource) =>
-          source.conversationId === conversationId &&
+        const trusted = (source: MemorySource) =>
+          (!source.followupOwner || source.followupOwner === context.principalId) &&
           !source.goalId &&
           source.role === 'user' &&
           source.origin === 'session' &&
           source.preferenceEligible === true &&
           !state.retiredPreferenceSources?.includes(source.sourceId) &&
           !state.retiredPreferenceEvidence?.includes(fingerprint([source.sourceId, source.text]));
+        const direct = (source: MemorySource) =>
+          source.conversationId === conversationId && trusted(source);
         const messages = (state.attentionSources ?? [])
-          .filter(direct)
+          // The reply to an update must not bypass a check's group as a plain question.
+          .filter((source) => direct(source) && source.followupGroup === undefined)
           .map(({ sourceId, text, sourceTime }) => ({ sourceId, text, createdAt: sourceTime }));
 
         // A missing index must never turn an event into a full document scan.
@@ -1263,23 +1280,72 @@ export function createMemoryService(
           superseded: Object.keys(state.superseded),
         };
         const observationsPage = await tx.wikiPage({ ...query, type: 'observation' });
-        const userPage = await tx.wikiPage({ ...query, type: 'user' });
+        // A displaced check must never reappear as an ordinary question. Resolve
+        // only the source IDs in the capped direct-input cache, even on old stores.
+        const links = messages.length
+          ? await tx.getMany<SourceIndexEntry>(
+              'memory-sources',
+              messages.map((m) => m.sourceId),
+            )
+          : [];
+        const now = Date.now();
+        const userPage = await tx.wikiPage({
+          ...query,
+          type: 'user',
+          superseded: [
+            ...query.superseded,
+            ...Object.keys(state.removed),
+            ...state.conflicts.flatMap((c) => c.memoryIds),
+          ],
+          checks: {
+            conversationId,
+            ...filter,
+            sourceLimit: 32,
+            now: new Date(now).toISOString(),
+            linkedIds: [...new Set(links.flatMap((link) => link.value.memoryIds))],
+          },
+        });
         const documents = await tx.getMany<MemoryDocument>('memory-documents', [
           ...observationsPage.ids,
           ...userPage.ids,
         ]);
-        const now = Date.now();
-        const covered = new Set<string>();
+        const linked = new Set(userPage.linkedChecks);
+        const covered = new Set(
+          links
+            .filter((link) => link.value.memoryIds.some((id) => linked.has(id)))
+            .map((link) => link.id),
+        );
         const checks = [];
         const candidates = [];
         for (const { value: memory } of documents) {
-          const source = followupSource(memory, state, now, direct);
+          // A current user check can outlive Main only when the host verified
+          // this source and the author. Do not import other questions or Goals.
+          const exact =
+            memory.checkGroup &&
+            filter?.roomTerms?.has(memory.checkGroup) &&
+            verifiedCheckOwner(memory) === context.principalId;
+          const source = followupSource(
+            memory,
+            state,
+            now,
+            (s) => direct(s) || (!!exact && s.followupOwner === context.principalId && trusted(s)),
+          );
           if (memory.type === 'user') {
             // Use a check once, with its current wording. Earlier quotes remain in the Wiki.
             if (!memory.checkScope) continue;
             for (const ref of memory.evidence) covered.add(ref.sourceId);
-            if (source)
+            const group = memory.checkGroup;
+            if (group === 'all_groups' && allGroupsOwner(memory.sources) !== context.principalId)
+              continue;
+            if (source && group !== null)
               checks.push({
+                ...(group ? { followupGroup: group } : {}),
+                ...(memory.checkBindingRevision && {
+                  checkBindingRevision: memory.checkBindingRevision,
+                }),
+                ...(exact && {
+                  sourceMains: [...new Set(memory.sources.flatMap((s) => s.conversationId ?? []))],
+                }),
                 checkScope: memory.checkScope,
                 sourceId: source.sourceId,
                 text: memory.content,
@@ -2364,6 +2430,15 @@ export function createMemoryService(
             }
             if (!addition && !changes.length && !removals.length) skipped++;
             for (const doc of [...changes, ...(addition ? [addition] : [])]) {
+              const previous = all.get(doc.memoryId);
+              if (previous?.userTitledCheck) doc.title = previous.title;
+              // Moving back to a previous source must not revive its pending alerts.
+              // Count only binding changes, not title edits or repeated confirmations.
+              if (previous && previous.checkGroup !== doc.checkGroup)
+                doc.checkBindingRevision = (previous.checkBindingRevision ?? 0) + 1;
+              // An edited or displaced group check must not return as an unscoped question.
+              if (doc.checkGroup !== undefined)
+                for (const ref of doc.evidence) excluded.add(ref.sourceId);
               all.set(doc.memoryId, doc);
               const wasGlobal = next.promotedIds.includes(doc.memoryId);
               if (doc === addition) additions.push(doc);
@@ -2976,13 +3051,12 @@ export function createMemoryService(
           updatedAt: new Date().toISOString(),
           origin: 'user',
         };
-        if (
-          next.title === record.value.title &&
+        const sameRule =
           next.content === record.value.content &&
           next.certainty === record.value.certainty &&
           next.applicability === record.value.applicability &&
-          next.uncertainty === record.value.uncertainty
-        ) {
+          next.uncertainty === record.value.uncertainty;
+        if (next.title === record.value.title && sameRule) {
           await enqueueWiki(tx, memoryId, record.revision);
           return { value: record.value, revision: record.revision, changed: false };
         }
@@ -2997,7 +3071,19 @@ export function createMemoryService(
         if (patch.content !== undefined && patch.content !== record.value.content)
           delete next.description;
         delete next.importance;
-        if (!next.global || patch.content !== undefined || patch.certainty !== undefined) {
+        // Renaming a verified check changes its label, not the provenance or
+        // confidence of the instruction. A substantive edit stays user-owned.
+        if (
+          sameRule &&
+          record.value.origin === 'memory-compress' &&
+          next.type === 'user' &&
+          next.checkScope &&
+          verifiedCheckOwner(next) === context.principalId
+        ) {
+          next.origin = record.value.origin;
+          next.userTitledCheck = true;
+        } else if (!next.global || patch.content !== undefined || patch.certainty !== undefined) {
+          delete next.userTitledCheck;
           delete next.confidence;
           delete next.initialConfidence;
         }

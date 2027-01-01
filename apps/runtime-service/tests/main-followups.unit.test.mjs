@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { eventGroup } from '../dist/bootstrap/events/followup-group.js';
 import { mainEventFollowup, relatedMainInputs } from '../dist/bootstrap/events/main-followups.js';
 import { transformConversationPrompt } from '../dist/bootstrap/conversations/conversation-prompts.js';
 
@@ -220,6 +221,62 @@ test('a project check and its unscoped copy leave room for a second event', asyn
   }
 });
 
+test('equivalent checks use the most specific source per event and leave space for another project', async () => {
+  const update = (id) =>
+    event('RX42 renewal conversion fell', id, {
+      client: {
+        app: 'chat',
+        os: 'service',
+        detail: {
+          connection_id: 'work',
+          plugin_id: 'im',
+          source_conversation_id: id,
+          source_conversation: { app: 'chat', kind: 'group', id },
+        },
+      },
+    });
+  const a = update('a');
+  const b = update('b');
+  const status = event('LY97 approved', 'other');
+  const check = (id, followupGroup) => ({
+    ...past('Compare renewal conversion for paying accounts.'),
+    sourceId: 'message:' + id,
+    checkScope: 'RX42',
+    followupGroup,
+  });
+  const rule = check('a', eventGroup(a.event));
+  const anyGroup = check('groups', 'all_groups');
+  const common = check('common');
+  const other = { ...past('LY97 status'), sourceId: 'message:ly', checkScope: 'LY97' };
+  const choices = async (inputs, events) =>
+    (await relatedMainInputs(async () => inputs, context, 'main', events))
+      .map(({ request_id, messageId }) => [request_id, messageId])
+      .sort();
+  for (const inputs of [
+    [common, anyGroup, rule, other],
+    [other, rule, anyGroup, common],
+  ]) {
+    for (const batch of [
+      [a, status],
+      [status, a],
+    ]) {
+      assert.deepEqual(await choices(inputs, batch), [
+        ['a', 'a'],
+        ['other', 'ly'],
+      ]);
+    }
+    // A general check remains usable by another event, including a separate group.
+    assert.deepEqual(await choices(inputs, [a, b]), [
+      ['a', 'a'],
+      ['b', 'groups'],
+    ]);
+    assert.deepEqual(await choices([...inputs, check('b', eventGroup(b.event))], [b, a]), [
+      ['a', 'a'],
+      ['b', 'b'],
+    ]);
+  }
+});
+
 test('the unscoped copy can still match a different event', async () => {
   const text = 'Compare renewal conversion for paid accounts.';
   const read = async () => [
@@ -241,4 +298,107 @@ test('the unscoped copy can still match a different event', async () => {
       ],
     );
   }
+});
+
+test('a verified room check can use the complete ID inside a quoted project title', async () => {
+  const app = 'chat';
+  const detail = {
+    plugin_id: 'chat',
+    connection_id: 'work',
+    source_conversation_id: 'east',
+    source_conversation: { app, id: 'east', kind: 'group' },
+  };
+  const item = (body) => event(body, 'r', { client: { app, os: 'web', detail } });
+  const scope = '「Marina」RX42';
+  const saved = {
+    ...past('Only in this room, verify the full invoice for Marina RX42.', 90),
+    memoryId: 'stored',
+    checkScope: scope,
+    sourceMains: ['archived'],
+    followupGroup: eventGroup(item('').event),
+  };
+  const read = async () => [saved];
+  const match = (body) => relatedMainInputs(read, context, 'main', [item(body)]);
+  for (const body of ['Marina RX42 renewal', '“Marina” RX42 renewal', 'RX42 renewal']) {
+    const hits = await match(body);
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].matchedUserSource, 'group');
+    assert(!JSON.stringify(hits).includes(saved.followupGroup));
+  }
+  for (const body of ['Marina RX420 renewal', 'TRX42', 'RX42-WEST', 'Marina', '「Marina」RX42A']) {
+    assert.deepEqual(await match(body), []);
+  }
+  const stopped = async () => [
+    {
+      ownerPrincipalId: context.principalId,
+      homeConversationId: 'archived',
+      state: 'paused',
+      title: 'Marina RX42',
+    },
+  ];
+  assert.deepEqual(
+    await relatedMainInputs(read, context, 'main', [item('RX42 renewal')], stopped),
+    [],
+  );
+});
+
+test('large mixed batches bound each lookup and rank evidence across windows', async () => {
+  const history = [
+    { ...past('Compare RX42 conversion.'), checkScope: 'RX42', sourceId: 'message:first' },
+    { ...past('星湾项目比价要算首年服务费。'), checkScope: '星湾项目', sourceId: 'message:last' },
+  ];
+  const events = Array.from({ length: 256 }, (_, i) =>
+    event(
+      (i === 0 ? 'RX42 ' : i === 255 ? '星湾项目比价首年服务费 ' : '') + 'x'.repeat(4050),
+      String(i),
+    ),
+  );
+  const seen = [];
+  const read = async (_ctx, _id, lookup) => {
+    assert.ok(lookup.body.length <= 32768 + 64);
+    seen.push(lookup.body.length);
+    return history.filter((item) => lookup.body.includes(item.checkScope.toLowerCase()));
+  };
+  const result = await relatedMainInputs(read, context, 'main', events);
+  assert.ok(seen.length > 1);
+  assert.deepEqual(result.map((item) => [item.request_id, item.messageId]).sort(), [
+    ['0', 'first'],
+    ['255', 'last'],
+  ]);
+});
+
+test('a compound project code cannot be a prefix of a longer identifier', async () => {
+  const read = async () => [
+    {
+      ...past('Compare renewal conversion for paid accounts.'),
+      memoryId: 'm',
+      checkScope: 'DX99-2',
+    },
+  ];
+  const report = (body) => event(body + ' renewal conversion for paid accounts');
+  for (const value of ['DX99-20', 'DX99-2B', 'DX99-2_trial', 'noteDX99-2'])
+    assert.deepEqual(await relatedMainInputs(read, context, 'main', [report(value)]), []);
+  for (const value of ['DX99-2', 'DX99-2:12%', '关于ＤＸ９９－２的通知', 'DX99-20 and DX99-2'])
+    assert.equal((await relatedMainInputs(read, context, 'main', [report(value)])).length, 1);
+});
+
+test('dense separator chains keep lookup keys linear and multi-part codes keep word boundaries', async () => {
+  const scope = 'RX42-WEB-9';
+  const text = 'Compare paid subscriptions on renewal.';
+  const chain = Array.from({ length: 1000 }, (_, i) => 'a' + (i % 10)).join(':');
+  const read = async (_ctx, _id, lookup) => {
+    assert.ok(lookup.terms.includes('dx99-2'));
+    assert.ok(lookup.terms.length < 40);
+    return [{ ...past(text), checkScope: scope }];
+  };
+  const prefix = chain + ':DX99-2:12% ';
+  const events = [
+    event(prefix + 'RX42-WEB-90', 'longer'),
+    event(prefix + 'report:RX42-WEB-9:12%', 'exact'),
+  ];
+  const hits = await relatedMainInputs(read, context, 'main', events);
+  assert.deepEqual(
+    hits.map((h) => h.request_id),
+    ['exact'],
+  );
 });

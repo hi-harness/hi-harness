@@ -1,10 +1,14 @@
-import { eventIdFromRequestId } from '@hi-harness/contracts/event-id';
-import { eventCheckVersion } from '@hi-harness/memory/generation';
 import type { Event, ReceivedEvent, RequestContext } from '@hi-harness/contracts';
+import { eventIdFromRequestId } from '@hi-harness/contracts/event-id';
 import type { ConversationContextPort } from '@hi-harness/conversations';
 import { tokenizeMemoryText } from '@hi-harness/memory';
-import type { MemoryService } from '@hi-harness/memory/generation';
+import {
+  eventCheckVersion,
+  matchesCheckGroup,
+  type MemoryService,
+} from '@hi-harness/memory/generation';
 import { createPromptService } from '@hi-harness/prompts';
+import { bodyText, eventGroup, matchesSubject, inactiveCheck } from './followup-group.js';
 
 export type ReadFollowupSources = MemoryService['recentFollowupSources'];
 type RelatedInput = {
@@ -14,25 +18,17 @@ type RelatedInput = {
   messageId?: string;
   memoryId?: string;
   checkScope?: string;
+  /** Confirms locator equality only. It does not verify the sender or approve an action. */
+  matchedUserSource?: string;
+};
+// Only input is visible to the model. A cited project check additionally
+// retains its document and binding on the host until we freeze the run.
+type RankedInput = {
+  score: number;
+  input: RelatedInput;
+  check?: { memoryId: string; group: string | undefined; revision: number | undefined };
 };
 const horizon = 14 * 24 * 60 * 60 * 1000;
-
-// Only body values describe new information. Repeated JSON keys, client details and
-// source-provided conversation history must not manufacture a match.
-function bodyText(body: Event['body']): string {
-  let text = '';
-  function collect(value: Event['body']) {
-    if (typeof value === 'string') text += value.slice(0, 4096 - text.length) + '\n';
-    else if (value && typeof value === 'object') {
-      for (const part of Object.values(value)) {
-        if (text.length >= 4096) break;
-        collect(part);
-      }
-    }
-  }
-  collect(body);
-  return text.trim();
-}
 
 function features(text: string) {
   const terms = tokenizeMemoryText(text);
@@ -50,69 +46,165 @@ function features(text: string) {
   };
 }
 
+// Only single-separator IDs use an exact compound index key. The tokenizer
+// returns whole chains such as "report:dx99-2:12", so also consider adjacent
+// parts without materializing every possible subchain.
+function addSubjectTerms(keys: Set<string>, normalized: string, terms: Set<string>) {
+  for (const term of terms) if (term.length <= 48 && /^[a-z0-9]+$/.test(term)) keys.add(term);
+  for (const match of normalized.matchAll(/(?<!\w)(?=(\w+[.:/-]\w+))/g)) {
+    const code = match[1]!;
+    if (code.length <= 48 && /[a-z]/.test(code) && /[0-9]/.test(code)) keys.add(code);
+  }
+}
+
+type FollowupEvent = {
+  event: Event;
+  source: string | null;
+  terms: Set<string>;
+  normalized: string;
+  before: number;
+};
+
+// Keep normalized text and token sets for one lookup only. Do not split
+// individual events or let a later group reset the batch-wide evidence budget.
+function* followupWindows(received: readonly ReceivedEvent[], conversationId: string) {
+  let group: FollowupEvent[] = [];
+  let size = 0;
+  for (const { event } of received) {
+    if (
+      event.client.app === 'hh.scheduler' ||
+      event.request_id.length > 160 ||
+      (event.target && (event.target.type !== 'main_session' || event.target.id !== conversationId))
+    )
+      continue;
+    const body = bodyText(event.decision_preview?.body ?? event.body);
+    const normalized = body.normalize('NFKC').toLowerCase();
+    if (group.length && (group.length >= 64 || size + normalized.length > 32768)) {
+      yield group;
+      group = [];
+      size = 0;
+    }
+    const terms = new Set(tokenizeMemoryText(body));
+    group.push({
+      event,
+      source: eventGroup(event),
+      terms,
+      normalized,
+      before: Date.parse(event.timestamp),
+    });
+    size += normalized.length;
+  }
+  if (group.length) yield group;
+}
+
 /** A shortlist, never a decision to notify. One exact code, two words or three Han bigrams. */
 async function selectMainInputs(
   read: ReadFollowupSources,
   context: RequestContext,
   conversationId: string,
   received: readonly ReceivedEvent[],
-): Promise<RelatedInput[]> {
-  const events = received.filter(
-    ({ event }) =>
-      event.client.app !== 'hh.scheduler' &&
-      event.request_id.length <= 160 &&
-      (!event.target ||
-        (event.target.type === 'main_session' && event.target.id === conversationId)),
-  );
-  if (!events.length) return [];
+  inactive?: Parameters<ConversationContextPort['compile']>[1]['inactiveEventGoals'],
+): Promise<RankedInput[]> {
   const since = Date.now() - horizon;
-  const inputs = (await read(context, conversationId))
-    .filter(
-      ({ createdAt, text }) => Date.parse(createdAt) >= since && Array.from(text).length <= 160,
-    )
-    .map(({ sourceId, memoryId, checkScope, createdAt, text }) => ({
-      checkScope,
-      scope: checkScope?.normalize('NFKC').toLowerCase(),
-      sourceId,
-      memoryId,
-      createdAt,
-      text,
-      ...features(checkScope ? checkScope + ' ' + text : text),
-    }));
-  if (!inputs.length) return [];
+  const best = new Map<string, RankedInput>();
+  let stopped: Parameters<typeof inactiveCheck>[0] | undefined;
+  for (const material of followupWindows(received, conversationId)) {
+    const lookupTerms = new Set<string>();
+    const roomTerms = new Map<string, Set<string>>();
+    for (const { normalized, terms, source } of material) {
+      addSubjectTerms(lookupTerms, normalized, terms);
+      if (!source) continue;
+      const keys = roomTerms.get(source) ?? new Set<string>();
+      if (!source.includes(':')) {
+        for (const [term] of normalized.matchAll(/[a-z0-9]+/g)) keys.add(term);
+      }
+      roomTerms.set(source, keys);
+    }
+    const sources = await read(context, conversationId, {
+      roomTerms,
+      matchesSource: (key, subject) =>
+        key.includes(':') ||
+        material.some(
+          ({ source, normalized, terms }) =>
+            matchesCheckGroup(key, source) &&
+            matchesSubject(subject, normalized, terms, key !== 'all_groups'),
+        ),
+      terms: [...lookupTerms],
+      body: material.map(({ normalized }) => normalized).join('\0'),
+    });
+    if (sources.some((s) => s.sourceMains)) stopped ??= (await inactive?.()) ?? [];
+    const eligible = sources.filter(
+      (s) =>
+        !s.sourceMains ||
+        !s.checkScope ||
+        !inactiveCheck(stopped ?? [], context, conversationId, s.sourceMains, s.checkScope),
+    );
+    rankFollowups(material, eligible, since, best);
+  }
+  return [...best.values()].sort((a, b) => b.score - a.score).slice(0, 2);
+}
 
-  const best = new Map<string, { score: number; input: RelatedInput }>();
-  for (const { event } of events) {
-    const body = bodyText(event.decision_preview?.body ?? event.body);
-    const terms = new Set(tokenizeMemoryText(body));
-    const normalized = body.normalize('NFKC').toLowerCase();
-    const before = Date.parse(event.timestamp);
+function rankFollowups(
+  material: readonly FollowupEvent[],
+  sources: Awaited<ReturnType<ReadFollowupSources>>,
+  since: number,
+  best: Map<string, RankedInput>,
+) {
+  const inputs = sources
+    .filter(({ createdAt, text, sourceMains }) =>
+      sourceMains
+        ? Array.from(text).length <= 512
+        : Date.parse(createdAt) >= since && Array.from(text).length <= 160,
+    )
+    .map((source) => ({
+      ...source,
+      scope: source.checkScope?.normalize('NFKC').toLowerCase(),
+      ...features(source.checkScope ? source.checkScope + ' ' + source.text : source.text),
+    }));
+  if (!inputs.length) return;
+
+  for (const { event, source, terms, before, normalized } of material) {
     const matches = [];
     const scopedTexts = new Set<string>();
+    const specificity = new Map<string, number>();
     for (const input of inputs) {
+      if (!matchesCheckGroup(input.followupGroup, source)) continue;
       const { scope, identifiers, words, pairs } = input;
       if (Date.parse(input.createdAt) >= before) continue;
-      if (scope && (/^[a-z0-9]+$/.test(scope) ? !terms.has(scope) : !normalized.includes(scope)))
+      // A resource identifies its own subject, a room alone does not.
+      const resource = input.sourceMains && input.followupGroup?.includes(':');
+      if (!resource && scope && !matchesSubject(scope, normalized, terms, !!input.sourceMains))
         continue;
-      const matchedCode = [...identifiers].some((id) => terms.has(id));
-      if (!matchedCode && [...identifiers].some((id) => /\d/.test(id))) continue;
+      const matchedCode = [...identifiers].some((id) => matchesSubject(id, normalized, terms));
+      if (!input.sourceMains && !matchedCode && [...identifiers].some((id) => /\d/.test(id)))
+        continue;
       const score =
-        (matchedCode ? 6 : 0) +
+        (matchedCode || input.sourceMains ? 6 : 0) +
         3 * words.filter((term) => terms.has(term)).length +
         2 * pairs.filter((term) => terms.has(term)).length;
       if (score < 6) continue;
       if (scope) scopedTexts.add(input.text);
-      matches.push({ input, score });
+      // Resolve equivalent checks for this event before ranking the batch.
+      const criterion = JSON.stringify([scope, input.text]);
+      const priority = !input.followupGroup ? 0 : input.followupGroup === 'all_groups' ? 1 : 2;
+      if (priority <= (specificity.get(criterion) ?? -1)) continue;
+      specificity.set(criterion, priority);
+      matches.push({ input, score, criterion, priority });
     }
     // Prefer a project check for this event. The same message may still match another event.
-    for (const { input, score } of matches) {
+    for (const { input, score, criterion, priority } of matches) {
+      if (priority !== specificity.get(criterion)) continue;
       const { sourceId, memoryId, checkScope, scope, text, createdAt } = input;
       if (!scope && scopedTexts.has(text)) continue;
       // An identical criterion can apply to two different subjects in the same update.
-      const key = JSON.stringify([scope, text]);
+      const key = JSON.stringify([scope, text, input.followupGroup]);
       if (score <= (best.get(key)?.score ?? 0)) continue;
       best.set(key, {
         score,
+        ...(checkScope &&
+          memoryId && {
+            check: { memoryId, group: input.followupGroup, revision: input.checkBindingRevision },
+          }),
         input: {
           request_id: event.request_id,
           createdAt,
@@ -120,28 +212,21 @@ async function selectMainInputs(
           ...(sourceId.startsWith('message:')
             ? { messageId: sourceId.slice('message:'.length) }
             : {}),
-          ...(checkScope ? { checkScope } : {}),
-          ...(memoryId ? { memoryId } : {}),
+          ...(input.sourceMains &&
+            input.followupGroup && {
+              matchedUserSource: input.followupGroup.includes(':')
+                ? input.followupGroup.split(':', 1)[0]!
+                : 'group',
+            }),
+          ...(checkScope ? { checkScope } : memoryId ? { memoryId } : {}),
         },
       });
     }
   }
-  return [...best.values()]
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 2)
-    .map(({ input }) => input);
-}
-
-// An observation cites its document. A project check cites only the user's
-// message in model input. Keep its document identity on the host.
-function visibleLead(input: RelatedInput) {
-  if (!input.checkScope) return input;
-  const { memoryId: _document, ...visible } = input;
-  return visible;
 }
 
 export async function relatedMainInputs(...args: Parameters<typeof selectMainInputs>) {
-  return (await selectMainInputs(...args)).map(visibleLead);
+  return (await selectMainInputs(...args)).map(({ input }) => input);
 }
 
 /** Recheck the delivered originals and current evidence instead of persisting a second copy. */
@@ -155,8 +240,15 @@ export async function mainEventFollowup(
   const actions = input.eventBatch.events.filter(
     ({ decision_result }) => decision_result.tag === 'do',
   );
-  const related = await selectMainInputs(read, context, input.conversation.conversationId, actions);
-  if (!related.length) return;
+  const selected = await selectMainInputs(
+    read,
+    context,
+    input.conversation.conversationId,
+    actions,
+    input.inactiveEventGoals,
+  );
+  if (!selected.length) return;
+  const related = selected.map(({ input }) => input);
   const prompts = createPromptService();
   const checks = related.some((item) => item.checkScope)
     ? await prompts.render({ id: 'conversation.event-checks', version: '1.0.0', variables: {} })
@@ -166,21 +258,19 @@ export async function mainEventFollowup(
     version: '1.1.0',
     variables: {
       checks: checks?.text.trim() ?? '',
-      evidence: JSON.stringify(related.map(visibleLead))
-        .replaceAll('<', '\\u003c')
-        .replaceAll('>', '\\u003e'),
+      evidence: JSON.stringify(related).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e'),
     },
   });
   const deliveryId = input.eventBatch.batch_id;
-  const eventChecks = related.flatMap(({ messageId, memoryId, request_id, checkScope, text }) =>
-    messageId && memoryId && checkScope
+  const eventChecks = selected.flatMap(({ input: lead, check }) =>
+    check && lead.messageId
       ? [
           {
             deliveryId,
-            messageId,
-            memoryId,
-            eventId: eventIdFromRequestId(request_id),
-            version: eventCheckVersion(checkScope, text),
+            messageId: lead.messageId,
+            memoryId: check.memoryId,
+            eventId: eventIdFromRequestId(lead.request_id),
+            version: eventCheckVersion(lead.checkScope, lead.text, check.group, check.revision),
           },
         ]
       : [],
