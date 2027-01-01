@@ -89,6 +89,8 @@ For a dispatched sidechat, `handoff` tracks the turn that Main Chat requested. L
 | `received`       | The result of `turnId` is saved in Main Chat. No report of it is recorded. |
 | `reported`       | Main Chat also wrote an output that reports the result of `turnId`.        |
 
+When the Runtime restarts, it resumes delivery for pending tasks created with a saved dispatch title and harness. If the queue creates a continuation for an interrupted task, delivery waits for that continuation and keeps the original result reference. An unconfirmed outcome stays pending. A regular message sent while the dispatched task or its continuation is running starts a separate turn after it finishes. Reporting the task does not settle that question. Use explicit steering to change the running task. Older pending records without these details stay pending.
+
 For a received result, `sidechat_list` returns the exact citation as `resultRef`. Main Chat reports a result by citing `sidechat-result:<turnId>` in the `evidenceRefs` of `request_output`. Without that reference the status remains `received`, even if the output mentions the title or comes from the turn that received the result. The sidechat settles automatically once its latest turn is reported. `sidechat_list` returns the same `handoff`, and later turns in the sidechat receive its status without Main Chat content. None of these states shows that a desktop notification was delivered or that the user read the report.
 
 The sidechat list excludes native Codex sessions outside hi harness. Opening the list does not scan the Codex history directory.

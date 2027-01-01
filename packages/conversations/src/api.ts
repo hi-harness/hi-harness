@@ -49,6 +49,10 @@ export interface ConditionalExternalMessageOptions {
     message: MessageView,
   ): Promise<void>;
 }
+export interface SidechatDispatch {
+  title: string;
+  harness: import('@hi-harness/contracts').RuntimeKind;
+}
 export interface DeliverMessageInput {
   /** Trusted host operations that neither wake nor steer the model. */
   transcriptOnly?: true;
@@ -58,8 +62,8 @@ export interface DeliverMessageInput {
   ) => Pick<ExternalMessageInput, 'messageKey' | 'sourceRef'>;
   /** Host-only. Commit attachment ownership in the message transaction, before dispatch. */
   bindAttachments?: (tx: import('@hi-harness/storage').StorageTransaction) => Promise<void>;
-  /** Host-only. Track this new worker turn together with its queue admission. */
-  sidechatDispatch?: true;
+  /** Host-only. Include the dispatch details to resume result delivery after restart. */
+  sidechatDispatch?: true | SidechatDispatch;
   /**
    * Host-only. The finished sidechat turn whose result this message carries. Its receipt is saved
    * with the message, and clientMessageId must be `sidechatResultRef(turnId)`.
@@ -162,7 +166,7 @@ export interface ConversationService {
     input: DeliverMessageInput,
     dispatchPermission?: import('@hi-harness/contracts').RuntimePermission | null,
   ): Promise<DeliveryReceipt>;
-  /** Read the dispatched turn and its own final answer in one snapshot. */
+  /** Keep the dispatch ID while reading the last linked continuation. An unknown outcome is not deliverable. */
   dispatchedSidechatResult(
     context: RequestContext,
     conversationId: string,

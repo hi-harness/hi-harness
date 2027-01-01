@@ -5,7 +5,10 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { testDirectory } from '../support/test-directory.mjs';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
-import { createRuntimeConversationService } from '../../packages/conversations/dist/index.js';
+import {
+  createRuntimeConversationService,
+  pendingSidechatDispatches,
+} from '../../packages/conversations/dist/index.js';
 import {
   createAttentionReadReceipts,
   projectAttention,
@@ -173,6 +176,7 @@ async function fixture(t, { loseFirstReceipt = false } = {}) {
     pollIntervalMs: 10,
   });
   t.after(async () => {
+    await tools.close();
     await outputs.close();
     await bundle.close();
     await storage.close();
@@ -368,34 +372,52 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 const [log, rollout] = process.argv.slice(2);
 const send = (frame) => console.log(JSON.stringify(frame));
-let turns = 0;
+let report;
+function finish(threadId, turn) {
+  send({ method: 'item/completed', params: { threadId, turnId: turn, item: { id: turn, type: 'agentMessage', text: 'Two findings.' } } });
+  send({ method: 'turn/completed', params: { threadId, turn: { id: turn, status: 'completed' } } });
+}
 createInterface({ input: process.stdin }).on('line', (line) => {
-  const { id, method, params } = JSON.parse(line);
+  const { id, method, params, result } = JSON.parse(line);
   const reply = (result) => send({ id, result });
   if (method === 'initialize') reply({ userAgent: 'codex/0.175.0' });
   else if (method === 'config/read') reply({ config: {} });
+  else if (method === 'model/list') reply({ data: [] });
   else if (method?.startsWith('thread/')) {
     // Resuming reads the saved tool declarations from the native session file.
+    const threadId = params.threadId ?? crypto.randomUUID();
+    const path = rollout + '-' + threadId;
     if (method === 'thread/start')
-      writeFileSync(rollout, JSON.stringify({
+      writeFileSync(path, JSON.stringify({
         type: 'session_meta',
-        payload: { id: 'thread', dynamic_tools: params.dynamicTools },
+        payload: { id: threadId, dynamic_tools: params.dynamicTools },
       }) + '\n');
-    reply({ thread: { id: 'thread', cwd: process.cwd(), path: rollout, status: { type: 'idle' }, turns: [] } });
+    reply({ thread: { id: threadId, cwd: process.cwd(), path, status: { type: 'idle' }, turns: [] } });
   }
   else if (method === 'turn/start') {
-    const turn = 'turn-' + ++turns;
+    const turn = crypto.randomUUID();
     const { threadId } = params;
     appendFileSync(log, JSON.stringify(params.input) + '\n');
     reply({ turn: { id: turn } });
     send({ method: 'turn/started', params: { threadId, turn: { id: turn } } });
-    send({ method: 'item/completed', params: { threadId, turnId: turn, item: { id: turn, type: 'agentMessage', text: 'Two findings.' } } });
-    send({ method: 'turn/completed', params: { threadId, turn: { id: turn, status: 'completed' } } });
+    const ref = JSON.stringify(params.input).match(/sidechat-result:[a-f0-9-]+/)?.[0];
+    if (!ref) return finish(threadId, turn);
+    report = { threadId, turnId: turn, ref };
+    send({ id: 'list', method: 'item/tool/call',
+      params: { threadId, turnId: turn, callId: 'list', tool: 'sidechat_list', arguments: {} } });
+  } else if (id === 'list' || id === 'report') {
+    appendFileSync(log, JSON.stringify({ id, body: result.contentItems[0].text }) + '\n');
+    const { threadId, turnId, ref } = report;
+    if (id === 'report') return finish(threadId, turnId);
+    send({ id: 'report', method: 'item/tool/call',
+      params: { threadId, turnId, callId: 'report', tool: 'request_output', arguments: {
+        content: { type: 'text', text: 'Private main report' }, reason: 'direct_reply', evidenceRefs: [ref],
+      } } });
   } else if (id !== undefined) reply({});
 });
 `;
 
-test('the assembled runtime tells a dispatched sidechat what is recorded about its result', async (t) => {
+async function codexFixture(t) {
   const root = await testDirectory('hh-handoff-runtime-');
   const script = join(root, 'codex.mjs');
   const log = join(root, 'inputs.jsonl');
@@ -418,14 +440,29 @@ test('the assembled runtime tells a dispatched sidechat what is recorded about i
       ],
     }),
   );
-  const storage = await openSqliteStorage({ dataRoot: root });
-  const assembled = await assembleRuntime(storage, owner, runtimeFile, { storage });
-  t.after(async () => {
-    await assembled.close();
-    await storage.close();
-  });
-  const { queue, conversations: chat } = assembled;
-  await queue.resume(owner);
+  let storage;
+  let assembled;
+  async function close() {
+    await assembled?.close();
+    await storage?.close();
+  }
+  t.after(close);
+  return {
+    log,
+    pending: (context) => Array.fromAsync(pendingSidechatDispatches(storage, context)),
+    async start() {
+      await close();
+      storage = await openSqliteStorage({ dataRoot: root });
+      assembled = await assembleRuntime(storage, owner, runtimeFile, { storage });
+      await assembled.queue.resume(owner);
+      return assembled;
+    },
+  };
+}
+
+test('the assembled runtime tells a dispatched sidechat what is recorded about its result', async (t) => {
+  const { log, start } = await codexFixture(t);
+  const { queue, conversations: chat } = await start();
   const { conversationId } = await chat.createHistoryDraft(owner, 'codex', randomUUID());
   await chat.manageSidechats(owner, { action: 'rename', conversationId, name: 'Review A' });
   const ask = async (text, dispatch = false) => {
@@ -460,6 +497,101 @@ test('the assembled runtime tells a dispatched sidechat what is recorded about i
   assert.match(line, /The main chat received the result/);
   assert.match(line, /No report of that result by the main chat is recorded/);
   assert.doesNotMatch(line, /Private main chat text/);
+});
+
+test('restart recovers a finished worker before the first poll, then retains the exact report', async (t) => {
+  const { log, start, pending } = await codexFixture(t);
+  const first = await start();
+  const chat = first.conversations;
+  await chat.main(owner, 'codex');
+  const { conversationId } = await chat.createHistoryDraft(owner, 'codex', randomUUID());
+  const title = 'Review A';
+  await chat.manageSidechats(owner, { action: 'rename', conversationId, name: title });
+  // Stop after durable dispatch, before the in-process watcher has run.
+  const delivery = createSidechatResultDelivery({ conversations: () => first.queue });
+  await delivery.append(
+    owner,
+    {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text: 'Review the change',
+      sidechatDispatch: { title, harness: 'codex' },
+    },
+    null,
+  );
+  const result = await until(
+    () => first.queue.dispatchedSidechatResult(owner, conversationId),
+    15000,
+  );
+  assert.equal(result.status, 'succeeded');
+  assert.equal((await first.queue.sidechatHandoff(owner, conversationId)).status, 'pending');
+  assert.deepEqual(await pending({ ...owner, principalId: 'bob' }), []);
+  assert.deepEqual(await pending({ ...owner, delegationRef: 'other' }), []);
+  assert.deepEqual(await pending(owner), [{ conversationId, title, harness: 'codex' }]);
+  const second = await start();
+  await second.queue.resume(owner);
+  const main = await second.queue.main(owner);
+  const snapshot = () => second.queue.snapshot(owner, main.conversationId);
+  const mainTurn = await until(async () => {
+    const turn = (await snapshot()).turns.at(-1);
+    assert.notEqual(turn?.state, 'failed', turn?.reason);
+    return turn?.state === 'succeeded' && turn;
+  }, 15000);
+  const lines = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
+  const worker = JSON.parse(lines.find((line) => line.id === 'list').body).threads[0];
+  assert.equal(worker.conversationId, conversationId);
+  assert.equal(worker.handoff.status, 'received');
+  assert.equal(worker.resultRef, ref(result));
+  const output = JSON.parse(lines.find((line) => line.id === 'report').body);
+  assert.equal(output.status, 'written');
+  assert.equal(output.deliveries.find((item) => item.channelId === 'desktop').state, 'pending');
+  assert.deepEqual(await pending(owner), []);
+  const { messages } = await snapshot();
+  const receipt = messages.find((message) => message.messageId === mainTurn.messageId);
+  assert.ok(receipt.text.includes(title));
+  assert.match(receipt.text, /Two findings/);
+  const reported = await second.queue.sidechatHandoff(owner, conversationId);
+  assert.equal(reported.status, 'reported');
+  assert.equal(reported.turnId, result.turnId);
+  assert.equal(reported.receivedAt, worker.handoff.receivedAt);
+  const deliveryId = output.deliveries.find((item) => item.channelId === 'conversation').messageId;
+  const report = messages.find((message) => message.messageId === deliveryId);
+  assert.equal(report.text, 'Private main report');
+  assert.equal(reported.reportedAt, report.createdAt);
+  const third = await start();
+  const row = (await third.conversations.sidechats(owner)).sessions.find(
+    (item) => item.conversationId === conversationId,
+  );
+  assert.equal(row.autoSettled, true);
+  assert.deepEqual(row.handoff, reported);
+  await third.conversations.append(
+    owner,
+    {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text: 'Did you report back?',
+    },
+    'receipt',
+  );
+  const followup = await until(
+    async () =>
+      (await readFile(log, 'utf8'))
+        .split('\n')
+        .find((line) => line.includes('Did you report back?')),
+    15000,
+  );
+  assert.match(followup, /The main chat wrote its own report/);
+  assert.ok(followup.includes(reported.reportedAt));
+  assert.doesNotMatch(followup, /Private main report/);
+  await until(
+    async () =>
+      (await third.queue.snapshot(owner, conversationId)).turns.at(-1)?.state === 'succeeded',
+  );
+  const [updated] = (await third.conversations.sidechats(owner)).sessions;
+  assert.equal(updated.autoSettled, undefined);
+  assert.deepEqual(updated.handoff, reported);
+  const history = await third.queue.snapshot(owner, main.conversationId);
+  assert.equal(history.messages.filter((m) => m.clientMessageId === worker.resultRef).length, 1);
 });
 
 test('an unrelated output in the receiving turn is not a report', async (t) => {

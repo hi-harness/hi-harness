@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   ApplicationError,
+  dataScopeKey,
   runtimeKinds,
   type RequestContext,
   type RuntimePermission,
@@ -13,6 +14,7 @@ import {
 import {
   sidechatResultRef,
   type ChatService,
+  type SidechatDispatch,
   type ConversationService,
 } from '@hi-harness/conversations';
 
@@ -37,7 +39,12 @@ export interface SidechatDispatchDeps {
   pollIntervalMs?: number;
   append(
     context: RequestContext,
-    input: { conversationId: string; clientMessageId: string; text: string },
+    input: {
+      conversationId: string;
+      clientMessageId: string;
+      text: string;
+      sidechatDispatch: SidechatDispatch;
+    },
     permission: RuntimePermission | null,
   ): Promise<unknown>;
   sidechats(
@@ -66,13 +73,7 @@ export function createSidechatResultDelivery(deps: {
 }): Required<Pick<SidechatDispatchDeps, 'append' | 'getSnapshot' | 'notifyMainOnComplete'>> {
   return {
     append: (context, input, permission) =>
-      deps
-        .conversations()
-        .deliver(
-          context,
-          { ...input, wake: 'now', steer: false, sidechatDispatch: true },
-          permission,
-        ),
+      deps.conversations().deliver(context, { ...input, wake: 'now', steer: false }, permission),
     getSnapshot: (context, conversationId) =>
       deps.conversations().dispatchedSidechatResult(context, conversationId),
     async notifyMainOnComplete(context, done) {
@@ -137,8 +138,121 @@ const definitions: ToolDefinition[] = [
   },
 ];
 
-export function createSidechatDispatchToolService(deps: SidechatDispatchDeps): ToolService {
+type Worker = SidechatDispatch & { conversationId: string };
+const maxConcurrentPolls = 4;
+
+// All restored and live workers share one timer and a bounded set of reads/deliveries.
+function createSidechatWatches(deps: SidechatDispatchDeps) {
+  type Watch = { due: number; poll(): Promise<void> };
+  const active = new Map<string, Watch>();
+  const ready = new Set<Watch>();
+  const running = new Set<Promise<void>>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let next = Infinity;
+  let closed = false;
+
+  function drain() {
+    for (const entry of ready) {
+      if (closed || running.size >= maxConcurrentPolls) return;
+      ready.delete(entry);
+      const task = entry.poll().finally(() => {
+        running.delete(task);
+        drain();
+      });
+      running.add(task);
+    }
+  }
+
+  function arm(due: number) {
+    if (closed || due >= next) return;
+    clearTimeout(timer);
+    next = due;
+    timer = setTimeout(
+      () => {
+        const now = Date.now();
+        next = Infinity;
+        let earliest = Infinity;
+        for (const entry of active.values()) {
+          if (entry.due <= now) {
+            entry.due = Infinity;
+            ready.add(entry);
+          } else earliest = Math.min(earliest, entry.due);
+        }
+        arm(earliest);
+        drain();
+      },
+      Math.max(0, due - Date.now()),
+    );
+    timer.unref?.();
+  }
+
+  function watch(context: RequestContext, worker: Worker) {
+    const { getSnapshot, notifyMainOnComplete } = deps;
+    if (closed || !getSnapshot || !notifyMainOnComplete) return;
+    const { conversationId, title, harness } = worker;
+    const key = JSON.stringify([dataScopeKey(context.scope), conversationId]);
+    if (active.has(key)) return;
+    const startedAt = Date.now();
+    function schedule() {
+      const now = Date.now();
+      const elapsed = now - startedAt;
+      const delay =
+        deps.pollIntervalMs ??
+        (elapsed < 2 * 60_000 ? 2_000 : elapsed < 15 * 60_000 ? 5_000 : 15_000);
+      entry.due = now + delay;
+      arm(entry.due);
+    }
+    const entry: Watch = {
+      due: Infinity,
+      poll: async () => {
+        try {
+          const snap = await getSnapshot(context, conversationId);
+          if (closed) return;
+          if (snap?.status === 'unknown_outcome') {
+            // No live work remains. Keep the durable entry for the next resume.
+            active.delete(key);
+            return;
+          }
+          if (snap?.turnId && TERMINAL_WORKER_STATUSES.has(snap.status)) {
+            await notifyMainOnComplete(context, {
+              sidechatId: conversationId,
+              turnId: snap.turnId,
+              title,
+              harness,
+              status: snap.status,
+              replyText: snap.replyText.slice(0, 4000),
+            });
+            active.delete(key);
+            return;
+          }
+        } catch {
+          // Retry transient reads and unacknowledged deliveries with the same result ID.
+        }
+        schedule();
+      },
+    };
+    active.set(key, entry);
+    schedule();
+  }
+
   return {
+    watch,
+    async close() {
+      closed = true;
+      clearTimeout(timer);
+      ready.clear();
+      active.clear();
+      await Promise.all(running);
+    },
+  };
+}
+
+export function createSidechatDispatchToolService(
+  deps: SidechatDispatchDeps,
+): ToolService & ReturnType<typeof createSidechatWatches> {
+  const watches = createSidechatWatches(deps);
+  return {
+    ...watches,
     async list() {
       return definitions;
     },
@@ -210,69 +324,14 @@ export function createSidechatDispatchToolService(deps: SidechatDispatchDeps): T
       if (permission !== (origin.permission ?? undefined) && permission !== 'ask')
         throw new ApplicationError('unavailable', 'Worker permission was not confirmed');
       await deps.rename(context, conversationId, title);
+      const dispatch = { title, harness: profile.kind };
       // Wait for durable queue acceptance. Execution continues independently of Main Chat.
       await deps.append(
         context,
-        { conversationId, clientMessageId: randomUUID(), text: prompt },
+        { conversationId, clientMessageId: randomUUID(), text: prompt, sidechatDispatch: dispatch },
         permission ?? null,
       );
-      // Watch dispatched worker completion until terminal delivery to Main Chat is acknowledged.
-      // Never drop long-running (>10m) workers; back off polling cadence gracefully while active.
-      if (deps.getSnapshot && deps.notifyMainOnComplete) {
-        const getSnapshot = deps.getSnapshot;
-        const notifyMain = deps.notifyMainOnComplete;
-        const startedAt = Date.now();
-        let delivered = false;
-        let inFlight = false;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-
-        const nextDelayMs = () => {
-          if (deps.pollIntervalMs !== undefined) return deps.pollIntervalMs;
-          const elapsed = Date.now() - startedAt;
-          if (elapsed < 2 * 60_000) return 2_000;
-          if (elapsed < 15 * 60_000) return 5_000;
-          return 15_000;
-        };
-
-        const scheduleNext = () => {
-          if (delivered) return;
-          timer = setTimeout(() => void check(), nextDelayMs());
-          timer.unref?.();
-        };
-
-        const check = async () => {
-          if (delivered || inFlight) return;
-          inFlight = true;
-          try {
-            const snap = await getSnapshot(context, conversationId);
-            if (!snap) {
-              scheduleNext();
-              return;
-            }
-            if (!TERMINAL_WORKER_STATUSES.has(snap.status) || !snap.turnId) {
-              scheduleNext();
-              return;
-            }
-            await notifyMain(context, {
-              sidechatId: conversationId,
-              turnId: snap.turnId,
-              title,
-              harness: profile.kind,
-              status: snap.status,
-              replyText: snap.replyText.slice(0, 4000),
-            });
-            delivered = true;
-            if (timer) clearTimeout(timer);
-          } catch {
-            // Transient snapshot or delivery error: keep watching until terminal delivery succeeds.
-            scheduleNext();
-          } finally {
-            inFlight = false;
-          }
-        };
-
-        scheduleNext();
-      }
+      watches.watch(context, { conversationId, ...dispatch });
       return {
         callId,
         isError: false,

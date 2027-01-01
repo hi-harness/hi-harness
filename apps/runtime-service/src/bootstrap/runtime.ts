@@ -52,7 +52,10 @@ import {
   createGoalUpdateService,
   type createMobileReminders,
 } from '@hi-harness/notifications';
-import { createRuntimeConversationService } from '@hi-harness/conversations';
+import {
+  createRuntimeConversationService,
+  pendingSidechatDispatches,
+} from '@hi-harness/conversations';
 import { createPromptService } from '@hi-harness/prompts';
 import type { SqliteStorageHandle } from '@hi-harness/storage';
 import type {
@@ -1497,6 +1500,11 @@ export async function assembleRuntime(
         await migrateProfile?.(context, bundle.conversations, runtimes.list(context));
         await upgradeConversationModels(context);
         await bundle.conversations.resume(context);
+        for await (const worker of pendingSidechatDispatches(
+          integration?.storage ?? storage,
+          context,
+        ))
+          sidechatDispatchTools.watch(context, worker);
         await humanTaskNotices.resume(context);
         await outputs.resume(context);
         await voiceCalls.resume(context);
@@ -1523,6 +1531,7 @@ export async function assembleRuntime(
     followups,
     updates,
     async close() {
+      await sidechatDispatchTools.close();
       await humanTaskNotices.drain();
       await voiceCalls.close();
       await outputs.close();

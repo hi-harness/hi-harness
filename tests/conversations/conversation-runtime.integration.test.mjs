@@ -9,6 +9,7 @@ import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import {
   createConversationService,
   createRuntimeConversationService,
+  pendingSidechatDispatches,
 } from '../../packages/conversations/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createApplicationHandler } from '../../packages/gateway/dist/routes.js';
@@ -73,6 +74,7 @@ function fakeRuntimes({
   answer = 'answer',
   approvals = false,
   beforeSession,
+  steer,
   unknown = false,
   wakeFailure = false,
   shutdown,
@@ -86,7 +88,8 @@ function fakeRuntimes({
       kind: 'codex',
       version: 'fixture',
       supportsResume: false,
-      supportsSteer: false,
+      supportsSteer: !!steer,
+      supportsCurrentRunSteer: !!steer,
       supportsInterrupt: true,
       supportsToolBridge: true,
       promptModes: ['append'],
@@ -143,7 +146,12 @@ function fakeRuntimes({
       }
       yield event({ type: 'tool_completed', callId: 'tool', name: 'goals_list', failed: false });
       yield event({ type: 'text', text: 'checking', mode: 'replace', itemId: 'progress' });
-      yield event({ type: 'text', text: answer, mode: 'replace', itemId: 'answer' });
+      yield event({
+        type: 'text',
+        text: typeof answer === 'function' ? answer(handle) : answer,
+        mode: 'replace',
+        itemId: 'answer',
+      });
       yield event({
         type: 'terminal',
         state:
@@ -160,6 +168,7 @@ function fakeRuntimes({
       assert.equal(decision, 'allow');
       approval.resolve();
     },
+    ...(steer && { steer }),
     ...(persisted && { reconcilePersisted: async () => persisted }),
     reconcile: async () => ({
       state: unknown && calls.length === 1 ? 'unknown_outcome' : 'succeeded',
@@ -685,6 +694,248 @@ for (const [outcome, expected] of [
     }
   });
 }
+
+async function interruptedWorker(t, shutdown = 'unknown_outcome', steer) {
+  const dataRoot = await directory(t);
+  let storage, runtime, watcher;
+  async function close() {
+    await watcher?.close();
+    await runtime?.close();
+    await storage?.close();
+  }
+  t.after(close);
+  async function open(options) {
+    await close();
+    storage = await openSqliteStorage({ dataRoot });
+    const runtimes = fakeRuntimes(options);
+    runtime = createRuntimeConversationService({
+      storage,
+      runtimes,
+      runtimeProfileId: 'codex',
+      pollIntervalMs: 10,
+    });
+    const { conversations: queue, chat } = runtime;
+    const delivery = createSidechatResultDelivery({ conversations: () => queue });
+    watcher = createSidechatDispatchToolService({
+      ...delivery,
+      ...(shutdown !== 'cancelled' && { pollIntervalMs: 10 }),
+    });
+    await queue.resume(owner);
+    return {
+      queue,
+      chat,
+      delivery,
+      runtimes,
+      pending: () => Array.fromAsync(pendingSidechatDispatches(storage, owner)),
+      async resumeDelivery() {
+        for await (const item of pendingSidechatDispatches(storage, owner))
+          watcher.watch(owner, item);
+      },
+    };
+  }
+  const initial = await open({ shutdown, steer });
+  const { conversationId, permission } = await initial.chat.createHistoryDraft(
+    owner,
+    'codex',
+    randomUUID(),
+    'auto',
+  );
+  const { turn } = await initial.delivery.append(
+    owner,
+    {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text: 'Review the release',
+      sidechatDispatch: { title: 'Release review', harness: 'codex' },
+    },
+    permission ?? null,
+  );
+  const turns = async () => (await runtime.conversations.snapshot(owner, conversationId)).turns;
+  const waitFor = (index, state) =>
+    eventually(async () => {
+      const current = (await turns())[index];
+      if (state !== 'failed') assert.notEqual(current?.state, 'failed', current?.reason);
+      return current?.state === state && current;
+    });
+  await waitFor(0, 'running');
+  return { open, initial, conversationId, turnId: turn.turnId, turns, waitFor };
+}
+
+for (const [shutdown, persisted, wakeFailure] of [
+  ['cancelled', undefined, false],
+  ['unknown_outcome', { state: 'succeeded', text: '' }, false],
+  ['unknown_outcome', { state: 'unknown_outcome' }, true],
+]) {
+  test(
+    'sidechat recovery reports the continuation with the dispatch reference: ' +
+      (persisted?.state ?? shutdown),
+    async (t) => {
+      const { open, conversationId, turnId, waitFor } = await interruptedWorker(t, shutdown);
+      const restored = await open({ persisted, wakeFailure, answer: 'Recovered findings' });
+      const { queue, chat } = restored;
+      const continuation = await waitFor(wakeFailure ? 2 : 1, 'succeeded');
+      assert.notEqual(continuation.turnId, turnId);
+      await Promise.all([restored.resumeDelivery(), restored.resumeDelivery()]);
+      const mainId = (await queue.main(owner)).conversationId;
+      const ref = 'sidechat-result:' + turnId;
+      const received = await eventually(async () => {
+        const { messages } = await queue.snapshot(owner, mainId);
+        const entries = messages.filter((message) => message.clientMessageId === ref);
+        return entries.length && entries;
+      });
+      assert.equal(received.length, 1);
+      assert.match(received[0].text, /Recovered findings/);
+      assert.match(received[0].text, /succeeded/);
+      assert.deepEqual(await restored.pending(), []);
+      await queue.appendExternalMessage(owner, {
+        conversationId: mainId,
+        messageKey: randomUUID(),
+        sourceRef: 'speak:' + mainId + ':report',
+        text: 'Reported findings',
+        evidenceRefs: [ref],
+      });
+      const [row] = (await chat.sidechats(owner)).sessions;
+      assert.equal(row.handoff.turnId, turnId);
+      assert.equal(row.handoff.status, 'reported');
+      assert.equal(row.autoSettled, true);
+    },
+  );
+}
+
+test('sidechat recovery rejects early delivery and excludes a later user turn', async (t) => {
+  const { open, conversationId, turnId, waitFor } = await interruptedWorker(t);
+  let firstRun;
+  const steered = [];
+  const { queue, chat, delivery, runtimes } = await open({
+    persisted: { state: 'unknown_outcome' },
+    approvals: true,
+    steer: async (handle) => {
+      steered.push(handle.runId);
+      return { status: 'accepted' };
+    },
+    answer: (run) => (run.runId === firstRun ? 'Recovered findings' : 'Private answer'),
+  });
+  firstRun = (await waitFor(1, 'awaiting_approval')).runId;
+  assert.equal(await queue.dispatchedSidechatResult(owner, conversationId), null);
+  await assert.rejects(
+    delivery.notifyMainOnComplete(owner, {
+      sidechatId: conversationId,
+      turnId,
+      title: 'Review',
+      harness: 'codex',
+      status: 'failed',
+      replyText: '',
+    }),
+    { code: 'invalid_request' },
+  );
+  assert.equal((await queue.sidechatHandoff(owner, conversationId)).status, 'pending');
+  const question = { conversationId, clientMessageId: randomUUID(), text: 'New question' };
+  try {
+    await chat.steer(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      runId: firstRun,
+      text: 'Include the release date in the findings',
+    });
+    const receipt = await chat.append(owner, question, 'receipt');
+    assert.equal(receipt.steering, undefined);
+    assert.deepEqual(await chat.append(owner, question, 'receipt'), receipt);
+    assert.deepEqual(steered, [firstRun]);
+  } finally {
+    runtimes.approval.resolve();
+  }
+  const recovered = await waitFor(1, 'succeeded');
+  const followup = await waitFor(2, 'succeeded');
+  assert.notEqual(followup.runId, recovered.runId);
+  assert.deepEqual(await queue.dispatchedSidechatResult(owner, conversationId), {
+    turnId,
+    status: 'succeeded',
+    replyText: 'Recovered findings',
+  });
+});
+
+test('sidechat recovery reads a confirmed continuation after a second restart', async (t) => {
+  const { open, conversationId, turnId, waitFor, turns } = await interruptedWorker(t);
+  await open({ persisted: { state: 'unknown_outcome' }, shutdown: 'unknown_outcome' });
+  await waitFor(1, 'running');
+  const next = await open({
+    persisted: { state: 'succeeded', text: 'Recovered on second restart' },
+  });
+  await waitFor(1, 'succeeded');
+  assert.deepEqual(await next.queue.dispatchedSidechatResult(owner, conversationId), {
+    turnId,
+    status: 'succeeded',
+    replyText: 'Recovered on second restart',
+  });
+  assert.equal((await turns()).length, 2);
+  assert.equal(next.runtimes.calls.length, 0);
+});
+
+for (const [shutdown, persisted, terminal] of [
+  ['unknown_outcome', { state: 'unknown_outcome' }, 'failed'],
+  ['unknown_outcome', { state: 'succeeded', text: '' }, 'succeeded'],
+  ['cancelled', undefined, 'cancelled'],
+]) {
+  test('sidechat recovery keeps a second interruption pending: ' + terminal, async (t) => {
+    const { open, conversationId, waitFor, turns } = await interruptedWorker(t);
+    await open({ persisted: { state: 'unknown_outcome' }, shutdown });
+    await waitFor(1, 'running');
+    const next = await open({ persisted });
+    await waitFor(1, terminal);
+    assert.equal(
+      (await next.queue.dispatchedSidechatResult(owner, conversationId)).status,
+      'unknown_outcome',
+    );
+    assert.equal((await next.pending()).length, 1);
+    assert.equal((await turns()).length, 2);
+    assert.equal(next.runtimes.calls.length, 0);
+  });
+}
+
+test('sidechat recovery cannot settle an intervening question queued before restart', async (t) => {
+  const { open, initial, conversationId, turnId, waitFor } = await interruptedWorker(
+    t,
+    'unknown_outcome',
+    async () => ({ status: 'accepted' }),
+  );
+  const receipt = await initial.chat.append(
+    owner,
+    { conversationId, clientMessageId: randomUUID(), text: 'Unrelated question' },
+    'receipt',
+  );
+  assert.equal(receipt.steering, undefined);
+  const next = await open({ persisted: { state: 'unknown_outcome' }, answer: 'Answer' });
+  await waitFor(2, 'succeeded');
+  await next.resumeDelivery();
+  const mainId = (await next.queue.main(owner)).conversationId;
+  await eventually(
+    async () => (await next.queue.sidechatHandoff(owner, conversationId)).status === 'received',
+  );
+  await next.queue.appendExternalMessage(owner, {
+    conversationId: mainId,
+    messageKey: randomUUID(),
+    sourceRef: 'speak:' + mainId + ':report',
+    text: 'Reported findings',
+    evidenceRefs: ['sidechat-result:' + turnId],
+  });
+  const [row] = (await next.chat.sidechats(owner)).sessions;
+  assert.equal(row.handoff.status, 'reported');
+  assert.equal(row.autoSettled, undefined);
+});
+
+test('sidechat recovery respects explicit cancellation of the continuation', async (t) => {
+  const { open, conversationId, turnId, waitFor, turns } = await interruptedWorker(t);
+  const { queue } = await open({ persisted: { state: 'unknown_outcome' }, shutdown: 'cancelled' });
+  const active = await waitFor(1, 'running');
+  await queue.cancelTurn(owner, conversationId, active.turnId);
+  await waitFor(1, 'cancelled');
+  assert.deepEqual(await queue.dispatchedSidechatResult(owner, conversationId), {
+    turnId,
+    status: 'cancelled',
+    replyText: '',
+  });
+  assert.equal((await turns()).length, 2);
+});
 
 test('Nest HTTP and WS project one durable queue through Runtime tools, approval and two serial runs', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });

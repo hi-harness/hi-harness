@@ -3230,13 +3230,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           for (const session of sessions) {
             const { turnId, ...activity } = await sidechatActivity(tx, session);
             Object.assign(session, activity);
-            const handoff = handoffs.get(session.conversationId);
-            if (!handoff) continue;
-            session.handoff = handoff;
-            // A report covers one turn. Later work in the same sidechat needs its own.
+            const dispatch = handoffs.get(session.conversationId);
+            if (!dispatch) continue;
+            session.handoff = dispatch.handoff;
+            // A report covers the dispatched task and its trusted continuation only.
             if (
-              handoff.status === 'reported' &&
-              handoff.turnId === turnId &&
+              dispatch.handoff.status === 'reported' &&
+              dispatch.settleTurnId === turnId &&
               (session.status === 'review' || session.status === 'done')
             ) {
               session.autoSettled = true;
