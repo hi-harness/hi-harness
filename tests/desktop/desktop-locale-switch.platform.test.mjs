@@ -88,6 +88,7 @@ onunhandledrejection = e => { document.querySelector('#result').textContent = St
     ['runtime', 'acp-setup'],
     ['runtime', 'acp-setup-remote'],
     ['preview', 'main'],
+    ['sidechat', 'history'],
     ['references', 'main'],
     ['references', 'history'],
     ['skills', 'skills'],

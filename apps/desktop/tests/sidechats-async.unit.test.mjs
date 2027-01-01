@@ -1066,6 +1066,191 @@ test('opening a review row fetches only the missing question page and clears the
   assert.doesNotMatch(ui.text(), /desktop.sidechats.done/);
 });
 
+test('a revisit reads the current visible window even if the reply count is unchanged', async (t) => {
+  const reads = [];
+  const ui = sidebar(t, {
+    sidechats: async () => workspace('Plan'),
+    get: (id, limit, page) => {
+      const read = deferred();
+      reads.push({ id, limit, page, read });
+      return read.promise;
+    },
+  });
+  ui.render();
+  await tick();
+  ui.render();
+  const snapshot = (text) => ({
+    conversationId: 'existing',
+    messages: [{ id: 'reply', role: 'assistant', text }],
+  });
+  ui.row('Plan').onClick();
+  reads[0].read.resolve(snapshot('Partial'));
+  await tick();
+  ui.render({ selectedId: 'existing' });
+  ui.render({ selectedId: undefined });
+  ui.row('Plan').onClick();
+  assert.deepEqual(ui.opened, [snapshot('Partial')]);
+  reads[1].read.resolve(snapshot('Complete'));
+  await tick();
+  assert.deepEqual(ui.opened, [snapshot('Partial'), snapshot('Complete')]);
+  for (const { id, limit, page } of reads) {
+    assert.equal(id, 'existing');
+    assert.equal(limit, undefined);
+    assert.equal(page, undefined);
+  }
+});
+
+test('a slow sidechat cannot block or replace the next sidebar selection', async (t) => {
+  const plan = workspace('Slow');
+  plan.sessions.push({ ...plan.sessions[0], conversationId: 'next', title: 'Next' });
+  const slow = deferred();
+  const ui = sidebar(t, {
+    sidechats: async () => plan,
+    get: async (id) => (id === 'existing' ? slow.promise : { conversationId: id, messages: [] }),
+  });
+  ui.render();
+  await tick();
+  ui.render();
+  ui.row('Slow').onClick();
+  ui.render();
+  assert.ok(!ui.row('Next').disabled);
+  ui.row('Next').onClick();
+  await tick();
+  slow.resolve({ conversationId: 'existing', messages: [] });
+  await tick();
+  assert.deepEqual(
+    ui.opened.map((chat) => chat.conversationId),
+    ['next'],
+  );
+});
+
+test('a late native review page cannot replace a newer sidebar selection', async (t) => {
+  const plan = workspace('Review');
+  plan.sessions[0].status = 'review';
+  plan.sessions.push({
+    ...plan.sessions[0],
+    conversationId: 'next',
+    title: 'Next',
+    status: 'done',
+  });
+  const older = deferred();
+  const reads = [];
+  const ui = sidebar(t, {
+    sidechats: async () => plan,
+    get: async (conversationId, limit, cursor) => {
+      reads.push([conversationId, limit, cursor]);
+      if (conversationId === 'next') return { conversationId, messages: [] };
+      if (cursor.nativeCursor) return older.promise;
+      return {
+        conversationId,
+        turnMessageId: 'question',
+        hasEarlier: true,
+        nativeWindow: { next: 'p3' },
+        messages: [{ id: 'reply', role: 'assistant', text: 'Reply' }],
+      };
+    },
+  });
+  ui.render();
+  await tick();
+  ui.render();
+  ui.row('Review').onClick();
+  await tick();
+  ui.render();
+  ui.row('Next').onClick();
+  await tick();
+  older.resolve({
+    conversationId: 'existing',
+    messages: [{ id: 'question', role: 'user', text: 'Why?' }],
+  });
+  await tick();
+  ui.render();
+  assert.deepEqual(reads, [
+    ['existing', 200, { paged: true }],
+    ['existing', 200, { paged: true, nativeCursor: 'p3' }],
+    ['next', undefined, undefined],
+  ]);
+  assert.deepEqual(
+    ui.opened.map((chat) => chat.conversationId),
+    ['next'],
+  );
+  assert.match(ui.text(), /desktop.sidechats.done/);
+});
+
+for (const outcome of ['success', 'retry', 'superseded']) {
+  test('a mixed review without a human anchor opens the visible window: ' + outcome, async (t) => {
+    const plan = workspace('Review');
+    plan.sessions.push({ ...plan.sessions[0], conversationId: 'next', title: 'Next' });
+    plan.sessions[0].status = 'review';
+    const partial = {
+      conversationId: 'existing',
+      cursor: 'sync:10',
+      turnMessageId: 'session',
+      hasEarlier: true,
+      messages: [{ id: 'answer', role: 'assistant', text: 'Reply' }],
+    };
+    const full = {
+      ...partial,
+      hasEarlier: false,
+      messages: [{ id: 'p0', role: 'assistant', text: 'Earlier' }, ...partial.messages],
+    };
+    const visible = deferred();
+    const reads = [];
+    const ui = sidebar(t, {
+      sidechats: async () => plan,
+      get: async (id, limit, page) => {
+        reads.push([id, limit, page]);
+        if (id === 'next') return { conversationId: id, messages: [] };
+        if (page?.beforeMessageId)
+          return {
+            conversationId: id,
+            messages: [{ id: 'session', role: 'assistant', origin: 'session', text: 'Dispatch' }],
+          };
+        if (page) return partial;
+        return reads.length === 3 ? visible.promise : full;
+      },
+    });
+    ui.render();
+    await tick();
+    ui.render();
+    ui.row('Review').onClick();
+    await tick();
+    ui.render();
+    assert.deepEqual(reads, [
+      ['existing', 200, { paged: true }],
+      ['existing', 200, { paged: true, beforeMessageId: 'answer' }],
+      ['existing', undefined, undefined],
+    ]);
+    assert.deepEqual(ui.opened, []);
+    if (outcome === 'superseded') {
+      ui.row('Next').onClick();
+      await tick();
+    }
+    if (outcome === 'retry') visible.reject(Error('offline'));
+    else visible.resolve(full);
+    await tick();
+    ui.render();
+    if (outcome === 'retry') {
+      assert.deepEqual(ui.opened, [partial]);
+      ui.render({ selectedId: 'existing' });
+      ui.row('Next').onClick();
+      await tick();
+      ui.render({ selectedId: 'next' });
+      ui.row('Review').onClick();
+      await tick();
+      assert.deepEqual(reads.slice(3), [
+        ['next', undefined, undefined],
+        ['existing', undefined, undefined],
+      ]);
+      assert.deepEqual(ui.opened, [partial, { conversationId: 'next', messages: [] }, full]);
+    } else if (outcome === 'superseded') {
+      assert.deepEqual(ui.opened, [{ conversationId: 'next', messages: [] }]);
+      assert.match(ui.text(), /desktop.sidechats.done/);
+    } else {
+      assert.deepEqual(ui.opened, [full]);
+    }
+  });
+}
+
 test('manually settling a sidechat marks its assistant results read while undo does not', async (t) => {
   const reads = [];
   const marked = [];

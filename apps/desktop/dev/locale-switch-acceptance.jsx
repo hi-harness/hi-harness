@@ -8,6 +8,7 @@ import { configureKimi, isKimiAcceptance, verifyKimi } from './kimi-acceptance.j
 import { configureOpenCodeChat, verifyOpenCodeModelPicker } from './opencode-model-acceptance.js';
 import { ScheduleRuns } from '../src/renderer/pages/schedules/schedule-runs.js';
 import { useState } from 'react';
+import { createChatClient } from '@hi-harness/client-sdk';
 import { createRoot } from 'react-dom/client';
 import { client, runtimeConnection } from '../src/renderer/host/chat-client.js';
 import { rememberIdentity } from '../src/renderer/host/account-client.js';
@@ -416,11 +417,38 @@ const referenceChat = kimiMode
     ? workBuddyHistory()
     : mode === 'antigravity'
       ? configureAntigravity(screen)
-      : screen === 'references' || screen === 'preview'
+      : screen === 'references' || screen === 'preview' || screen === 'sidechat'
         ? configureDshReferenceChat(mode)
         : screen === 'opencode-chat'
           ? configureOpenCodeChat()
           : null;
+let chatSync;
+const chatReads = [];
+if (screen === 'sidechat') {
+  referenceChat.cursor = 'stream:1';
+  referenceChat.messages = [
+    { id: 'earlier', role: 'assistant', text: 'Earlier reply', createdAt: '2026-04-02T11:00:00Z' },
+  ];
+  const api = createChatClient({
+    connect(options) {
+      chatSync = options;
+      return { close() {} };
+    },
+    async request(path) {
+      chatReads.push(path);
+      return {
+        ...referenceChat,
+        cursor: 'stream:2',
+        messages: [
+          ...referenceChat.messages,
+          { id: 'answer', role: 'assistant', text: 'New reply', createdAt: lastFiredAt },
+        ],
+      };
+    },
+  });
+  client.get = api.get;
+  client.watch = api.watch;
+}
 if (screen === 'preview') {
   referenceChat.messages.push({
     role: 'assistant',
@@ -1004,6 +1032,31 @@ async function verifyInstallRetry() {
 }
 
 async function verify() {
+  if (screen === 'sidechat') {
+    await waitFor(() => chatSync);
+    assert(chatSync.cursor === referenceChat.cursor, 'Missing opening cursor');
+    const input = await waitFor(() => root.querySelector('.composer [contenteditable=true]'));
+    input.focus();
+    document.execCommand('insertText', false, '继续');
+    await changeLanguage('en');
+    assert(chatReads.length === 0, 'A cursor-backed side chat requested another opening page');
+    chatSync.onEvent({ type: 'invalidate', conversationIds: [referenceChat.conversationId] });
+    await waitFor(() => root.querySelector('[data-chat-message=answer]'));
+    assert(
+      root.querySelectorAll('[data-chat-message=earlier]').length === 1,
+      'Lost the earlier reply',
+    );
+    assert(
+      chatReads.length === 1 &&
+        chatReads[0] === '/v1/chat/conversations/' + referenceChat.conversationId + '?limit=200',
+      'Invalidation did not read exactly one current page',
+    );
+    assert(
+      root.querySelector('.composer [contenteditable=true]').textContent === '继续',
+      'Draft lost',
+    );
+    return;
+  }
   if (kimiMode) {
     return verifyKimi(screen, mode, waitFor, changeLanguage, () => {
       if (!releaseSwitch) return false;
@@ -1013,7 +1066,6 @@ async function verify() {
       return true;
     });
   }
-
   if (screen === 'runs') {
     await waitFor(() => root.querySelector('[data-state="running"]'));
     const first = root.querySelector('details');

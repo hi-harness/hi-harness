@@ -158,7 +158,7 @@ export function Sidechats({
   const [workspace, setWorkspace] = useState<SidechatWorkspace>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<SidebarError>();
-  const [opening, setOpening] = useState(false);
+  const [opening, setOpening] = useState<string>();
   const [creating, setCreating] = useState(false);
   const creatingRef = useRef(0);
   const createWrite = useRef(0);
@@ -266,7 +266,6 @@ export function Sidechats({
     undefined,
   );
   const workspaceRequest = useRef<Promise<SidechatWorkspace | undefined> | undefined>(undefined);
-  const snapshotCache = useRef(new Map<string, ChatSnapshot>());
   const openVersion = useRef(0);
   const readyCache = useRef<
     | { key: string; at: number; result: Awaited<ReturnType<typeof readySidechatSources>> }
@@ -384,43 +383,15 @@ export function Sidechats({
   async function open(id: string, unread = false) {
     const seq = ++openVersion.current;
     setError(undefined);
-    const cached = snapshotCache.current.get(id);
-    const entry = inbox.get(id);
-    const hasUnseen = Boolean(entry && !entry.seen);
-    if (cached && !hasUnseen && !unread) {
-      // T3-style instant switch for already-read chats: show cached snapshot
-      // immediately (0ms), then silently sync in background if messages changed.
-      onOpen(cached);
-      const refreshIntent = navigationGuard.capture();
-      void client
-        .get(id)
-        .then((fresh) => {
-          snapshotCache.current.set(id, fresh);
-          const changed =
-            fresh.messages?.length !== cached.messages?.length ||
-            fresh.runs?.length !== cached.runs?.length ||
-            fresh.profileId !== cached.profileId;
-          if (
-            changed &&
-            mounted.current &&
-            seq === openVersion.current &&
-            navigationGuard.isCurrent(refreshIntent) &&
-            selected.current === id
-          ) {
-            onOpen(fresh);
-          }
-        })
-        .catch(() => {});
-      return;
-    }
-    const intent = navigationGuard.beginLookup();
+    const intent = navigationGuard.beginLookup(() => {
+      if (mounted.current && seq === openVersion.current) setOpening(undefined);
+    });
     const current = () =>
       mounted.current && seq === openVersion.current && navigationGuard.isCurrent(intent);
-    setOpening(true);
+    setOpening(id);
     try {
       const chat = unread ? await client.get(id, 200, { paged: true }) : await client.get(id);
       if (!current()) return;
-      snapshotCache.current.set(id, chat);
       const lastSeen = unread ? seenMessages.get(id) : undefined;
       let anchor = unread ? unreadQuestion(chat, lastSeen) : undefined;
       let view = chat;
@@ -453,6 +424,15 @@ export function Sidechats({
           }
         }
       }
+      if (unread && !anchor && chat.hasEarlier && !chat.nativeWindow && current()) {
+        // Mixed local and native pages can have a sync cursor but no native window.
+        // Without a question to target, open the regular visible history instead.
+        try {
+          view = await client.get(id);
+        } catch {
+          // Keep the newest page available. Reopening the chat retries the regular read.
+        }
+      }
       if (current()) {
         onOpen(view, anchor ?? undefined);
         markSeen(id);
@@ -463,13 +443,12 @@ export function Sidechats({
       }
     } finally {
       navigationGuard.endLookup(intent);
-      if (mounted.current && seq === openVersion.current) setOpening(false);
+      if (mounted.current && seq === openVersion.current) setOpening(undefined);
     }
   }
 
   function created(chat: ChatSnapshot, intent: number) {
     if (!mounted.current) return;
-    snapshotCache.current.set(chat.conversationId, chat);
     const assignedProjectId =
       selectedProjectId && !selectedProjectId.startsWith('repo:') ? selectedProjectId : null;
     version.current++;
@@ -684,14 +663,6 @@ export function Sidechats({
         }),
       };
     });
-    // Renaming updates data only. Reopening the row would start another
-    // selection and could acknowledge a reminder that is still loading.
-    if (command.action === 'rename') {
-      const cached = snapshotCache.current.get(command.conversationId);
-      if (cached)
-        snapshotCache.current.set(command.conversationId, { ...cached, title: command.name });
-      return;
-    }
     if (command.action === 'folder-create' && navigationGuard.isCurrent(selection))
       onQueryChange('');
     if (command.action === 'archive' && command.conversationId === selectedId) {
@@ -975,7 +946,7 @@ export function Sidechats({
                 ? `${sidechatDisplayTitle(session.title)}\n${session.summaryLine}`
                 : sidechatDisplayTitle(session.title)
             }
-            disabled={opening}
+            disabled={opening === session.conversationId}
             onContextMenu={(event) => {
               if (!canDrag) return;
               event.preventDefault();

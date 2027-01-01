@@ -124,6 +124,10 @@ In **Tasks**, use an agent named Nova and check that the filter, task cards, and
 
 Open a goal with unread messages. Check that the goal row and the **Conversation** tab both show a red dot until you read the conversation. Select an entry in **Tasks** or **Schedules**. On wide screens, the details should open beside the list. On narrow screens, the details should stay in the same tab. Close the details and check that the list retains its position. In **Tracking rules**, edit a rule and dismiss the dialog with the mouse. Focus should return to the edit button without a ring. Tab navigation should still show the focus indicator.
 
+Delay the history response for side chat B. From A, select B and then C in the sidebar. Type a draft in C and release the delayed response. Check that C still shows its own title, latest reply and draft. Revisit B after editing its latest reply in the fixture without adding a message. Verify that only the revised reply appears. Open a Pi history with only tool calls in the latest 200 records. Check that earlier text is visible and remains available when new replies arrive.
+
+Repeat with an unread chat that has both local and Pi messages, a session-triggered reply and no human question. Earlier text should be visible even when the latest page does not fill the viewport.
+
 In a side chat, delay the send request and switch to another chat. The pending message should appear only in the original chat when you return. After confirmation, check that the message appears once and the sending indicator clears. Repeat with a failed request and check that the original chat shows the error.
 
 In a desktop chat, send a multiline message. Press ↑ in the empty composer to restore the last user message as editable text with the cursor at the end. Try both a whole-message quote and a text selection. Verify that ↑ restores the original quote alongside the text without resending the message or reattaching files. Switch chats and check that ↑ only recalls text from the current chat. It should leave an existing draft alone.

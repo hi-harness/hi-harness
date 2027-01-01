@@ -1372,7 +1372,7 @@ export function ChatView({
       ? retainOpeningPage(initialChat, next)
       : next;
   }
-  async function refresh() {
+  async function refresh(mode: 'open' | 'reload' = 'reload') {
     const version = ++refreshVersion.current;
     const view = viewVersion.current;
     setRefreshing(true);
@@ -1383,19 +1383,31 @@ export function ChatView({
       let restored = false;
       if (chatRef.current?.purpose === 'history') {
         const profilesResult = loadProfiles(chatRef.current.profileId).catch(() => []);
-        const fresh = await client.get(
-          chatRef.current.conversationId,
-          historyLimit.current.limit,
-          initialUnreadId && historyLimit.current.limit === historyPage
-            ? { paged: true }
-            : undefined,
-        );
-        if (!fresh) throw new Error('native_conversation_unavailable');
-        const snapshot = openingPage(fresh);
-        if (mounted.current && version === refreshVersion.current && view === viewVersion.current) {
-          chatRef.current = snapshot;
-          setChat(snapshot);
-          subscription.current?.refresh();
+        // The watch can resume a visible history window from its opening cursor.
+        // Keep the original refresh for unread anchors and partial provider pages.
+        const resume =
+          mode === 'open' &&
+          chatRef.current.cursor &&
+          !initialUnreadId &&
+          !chatRef.current.nativeWindow;
+        if (!resume) {
+          const limit = historyLimit.current.limit;
+          const fresh = await client.get(
+            chatRef.current.conversationId,
+            limit,
+            initialUnreadId && limit === historyPage ? { paged: true } : undefined,
+          );
+          if (!fresh) throw new Error('native_conversation_unavailable');
+          const snapshot = openingPage(fresh);
+          if (
+            mounted.current &&
+            version === refreshVersion.current &&
+            view === viewVersion.current
+          ) {
+            chatRef.current = snapshot;
+            setChat(snapshot);
+            subscription.current?.refresh();
+          }
         }
         const items = await profilesResult;
         if (mounted.current && version === refreshVersion.current && view === viewVersion.current) {
@@ -1536,7 +1548,7 @@ export function ChatView({
   }
   useEffect(() => {
     mounted.current = true;
-    void refresh();
+    void refresh('open');
     return () => {
       mounted.current = false;
       selectionPending.current = false;
