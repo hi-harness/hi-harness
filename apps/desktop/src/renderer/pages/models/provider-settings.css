@@ -1,0 +1,253 @@
+.unified-model-settings > div:empty {
+  display: none;
+}
+.provider-settings-card {
+  display: grid;
+  gap: 12px;
+}
+.provider-settings-card :is(small, p) {
+  color: var(--muted);
+  margin: 0;
+}
+.provider-settings-card strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.unified-model-settings .settings-group .pill.primary {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.unified-model-settings .settings-group .pill.primary:enabled:is(:hover, :focus-visible) {
+  background: var(--accent-hover);
+}
+dialog.settings-form-dialog.provider-dialog {
+  width: min(620px, calc(100vw - 32px));
+}
+.provider-fields,
+.provider-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.provider-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  gap: 16px;
+}
+.provider-section {
+  padding-block: 10px;
+}
+
+.provider-dialog .settings-form-heading h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.provider-row {
+  min-width: 0;
+  border-top: var(--hh-divider-width) dashed var(--settings-divider, var(--line));
+  padding-top: 8px;
+}
+.provider-row header {
+  position: relative;
+  padding-inline-end: 40px;
+  margin-bottom: 4px;
+}
+.provider-row .model-row-edit {
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 6px;
+}
+.provider-summary {
+  padding-inline-start: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.provider-summary button,
+.provider-runtime-link,
+.provider-model button[aria-haspopup],
+.provider-expand {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+}
+.provider-summary button[aria-haspopup] {
+  max-width: 100%;
+  white-space: normal;
+}
+.provider-summary .provider-runtime-link {
+  margin-inline-start: 8px;
+}
+.provider-summary .provider-runtime-link,
+.provider-runtime-link {
+  color: var(--accent);
+  white-space: nowrap;
+  justify-self: start;
+}
+.provider-summary button:is(:hover, :focus-visible),
+.provider-runtime-link:is(:hover, :focus-visible),
+.provider-expand:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+.provider-line,
+.provider-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.provider-line {
+  justify-content: space-between;
+}
+.provider-line > :first-child {
+  min-width: 0;
+}
+.provider-line > :is(button, .switch) {
+  flex-shrink: 0;
+}
+.provider-actions {
+  flex-wrap: wrap;
+}
+.provider-model {
+  padding-inline: 14px 4px;
+  font-size: 13px;
+}
+.provider-model button[aria-haspopup] {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 6px;
+  min-height: 34px;
+  border-radius: var(--hh-menu-item-radius);
+  white-space: nowrap;
+}
+.provider-model button[aria-haspopup] > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.provider-model small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.provider-model button[aria-haspopup]:is(:hover, :focus-visible) {
+  background: var(--list-row-hover);
+}
+.provider-expand {
+  margin-inline-start: 20px;
+  padding-block: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.provider-menu[role='menu'] button.provider-warning {
+  color: var(--danger);
+}
+.provider-details dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 8px;
+  margin: 0;
+}
+.provider-details dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+.provider-details table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.provider-details :is(th, td) {
+  padding: 8px 4px;
+  text-align: start;
+  font-weight: 400;
+  border-bottom: var(--hh-divider-width) solid var(--line);
+}
+.provider-details thead,
+.provider-details dt,
+.provider-section :is(small, p),
+.provider-fields label small,
+.provider-option details summary {
+  color: var(--muted);
+}
+.provider-option {
+  min-width: 0;
+  padding: 4px;
+}
+.provider-option details summary {
+  font-weight: 400;
+  font-size: 12px;
+  margin-inline-start: 2px;
+}
+.provider-fields .pill[aria-pressed='true'] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.provider-section :is(h3, p) {
+  margin: 0;
+}
+.provider-fields summary,
+.provider-section strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.provider-fields summary {
+  cursor: pointer;
+  padding-block: 4px;
+}
+.provider-options {
+  max-height: 200px;
+  overflow: auto;
+}
+.provider-options strong {
+  display: block;
+  margin-block: 10px 4px;
+}
+.provider-options button {
+  margin: 2px;
+  white-space: normal;
+  height: auto;
+}
+.provider-endpoint,
+.provider-limits {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: end;
+}
+.provider-limits {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  margin-top: 8px;
+}
+.provider-warning {
+  color: var(--danger);
+}
+@media (max-width: 480px) {
+  .provider-endpoint {
+    grid-template-columns: 1fr;
+  }
+  .provider-fields .provider-line {
+    flex-wrap: wrap;
+  }
+}
+.runtime-model-sources {
+  overflow-wrap: anywhere;
+}
+.runtime-model-sources > .provider-line {
+  border-top: var(--hh-divider-width) dashed var(--settings-divider, var(--line));
+  padding-top: 12px;
+}
+.runtime-model-sources > p,
+.runtime-model-sources .provider-line p {
+  font-size: 12px;
+  line-height: 1.6;
+}

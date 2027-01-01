@@ -41,6 +41,12 @@ const childStatus = z.object({
   status: z.enum(['running', 'completed', 'interrupted', 'failed']),
 });
 export class OpenCodeAcpDriver extends AcpDriver {
+  static readonly customModelProtocols = [
+    'responses',
+    'chat-completions',
+    'anthropic-messages',
+    'gemini',
+  ] as const;
   protected override readonly ephemeralSessions: boolean;
   protected override readonly supportsFork = true;
   protected override readonly modelSpecificEfforts = true;
@@ -56,20 +62,46 @@ export class OpenCodeAcpDriver extends AcpDriver {
     if (models.length) {
       const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT || '{}');
       const providers = { ...config.providers };
-      for (const model of models) {
+      const packages = {
+        responses: '@ai-sdk/openai',
+        'chat-completions': '@ai-sdk/openai-compatible',
+        'anthropic-messages': '@ai-sdk/anthropic',
+        gemini: '@ai-sdk/google',
+      };
+      for (const [index, model] of models.entries()) {
+        const expected =
+          model.protocol === 'gemini'
+            ? 'x-goog-api-key'
+            : model.protocol === 'anthropic-messages'
+              ? 'x-api-key'
+              : 'authorization';
+        if (model.authHeader && model.authHeader !== expected)
+          throw new Error('Unsupported OpenCode authentication header');
+        const key = 'HH_OPENCODE_API_KEY_' + index;
+        if (model.apiKey) env[key] = model.apiKey;
+        const root = model.baseUrl.replace(/\/+$/, '');
+        const baseURL =
+          model.protocol === 'gemini'
+            ? root.replace(/\/v1(beta)?$/, '') + '/v1beta'
+            : model.protocol === 'anthropic-messages'
+              ? root.replace(/\/v1$/, '') + '/v1'
+              : root;
         providers[model.provider] = {
           name: model.name ?? model.provider,
-          package: model.protocol === 'responses' ? '@ai-sdk/openai' : '@ai-sdk/openai-compatible',
-          settings: { baseURL: model.baseUrl, ...(model.apiKey && { apiKey: model.apiKey }) },
+          package: packages[model.protocol],
+          settings: { baseURL, ...(model.apiKey && { apiKey: '{env:' + key + '}' }) },
           models: {
             ...providers[model.provider]?.models,
             [model.id]: {
               name: model.name ?? model.id,
-              limit: {
-                context: model.contextWindow ?? 131072,
-                output: model.maxOutputTokens ?? 8192,
-              },
-              capabilities: { tools: true },
+              ...((model.contextWindow || model.maxInputTokens || model.maxOutputTokens) && {
+                limit: {
+                  context: model.contextWindow,
+                  input: model.maxInputTokens,
+                  output: model.maxOutputTokens,
+                },
+              }),
+              capabilities: { tools: model.capabilities?.toolCalling ?? true },
             },
           },
         };

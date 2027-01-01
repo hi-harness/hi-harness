@@ -142,6 +142,12 @@ function combineAbortSignals(
   };
 }
 
+function gatewayError(code: string, status?: number) {
+  if (code === 'unauthenticated' || code === 'identity_changed')
+    window.dispatchEvent(new Event('hh-session-expired'));
+  return Object.assign(new Error(code), { code, status });
+}
+
 const transport: ChatTransport = {
   connect(options) {
     idleSync?.close();
@@ -176,10 +182,13 @@ const transport: ChatTransport = {
           ...(body === undefined ? {} : { body }),
         });
       } catch (error) {
-        const code = error instanceof Error ? error.message : String(error);
-        if (['unauthenticated', 'identity_changed'].includes(code))
-          window.dispatchEvent(new Event('hh-session-expired'));
-        throw error;
+        const code =
+          error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+            ? error.code
+            : error instanceof Error
+              ? error.message
+              : String(error);
+        throw gatewayError(code);
       }
     }
     const timeoutMs =
@@ -212,9 +221,7 @@ const transport: ChatTransport = {
       if (!response.ok) {
         const body = await response.json();
         const code = typeof body.error === 'string' ? body.error : body.error?.code;
-        if (code === 'unauthenticated' || code === 'identity_changed')
-          window.dispatchEvent(new Event('hh-session-expired'));
-        throw new Error(code || 'gateway_http_' + response.status);
+        throw gatewayError(code || 'gateway_http_' + response.status, response.status);
       }
       return await response.json();
     } finally {

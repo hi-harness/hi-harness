@@ -48,6 +48,8 @@ export interface DirectAccessGatewayPort {
   ): Promise<PairingTicketView>;
 }
 
+export type GatewayModelSettings = import('@hi-harness/contracts').RuntimeModelSettings &
+  Partial<import('@hi-harness/contracts').ConfiguredModelSettings>;
 export interface GatewayDependencies {
   authenticateExecutor?(
     token: string,

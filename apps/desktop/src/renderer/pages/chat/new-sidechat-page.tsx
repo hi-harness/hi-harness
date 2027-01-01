@@ -4,6 +4,7 @@ import type { createChatClient } from '@hi-harness/client-sdk';
 import type {
   ChatProfile,
   ChatSnapshot,
+  RuntimeKind,
   RuntimeModelSelection,
   SidechatWorkspace,
 } from '@hi-harness/contracts';
@@ -51,7 +52,7 @@ export function NewSidechatPage({
   modelSettingsRevision: number;
   onCreated(snapshot: ChatSnapshot): void;
   onClearProject(): void;
-  onOpenSettings(page: 'runtime' | 'models'): void;
+  onOpenSettings(page: 'runtime' | 'models', runtimeKind?: RuntimeKind): void;
 }) {
   const ordered = useMemo(
     () =>

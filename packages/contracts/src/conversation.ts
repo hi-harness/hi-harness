@@ -164,6 +164,7 @@ export interface GatewayStatus {
   capabilities?: {
     codexBrowserAuth?: boolean;
     modelProviders?: boolean;
+    configuredModelProviders?: boolean;
   };
 }
 

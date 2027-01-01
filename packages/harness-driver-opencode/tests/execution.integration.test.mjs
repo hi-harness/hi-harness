@@ -104,6 +104,22 @@ test('OpenCode registers custom models in the managed workspace without changing
             baseUrl: 'http://127.0.0.1:8000/v1',
             apiKey: 'fixture',
           },
+          {
+            id: 'small',
+            provider: 'hh-small',
+            protocol: 'responses',
+            baseUrl: 'http://127.0.0.1:8000/v1',
+            contextWindow: 8192,
+          },
+          {
+            id: 'large',
+            provider: 'hh-large',
+            protocol: 'responses',
+            baseUrl: 'http://127.0.0.1:8000/v1',
+            contextWindow: 200000,
+            maxInputTokens: 150000,
+            maxOutputTokens: 32000,
+          },
         ],
         writeProviders: async (providers) => {
           writes.push(providers);
@@ -113,6 +129,13 @@ test('OpenCode registers custom models in the managed workspace without changing
       await driver.listModels();
       assert.equal(writes.length, 1);
       assert.equal(writes[0]['hh-test'].options.apiKey, 'fixture');
+      assert.equal('limit' in writes[0]['hh-test'].models.local, false);
+      assert.deepEqual(writes[0]['hh-small'].models.small.limit, { context: 8192, output: 4096 });
+      assert.deepEqual(writes[0]['hh-large'].models.large.limit, {
+        context: 200000,
+        input: 150000,
+        output: 32000,
+      });
       assert.deepEqual(requests, [
         ['POST', '/instance/dispose', '/workspace'],
         ['GET', '/provider', '/workspace'],
@@ -175,4 +198,113 @@ test('OpenCode recovers a lost HTTP result by exact native parent ID without red
       await h.dispose();
     },
   );
+});
+
+test('OpenCode HTTP leaves external configuration alone and retires only the current managed overlay', async () => {
+  const calls = [];
+  const writes = [];
+  const model = {
+    id: 'fixture',
+    provider: 'hh-user-fixture',
+    protocol: 'responses',
+    baseUrl: 'https://example.invalid/v1',
+    maxInputTokens: 8192,
+  };
+  await serverFor(
+    (req, res) => {
+      calls.push(req.method);
+      reply(res, req.method === 'GET' ? { all: [], connected: [], default: {} } : true);
+    },
+    async (baseUrl) => {
+      const options = { baseUrl, directory: '/example', customModels: [model] };
+      const external = new OpenCodeDriver(options);
+      assert.deepEqual(await external.listModels(), []);
+      await external.dispose();
+      assert.deepEqual(calls, ['GET']);
+      assert.throws(
+        () => new OpenCodeDriver({ ...options, customModels: [{ ...model, protocol: 'gemini' }] }),
+        /Unsupported/,
+      );
+      const writeProviders = async (providers, remove) => {
+        writes.push({ providers, remove });
+      };
+      const a = new OpenCodeDriver({ ...options, writeProviders });
+      const b = new OpenCodeDriver({ ...options, writeProviders });
+      await a.listModels();
+      await b.listModels();
+      await a.dispose();
+      assert.equal(writes.length, 2);
+      assert.equal('limit' in writes[0].providers[model.provider].models.fixture, false);
+      await b.dispose();
+      assert.deepEqual(writes.at(-1), { providers: {}, remove: [model.provider] });
+    },
+  );
+});
+
+test('OpenCode ACP uses independent env references with the verified provider packages', async () => {
+  const { OpenCodeAcpDriver } = await import('../dist/adapters/acp.js');
+  const { httpModelProtocols, acpModelProtocols, modelProtocols } = await import(
+    '../dist/build.js'
+  );
+  assert.deepEqual(httpModelProtocols, ['responses', 'chat-completions']);
+  assert.deepEqual(modelProtocols, httpModelProtocols);
+  const packages = [
+    '@ai-sdk/openai',
+    '@ai-sdk/openai-compatible',
+    '@ai-sdk/anthropic',
+    '@ai-sdk/google',
+  ];
+  assert.deepEqual(acpModelProtocols, [
+    'responses',
+    'chat-completions',
+    'anthropic-messages',
+    'gemini',
+  ]);
+  const customModels = acpModelProtocols.map((protocol, i) => ({
+    id: 'fixture',
+    provider: 'hh-' + i,
+    apiKey: 'fixture-secret-' + i,
+    protocol,
+    baseUrl: 'https://example.invalid/prefix/v1',
+    ...[
+      {
+        contextWindow: 8192,
+        maxInputTokens: 6000,
+        maxOutputTokens: 2048,
+        capabilities: { toolCalling: false },
+      },
+      { maxInputTokens: 8192 },
+      {},
+      { contextWindow: 200000 },
+    ][i],
+  }));
+  const driver = new OpenCodeAcpDriver({
+    transport: 'acp',
+    directory: process.cwd(),
+    customModels,
+    env: {},
+  });
+  const env = driver.options.env;
+  assert.ok(!env.OPENCODE_CONFIG_CONTENT.includes('fixture-secret'));
+  const { providers } = JSON.parse(env.OPENCODE_CONFIG_CONTENT);
+  for (const [i, m] of customModels.entries()) {
+    const p = providers[m.provider];
+    assert.equal(p.package, packages[i]);
+    assert.deepEqual(
+      p.models.fixture.limit,
+      [
+        { context: 8192, input: 6000, output: 2048 },
+        { input: 8192 },
+        undefined,
+        { context: 200000 },
+      ][i],
+    );
+    assert.equal(p.models.fixture.capabilities.tools, i !== 0);
+    assert.equal(
+      p.settings.baseURL,
+      'https://example.invalid/prefix/' + (i === 3 ? 'v1beta' : 'v1'),
+    );
+    assert.equal(env[p.settings.apiKey.match(/^\{env:(.+)\}$/)[1]], m.apiKey);
+  }
+  await driver.dispose();
 });

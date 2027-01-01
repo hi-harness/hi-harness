@@ -176,3 +176,49 @@ test('Pi gives an interactive approval its own wait and resumes the native timeo
   });
   assert.equal(result.status, 'completed');
 });
+
+test('Pi scales reserve and recent history in its private settings for each small model', async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'pi-compaction-'));
+  const sizes = [8192, 16384, 32768, 131072];
+  const customModels = sizes.map((size, i) => ({
+    ...model,
+    provider: 'hh-' + size,
+    contextWindow: size,
+    ...(i === 1 && { maxInputTokens: 4096 }),
+  }));
+  customModels.push(
+    { ...model, provider: 'hh-input', maxInputTokens: 8192 },
+    { ...model, provider: 'hh-unknown' },
+  );
+  const driver = new PiDriver({
+    cwd,
+    command: process.execPath,
+    commandArgs: [peer, 'finish', cwd],
+    customModels,
+  });
+  t.after(async () => {
+    await driver.dispose();
+    await rm(cwd, { recursive: true, force: true });
+  });
+  await driver.create({
+    tools: [],
+    model: customModels[0],
+    systemPrompt: 'test',
+    fingerprint: 'test',
+  });
+  const { directory } = JSON.parse(await readFile(join(cwd, 'child'), 'utf8'));
+  const { compaction } = JSON.parse(await readFile(join(directory, 'settings.json'), 'utf8'));
+  for (const id of ['hh-input/test', 'hh-unknown/test']) {
+    assert.deepEqual(compaction.modelOverrides[id], {
+      reserveTokens: 4096,
+      keepRecentTokens: 4096,
+    });
+  }
+  for (const size of sizes) {
+    const settings = compaction.modelOverrides['hh-' + size + '/test'];
+    assert.deepEqual(
+      settings,
+      size > 32768 ? undefined : { reserveTokens: size / 4, keepRecentTokens: size / 4 },
+    );
+  }
+});

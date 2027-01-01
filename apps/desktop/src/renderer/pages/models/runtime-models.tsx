@@ -1,3 +1,4 @@
+import { readProviders } from './use-model-settings.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { useEffect, useMemo, useState } from 'react';
 import type { RuntimeKind, RuntimeModel, RuntimeModelSelection } from '@hi-harness/contracts';
@@ -13,6 +14,18 @@ import {
   modelSourceLabel,
 } from './model-catalog.js';
 import { pickerSections, visibleGroups } from './model-picker-groups.js';
+
+export async function savedModelsAfterFailure(read = readProviders): Promise<RuntimeModel[]> {
+  const result = await read();
+  return result.legacy
+    ? result.items.map((item) => ({
+        id: item.model,
+        configurationId: item.id,
+        name: item.name,
+        source: 'custom',
+      }))
+    : [];
+}
 
 export function RuntimeModelList({
   kind,
@@ -38,6 +51,7 @@ export function RuntimeModelList({
   const [result, setResult] = useState<{ models: RuntimeModel[]; catalogUnavailable?: true }>();
   useEffect(() => {
     let active = true;
+    setResult(undefined);
     client.models(profileId).then(
       (items) => {
         if (active) setResult({ models: items });
@@ -49,17 +63,8 @@ export function RuntimeModelList({
           return;
         }
         try {
-          const saved = await client.modelConfigurations();
-          if (active)
-            setResult({
-              catalogUnavailable: true,
-              models: saved.map((item) => ({
-                id: item.model,
-                configurationId: item.id,
-                name: item.name,
-                source: 'custom',
-              })),
-            });
+          const models = await savedModelsAfterFailure();
+          if (active) setResult({ catalogUnavailable: true, models });
         } catch {
           if (active) setResult({ models: [], catalogUnavailable: true });
         }

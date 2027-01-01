@@ -221,6 +221,7 @@ for (const { directory, manifest } of workspaces) {
           // Private CLI lifetime directories and native session paths belong to the standalone Driver.
           'packages/harness-driver-antigravity/src/adapters/antigravity-settings.ts',
           'packages/harness-driver-antigravity/src/adapters/antigravity-hooks.ts',
+          'packages/harness-driver-claude-code/src/adapters/claude-home.ts',
           'packages/harness-driver-pi/src/adapters/pi-rpc.ts',
           'packages/harness-driver-pi/src/adapters/pi.ts',
           'packages/harness-driver-pi/src/pi-extension.ts',

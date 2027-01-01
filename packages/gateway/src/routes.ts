@@ -591,18 +591,21 @@ export function createApplicationHandler(
                 : code === 'rate_limited' &&
                     (template === '/v1/diagnostics/reports' ||
                       template === '/v1/chat/attachments' ||
-                      template === '/v1/attachments')
+                      template === '/v1/attachments' ||
+                      template === '/v1/configured-model-providers/discover')
                   ? 429
-                  : code === 'too_large'
-                    ? 413
-                    : code === 'unavailable' ||
-                        code === 'unknown_outcome' ||
-                        code === 'cli_install_failed' ||
-                        code === 'harness_cli_missing' ||
-                        code === 'harness_startup_failed' ||
-                        code === 'temp_dir_unavailable'
-                      ? 503
-                      : 409,
+                  : code === 'provider_auth_failed'
+                    ? 502
+                    : code === 'too_large'
+                      ? 413
+                      : code === 'unavailable' ||
+                          code === 'unknown_outcome' ||
+                          code === 'cli_install_failed' ||
+                          code === 'harness_cli_missing' ||
+                          code === 'harness_startup_failed' ||
+                          code === 'temp_dir_unavailable'
+                        ? 503
+                        : 409,
         { error: code },
       );
     }

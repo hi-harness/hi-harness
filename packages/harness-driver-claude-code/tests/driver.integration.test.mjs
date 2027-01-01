@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -904,4 +904,110 @@ test('Claude Code driver pauses idleTimer while SDK MCP tool execution is pendin
 
   const followUp = await sdk.run(session.id, 'after slow sdk tool');
   assert.equal(followUp.status, 'completed', followUp.failureDetails);
+});
+
+test('Claude Code locks provider credentials after shell and session overrides and rejects cross-home resume', async (t) => {
+  const cwd = await makeWorkspace();
+  const customConfigDir = join(cwd, 'private');
+  const first = {
+    id: 'fixture',
+    protocol: 'anthropic-messages',
+    provider: 'hh-first',
+    baseUrl: 'https://example.invalid/one/v1/',
+    apiKey: 'first',
+  };
+  const second = {
+    ...first,
+    provider: 'hh-second',
+    baseUrl: 'https://example.invalid/two',
+    authHeader: 'authorization',
+    apiKey: 'second',
+  };
+  const driver = new ClaudeCodeDriver({
+    cwd,
+    command: process.execPath,
+    commandArgs: [fixture],
+    customConfigDir,
+    customModels: [first, second],
+    env: {
+      PATH: process.env.PATH,
+      HOME: cwd,
+      ANTHROPIC_API_KEY: 'native',
+      CLAUDE_CODE_USE_BEDROCK: '1',
+    },
+    shellEnvironment: {
+      async prepare() {
+        return {
+          CLAUDE_CODE_USE_FOUNDRY: '1',
+          CLAUDE_CODE_OAUTH_TOKEN: 'native',
+          ANTHROPIC_AUTH_TOKEN: 'native',
+        };
+      },
+      async dispose() {},
+    },
+  });
+  t.after(() => driver.dispose());
+  const env = {
+    ANTHROPIC_BASE_URL: 'https://session.invalid',
+    ANTHROPIC_CUSTOM_HEADERS: 'example: old',
+    CLAUDE_CODE_USE_VERTEX: '1',
+    CLAUDE_CONFIG_DIR: join(cwd, '.claude'),
+  };
+  const snapshot = { model: first, tools: [], env, systemPrompt: 'test', fingerprint: 'fixture' };
+  const nativeId = await driver.create(snapshot);
+  const original = driver.sessions.get(nativeId);
+  assert.equal(driver.canSetModel(nativeId, undefined), false);
+  assert.equal(driver.canSetModel(nativeId, second), true);
+  await assert.rejects(
+    driver.resume(nativeId, { ...snapshot, model: undefined }),
+    /different configuration directory/,
+  );
+  await assert.rejects(
+    driver.fork(nativeId, { ...snapshot, model: undefined }),
+    /different configuration directory/,
+  );
+  await driver.setModel(nativeId, second);
+  assert.notEqual(driver.sessions.get(nativeId).client, original.client);
+  assert.equal(driver.sessions.get(nativeId).provider, second.provider);
+  for (const model of [first, second]) {
+    const child = await driver.buildEnv(undefined, env, cwd, model);
+    assert.equal(child.CLAUDE_CONFIG_DIR, customConfigDir);
+    assert.equal(
+      child.ANTHROPIC_BASE_URL,
+      model === first ? 'https://example.invalid/one' : 'https://example.invalid/two',
+    );
+    assert.equal(child.ANTHROPIC_API_KEY, model === first ? 'first' : undefined);
+    assert.equal(child.ANTHROPIC_AUTH_TOKEN, model === second ? 'second' : undefined);
+    for (const key of [
+      'ANTHROPIC_CUSTOM_HEADERS',
+      'CLAUDE_CODE_USE_VERTEX',
+      'CLAUDE_CODE_USE_FOUNDRY',
+      'CLAUDE_CODE_USE_BEDROCK',
+      'CLAUDE_CODE_OAUTH_TOKEN',
+    ])
+      assert.equal(child[key], undefined);
+  }
+  await driver.close(nativeId);
+  await assert.rejects(
+    driver.resume(nativeId, { ...snapshot, model: undefined }),
+    /different configuration directory/,
+  );
+  const native = join(cwd, '.claude');
+  await mkdir(native, { recursive: true });
+  await symlink(native, join(cwd, 'alias'), 'junction');
+  for (const options of [
+    { customConfigDir: join(cwd, 'alias', 'child') },
+    { commandArgs: ['--model=bad'] },
+    { customConfigDir: join(cwd, '.claude') },
+  ]) {
+    const invalid = new ClaudeCodeDriver({
+      cwd,
+      customModels: [first],
+      env: { HOME: cwd },
+      ...options,
+    });
+    await assert.rejects(invalid.create(snapshot), /Conflicting|separate/);
+    await invalid.dispose();
+  }
+  await assert.rejects(stat(join(native, 'child')), { code: 'ENOENT' });
 });

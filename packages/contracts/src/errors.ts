@@ -18,6 +18,7 @@ export type ErrorCode =
   | 'harness_startup_failed'
   | 'unavailable'
   | 'unknown_outcome'
+  | 'provider_auth_failed'
   | 'too_large'
   | 'rate_limited'
   | 'not_implemented'

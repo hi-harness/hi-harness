@@ -1,3 +1,5 @@
+import { readInferenceCatalog, useModelScope } from '../models/use-model-settings.js';
+import { capacity } from '../models/model-compatibility-badges.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { TextArea } from '@heroui/react/textarea';
 import { Input } from '@heroui/react/input';
@@ -19,7 +21,7 @@ import type {
   MemoryGenerationSettings,
   MemoryGraphModelSelection,
   MemoryServiceStatus,
-  RuntimeModelConfiguration,
+  RuntimeModel,
 } from '@hi-harness/contracts';
 
 const protocols = () =>
@@ -45,6 +47,8 @@ interface ProfileModelOption {
   model?: string;
   provider?: string;
   accountProviderId?: string;
+  configurationId?: string;
+  contextWindow?: number | undefined;
 }
 
 /**
@@ -72,6 +76,7 @@ function selectionKey(
         (option) =>
           option.profileId === profile.profileId &&
           !option.accountProviderId &&
+          !option.configurationId &&
           (!option.model ||
             (option.model === profile.model && option.provider === profile.provider)),
       )?.key ?? 'unavailable'
@@ -83,7 +88,98 @@ function selectionKey(
   return undefined;
 }
 
+export async function memoryModelOptions(
+  api: Pick<typeof client, 'models' | 'profiles' | 'modelProviders' | 'providerModels'> = client,
+  read = readInferenceCatalog,
+) {
+  const options = new Map<string, ProfileModelOption>();
+  const failed = () => {
+    incomplete = true;
+    return [];
+  };
+  let incomplete = false;
+  const [catalog, accounts, profiles] = await Promise.all([
+    read().catch(() => {
+      incomplete = true;
+      return undefined;
+    }),
+    api.modelProviders().catch(failed),
+    api.profiles().catch(failed),
+  ]);
+  const unsupported = new Set(
+    accounts.filter((p) => p.inferenceSupported === false).map((p) => p.id),
+  );
+  const account = (id: string, model: RuntimeModel) => {
+    if (model.available === false) return;
+    const key = JSON.stringify(['account', id, model.id]);
+    if (!options.has(key))
+      options.set(key, {
+        key,
+        profileId: '',
+        model: model.id,
+        accountProviderId: id,
+        label: modelLabel(model.name),
+        contextWindow: model.contextWindow,
+      });
+  };
+  for (const provider of accounts) {
+    if (unsupported.has(provider.id)) continue;
+    for (const entry of await api.providerModels(provider.id).catch(failed))
+      account(provider.id, entry);
+  }
+  // The service accepts only native Codex entries for profile-backed memory inference.
+  for (const profile of profiles) {
+    if (profile.availability !== 'ready' || profile.kind !== 'codex') continue;
+    for (const model of await api.models(profile.profileId).catch(failed)) {
+      if (model.available === false || model.configurationId) continue;
+      if (model.accountProviderId) {
+        if (!unsupported.has(model.accountProviderId)) account(model.accountProviderId, model);
+        continue;
+      }
+      if (model.source !== 'native') continue;
+      const key = JSON.stringify(['runtime', profile.profileId, model.id, model.provider]);
+      options.set(key, {
+        key,
+        label: modelLabel(model.name),
+        profileId: profile.profileId,
+        model: model.id,
+        contextWindow: model.contextWindow,
+        ...(model.provider && { provider: model.provider }),
+      });
+    }
+  }
+  for (const item of catalog?.items ?? []) {
+    options.set(item.id, {
+      key: item.id,
+      configurationId: item.id,
+      profileId: '',
+      model: item.model,
+      label: modelLabel(item.model),
+      contextWindow: item.contextWindow ?? item.metadataOverrides?.contextWindow,
+    });
+  }
+  for (const provider of catalog?.providers ?? []) {
+    for (const item of provider.models) {
+      if (item.enabled)
+        options.set(item.id, {
+          key: item.id,
+          configurationId: item.id,
+          profileId: '',
+          model: item.model,
+          label: provider.name + ' · ' + item.name,
+          contextWindow: item.resolvedMetadata?.contextWindow,
+        });
+    }
+  }
+  return { options: [...options.values()], incomplete };
+}
+
 export function MemorySettingsPage() {
+  const scope = useModelScope();
+  return <ScopedMemorySettings key={scope} />;
+}
+
+function ScopedMemorySettings() {
   const [profileModel, setProfileModel] = useState<{
     profileId: string;
     model?: string;
@@ -96,9 +192,9 @@ export function MemorySettingsPage() {
   const [graphModel, setGraphModel] = useState<MemoryGraphModelSelection | null>();
   const [recallModel, setRecallModel] = useState<MemoryGenerationSettings['recallModel']>();
   const [graphRevision, setGraphRevision] = useState(0);
-  const [editingDirect, setEditingDirect] = useState(false);
+  const [expandedDirect, setExpandedDirect] = useState(false);
   const [profileOptions, setProfileOptions] = useState<ProfileModelOption[]>([]);
-  const [configurations, setConfigurations] = useState<RuntimeModelConfiguration[]>([]);
+  const [incomplete, setIncomplete] = useState(false);
   const [status, setStatus] = useState<'loading' | 'ready' | 'saving' | 'error'>('loading');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -110,44 +206,16 @@ export function MemorySettingsPage() {
   const [headersText, setHeadersText] = useState('');
 
   useEffect(() => {
-    const loadProfiles = async () => {
-      const profiles = await client.profiles();
-      const options: ProfileModelOption[] = [];
-      for (const profile of profiles) {
-        if (profile.availability === 'unavailable') continue;
-        if (!['pi', 'codex'].includes(profile.kind)) continue;
-        try {
-          for (const model of await client.models(profile.profileId)) {
-            if (model.available === false || model.configurationId) continue;
-            if (model.accountProviderId) {
-              const key = JSON.stringify(['account', model.accountProviderId, model.id]);
-              if (options.some((item) => item.key === key)) continue;
-              options.push({
-                key,
-                label: modelLabel(model.name),
-                profileId: profile.profileId,
-                accountProviderId: model.accountProviderId,
-                model: model.id,
-              });
-            } else if (profile.kind === 'codex' && model.source === 'native') {
-              options.push({
-                key: JSON.stringify(['runtime', profile.profileId, model.id, model.provider]),
-                label: modelLabel(model.name),
-                profileId: profile.profileId,
-                model: model.id,
-                ...(model.provider ? { provider: model.provider } : {}),
-              });
-            }
-          }
-        } catch {
-          // A missing per-profile catalog leaves custom configurations available.
-        }
-      }
+    let active = true;
+    void memoryModelOptions().then(({ options, incomplete }) => {
+      if (!active) return;
       setProfileOptions(options);
-    };
-    void loadProfiles().catch(() => {});
-    void Promise.all([client.memoryGenerationConfig(), client.modelConfigurations()])
-      .then(([config, items]) => {
+      setIncomplete(incomplete);
+    });
+    void client
+      .memoryGenerationConfig()
+      .then((config) => {
+        if (!active) return;
         setProfileModel(config.profileModel ?? null);
         setModel(config.model);
         setEffective(config.effectiveModel);
@@ -155,9 +223,8 @@ export function MemorySettingsPage() {
         setGraphModel(config.graphModel);
         setRecallModel(config.recallModel);
         setDirect(config.direct);
-        setConfigurations(items);
         if (config.direct) {
-          setEditingDirect(true);
+          setExpandedDirect(true);
           setDraft({
             endpoint: config.direct.endpoint,
             model: config.direct.model,
@@ -167,11 +234,15 @@ export function MemorySettingsPage() {
         setStatus('ready');
       })
       .catch((failure: unknown) => {
+        if (!active) return;
         setError(
           failure instanceof Error ? failure.message : t('settings.memorySettings.couldNotLoad'),
         );
         setStatus('error');
       });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const save = async (next: {
@@ -195,7 +266,7 @@ export function MemorySettingsPage() {
       setGraphModel(saved.graphModel);
       setGraphRevision((value) => value + 1);
       setDirect(saved.direct);
-      setEditingDirect(Boolean(saved.direct));
+      setExpandedDirect(Boolean(saved.direct));
       setDraft((value) => ({
         endpoint: value.endpoint,
         model: value.model,
@@ -219,6 +290,8 @@ export function MemorySettingsPage() {
 
   function modelSelection(value: string): MemoryGraphModelSelection | undefined {
     const profile = profileOptions.find((option) => option.key === value);
+    if (profile?.configurationId && profile.model)
+      return { model: { model: profile.model, configurationId: profile.configurationId } };
     if (profile?.accountProviderId && profile.model)
       return { model: { model: profile.model, accountProviderId: profile.accountProviderId } };
     if (profile)
@@ -229,26 +302,11 @@ export function MemorySettingsPage() {
           ...(profile.provider ? { provider: profile.provider } : {}),
         },
       };
-    const configuration = configurations.find((item) => item.id === value);
-    if (configuration)
-      return {
-        model: {
-          model: configuration.model,
-          ...(configuration.accountProviderId
-            ? { accountProviderId: configuration.accountProviderId }
-            : { configurationId: configuration.id }),
-        },
-      };
     return undefined;
   }
 
   async function select(value: string) {
     if (value === 'follow') return save({});
-    if (value === 'direct') {
-      setEditingDirect(true);
-      setNotice('');
-      return;
-    }
     const selection = modelSelection(value);
     if (selection) await save(selection);
   }
@@ -273,11 +331,12 @@ export function MemorySettingsPage() {
 
   const savedKey =
     selectionKey(profileModel, model, profileOptions) ?? (direct ? 'direct' : 'follow');
-  const selectedKey = editingDirect ? 'direct' : savedKey;
   const resolvedDefault = defaultModel ?? (savedKey === 'follow' ? effective : undefined);
   const modelOptions = [
-    ...profileOptions.map(({ key, label }) => ({ value: key, label })),
-    ...configurations.map(({ id, model }) => ({ value: id, label: modelLabel(model) })),
+    ...profileOptions.map(({ key, label, contextWindow }) => ({
+      value: key,
+      label: label + ' · ' + t('providers.contextWindow') + ' ' + capacity(contextWindow),
+    })),
   ];
   const options = [
     {
@@ -287,11 +346,11 @@ export function MemorySettingsPage() {
         : t('settings.memorySettings.defaultModel'),
     },
     ...modelOptions,
-    { value: 'direct', label: direct?.model ?? t('settings.memorySettings.directEndpoint') },
+    ...(direct ? [{ value: 'direct', label: direct.model }] : []),
   ];
-  if (!options.some((option) => option.value === selectedKey))
+  if (!options.some((option) => option.value === savedKey))
     options.push({
-      value: selectedKey,
+      value: savedKey,
       label:
         effective || model?.model || profileModel?.model
           ? modelLabel(effective ?? model?.model ?? profileModel!.model!)
@@ -318,98 +377,106 @@ export function MemorySettingsPage() {
         <div className="memory-settings-row">
           <UiSelect
             label={t('settings.memorySettings.memoryGenerationModel')}
-            value={selectedKey}
+            value={savedKey}
             options={options}
             disabled={status === 'loading' || status === 'saving'}
             onChange={(value) => void select(value)}
           />
         </div>
-        {selectedKey === 'direct' && (
-          <div className="memory-settings-direct">
-            <UiSelect
-              label={t('settings.memorySettings.protocol')}
-              accessibleLabel={t('settings.memorySettings.apiProtocol')}
-              value={draft.protocol}
-              options={protocols().map(([value, label]) => ({ value, label }))}
-              onChange={(protocol) =>
-                setDraft({ ...draft, protocol: protocol as DirectDraft['protocol'] })
-              }
-            />
-            <label className="memory-settings-field">
-              {t('settings.memorySettings.endpoint')}
-              <Input
-                variant="secondary"
-                value={draft.endpoint}
-                placeholder="https://…/v1/chat/completions"
-                aria-label={t('settings.memorySettings.memoryGenerationEndpoint')}
-                onChange={(event) => setDraft({ ...draft, endpoint: event.target.value })}
-              />
-            </label>
-            <label className="memory-settings-field">
-              {t('settings.memorySettings.model')}
-              <Input
-                variant="secondary"
-                value={draft.model}
-                placeholder={t('settings.memorySettings.modelExample')}
-                aria-label={t('settings.memorySettings.memoryGenerationModelId')}
-                onChange={(event) => setDraft({ ...draft, model: event.target.value })}
-              />
-            </label>
-            <label className="memory-settings-field">
-              {t('settings.memorySettings.credentialOptional')}
-              <Input
-                variant="secondary"
-                type="password"
-                autoComplete="off"
-                {...(retainingCredentials && direct?.hasApiKey
-                  ? { placeholder: t('settings.memorySettings.leaveBlankToKeepThe') }
-                  : {})}
-                value={draft.apiKey ?? ''}
-                aria-label={t('settings.memorySettings.memoryGenerationApiCredential')}
-                onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
-              />
-            </label>
-            <label className="memory-settings-field">
-              {t('settings.memorySettings.extraRequestHeadersOneHeader')}
-              <TextArea
-                variant="secondary"
-                placeholder={
-                  retainingCredentials && direct?.hasExtraHeaders
-                    ? t('settings.memorySettings.leaveBlankToKeepExisting')
-                    : undefined
+        {incomplete && <FeedbackToast tone="danger">{t('providers.catalogFailed')}</FeedbackToast>}
+        {status !== 'loading' && (
+          <details
+            className="memory-advanced"
+            open={expandedDirect}
+            onToggle={(event) => setExpandedDirect(event.currentTarget.open)}
+          >
+            <summary>{t('settings.memorySettings.advancedEndpoint')}</summary>
+            <div className="memory-settings-direct">
+              <UiSelect
+                label={t('settings.memorySettings.protocol')}
+                accessibleLabel={t('settings.memorySettings.apiProtocol')}
+                value={draft.protocol}
+                options={protocols().map(([value, label]) => ({ value, label }))}
+                onChange={(protocol) =>
+                  setDraft({ ...draft, protocol: protocol as DirectDraft['protocol'] })
                 }
-                value={headersText}
-                rows={4}
-                aria-label={t('settings.memorySettings.extraHeadersForTheMemory')}
-                onChange={(event) => setHeadersText(event.target.value)}
               />
-            </label>
-            <div className="memory-settings-actions">
-              <button
-                type="button"
-                disabled={status === 'saving' || !draft.endpoint || !draft.model}
-                onClick={() => void saveDirect()}
-              >
-                {status === 'saving' ? (
-                  <LoadingLabel>{t('settings.memorySettings.saving')}</LoadingLabel>
-                ) : (
-                  t('settings.memorySettings.saveDirectConnection')
-                )}
-              </button>
-              <button
-                type="button"
-                disabled={status === 'saving'}
-                onClick={() => {
-                  if (direct) void save({ profileModel: null, model: null });
-                  else setEditingDirect(false);
-                }}
-              >
-                {direct
-                  ? t('settings.memorySettings.removeDirectConnection')
-                  : t('settings.memorySettings.cancel')}
-              </button>
+              <label className="memory-settings-field">
+                {t('settings.memorySettings.endpoint')}
+                <Input
+                  variant="secondary"
+                  value={draft.endpoint}
+                  placeholder="https://…/v1/chat/completions"
+                  aria-label={t('settings.memorySettings.memoryGenerationEndpoint')}
+                  onChange={(event) => setDraft({ ...draft, endpoint: event.target.value })}
+                />
+              </label>
+              <label className="memory-settings-field">
+                {t('settings.memorySettings.model')}
+                <Input
+                  variant="secondary"
+                  value={draft.model}
+                  placeholder={t('settings.memorySettings.modelExample')}
+                  aria-label={t('settings.memorySettings.memoryGenerationModelId')}
+                  onChange={(event) => setDraft({ ...draft, model: event.target.value })}
+                />
+              </label>
+              <label className="memory-settings-field">
+                {t('settings.memorySettings.credentialOptional')}
+                <Input
+                  variant="secondary"
+                  type="password"
+                  autoComplete="off"
+                  {...(retainingCredentials && direct?.hasApiKey
+                    ? { placeholder: t('settings.memorySettings.leaveBlankToKeepThe') }
+                    : {})}
+                  value={draft.apiKey ?? ''}
+                  aria-label={t('settings.memorySettings.memoryGenerationApiCredential')}
+                  onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
+                />
+              </label>
+              <label className="memory-settings-field">
+                {t('settings.memorySettings.extraRequestHeadersOneHeader')}
+                <TextArea
+                  variant="secondary"
+                  placeholder={
+                    retainingCredentials && direct?.hasExtraHeaders
+                      ? t('settings.memorySettings.leaveBlankToKeepExisting')
+                      : undefined
+                  }
+                  value={headersText}
+                  rows={4}
+                  aria-label={t('settings.memorySettings.extraHeadersForTheMemory')}
+                  onChange={(event) => setHeadersText(event.target.value)}
+                />
+              </label>
+              <div className="memory-settings-actions">
+                <button
+                  type="button"
+                  disabled={status === 'saving' || !draft.endpoint || !draft.model}
+                  onClick={() => void saveDirect()}
+                >
+                  {status === 'saving' ? (
+                    <LoadingLabel>{t('settings.memorySettings.saving')}</LoadingLabel>
+                  ) : (
+                    t('settings.memorySettings.saveDirectConnection')
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={status === 'saving'}
+                  onClick={() => {
+                    if (direct) void save({ profileModel: null, model: null });
+                    else setExpandedDirect(false);
+                  }}
+                >
+                  {direct
+                    ? t('settings.memorySettings.removeDirectConnection')
+                    : t('settings.memorySettings.cancel')}
+                </button>
+              </div>
             </div>
-          </div>
+          </details>
         )}
         {status === 'saving' && (
           <p className="memory-settings-hint">{t('settings.memorySettings.saving')}</p>

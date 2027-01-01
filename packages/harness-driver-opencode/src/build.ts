@@ -7,4 +7,6 @@ import { OpenCodeAcpDriver } from './adapters/acp.js';
 export function createDriver(options: HarnessConfiguration): DriverPort {
   return options.transport === 'acp' ? new OpenCodeAcpDriver(options) : new OpenCodeDriver(options);
 }
-export const modelProtocols = OpenCodeDriver.customModelProtocols;
+export const httpModelProtocols = OpenCodeDriver.customModelProtocols;
+export const acpModelProtocols = OpenCodeAcpDriver.customModelProtocols;
+export const modelProtocols = httpModelProtocols;

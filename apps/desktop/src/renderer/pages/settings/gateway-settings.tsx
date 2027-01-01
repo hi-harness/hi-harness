@@ -10,8 +10,6 @@ import { RemoteSetup } from '../harnesses/remote-setup.js';
 import { desktopBridge } from '../../host/desktop-bridge.js';
 import { t, useDesktopLanguage } from '../../i18n/locale.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
-import { ModelSettingsPanel } from '../models/model-settings.js';
-import { OverlayPresence } from '../../ui/overlay-presence.js';
 import './gateway-settings.css';
 import { gatewayOrigin } from '../../host/gateway-url.js';
 import {
@@ -38,6 +36,7 @@ function executorLabel(status: GatewayTestResult['status'], kind: 'codex' | 'ant
 export function GatewaySettingsPanel({
   hasDraft,
   onCodex,
+  onOpenModels,
   onModelsChanged,
   onRemoteModelSaved,
   focusAdd = false,
@@ -46,13 +45,13 @@ export function GatewaySettingsPanel({
   hasDraft?: () => boolean;
   status?: GatewayStatus | undefined;
   onCodex?: () => void;
+  onOpenModels?: () => void;
   onModelsChanged?: () => void;
   onRemoteModelSaved?: (id: string) => void;
   focusAdd?: boolean;
 }) {
   const [showForm, setShowForm] = useState(focusAdd);
   const guard = useGatewayDraftGuard(hasDraft);
-  const [models, setModels] = useState(false);
   const diagnosis = useRef<HTMLDivElement>(null);
   const address = useRef<HTMLInputElement>(null);
   const sequence = useRef(0);
@@ -258,15 +257,6 @@ export function GatewaySettingsPanel({
       {busy && !testing && <FeedbackToast>{t('settings.gateways.testing')}</FeedbackToast>}
       {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
 
-      <OverlayPresence>
-        {models && onModelsChanged && (
-          <ModelSettingsPanel
-            protocols={['responses', 'chat-completions']}
-            onChanged={onModelsChanged}
-            dialog={{ onClose: () => setModels(false) }}
-          />
-        )}
-      </OverlayPresence>
       {!bridge ? (
         <FeedbackToast>{t('settings.gateways.desktopOnly')}</FeedbackToast>
       ) : (
@@ -359,11 +349,13 @@ export function GatewaySettingsPanel({
                     <Button size="sm" variant="outline" onPress={onCodex}>
                       {t('settings.gateways.checkCodex')}
                     </Button>
-                    {liveStatus?.capabilities?.modelProviders && (
-                      <Button size="sm" variant="outline" onPress={() => setModels(true)}>
-                        {t('settings.nav.models')}
-                      </Button>
-                    )}
+                    {onOpenModels &&
+                      (liveStatus?.capabilities?.configuredModelProviders ||
+                        liveStatus?.capabilities?.modelProviders) && (
+                        <Button size="sm" variant="outline" onPress={onOpenModels}>
+                          {t('settings.nav.models')}
+                        </Button>
+                      )}
                   </div>
                   <RemoteSetup
                     onReady={(_, id) => {

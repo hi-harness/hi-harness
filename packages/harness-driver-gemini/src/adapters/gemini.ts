@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import {
   AcpMcpHttpBridge,
   AcpRpcError,
@@ -26,9 +27,8 @@ function mergeDiscoveredModels(
   const byId = new Map<string, HarnessModel>();
   for (const model of acpModels) byId.set(model.id, model);
   for (const model of apiModels) {
-    if (!byId.has(model.id)) {
-      byId.set(model.id, model);
-    }
+    const native = byId.get(model.id);
+    byId.set(model.id, native ? { ...model, ...native } : model);
   }
   return Array.from(byId.values());
 }
@@ -39,21 +39,57 @@ export class GeminiDriver extends AcpSessionDriver {
 
   private readonly requireAuthenticatedCatalog: boolean;
 
+  private readonly provider: string | undefined;
+
   constructor(options: GeminiOptions) {
-    super('gemini', options, 'gemini', 'Gemini');
+    const env = { ...options.env };
+    const base = env.GOOGLE_GEMINI_BASE_URL ?? env.GEMINI_API_BASE_URL;
+    if (base)
+      env.GOOGLE_GEMINI_BASE_URL = env.GEMINI_API_BASE_URL = base
+        .replace(/\/+$/, '')
+        .replace(/\/v1beta$/, '');
+    if (options.modelProvider) {
+      if (!options.model || !base || !env.GEMINI_API_KEY || !isAbsolute(env.GEMINI_CLI_HOME ?? ''))
+        throw new Error('Isolated Gemini launch requires a model, endpoint, key and private home');
+      env.GEMINI_CLI_AUTH_OVERRIDE = 'gemini-api-key';
+      env.GOOGLE_API_KEY =
+        env.GOOGLE_GENAI_USE_VERTEXAI =
+        env.GOOGLE_APPLICATION_CREDENTIALS =
+          undefined;
+    }
+    super('gemini', { ...options, env }, 'gemini', 'Gemini');
+    this.provider = options.modelProvider;
     this.requireAuthenticatedCatalog = options.requireAuthenticatedCatalog === true;
+  }
+
+  protected override boundModelProvider(id: string) {
+    return id === this.options.model ? this.provider : undefined;
+  }
+
+  protected override modelProvider() {
+    return this.provider;
+  }
+
+  protected override modelSelectionProperties() {
+    return {
+      ...super.modelSelectionProperties(),
+      ...(this.provider && { provider: { type: 'string' } }),
+    };
   }
 
   protected override buildStartArgs(context: { hasTools: boolean; modelId?: string }): string[] {
     const extra = this.options.commandArgs ?? [];
-    const hasAcpFlag = extra.includes('--acp') || extra.includes('--experimental-acp');
-    const args = hasAcpFlag ? [...extra] : ['--acp', ...extra];
-    if (
-      context.modelId &&
-      !args.some((arg) => arg === '--model' || arg === '-m' || arg.startsWith('--model='))
-    ) {
-      args.push('--model', context.modelId);
+    const args: string[] = [];
+    let configured: string | undefined;
+    for (let i = 0; i < extra.length; i++) {
+      const arg = extra[i]!;
+      if (arg === '--model' || arg === '-m') configured = extra[++i];
+      else if (/^(--model|-m)=/.test(arg)) configured = arg.slice(arg.indexOf('=') + 1);
+      else args.push(arg);
     }
+    if (!args.includes('--acp') && !args.includes('--experimental-acp')) args.unshift('--acp');
+    const model = context.modelId ?? configured;
+    if (model) args.push('--model', model);
     return args;
   }
 
@@ -160,7 +196,7 @@ export class GeminiDriver extends AcpSessionDriver {
   ): Promise<{ models: HarnessModel[]; cacheable: boolean }> {
     const { models: apiModels, cacheable } = await fetchGeminiApiModels(
       env.GEMINI_API_KEY,
-      env.GEMINI_API_BASE_URL,
+      env.GOOGLE_GEMINI_BASE_URL ?? env.GEMINI_API_BASE_URL,
     );
     if (this.requireAuthenticatedCatalog && !apiModels.length) {
       return { models: [], cacheable: false };

@@ -104,6 +104,10 @@ export interface HarnessRateLimit {
 }
 /** A native catalog entry is not proof of account entitlement or successful inference. */
 export interface HarnessModel extends ModelSelection {
+  contextWindow?: number;
+  maxInputTokens?: number;
+  maxOutputTokens?: number;
+  capabilities?: CustomModelCapabilities;
   name: string;
   reasoningEfforts?: readonly string[];
   defaultReasoningEffort?: string;
@@ -126,11 +130,28 @@ export interface CustomModelCompat {
     | 'qwen'
     | 'qwen-chat-template';
 }
+export type CustomModelProtocol =
+  | 'responses'
+  | 'chat-completions'
+  | 'anthropic-messages'
+  | 'gemini';
+export type CustomModelAuthHeader = 'authorization' | 'x-api-key' | 'x-goog-api-key';
+export interface CustomModelCapabilities {
+  toolCalling?: boolean;
+  imageInput?: boolean;
+  structuredOutput?: boolean;
+  reasoning?: boolean;
+}
 /** Trusted backend configuration. Credentials never belong in a session snapshot or model catalog. */
 export interface CustomModel extends ModelSelection {
   provider: string;
   name?: string;
-  protocol: 'responses' | 'chat-completions';
+  protocol: CustomModelProtocol;
+  authHeader?: CustomModelAuthHeader;
+  maxInputTokens?: number;
+  reasoningEfforts?: readonly string[];
+  defaultReasoningEffort?: string;
+  capabilities?: CustomModelCapabilities;
   baseUrl: string;
   apiKey?: string;
   contextWindow?: number;

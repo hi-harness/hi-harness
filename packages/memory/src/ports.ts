@@ -147,17 +147,22 @@ export type KnownMemoryEntity = Pick<
   StoredMemoryFact['subject'],
   'key' | 'name' | 'type' | 'subtype' | 'identity'
 >;
+export interface GraphExtractionOptions {
+  knownEntities?: readonly KnownMemoryEntity[];
+  maxOutputTokens?: number;
+  inputBudget?: number;
+}
 export interface GraphExtractor {
   /** Exact pre-upgrade fingerprint of the same fact format and settings. */
   readonly legacyProfile?: string;
   readonly profile: string;
   extract(
     job: MemoryIndexJob,
-    input?: { knownEntities?: readonly KnownMemoryEntity[] },
+    input?: GraphExtractionOptions,
   ): Promise<readonly StoredMemoryFact[]>;
   extractBatch?(
     jobs: readonly MemoryIndexJob[],
-    input?: { knownEntities?: readonly KnownMemoryEntity[] },
+    input?: GraphExtractionOptions,
   ): Promise<ReadonlyMap<string, readonly StoredMemoryFact[] | Error>>;
   /** One JSON answer from the same graph model, used by maintenance reviews. */
   request(context: RequestContext, prompt: string, signal: AbortSignal): Promise<unknown>;

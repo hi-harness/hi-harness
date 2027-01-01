@@ -1,4 +1,9 @@
 export type * from './api.js';
+export type {
+  DetachConversationModels,
+  DetachConversationModelsInput,
+  AfterModelDetach,
+} from '@hi-harness/runtime';
 export type * from './ports.js';
 export type * from './chat-api.js';
 export { createConversationService } from './service.js';

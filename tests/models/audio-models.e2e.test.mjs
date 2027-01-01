@@ -65,6 +65,12 @@ for (const kind of ['pi', 'codex'])
             res.end(wave);
             return;
           }
+          if (kind === 'codex' && req.url === '/v1/analytics/codex/turn-costs') {
+            assert.equal(req.method, 'POST');
+            assert.equal(req.headers.authorization, 'Bearer chat-key');
+            res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+            return;
+          }
           assert.equal(req.url, '/v1/responses');
           const reply = body.input.filter((item) => item.type === 'function_call_output').at(-1);
           const output =

@@ -1,21 +1,110 @@
 import { countTokens, setMergeCacheSize } from 'gpt-tokenizer/encoding/o200k_base';
 import { operationContext } from './generation-operations.js';
-import type { MemoryRequest, MemorySource } from './generation-api.js';
+import type { RequestContext } from '@hi-harness/contracts';
+import type {
+  MemoryModel,
+  MemoryModelBudget,
+  MemoryModelBudgetSources,
+  MemoryRequest,
+  MemorySource,
+} from './generation-api.js';
 
 export const maxInputTokens = 100_000;
 export const sessionContextGuidance =
   'Read-only background: `session_context` provides prior turns from before this incremental batch only to resolve references and continuity. Never extract standalone memories solely from `session_context` and never cite `session_context` sourceIds in `evidence` (every `evidence` item must cite a sourceId from `sessions` or `events`).';
-// Reserve capacity for the generated reply and the provider's message framing.
-const outputTokens = 8192;
+/** Final usable input capacity when the host has no input or context limits. */
+export const DEFAULT_UNKNOWN_MEMORY_INPUT_BUDGET = 16_384;
 const framingTokens = 1024;
+export const sourceReserve = 2048;
+const minimumOrganizerInput = 4096 + sourceReserve;
 
 // The tokenizer handles private source material. Do not retain text in a process-wide cache.
 setMergeCacheSize(0);
 const disallowedSpecial = new Set<string>();
-const count = (text: string) => countTokens(text, { disallowedSpecial });
+export const countPromptTokens = (text: string) => countTokens(text, { disallowedSpecial });
 
-export function memoryInputBudget(contextWindow: number) {
-  return Math.min(maxInputTokens, contextWindow - outputTokens - framingTokens);
+export function computeMemoryModelBudget({
+  contextWindow,
+  maxInputTokens: inputLimit,
+  maxOutputTokens,
+  inputTokenReserve = 0,
+  desiredOutputTokens = 8192,
+  unknownInputBudget = DEFAULT_UNKNOWN_MEMORY_INPUT_BUDGET,
+  sources,
+}: {
+  contextWindow?: number | undefined;
+  maxInputTokens?: number | undefined;
+  maxOutputTokens?: number | undefined;
+  inputTokenReserve?: number | undefined;
+  desiredOutputTokens?: number;
+  unknownInputBudget?: number | undefined;
+  sources?: Partial<MemoryModelBudgetSources>;
+} = {}): MemoryModelBudget {
+  if (contextWindow !== undefined && (!Number.isSafeInteger(contextWindow) || contextWindow <= 0))
+    throw new Error('memory_invalid_context_window');
+  if (
+    !Number.isSafeInteger(inputTokenReserve) ||
+    inputTokenReserve < 0 ||
+    [inputLimit, maxOutputTokens, desiredOutputTokens, unknownInputBudget].some(
+      (n) => n !== undefined && (!Number.isSafeInteger(n) || n <= 0),
+    )
+  )
+    throw new Error('memory_invalid_model_budget');
+  const reserve = framingTokens + inputTokenReserve;
+  const available = (contextWindow ?? Infinity) - reserve;
+  let outputBudget = Math.min(desiredOutputTokens, maxOutputTokens ?? Infinity);
+  // The organizer and its schema alone need almost 4k. Leave space for sources on small windows.
+  if (available - outputBudget < minimumOrganizerInput) {
+    outputBudget = Math.min(outputBudget, Math.max(512, available - minimumOrganizerInput));
+  }
+  const inputBudget = Math.min(
+    maxInputTokens,
+    available - outputBudget,
+    (inputLimit ?? Infinity) - reserve,
+    contextWindow === undefined && inputLimit === undefined ? unknownInputBudget : Infinity,
+  );
+  return Object.freeze({
+    ...(contextWindow === undefined ? {} : { contextWindow }),
+    ...(inputLimit === undefined ? {} : { maxInputTokens: inputLimit }),
+    ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+    inputBudget,
+    outputBudget,
+    sources: Object.freeze({
+      contextWindow:
+        contextWindow === undefined ? 'unknown' : (sources?.contextWindow ?? 'explicit'),
+      maxInputTokens:
+        inputLimit === undefined ? 'unknown' : (sources?.maxInputTokens ?? 'explicit'),
+      maxOutputTokens:
+        maxOutputTokens === undefined ? 'unknown' : (sources?.maxOutputTokens ?? 'explicit'),
+    }),
+  });
+}
+
+export function freezeMemoryBudget(value: MemoryModelBudget): MemoryModelBudget {
+  return Object.freeze({ ...value, sources: Object.freeze({ ...value.sources }) });
+}
+
+export async function memoryBudgetFor(model: MemoryModel, context: RequestContext) {
+  return model.budgetFor
+    ? freezeMemoryBudget(await model.budgetFor(context))
+    : computeMemoryModelBudget(model);
+}
+
+export class MemoryBudgetChanged extends Error {
+  constructor(readonly current: MemoryModelBudget) {
+    super('memory_model_budget_changed');
+  }
+}
+
+export function checkMemoryBudget(snapshot: MemoryModelBudget, current: MemoryModelBudget) {
+  if (
+    snapshot.inputBudget !== current.inputBudget ||
+    snapshot.outputBudget !== current.outputBudget ||
+    snapshot.contextWindow !== current.contextWindow ||
+    snapshot.maxInputTokens !== current.maxInputTokens ||
+    snapshot.maxOutputTokens !== current.maxOutputTokens
+  )
+    throw new MemoryBudgetChanged(current);
 }
 
 // Keep attribution next to the literal text. Omit only redundant transport metadata.
@@ -103,14 +192,12 @@ export function memoryGenerationPrompt(request: MemoryRequest): string {
 // Count serialized sources separately so packing can reuse each count. The comma
 // covers array separators; source contents that resemble special tokens are literal text.
 export function estimateMemorySourceTokens(source: MemorySource) {
-  return count(JSON.stringify(promptSource(source)) + ',');
+  return countPromptTokens(JSON.stringify(promptSource(source)) + ',');
 }
 
-export function estimateMemoryInputTokens(request: MemoryRequest) {
-  const { sessionContext: _sessionContext, ...withoutContext } = request;
-  const base = count(memoryGenerationPrompt({ ...withoutContext, events: [], sessions: [] }));
+export function estimatePackedSourceTokens(request: MemoryRequest) {
   const contextTokens = request.sessionContext?.length
-    ? count(sessionContextGuidance) +
+    ? countPromptTokens(sessionContextGuidance) +
       16 +
       request.sessionContext.reduce(
         (total, source) => total + estimateMemorySourceTokens(source),
@@ -118,9 +205,15 @@ export function estimateMemoryInputTokens(request: MemoryRequest) {
       )
     : 0;
   return (
-    base +
     contextTokens +
     request.events.reduce((total, source) => total + estimateMemorySourceTokens(source), 0) +
     request.sessions.reduce((total, source) => total + estimateMemorySourceTokens(source), 0)
   );
+}
+
+export function estimateMemoryInputTokens(request: MemoryRequest) {
+  const base = countPromptTokens(
+    memoryGenerationPrompt({ ...request, events: [], sessions: [], sessionContext: [] }),
+  );
+  return base + estimatePackedSourceTokens(request);
 }

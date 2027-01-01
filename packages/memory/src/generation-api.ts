@@ -223,16 +223,38 @@ export interface PreparedBatch {
   inputTokenUpperBound: number;
   sources: MemorySource[];
 }
+export type MemoryMetadataSource =
+  | 'user-override'
+  | 'provider-default'
+  | 'live-catalog'
+  | 'preset-catalog'
+  | 'builtin-catalog'
+  | 'explicit'
+  | 'unknown';
+export interface MemoryModelBudgetSources {
+  contextWindow: MemoryMetadataSource;
+  maxInputTokens: MemoryMetadataSource;
+  maxOutputTokens: MemoryMetadataSource;
+}
+export interface MemoryModelBudget {
+  contextWindow?: number;
+  maxInputTokens?: number;
+  maxOutputTokens?: number;
+  inputBudget: number;
+  outputBudget: number;
+  sources: MemoryModelBudgetSources;
+}
 export interface MemoryModel {
   model: string;
-  contextWindow: number;
+  contextWindow?: number;
+  budgetFor?(context: RequestContext): Promise<MemoryModelBudget>;
   /** Extra instructions and protocol framing injected by the model adapter. */
   inputTokenReserve?: number;
   /** context 是请求作用域，模型设置类实现按它解析凭据与配置。 */
   generate(
     context: RequestContext,
     request: MemoryRequest,
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; budget?: MemoryModelBudget },
   ): Promise<{
     output: unknown;
     inputTokens?: number;

@@ -1,3 +1,4 @@
+import { parseInstalledModelCatalog } from './model-catalog.js';
 import { isDeepStrictEqual } from 'node:util';
 import { checkPluginRuntimeApi } from './runtime-compatibility.js';
 import { createHash } from 'node:crypto';
@@ -131,6 +132,7 @@ const schema = z.strictObject({
       z.union([
         z.strictObject({
           manifest,
+          modelCatalog: z.unknown().optional(),
           module: z.string().min(1),
           export: z.string().regex(/^[a-zA-Z_$][\w$]*$/),
           grants: z.array(capability).default([]),
@@ -176,6 +178,10 @@ const schema = z.strictObject({
             })
             .optional(),
         }),
+        z.strictObject({
+          manifest: z.strictObject({ id, kind: z.literal('model-catalog') }),
+          modelCatalog: z.unknown(),
+        }),
         installedThemeSchema,
         z.strictObject({
           manifest: z.looseObject({
@@ -194,6 +200,7 @@ const schema = z.strictObject({
     .max(256),
 });
 export interface InstalledPlugins {
+  modelCatalogs?(): readonly import('./api.js').InstalledModelCatalog[];
   register(registry: PluginRegistry): void;
   storages(isEnabled?: (pluginId: string) => boolean): Promise<StoragePluginRegistration[]>;
   extensions(): PluginRegistration[];
@@ -295,6 +302,12 @@ export async function loadInstalledPlugins(
   const all = parsed.data.plugins;
   if (new Set(all.map((entry) => entry.manifest.id)).size !== all.length)
     throw new Error('Duplicate installed plugin ID');
+  const modelCatalogs = all.flatMap((entry) =>
+    'modelCatalog' in entry &&
+    (entry.manifest.kind === 'model-catalog' || entry.manifest.contractVersion === 1)
+      ? [parseInstalledModelCatalog(entry.manifest.id, entry.modelCatalog)]
+      : [],
+  );
   const themes = prepareInstalledThemes(
     all.flatMap((entry) =>
       entry.manifest.kind === 'theme' ? [installedThemeSchema.parse(entry)] : [],
@@ -591,6 +604,7 @@ export async function loadInstalledPlugins(
           return deployment;
         },
       })),
+    modelCatalogs: () => structuredClone(modelCatalogs),
     desktopDecisions: () =>
       family('decision').flatMap((entry) =>
         entry.desktopDecision

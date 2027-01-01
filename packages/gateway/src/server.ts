@@ -460,7 +460,7 @@ async function startListener(
           (!dependencies.outputs &&
             services?.outputReviewModels &&
             pathname === '/v1/outputs/review-models') ||
-          /^\/v1\/(browser|memories|memory-store|diagnostics|goals-tasks\/version|goal-updates|chat|memory(?:-documents)?|decision-settings|model-usage|background-budget|model-configurations|model-providers|harness-installations|runtime-profiles|runtime-hook|runtime-extension|runtime-tools|computer-use|goals|tasks|schedules|events|channel-applications|connections|authorization|delivery)(\/|$)/.test(
+          /^\/v1\/(browser|memories|memory-store|diagnostics|goals-tasks\/version|goal-updates|chat|memory(?:-documents)?|decision-settings|model-usage|background-budget|model-configurations|model-providers|model-provider-presets|configured-model-providers|runtime-model-policies|harness-installations|runtime-profiles|runtime-hook|runtime-extension|runtime-tools|computer-use|goals|tasks|schedules|events|channel-applications|connections|authorization|delivery)(\/|$)/.test(
             pathname,
           ))
       ) {

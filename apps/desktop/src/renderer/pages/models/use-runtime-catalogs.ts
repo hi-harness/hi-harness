@@ -13,7 +13,8 @@ export const UNCONNECTED_OPENCODE_PROFILE_ID = '__opencode_connect__';
 const INSTALLATIONS_STORAGE_PREFIX = 'hh.harnessInstallations:';
 const CATALOG_STORAGE_PREFIX = 'hh.runtimeCatalog:';
 
-export type Catalog = ModelCatalog & { loading: boolean };
+export type Catalog = ModelCatalog & { loading: boolean; live?: boolean; generation?: number };
+let liveGeneration = 0;
 interface Snapshot {
   profiles?: ChatProfile[];
   directoryLoading?: boolean;
@@ -145,6 +146,44 @@ type CatalogApi = Pick<typeof client, 'profiles' | 'models'> & {
   connectHarness?: typeof client.connectHarness;
 };
 
+export function loadHarnessInstallations(
+  api: Pick<CatalogApi, 'harnessInstallations'>,
+  identity: string | null,
+  retry = false,
+): Promise<HarnessInstallationStatus | undefined> {
+  const probe = api.harnessInstallations;
+  if (!probe) return Promise.resolve(undefined);
+  const cached = retry ? undefined : cachedInstallations(identity);
+  if (cached?.fresh) return Promise.resolve(cached.value);
+  if (inflightInstallations && inflightInstallations.identity === identity)
+    return inflightInstallations.promise;
+  const promise = Promise.resolve()
+    .then(() => probe.call(api))
+    .then((value) => {
+      if (inflightInstallations?.promise === promise) rememberHarnessInstallations(identity, value);
+      return value;
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      if (inflightInstallations?.promise === promise) inflightInstallations = undefined;
+    });
+  inflightInstallations = { identity, promise };
+  return promise;
+}
+
+function cachedInstallations(
+  identity: string | null,
+): { value: HarnessInstallationStatus; fresh: boolean } | undefined {
+  if (sharedInstallations && sharedInstallations.identity === identity)
+    return { value: sharedInstallations.value, fresh: sharedInstallations.fresh };
+  const stored = readStoredInstallations(identity);
+  if (stored) {
+    sharedInstallations = { identity, value: stored, fresh: false };
+    return { value: stored, fresh: false };
+  }
+  return undefined;
+}
+
 // One store per (identity, harnessRevision). Subscribers leave the old store before late responses can update the UI.
 export function createRuntimeCatalogs(api: CatalogApi, identity: string | null = null) {
   let snapshot: Snapshot = { catalogs: new Map() };
@@ -159,37 +198,10 @@ export function createRuntimeCatalogs(api: CatalogApi, identity: string | null =
     publish({ ...snapshot, catalogs: new Map(snapshot.catalogs).set(catalog.profileId, catalog) });
   let directory: Promise<void> | undefined;
   const pending = new Map<string, Promise<void>>();
-  function fetchFreshInstallations(): Promise<HarnessInstallationStatus | undefined> {
-    if (!api.harnessInstallations) return Promise.resolve(undefined);
-    if (inflightInstallations && inflightInstallations.identity === identity)
-      return inflightInstallations.promise;
-    const promise = api
-      .harnessInstallations()
-      .then((value) => {
-        rememberHarnessInstallations(identity, value);
-        return value;
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (inflightInstallations?.promise === promise) inflightInstallations = undefined;
-      });
-    inflightInstallations = { identity, promise };
-    return promise;
-  }
-  function cachedInstallations(): { value: HarnessInstallationStatus; fresh: boolean } | undefined {
-    if (sharedInstallations && sharedInstallations.identity === identity)
-      return { value: sharedInstallations.value, fresh: sharedInstallations.fresh };
-    const stored = readStoredInstallations(identity);
-    if (stored) {
-      sharedInstallations = { identity, value: stored, fresh: false };
-      return { value: stored, fresh: false };
-    }
-    return undefined;
-  }
   function loadSelectableProfiles(retry = false) {
     if (directory) return directory;
     if (snapshot.profiles && !retry) return Promise.resolve();
-    const cached = !retry && api.harnessInstallations ? cachedInstallations() : undefined;
+    const cached = !retry && api.harnessInstallations ? cachedInstallations(identity) : undefined;
     if (cached) {
       // Render immediately using the cached installation status, then revalidate silently if stale.
       directory = api
@@ -204,7 +216,7 @@ export function createRuntimeCatalogs(api: CatalogApi, identity: string | null =
               directoryError: false,
             });
             if (!cached.fresh) {
-              void fetchFreshInstallations().then((fresh) => {
+              void loadHarnessInstallations(api, identity).then((fresh) => {
                 if (!fresh || !lastRawProfiles) return;
                 const next = filterInstalledProfiles(lastRawProfiles, fresh);
                 if (
@@ -224,7 +236,10 @@ export function createRuntimeCatalogs(api: CatalogApi, identity: string | null =
       return directory;
     }
     publish({ ...snapshot, directoryLoading: true });
-    directory = Promise.all([api.profiles(undefined, 'selection'), fetchFreshInstallations()])
+    directory = Promise.all([
+      api.profiles(undefined, 'selection'),
+      loadHarnessInstallations(api, identity, retry),
+    ])
       .then(
         ([profiles, installations]) => {
           lastRawProfiles = profiles;
@@ -256,7 +271,10 @@ export function createRuntimeCatalogs(api: CatalogApi, identity: string | null =
       !current && !retry && profileId !== UNCONNECTED_OPENCODE_PROFILE_ID
         ? readStoredCatalog(identity, profileId)
         : undefined;
-    const previous = current?.items ?? stored ?? [];
+    // External model authorization must come from a live catalog after every change.
+    const previous = (current?.items ?? stored ?? []).filter(
+      (item) => item.source === 'native' && !item.configurationId && !item.accountProviderId,
+    );
     const epoch = catalogEpoch;
     const loadModels = async () => {
       let targetId = profileId;
@@ -279,11 +297,17 @@ export function createRuntimeCatalogs(api: CatalogApi, identity: string | null =
         }
       }
       const items = await api.models(targetId);
-      rememberCatalog(identity, targetId, items);
       if (epoch !== catalogEpoch) return;
+      rememberCatalog(identity, targetId, items);
       const catalogs = new Map(snapshot.catalogs);
       if (targetId !== profileId) catalogs.delete(profileId);
-      catalogs.set(targetId, { profileId: targetId, items, loading: false });
+      catalogs.set(targetId, {
+        profileId: targetId,
+        items,
+        loading: false,
+        live: true,
+        generation: ++liveGeneration,
+      });
       publish({ ...snapshot, catalogs });
     };
     const result = loadModels()
@@ -301,7 +325,7 @@ export function createRuntimeCatalogs(api: CatalogApi, identity: string | null =
       });
     pending.set(profileId, result);
     // When stale models are cached locally, render them immediately without a spinner while revalidating.
-    put({ profileId, items: previous, loading: !stored });
+    put({ profileId, items: previous, loading: !stored || !previous.length });
     return result;
   }
   return {
@@ -347,12 +371,20 @@ export function useRuntimeCatalogs(
         prev.catalogRevision !== catalogRevision)
     ) {
       store.invalidateCatalogs();
+      if (store.getSnapshot().profiles) void store.loadSelectableProfiles(true);
     }
     catalogVersion.current = { store, modelSettingsRevision, catalogRevision };
   }, [store, modelSettingsRevision, catalogRevision]);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const current = catalogVersion.current;
+  const invalidating =
+    current.store === store &&
+    (current.modelSettingsRevision !== modelSettingsRevision ||
+      current.catalogRevision !== catalogRevision);
   return {
     ...snapshot,
+    // Never treat the previous settings revision as a freshly authorized catalog.
+    ...(invalidating && { catalogs: new Map<string, Catalog>() }),
     ensureCatalog: store.ensureCatalog,
     loadSelectableProfiles: store.loadSelectableProfiles,
   };

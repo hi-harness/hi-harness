@@ -30,6 +30,8 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
     const openedAt = performance.now();
     log.info('ws.connected', { connectionId: requestId, state: 'unauthenticated' });
     let context: RequestContext | undefined;
+    let stopChanges: (() => void) | undefined;
+    let changesPending = false;
     let stopThemeUpdates: (() => void) | undefined;
     let stopReadUpdates: (() => void) | undefined;
     let token = '';
@@ -113,6 +115,10 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
         fail(error);
       } finally {
         busy = false;
+        if (changesPending) {
+          changesPending = false;
+          track(pump());
+        }
       }
     }
     function track(operation: Promise<void>) {
@@ -205,6 +211,11 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
               send({ type: 'snapshot', snapshot });
             }
             context = authenticatedContext;
+            if (ws.readyState === WebSocket.OPEN)
+              stopChanges = deps.conversations.subscribeChanges?.(context, () => {
+                if (busy) changesPending = true;
+                else track(pump());
+              });
             if (invalidateOnly && ws.readyState === WebSocket.OPEN)
               stopThemeUpdates = deps.themes?.subscribe(context, send);
             if (invalidateOnly && ws.readyState === WebSocket.OPEN && deps.attentionReads) {
@@ -229,6 +240,7 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
         durationMs: Math.round(performance.now() - openedAt),
       });
       clients.delete(ws);
+      stopChanges?.();
       stopThemeUpdates?.();
       stopReadUpdates?.();
       clearTimeout(authTimeout);

@@ -50,3 +50,4 @@ export type { MediaModelSettingsOptions } from './media-model-settings.js';
 export type { SpeechInputAdapters, SpeechOutputAdapters } from './speech-http.js';
 export { openTranscription } from './speech-protocol.js';
 export type { SpeechConnection, TranscriptionStream } from './speech-protocol.js';
+export { parseInstalledModelCatalog } from './model-catalog.js';

@@ -10,10 +10,9 @@ import { createLogger } from '@hi-harness/observability';
 import { createPromptService } from '@hi-harness/prompts';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, relative, resolve as resolvePath, sep } from 'node:path';
-import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import type { StorageService, StorageTransaction, StoredRecord } from '@hi-harness/storage';
-import { tokenizeMemoryText } from './chunking.js';
+import { compactExistingContextWithStats } from './generation-context.js';
 import {
   manualSchema,
   adjudicationResultSchema,
@@ -29,6 +28,8 @@ import {
   type MemoryGenerationTraceEvent,
   type MemoryManualInput,
   type MemoryModel,
+  type MemoryModelBudget,
+  type PreparedBatch,
   type MemoryPatch,
   type MemoryRecord,
   type MemoryType,
@@ -61,8 +62,18 @@ import { parseOperations, planOperation, wikiFileName } from './generation-opera
 import { forgetSubject, planForgetting } from './generation-forget.js';
 import { groundQuote } from './generation-evidence.js';
 import type { MemoryGenerationProjection } from './generation-projection.js';
-import { prepareMemoryBatches, fingerprint, memoryOrganizerVersion } from './prepare.js';
-import { estimateMemoryInputTokens, memoryInputBudget } from './generation-request.js';
+import {
+  prepareMemorySweep,
+  fingerprint,
+  memoryOrganizerVersion,
+  type SourceProgress,
+} from './prepare.js';
+import {
+  estimateMemoryInputTokens,
+  memoryBudgetFor,
+  checkMemoryBudget,
+  MemoryBudgetChanged,
+} from './generation-request.js';
 import {
   createMemoryEmbedder,
   createLocalMemoryEmbedder,
@@ -130,7 +141,6 @@ function corePreferenceText(entry: MemoryDocument | undefined) {
 
 const begin = '<!-- hh-memory:start -->';
 const end = '<!-- hh-memory:end -->';
-const existingContextMaxBytes = 48_000;
 const globalIndexIntervalMs = 12 * 60 * 60 * 1000;
 const managedCharacterBudget = 5000;
 function residentIds(state: MemoryState) {
@@ -269,124 +279,6 @@ function followupSource(
     if (!last || Date.parse(source.sourceTime) > Date.parse(last.sourceTime)) last = source;
   }
   return last;
-}
-
-function extractInputQueryText(input: unknown): string {
-  if (input && typeof input === 'object') {
-    const record = input as {
-      events?: { text?: unknown }[];
-      sessions?: { messages?: { text?: unknown }[] }[];
-    };
-    const parts: string[] = [];
-    for (const session of record.sessions ?? []) {
-      for (const message of session.messages ?? []) {
-        if (typeof message.text === 'string' && message.text.trim()) parts.push(message.text);
-      }
-    }
-    for (const event of record.events ?? []) {
-      if (typeof event.text === 'string' && event.text.trim()) parts.push(event.text);
-    }
-    if (parts.length > 0) return parts.join('\n');
-  }
-  return JSON.stringify(input);
-}
-
-function buildFilteredExistingContext(
-  existing: MemoryExistingContext,
-  memories: MemoryDocument[],
-): MemoryExistingContext {
-  const selected = new Set(memories.map((memory) => memory.memoryId));
-  return {
-    memories,
-    superseded: Object.fromEntries(
-      Object.entries(existing.superseded).filter(
-        ([id, replacement]) => selected.has(id) && selected.has(replacement),
-      ),
-    ),
-    conflicts: existing.conflicts.filter((conflict) =>
-      conflict.memoryIds.every((id) => selected.has(id)),
-    ),
-    promotedIds: existing.promotedIds.filter((id) => selected.has(id)),
-    user: existing.user,
-    promotionEnabled: existing.promotionEnabled,
-    attentionSources: existing.attentionSources ?? [],
-    ignoreSources: existing.ignoreSources ?? [],
-  };
-}
-
-function compactExistingContextWithStats(
-  existing: MemoryExistingContext,
-  input: unknown,
-  resident: readonly string[],
-  relatedIds: readonly string[] = [],
-) {
-  const startedAt = performance.now();
-  const initialBytes = Buffer.byteLength(JSON.stringify(existing), 'utf8');
-  if (initialBytes <= existingContextMaxBytes) {
-    return {
-      context: existing,
-      compactedBytes: initialBytes,
-      elapsedMs: performance.now() - startedAt,
-      droppedCount: 0,
-    };
-  }
-  const terms = new Set(tokenizeMemoryText(extractInputQueryText(input)));
-  const relatedRank = new Map(relatedIds.map((id, rank) => [id, rank]));
-  const scored = existing.memories
-    .map((memory, index) => {
-      const docTerms = new Set(tokenizeMemoryText(`${memory.title}\n${memory.content}`));
-      let matches = 0;
-      for (const term of terms) if (docTerms.has(term)) matches++;
-      const lexicalScore = terms.size > 0 ? matches / Math.sqrt(Math.max(1, docTerms.size)) : 0;
-      const rank = relatedRank.get(memory.memoryId);
-      const relatedScore = rank !== undefined ? 1000 / (10 + rank) : 0;
-      return { memory, index, score: relatedScore + lexicalScore };
-    })
-    .sort(
-      (a, b) =>
-        b.score - a.score ||
-        b.memory.createdAt.localeCompare(a.memory.createdAt) ||
-        a.index - b.index,
-    );
-  const residentSet = new Set(resident);
-  // Only resident links have priority. The global pool can grow beyond the context budget.
-  const memories: MemoryDocument[] = existing.memories.filter((m) => residentSet.has(m.memoryId));
-  const memoryBytes = new Map(
-    existing.memories.map((m) => [m.memoryId, Buffer.byteLength(JSON.stringify(m), 'utf8') + 1]),
-  );
-  let approxBytes =
-    Buffer.byteLength(JSON.stringify(buildFilteredExistingContext(existing, [])), 'utf8') +
-    memories.reduce((sum, m) => sum + (memoryBytes.get(m.memoryId) ?? 0), 0);
-  // Reserve headroom for relational metadata unlocked as memories are added, verifying exact size near the limit.
-  const relationalSlack = 512;
-  for (const candidate of scored) {
-    if (residentSet.has(candidate.memory.memoryId)) continue;
-    const itemBytes = memoryBytes.get(candidate.memory.memoryId) ?? 0;
-    if (approxBytes + itemBytes + relationalSlack <= existingContextMaxBytes) {
-      memories.push(candidate.memory);
-      approxBytes += itemBytes;
-      continue;
-    }
-    const next = [...memories, candidate.memory];
-    const exactBytes = Buffer.byteLength(
-      JSON.stringify(buildFilteredExistingContext(existing, next)),
-      'utf8',
-    );
-    if (exactBytes > existingContextMaxBytes) {
-      if (existingContextMaxBytes - approxBytes < 200) break;
-      continue;
-    }
-    memories.push(candidate.memory);
-    approxBytes = exactBytes;
-  }
-  const context = buildFilteredExistingContext(existing, memories);
-  const compactedBytes = Buffer.byteLength(JSON.stringify(context), 'utf8');
-  return {
-    context,
-    compactedBytes,
-    elapsedMs: performance.now() - startedAt,
-    droppedCount: Math.max(0, existing.memories.length - memories.length),
-  };
 }
 
 function splitPreRecallClauses(text: string): string[] {
@@ -564,8 +456,21 @@ function adjudicationSources(sources: readonly MemorySource[]) {
   } satisfies Pick<MemoryRequest, 'events' | 'sessions'>;
 }
 
+async function generateWithBudget(
+  model: MemoryModel,
+  context: RequestContext,
+  request: MemoryRequest,
+  budget: MemoryModelBudget,
+  signal?: AbortSignal,
+) {
+  checkMemoryBudget(budget, await memoryBudgetFor(model, context));
+  signal?.throwIfAborted();
+  return model.generate(context, request, { budget, ...(signal ? { signal } : {}) });
+}
+
 async function adjudicateCandidate(
   model: MemoryModel,
+  budget: MemoryModelBudget,
   context: RequestContext,
   environment: MemoryRequest['environment'],
   sources: readonly MemorySource[],
@@ -602,10 +507,9 @@ async function adjudicateCandidate(
     ) as Record<string, unknown>,
     adjudication: { candidate, similar, userContext },
   };
-  const budget = memoryInputBudget(model.contextWindow) - (model.inputTokenReserve ?? 0);
-  if (estimateMemoryInputTokens(request) > budget) return undefined;
+  if (estimateMemoryInputTokens(request) > budget.inputBudget) return undefined;
   signal?.throwIfAborted();
-  const generated = await model.generate(context, request, signal ? { signal } : undefined);
+  const generated = await generateWithBudget(model, context, request, budget, signal);
   const result = adjudicationResultSchema.parse(generated.output);
   const visible = new Set(similar.map((memory) => memory.memoryId));
   if (
@@ -653,6 +557,7 @@ export function createMemoryService(
     ids: string[],
     docs: Map<string, MemoryDocument>,
     now: string,
+    snapshot?: MemoryModelBudget,
   ) {
     if (!ids.length) return ids;
     const byPath = new Map(ids.map((id) => [wikiFileName(id), id]));
@@ -681,12 +586,12 @@ export function createMemoryService(
       }),
     };
     try {
-      if (
-        estimateMemoryInputTokens(request) + (model.inputTokenReserve ?? 0) >
-        memoryInputBudget(model.contextWindow)
-      )
+      const budget = snapshot ?? (await memoryBudgetFor(model, context));
+      if (estimateMemoryInputTokens(request) > budget.inputBudget)
         throw Error('memory_index_over_budget');
-      const { memory_paths: paths } = schema.parse((await model.generate(context, request)).output);
+      const { memory_paths: paths } = schema.parse(
+        (await generateWithBudget(model, context, request, budget)).output,
+      );
       if (
         paths.length !== ids.length ||
         new Set(paths).size !== ids.length ||
@@ -942,7 +847,7 @@ export function createMemoryService(
       after,
     };
   }
-  async function refreshGlobalIndex(context: RequestContext) {
+  async function refreshGlobalIndex(context: RequestContext, budget?: MemoryModelBudget) {
     if (!options.userFile) return;
     // Reserve before I/O. Services are recreated across sweeps and can race on the same scope.
     const job = await storage.transaction(context, async (tx) => {
@@ -975,6 +880,7 @@ export function createMemoryService(
       [...job.docs.keys()],
       job.docs,
       new Date(job.now).toISOString(),
+      budget,
     );
     const user = (await readOptionalTextFile(options.userFile)) ?? '';
     await storage.transaction(context, async (tx) => {
@@ -1376,6 +1282,7 @@ export function createMemoryService(
       await flushProjection(context);
       signal?.throwIfAborted();
       const parsedInput = inputSchema.parse(input);
+      let sweepBudget = await memoryBudgetFor(model, context);
       const goalIds = new Set(
         parsedInput.sessions.flatMap(({ messages }) =>
           messages.flatMap(({ goalId }) => (goalId ? [goalId] : [])),
@@ -1458,42 +1365,22 @@ export function createMemoryService(
       };
       const initialRecall = await recallForSources(parsedInput.sessions, parsedInput.events);
       const related = initialRecall.related;
-      const initial = await snapshot(context, related);
-      const compactedInitial = compactExistingContextWithStats(
-        initial.existingContext,
-        input,
-        residentIds(initial.state),
-        related,
-      );
-      const boundedContext = compactedInitial.context;
-      const { batches, filtered } = await prepareMemoryBatches(input, model, boundedContext);
-      log.info('memory_generation.started', {
-        eventCount: parsedInput.events?.length ?? 0,
-        sessionCount: parsedInput.sessions?.length ?? 0,
-        conversationIds: parsedInput.sessions?.map((session) => session.conversationId) ?? [],
-        sourceIds: [
-          ...(parsedInput.events?.map((event) => event.sourceId) ?? []),
-          ...(parsedInput.sessions?.flatMap((session) =>
-            session.messages.map((message) => message.sourceId),
-          ) ?? []),
-        ],
-        existingMemoryCount: initial.existingContext.memories.length,
-        boundedMemoryCount: boundedContext.memories.length,
-        batchCount: batches.length,
-        filtered,
-      });
       let skipped = 0;
       let created = 0;
       let reused = 0;
       let updated = 0;
-      for (const batch of batches) {
+      const processBatch = async (
+        batch: PreparedBatch,
+        budget: MemoryModelBudget,
+        multiple: boolean,
+      ) => {
         signal?.throwIfAborted();
         const done = await storage.transaction(context, (tx) =>
           tx.get('memory-batches', batch.batchId),
         );
         if (done) {
           reused++;
-          continue;
+          return;
         }
         // Authorize only complete session messages, never an event or a split fragment.
         const batchIds = new Set(batch.request.sessions.map((s) => s.sourceId));
@@ -1503,20 +1390,19 @@ export function createMemoryService(
             .map((s) => ({ ...s, conversationId: session.conversationId })),
         );
         const hasForgetting = originals.some((s) => forgetSubject(s));
-        const batchRecall =
-          batches.length > 1
-            ? await recallForSources(
-                groupBatchSessions(batch.request.sessions, batch.request.sessionContext),
-                batch.request.events,
-              )
-            : initialRecall;
+        const batchRecall = multiple
+          ? await recallForSources(
+              groupBatchSessions(batch.request.sessions, batch.request.sessionContext),
+              batch.request.events,
+            )
+          : initialRecall;
         const batchQuery = batchRecall.query;
         const batchRelated = batchRecall.related;
         const batchPreRecallLimit = batchRecall.effectiveLimit;
         const base = await snapshot(context, batchRelated, hasForgetting);
         const batchCompacted = compactExistingContextWithStats(
           base.existingContext,
-          batches.length > 1
+          multiple
             ? {
                 events: batch.request.events,
                 sessions: [{ conversationId: 'batch', messages: batch.request.sessions }],
@@ -1524,21 +1410,15 @@ export function createMemoryService(
             : input,
           residentIds(base.state),
           batchRelated,
+          { request: batch.request, inputBudget: budget.inputBudget },
         );
-        const refreshedRequest = {
+        const request = {
           ...batch.request,
           existingContext: batchCompacted.context,
         };
-        const refreshedTokens =
-          estimateMemoryInputTokens(refreshedRequest) + (model.inputTokenReserve ?? 0);
-        // A commit earlier in this sweep can grow the context after the batch was packed.
-        const useRefreshedContext = refreshedTokens <= memoryInputBudget(model.contextWindow);
-        const request = useRefreshedContext
-          ? refreshedRequest
-          : { ...batch.request, existingContext: boundedContext };
-        const inputTokenUpperBound = useRefreshedContext
-          ? refreshedTokens
-          : batch.inputTokenUpperBound;
+        const refreshedTokens = estimateMemoryInputTokens(request);
+        if (refreshedTokens > budget.inputBudget) throw new Error('memory_input_exceeds_budget');
+        const inputTokenUpperBound = refreshedTokens + (model.inputTokenReserve ?? 0);
         options.onTrace?.({
           stage: 'C4a',
           batchId: batch.batchId,
@@ -1549,15 +1429,9 @@ export function createMemoryService(
           snapshotPoolSize: base.memories.length,
           snapshotMemoryIds: base.memories.map((m) => m.memoryId),
           compactedMemoryIds: (request.existingContext?.memories ?? []).map((m) => m.memoryId),
-          compactedBytes: useRefreshedContext
-            ? batchCompacted.compactedBytes
-            : compactedInitial.compactedBytes,
-          compactedElapsedMs: useRefreshedContext
-            ? batchCompacted.elapsedMs
-            : compactedInitial.elapsedMs,
-          droppedByBudgetCount: useRefreshedContext
-            ? batchCompacted.droppedCount
-            : compactedInitial.droppedCount,
+          compactedBytes: batchCompacted.compactedBytes,
+          compactedElapsedMs: batchCompacted.elapsedMs,
+          droppedByBudgetCount: batchCompacted.droppedCount,
           hasForgetting,
           sourceIds: batch.sources.map((source) => source.sourceId),
         });
@@ -1577,7 +1451,7 @@ export function createMemoryService(
           model: model.model,
         });
         signal?.throwIfAborted();
-        const generated = await model.generate(context, request, signal ? { signal } : undefined);
+        const generated = await generateWithBudget(model, context, request, budget, signal);
         const operations = parseOperations(generated.output, request);
         const result = operations
           ? { memories: operations.memories, supersede: [], conflicts: [], promote: [] }
@@ -1935,6 +1809,7 @@ export function createMemoryService(
           signal?.throwIfAborted();
           const adjudication = await adjudicateCandidate(
             model,
+            budget,
             context,
             {
               ...parsedInput.environment,
@@ -2608,6 +2483,8 @@ export function createMemoryService(
             throw new Error('memory_invalid_promotion');
         }
         signal?.throwIfAborted();
+        checkMemoryBudget(budget, await memoryBudgetFor(model, context));
+        signal?.throwIfAborted();
         const count = await storage.transaction(context, async (tx) => {
           if (await tx.get('memory-batches', batch.batchId)) return null;
           const current = await tx.get<MemoryState>('memory-state', 'current');
@@ -2760,10 +2637,64 @@ export function createMemoryService(
           });
         }
         await publish(context);
+      };
+      const consumed = new Map<string, SourceProgress>();
+      let completed = 0;
+      let filtered = 0;
+      let changes = 0;
+      sweep: while (true) {
+        signal?.throwIfAborted();
+        const initial = await snapshot(context, related);
+        const plan = await prepareMemorySweep(
+          parsedInput,
+          model,
+          sweepBudget,
+          initial.existingContext,
+          residentIds(initial.state),
+          related,
+          consumed,
+        );
+        filtered = plan.filtered;
+        log.info('memory_generation.started', {
+          eventCount: parsedInput.events.length,
+          sessionCount: parsedInput.sessions.length,
+          conversationIds: parsedInput.sessions.map((session) => session.conversationId),
+          sourceIds: [
+            ...parsedInput.events.map((event) => event.sourceId),
+            ...parsedInput.sessions.flatMap((session) =>
+              session.messages.map((message) => message.sourceId),
+            ),
+          ],
+          existingMemoryCount: initial.existingContext.memories.length,
+          boundedMemoryCount: plan.compacted?.context.memories.length,
+          batchCount: plan.batches.length,
+          filtered,
+        });
+        for (const batch of plan.batches) {
+          const before = skipped;
+          try {
+            await processBatch(batch, sweepBudget, plan.batches.length > 1 || completed > 0);
+          } catch (error) {
+            // Bound retries if the host keeps switching models. Never retry transport failures.
+            if (!(error instanceof MemoryBudgetChanged) || ++changes > 3) throw error;
+            skipped = before;
+            sweepBudget = error.current;
+            continue sweep;
+          }
+          completed++;
+          for (const source of batch.sources) {
+            const prior = consumed.get(source.sourceId);
+            consumed.set(source.sourceId, {
+              length: (prior?.length ?? 0) + source.text.length,
+              parts: (prior?.parts ?? 0) + 1,
+            });
+          }
+        }
+        break;
       }
-      await refreshGlobalIndex(context);
+      await refreshGlobalIndex(context, sweepBudget);
       return {
-        batches: batches.length,
+        batches: completed,
         created,
         reused,
         ...(updated ? { updated } : {}),

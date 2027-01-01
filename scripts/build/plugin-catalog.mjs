@@ -1,4 +1,5 @@
-import { readFile, writeFile, cp, readdir, realpath, rm, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, cp, readdir, realpath, rm, mkdir, stat } from 'node:fs/promises';
+import { parseInstalledModelCatalog } from '@hi-harness/plugin-sdk';
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -47,10 +48,43 @@ for (const depName of Object.keys(appPkg.dependencies ?? {})) {
   }
 }
 
+// Validate all declarative contributions before loading any plugin code.
+const contributions = new Map();
+for (const entry of packages) {
+  const root = join(app, 'node_modules', entry.module);
+  const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  const path = entry.modelCatalog ?? pkg.hhPlugin?.modelCatalog;
+  if (entry.kind === 'model-catalog' || path !== undefined) {
+    if (typeof path !== 'string' || !/^[a-zA-Z0-9_./-]+[.]json$/.test(path))
+      throw new Error('Invalid model catalog path');
+    const file = await realpath(resolveSafeRelative(root, path, 'model catalog'));
+    const directory = await realpath(root);
+    resolveSafeRelative(directory, relative(directory, file), 'model catalog');
+    const info = await stat(file);
+    if (!info.isFile() || info.size > 512 * 1024) throw new Error('Invalid model catalog file');
+    const bytes = await readFile(file);
+    if (bytes.length > 512 * 1024) throw new Error('Model catalog exceeds size limit');
+    const { pluginId, catalog } = parseInstalledModelCatalog(
+      entry.id ?? pkg.hhPlugin?.id,
+      JSON.parse(bytes.toString('utf8')),
+    );
+    if (contributions.has(pluginId)) throw new Error('plugin_catalog_conflict');
+    contributions.set(pluginId, { entry, catalog });
+  }
+}
 const plugins = [];
 for (const entry of packages) {
   const root = join(app, 'node_modules', entry.module);
   const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  if (entry.kind === 'model-catalog') {
+    const id = entry.id ?? pkg.hhPlugin?.id;
+    plugins.push({
+      manifest: { kind: 'model-catalog', id },
+      modelCatalog: contributions.get(id).catalog,
+    });
+    contributions.delete(id);
+    continue;
+  }
   if (['pet', 'theme'].includes(entry.kind)) {
     plugins.push(await readEditionAssetPlugin(entry));
     continue;
@@ -155,8 +189,12 @@ for (const entry of packages) {
       } = ui;
       manifest.ui = { ...definition, files };
     }
+    const contribution = contributions.get(manifest.id);
+    if (contribution && contribution.entry !== entry) throw new Error('plugin_catalog_conflict');
+    contributions.delete(manifest.id);
     plugins.push({
       manifest,
+      ...(contribution && { modelCatalog: contribution.catalog }),
       module:
         '../node_modules/' + entry.module + '/' + pkg.exports['.'].import.replace(/^\.\//, ''),
       export: entry.export,
@@ -174,6 +212,7 @@ for (const entry of packages) {
     });
   }
 }
+if (contributions.size) throw new Error('Model catalog has no matching plugin manifest');
 if (new Set(plugins.map((entry) => entry.manifest.id)).size !== plugins.length)
   throw new Error('Duplicate installed plugin ID');
 if (

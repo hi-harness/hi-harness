@@ -1,18 +1,21 @@
 import { t } from '../../i18n/locale.js';
-import type { RuntimeModel, RuntimeModelSelection } from '@hi-harness/contracts';
+import type { ChatProfile, RuntimeModel, RuntimeModelSelection } from '@hi-harness/contracts';
 
 export const modelBaseKey = (model: RuntimeModelSelection) =>
   model.configurationId ??
   JSON.stringify([model.accountProviderId ?? null, model.provider ?? null, model.id]);
 
 export const modelKey = (model: RuntimeModelSelection) =>
-  model.configurationId ??
-  JSON.stringify([
-    model.accountProviderId ?? null,
-    model.provider ?? null,
-    model.id,
-    ...(model.reasoningEffort ? [model.reasoningEffort] : []),
-  ]);
+  model.configurationId
+    ? model.reasoningEffort
+      ? JSON.stringify([model.configurationId, model.reasoningEffort])
+      : model.configurationId
+    : JSON.stringify([
+        model.accountProviderId ?? null,
+        model.provider ?? null,
+        model.id,
+        ...(model.reasoningEffort ? [model.reasoningEffort] : []),
+      ]);
 
 const effortKeys = {
   default: 'desktop.modelPicker.effort.default',
@@ -140,6 +143,7 @@ export function currentModelChoice(
 export function canUseModelSelection({
   active,
   historyKind,
+  bound,
   kind,
   current,
   listed,
@@ -147,11 +151,14 @@ export function canUseModelSelection({
 }: {
   active: boolean;
   historyKind?: string | undefined;
+  bound?: boolean;
   kind?: string | undefined;
   current?: RuntimeModelSelection | undefined;
   listed?: RuntimeModel | undefined;
   modelCount: number;
 }) {
+  if (historyKind === 'openclaw' && bound && !current) return false;
+  if (!active && !listed && (current?.configurationId || current?.accountProviderId)) return false;
   return Boolean(
     active ||
       (historyKind && historyKind !== 'pi' && historyKind !== 'codex' && modelCount === 0) ||
@@ -163,6 +170,7 @@ export function canUseModelSelection({
 }
 
 export function modelSourceLabel(model: RuntimeModel) {
+  if (model.providerConfigId && model.sourceName) return model.sourceName;
   if (model.source === 'native' && model.sourceName) return model.sourceName;
   if (model.source === 'native') return t('desktop.chat.nativeRuntimeModel');
   if (model.configurationId && !model.accountProviderId) return t('desktop.chat.customService');
@@ -206,4 +214,20 @@ export function formatEffortLabel(effort: string) {
   return key
     ? t(`desktop.modelPicker.effort.${key}`)
     : effort.charAt(0).toUpperCase() + effort.slice(1);
+}
+
+export function allowedForProfile(model: RuntimeModel, profile?: ChatProfile) {
+  if (!model.configurationId && !model.accountProviderId && model.source === 'native') return true;
+  if (profile?.externalProviderMode === 'native-only') return false;
+  return (
+    !model.protocol || !profile?.modelProtocols || profile.modelProtocols.includes(model.protocol)
+  );
+}
+
+export function setupDefault(models: readonly RuntimeModel[]) {
+  return (
+    models.find((m) => m.source === 'native' && m.isDefault) ??
+    models.find((m) => m.isDefault) ??
+    models[0]
+  );
 }

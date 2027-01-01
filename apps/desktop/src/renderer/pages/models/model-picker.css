@@ -532,3 +532,22 @@
     font-size: 12px;
   }
 }
+
+.model-picker-policy {
+  margin: 0 6px 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.model-picker-panel .model-picker-policy-link {
+  display: inline;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  white-space: nowrap;
+}
+.model-picker-policy-link:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}

@@ -44,7 +44,8 @@ export function sidechatTitleGenerator(
       version: '1.1.0',
       variables: { message: JSON.stringify(excerpt(opening.user)) },
     });
-    const complete = () => {
+    const complete = async () => {
+      await options.runtimes.authorizeModelSelection?.(context, opening.profileId, model);
       signal.throwIfAborted();
       return options.runtimes.completeSidechatTitle(context, opening.profileId, {
         conversationId: opening.conversationId,

@@ -13,7 +13,10 @@ export interface OpenCodeOptions {
   /** Registers hi harness providers on a host-owned server. */
   customModels?: readonly CustomModel[];
   /** Override global registration when a managed server also reads the user's native settings. */
-  writeProviders?(providers: Readonly<Record<string, Json>>): Promise<void>;
+  writeProviders?(
+    providers: Readonly<Record<string, Json>>,
+    remove?: readonly string[],
+  ): Promise<void>;
   /** Host-owned OpenCode server; authentication remains host supplied. */
   baseUrl: string;
   directory: string;

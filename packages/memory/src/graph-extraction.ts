@@ -11,12 +11,14 @@ import { createPromptService } from '@hi-harness/prompts';
 import type { MemoryIndexJob, StoredMemoryEntityRef, StoredMemoryFact } from './memory-api.js';
 import type {
   GraphExtractor,
+  GraphExtractionOptions,
   GraphLlmConfiguration,
   KnownMemoryEntity,
   MemoryModelCompletion,
 } from './ports.js';
 import { classifyMemoryChunkNoise, memoryNoisePolicyVersion } from './noise.js';
 import { entityAliases, normalizeEntityName } from './links.js';
+import { countPromptTokens } from './generation-request.js';
 import { requestModelJson } from './llm.js';
 import { localDate, resolveTimeLiteral } from './time.js';
 
@@ -181,8 +183,14 @@ export function createGraphExtractor(
     usage?: Pick<import('@hi-harness/model-usage').ModelUsageService, 'observe'>;
   } = {},
 ): GraphExtractor {
-  const invoke = (context: MemoryIndexJob['context'], prompt: string, signal: AbortSignal) => {
-    const operation = () => requestModelJson(config, options.complete, context, prompt, signal);
+  const invoke = (
+    context: MemoryIndexJob['context'],
+    prompt: string,
+    signal: AbortSignal,
+    maxOutputTokens = config.maxOutputTokens,
+  ) => {
+    const operation = () =>
+      requestModelJson({ ...config, maxOutputTokens }, options.complete, context, prompt, signal);
     return options.usage
       ? options.usage.observe(
           context,
@@ -247,25 +255,50 @@ export function createGraphExtractor(
       })
     );
   }
-  async function complete(context: MemoryIndexJob['context'], prompt: string) {
+  async function complete(
+    context: MemoryIndexJob['context'],
+    prompt: string,
+    input: GraphExtractionOptions,
+  ) {
     checkOpen();
     const controller = new AbortController();
     controllers.add(controller);
     try {
-      const value = await invoke(context, prompt, controller.signal);
+      const value = await invoke(context, prompt, controller.signal, input.maxOutputTokens);
       checkOpen();
       return value;
     } finally {
       controllers.delete(controller);
     }
   }
-  async function requestChunk(prepared: PreparedChunk) {
+  function fits(prompt: string, input: GraphExtractionOptions) {
+    return input.inputBudget === undefined || countPromptTokens(prompt) <= input.inputBudget;
+  }
+  async function requestChunk(
+    prepared: PreparedChunk,
+    input: GraphExtractionOptions,
+    seen?: Set<string>,
+  ): Promise<StoredMemoryFact[]> {
     const prompt = await prompts.render({
       id: 'memory.extract',
       version: '2.2.0',
       variables: { source: JSON.stringify(prepared.source) },
     });
-    return complete(prepared.job.context, prompt.text);
+    if (!fits(prompt.text, input)) {
+      if (!prepared.known.length)
+        throw new ApplicationError('invalid_request', 'graph_input_exceeds_budget');
+      // Remove optional references from both the prompt and the evidence validator.
+      const { knownEntities: _knownEntities, ...source } = prepared.source;
+      return requestChunk({ ...prepared, known: [], source }, input, seen);
+    }
+    return groundedFacts(await complete(prepared.job.context, prompt.text, input), prepared, seen);
+  }
+  async function requestDocument(prepared: PreparedChunk, input: GraphExtractionOptions) {
+    try {
+      return await requestChunk(prepared, input);
+    } catch (error) {
+      return error instanceof Error ? error : invalidResponse();
+    }
   }
   return {
     profile,
@@ -283,7 +316,7 @@ export function createGraphExtractor(
         checkOpen();
         if (noise(document, chunk)) continue;
         const prepared = prepareChunk(job, document, chunk, input.knownEntities ?? []);
-        result.push(...groundedFacts(await requestChunk(prepared), prepared, seen));
+        result.push(...(await requestChunk(prepared, input, seen)));
       }
       return result;
     },
@@ -314,7 +347,7 @@ export function createGraphExtractor(
       const first = prepared.values().next().value;
       if (!first) return results;
       if (prepared.size === 1) {
-        results.set(first.job.jobId, jobFacts(await requestChunk(first), first));
+        results.set(first.job.jobId, await requestDocument(first, input));
         return results;
       }
 
@@ -333,7 +366,16 @@ export function createGraphExtractor(
           }),
         },
       });
-      const output = batchOutputSchema.safeParse(await complete(first.job.context, prompt.text));
+      if (!fits(prompt.text, input)) {
+        // All jobs have already been claimed. Keep failures local to each document.
+        for (const document of prepared.values()) {
+          results.set(document.job.jobId, await requestDocument(document, input));
+        }
+        return results;
+      }
+      const output = batchOutputSchema.safeParse(
+        await complete(first.job.context, prompt.text, input),
+      );
       for (const [id, document] of prepared) {
         const items = output.success
           ? output.data.documents.filter((candidate) => candidate.id === id)
@@ -344,7 +386,7 @@ export function createGraphExtractor(
         // far more often than a single one. Timeouts throw above and are never replayed.
         results.set(
           document.job.jobId,
-          facts instanceof Error ? jobFacts(await requestChunk(document), document) : facts,
+          facts instanceof Error ? await requestDocument(document, input) : facts,
         );
       }
       return results;

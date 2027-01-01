@@ -54,6 +54,17 @@ const profileId = (kind: Harness['kind'], scope: DataScope) =>
   '-' +
   createHash('sha256').update(dataScopeKey(scope)).digest('hex').slice(0, 32);
 
+export function managedProviderOverlay(overlay: string, bridgeConfig: Record<string, unknown>) {
+  return async (providers: Readonly<Record<string, unknown>>, remove: readonly string[] = []) => {
+    await updatePrivateTextFile(overlay, (current) => {
+      const previous = current ? JSON.parse(current).provider : undefined;
+      const provider = { ...previous, ...providers };
+      for (const key of remove) delete provider[key];
+      return JSON.stringify({ ...bridgeConfig, provider });
+    });
+  };
+}
+
 async function freePort() {
   const socket = createServer();
   await new Promise<void>((resolve, reject) => {
@@ -254,12 +265,7 @@ export function createManagedHarnesses(
           options: {
             baseUrl: 'http://' + endpoint,
             directory: workspace,
-            async writeProviders(providers) {
-              await updatePrivateTextFile(overlay, (current) => {
-                const previous = current ? JSON.parse(current).provider : undefined;
-                return JSON.stringify({ ...bridgeConfig, provider: { ...previous, ...providers } });
-              });
-            },
+            writeProviders: managedProviderOverlay(overlay, bridgeConfig),
             headers: {
               authorization: 'Basic ' + Buffer.from('opencode:' + token).toString('base64'),
             },
@@ -303,6 +309,7 @@ export function createManagedHarnesses(
           kind: 'openclaw',
           options: {
             url: 'ws://' + endpoint,
+            managedGateway: true,
             agentId: 'main',
             token,
             deviceIdentity,

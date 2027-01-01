@@ -6,7 +6,7 @@ import { beginSetupWelcome } from './setup-transition.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { SetupModelStatus } from './setup-model-card.js';
 import { Icon } from '../../ui/components.js';
-import { ModelSettingsPanel } from '../models/model-settings.js';
+import { SetupModelButton } from '../models/setup-model-button.js';
 import { desktopIdentity } from '../../host/account-client.js';
 import { SetupPage, SetupPrimaryLabel, SetupProgress } from './setup-frame.js';
 import { useEffect, useMemo, useState } from 'react';
@@ -31,7 +31,7 @@ import { SettingsFormGroup, SettingsFormLabel } from '../settings/settings-form-
 import { UiSelect } from '../../ui/ui-select.js';
 import { desktopBridge, desktopCodexBridge } from '../../host/desktop-bridge.js';
 import { notificationStatus, openNotificationPermissions } from '../../host/native-channels.js';
-import { modelKey } from '../models/model-catalog.js';
+import { allowedForProfile, modelKey, setupDefault } from '../models/model-catalog.js';
 import { desktopAgentName, t } from '../../i18n/locale.js';
 import { useLaunchContent } from '../../app/launch-content.js';
 import { onboardingKey } from './onboarding-state.js';
@@ -238,7 +238,9 @@ async function readSetupModels(preferredProfile: string, preferredKind?: Runtime
     preferredKind,
   );
   if (!profile) throw Error();
-  const models = (await client.models(profile.profileId)).filter((m) => m.available !== false);
+  const models = (await client.models(profile.profileId)).filter(
+    (m) => m.available !== false && allowedForProfile(m, profile),
+  );
   return { main, profile, models };
 }
 
@@ -260,9 +262,8 @@ function ModelsStep({
   finish(): void;
 }) {
   const [catalog, setCatalog] = useState<{ profileId: string; models: RuntimeModel[] }>();
-  const [kind, setKind] = useState('');
+  const [activeProfile, setProfile] = useState<ChatProfile>();
   const [processing, setProcessing] = useState<SaveEventProcessingSettings>();
-  const [editingMain, setEditingMain] = useState(false);
   const [choice, setChoice] = useState('');
   const [revision, retry] = useState(0);
   const [error, setError] = useState('');
@@ -273,19 +274,13 @@ function ModelsStep({
       setError('');
       const { main, profile, models } = await readModels(revision);
       if (!active) return;
-      setKind(profile.kind);
-      const luna =
-        profile.kind === 'codex' &&
-        (models.find((m) => m.source === 'native' && /(?:^|[-/ ])luna(?:$|[-/ ])/i.test(m.id)) ??
-          models.find((m) => /(?:^|[-/ ])luna(?:$|[-/ ])/i.test(m.id)));
+      setProfile(profile);
       const previous = models.find(
         (m) => main.runtimeModel && modelKey(m) === modelKey(main.runtimeModel),
       );
       const draft = localStorage.getItem(draftKey + encodeURIComponent(profile.profileId));
       const selected =
-        models.find((m) => modelKey(m) === draft) ??
-        previous ??
-        (luna || models.find((m) => m.isDefault) || models[0]);
+        models.find((m) => modelKey(m) === draft) ?? previous ?? setupDefault(models);
       setCatalog({ profileId: profile.profileId, models });
       setChoice(selected ? modelKey(selected) : '');
     }
@@ -367,16 +362,13 @@ function ModelsStep({
         <section className="setup-suite setup-main-picker setup-enter-1">
           <header>
             <strong>{t('setup.mainModel')}</strong>
-            {(kind === 'codex' || kind === 'pi') && (
-              <Button
-                type="button"
-                variant="ghost"
-                className="account-link"
-                aria-haspopup="dialog"
-                onPress={() => setEditingMain(true)}
-              >
-                {t('settings.modelSettings.customModels')}
-              </Button>
+            {!!activeProfile?.modelProtocols?.length && (
+              <SetupModelButton
+                kind={activeProfile.kind}
+                profileId={activeProfile.profileId}
+                protocols={activeProfile.modelProtocols}
+                onSaved={() => retry((n) => n + 1)}
+              />
             )}
             <SetupModelStatus ready={Boolean(chosen && !error)} />
           </header>
@@ -397,7 +389,7 @@ function ModelsStep({
                     m.sourceName ||
                     m.catalogSource?.label ||
                     m.provider ||
-                    (kind === 'codex' ? 'OpenAI' : ''),
+                    (activeProfile?.kind === 'codex' ? 'OpenAI' : ''),
                   m.name,
                 ]
                   .filter(Boolean)
@@ -419,13 +411,6 @@ function ModelsStep({
             </Button>
           )}
         </section>
-        {editingMain && (kind === 'codex' || kind === 'pi') && (
-          <ModelSettingsPanel
-            dialog={{ onClose: () => setEditingMain(false) }}
-            protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
-            onChanged={() => retry((n) => n + 1)}
-          />
-        )}
         <DecisionSettingsPanel onDraft={setProcessing} />
       </div>
       <footer className="setup-final-actions setup-enter-3">

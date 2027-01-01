@@ -24,7 +24,7 @@ import {
 import { LoadingLabel, LoadingSpinner } from '../../ui/loading.js';
 import { UiSearchField } from '../../ui/ui-search-field.js';
 import { SetupRuntimeChoice } from './setup-runtime-choice.js';
-import { modelKey } from '../models/model-catalog.js';
+import { allowedForProfile, modelKey, setupDefault } from '../models/model-catalog.js';
 import { useRuntimeCatalogs } from '../models/use-runtime-catalogs.js';
 import { RuntimeTransfer } from '../harnesses/install-progress.js';
 import { active as isInstalling } from '../harnesses/install-tasks.js';
@@ -571,14 +571,10 @@ function AgentSelection({
   function runtimeModel(profile: ChatProfile) {
     const models = catalogs
       .get(profile.profileId)
-      ?.items.filter((model) => model.available !== false);
+      ?.items.filter((model) => model.available !== false && allowedForProfile(model, profile));
     if (!models?.length) return;
     const draft = localStorage.getItem(draftKey + encodeURIComponent(profile.profileId));
-    return (
-      models.find((model) => modelKey(model) === draft) ??
-      models.find((model) => model.isDefault) ??
-      models[0]
-    );
+    return models.find((model) => modelKey(model) === draft) ?? setupDefault(models);
   }
   // Only pick a default once. Opening a drawer or installing a CLI must not change it.
   // Resolve a legacy kind once. An explicit profile must never switch accounts on logout.

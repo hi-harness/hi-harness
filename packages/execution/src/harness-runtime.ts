@@ -290,7 +290,9 @@ export async function createHarnessRuntime(
                 : 'direct',
           configuration: runtimeSessionConfigurationKey(configuration),
           customModel: Boolean(
-            configuration?.model?.configurationId || configuration?.model?.accountProviderId,
+            configuration?.model?.configurationId ||
+              configuration?.model?.accountProviderId ||
+              configuration?.model?.provider?.startsWith('hh-'),
           ),
           configurationWithoutModel: runtimeSessionConfigurationKey(configuration, false),
           configurationWithoutSystemPrompt: runtimeSessionConfigurationKey(
@@ -321,7 +323,8 @@ export async function createHarnessRuntime(
                   sdk.canSetSessionModel!(session.runtimeSessionId, model) &&
                   !binding.customModel &&
                   !model?.configurationId &&
-                  !model?.accountProviderId
+                  !model?.accountProviderId &&
+                  !model?.provider?.startsWith('hh-')
                 );
               } catch (error) {
                 throw modelUpdateError(error);
@@ -343,6 +346,7 @@ export async function createHarnessRuntime(
             )
               throw new Error('runtime_session_configuration_changed');
             try {
+              await bindingInput.authorizeModelSelection?.(context.runtime?.model);
               await sdk.setSessionModel(session.runtimeSessionId, context.runtime?.model);
             } catch (error) {
               throw modelUpdateError(error);
@@ -465,6 +469,7 @@ export async function createHarnessRuntime(
       let handle: RunHandle;
       try {
         // Tools may execute before startRun returns or before its acceptance is observed.
+        await bindingInput.authorizeModelSelection?.(input.context.runtime?.model);
         bindingInput.beginRun?.(input.runId, binding.namespace);
         const trigger = input.context.runTrigger?.kind;
         const diagnosticActivity =
@@ -810,6 +815,11 @@ export async function createHarnessRuntime(
   return {
     adapter,
     idle: () => sessions.size === 0 && pendingSessions === 0,
+    // A retained, reconciled session has no pending native work to interrupt.
+    canRetire: () =>
+      pendingSessions === 0 &&
+      toolOrigins.size === 0 &&
+      [...runs.values()].every((run) => run.reconciled !== undefined),
     resolveToolOrigin(sessionId) {
       const binding =
         sessions.get(sessionId) ??

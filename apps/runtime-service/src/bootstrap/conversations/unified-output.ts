@@ -15,7 +15,7 @@ import { createPromptService } from '@hi-harness/prompts';
 import { readRunEventChecks, type ConversationService } from '@hi-harness/conversations';
 import { changedEventCheck } from '@hi-harness/memory/generation';
 import type { SqliteStorageHandle } from '@hi-harness/storage';
-import type { ConfiguredRuntimeHost } from '@hi-harness/runtime';
+import { type ConfiguredRuntimeHost, withModelReferenceChecks } from '@hi-harness/runtime';
 import type { SchedulerService } from '@hi-harness/scheduler';
 import { artifactItems } from '../artifacts.js';
 
@@ -50,7 +50,9 @@ export function createUnifiedOutput(options: {
   const { storage, conversations, runtimes } = options;
   const priority = [...(options.reviewModelPriority ?? []), 'deepseek-flash', 'gpt-6-luna'];
   async function catalog(context: RequestContext, profileId?: string, automatic = false) {
-    const sources = options.models?.inferenceModelCatalogs(context) ?? [];
+    const policy = profileId ? await runtimes.modelPolicy?.(context, profileId) : undefined;
+    const sources =
+      policy?.mode === 'native-only' ? [] : (options.models?.inferenceModelCatalogs(context) ?? []);
     if (profileId)
       sources.push(
         runtimes.nativeInferenceModels(context, profileId).then((models) => [...models]),
@@ -89,6 +91,8 @@ export function createUnifiedOutput(options: {
     if (!selected && !mainProfileId)
       throw new ApplicationError('unavailable', 'Output reviewer model is not selected');
     const target = selected;
+    if (target && !('profileId' in target) && !mainProfileId)
+      mainProfileId = (await conversations.main(context)).runtimeProfileId;
     return {
       model: target?.model,
       async complete(prompt: string, signal: AbortSignal) {
@@ -103,6 +107,11 @@ export function createUnifiedOutput(options: {
           return JSON.parse(await runtimes.complete(context, mainProfileId, common)) as unknown;
         if (!('profileId' in target) && !options.models)
           throw new ApplicationError('unavailable', 'Output reviewer model settings unavailable');
+        if (mainProfileId && !('profileId' in target))
+          await runtimes.authorizeModelSelection?.(context, mainProfileId, {
+            id: target.model,
+            ...target,
+          });
         const text =
           'profileId' in target
             ? await runtimes.complete(context, target.profileId, {
@@ -110,7 +119,11 @@ export function createUnifiedOutput(options: {
                 model: target.model,
                 ...(target.provider ? { provider: target.provider } : {}),
               })
-            : await options.models!.complete(context, { ...common, ...target });
+            : await options.models!.complete(context, {
+                ...common,
+                ...target,
+                ...(mainProfileId ? { originProfileId: mainProfileId } : {}),
+              });
         return JSON.parse(text) as unknown;
       },
     };
@@ -184,7 +197,7 @@ export function createUnifiedOutput(options: {
     async reviewModels(context) {
       return catalog(context, (await conversations.main(context)).runtimeProfileId);
     },
-    storage,
+    storage: withModelReferenceChecks(storage),
     ...(options.channels ? { channels: options.channels } : {}),
     async resolve(context, input, origin) {
       const conversation = await conversations.get(context, origin.conversationId);

@@ -15,6 +15,8 @@ export interface OpenClawDeviceIdentity {
 }
 
 export interface OpenClawOptions {
+  /** Only managed Gateways accept automatic registration. Omission preserves legacy explicit providers. */
+  managedGateway?: boolean;
   /** Explicitly registers hi harness-owned providers on this host-owned Gateway. */
   customModels?: readonly CustomModel[];
   model?: ModelSelection;

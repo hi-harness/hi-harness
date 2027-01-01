@@ -371,3 +371,31 @@ export const mount = mediaModelForm({
 默认模型发现逻辑读取 OpenAI 兼容网关的 `data[].id` 或 Codex 目录的 `models[].slug`。两种列表同时存在时，优先使用 `data`。选择器会优先显示 `display_name`，请求仍使用模型 ID。目录接口不同时，在 `registerMediaModelSettings` 第四个参数传入 `{ discoverModels }`。回调接收 `baseUrl`、已解析的 `apiKey`、`kind` 和 `AbortSignal`，返回模型 ID（支持部署别名），或返回 `undefined` 回退到默认发现逻辑。
 
 私有语音协议可通过 `registerSpeechInput` 第三个参数注入 `sampleRate`、`supportsRealtime`、`openTranscription`、`transcribeFile`，通过 `registerSpeechOutput` 第三个参数的 `synthesizeSpeech` 适配 TTS 和设置内试听。适配器接收 `SpeechConnection` 与取消信号，流式实现返回 `TranscriptionStream`，必须响应取消。SDK 继续负责已认证路由、调用者隔离、分块限制和会话清理。图片生成保留在图片插件的 provider handler；Agent 工具也应复用同一套下游适配器。
+
+## 随发行包提供组织模型目录
+
+发行方可以用声明式 `ModelCatalogContribution` 为团队提供模型预设。先把目录包加入发行依赖，在发行版 `plugin-packages.json` 的 `packages` 数组中加入 `{ "kind": "model-catalog", "module": "@example/lab-models", "id": "lab", "modelCatalog": "catalog.json" }`。也可以在包内声明 `hhPlugin.id` 和 `hhPlugin.modelCatalog`。文件路径相对于包根目录，发布时需包含以下 JSON 文件。
+
+```json
+{
+  "presets": [
+    {
+      "id": "lab:research",
+      "name": "Research",
+      "endpoints": [{ "protocol": "responses", "baseUrl": "https://models.example.org/v1" }]
+    }
+  ],
+  "models": [
+    {
+      "presetId": "lab:research",
+      "model": "research-1",
+      "aliases": ["research-stable"],
+      "metadata": { "contextWindow": 64000, "maxOutputTokens": 4096 }
+    }
+  ]
+}
+```
+
+重新构建发行包，再打开[添加自定义模型](../guides/runtime-model.md#add-a-custom-model)。构建脚本会在加载插件代码前校验 JSON。SDK 直接读取发行版信任的声明，无需执行插件工厂。运行时安装普通 npm 扩展不会将其加入受信任的模型目录。
+
+每个文件最多 512 KiB，包含 1 至 64 个预设和最多 2,000 条模型记录。每个预设可声明 1 至 4 种互不重复的协议。预设 ID 使用 `插件标识:本地标识` 格式。模型只能引用本插件的预设，同一预设内的模型标识和别名不得重复。标识冲突、跨插件引用或未知字段会导致校验失败。目录中严禁包含凭据，用户在保存服务商时自行填写。用户设置、服务商默认值和实时发现均未提供的字段才会使用预设元数据。

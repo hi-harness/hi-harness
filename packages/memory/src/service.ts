@@ -20,11 +20,14 @@ import type {
   MemoryStore,
   StoredMemoryFact,
 } from './memory-api.js';
+import type { MemoryModelBudget } from './generation-api.js';
+import { DEFAULT_UNKNOWN_MEMORY_INPUT_BUDGET } from './generation-request.js';
 import type { MemoryService } from './api.js';
 import type { RecentMemoryService } from './recent.js';
 import type {
   EmbeddingProvider,
   GraphExtractor,
+  GraphExtractionOptions,
   KnownMemoryEntity,
   MemoryConfiguration,
   MemoryRecallC4cTrace,
@@ -62,6 +65,7 @@ export interface CreateMemoryServiceOptions {
   config: MemoryConfiguration;
   embedding?: EmbeddingProvider;
   graph?: GraphExtractor;
+  graphBudgetFor?: (context: RequestContext) => Promise<MemoryModelBudget | undefined>;
   reranker?: MemoryReranker;
   embeddingUnavailableReason?: string;
   graphUnavailableReason?: string;
@@ -104,10 +108,6 @@ export async function createMemoryService(
   const { storage, config } = options;
   const { embedding: initialEmbedding, ...baseConfig } = config;
   const extractor = config.graph.llm ? options.graph : undefined;
-  const graphBatchSize = Math.min(
-    4,
-    Math.floor((config.graph.llm?.maxOutputTokens ?? 0) / graphBatchOutputTokensPerDocument),
-  );
   /** Entities already in this Agent's graph, after maintenance merges, for reuse by extraction. */
   async function knownEntities(scope: RequestContext['scope'], graphProfile: string) {
     let hits;
@@ -164,8 +164,9 @@ export async function createMemoryService(
       profile: profile!,
       ...(extractor.legacyProfile ? { legacyProfile: withEmbedding(extractor.legacyProfile) } : {}),
       request: (context, prompt, signal) => extractor.request(context, prompt, signal),
-      async extract(job) {
+      async extract(job, input) {
         const facts = await extractor.extract(job, {
+          ...input,
           knownEntities: await knownEntities(job.context.scope, profile!),
         });
         return embedGraphFacts(embedding, job.context, facts);
@@ -266,7 +267,11 @@ export async function createMemoryService(
     });
     return true;
   }
-  async function execute(job: MemoryIndexJob, { embedding, graph }: Indexes) {
+  async function execute(
+    job: MemoryIndexJob,
+    { embedding, graph }: Indexes,
+    limits?: GraphExtractionOptions,
+  ) {
     try {
       const unavailable = job.kind === 'graph' && (await options.graphAvailability?.(job.context));
       if (stopped) return;
@@ -283,7 +288,7 @@ export async function createMemoryService(
                 job.context,
               ),
             }
-          : { graph: await graph!.extract(job) };
+          : { graph: await graph!.extract(job, limits) };
       const published = await storage.completeJob(job, result);
       if (published && 'graph' in result && result.graph.length)
         grownGraphs.set(agentKey(job.context.scope), job.context);
@@ -292,6 +297,27 @@ export async function createMemoryService(
     }
   }
   async function executeGraph(anchor: MemoryIndexJob, active: Indexes) {
+    let budget: MemoryModelBudget | undefined;
+    try {
+      budget = await options.graphBudgetFor?.(anchor.context);
+    } catch (error) {
+      await recordJobFailure([anchor], error);
+      return;
+    }
+    if (stopped) return;
+    const configured = config.graph.llm!.maxOutputTokens;
+    const maxOutputTokens = Math.min(configured, budget?.outputBudget ?? configured);
+    const limits = {
+      maxOutputTokens,
+      inputBudget: budget?.inputBudget ?? DEFAULT_UNKNOWN_MEMORY_INPUT_BUDGET,
+    };
+    const unknown =
+      budget?.contextWindow === undefined &&
+      budget?.maxInputTokens === undefined &&
+      budget?.maxOutputTokens === undefined;
+    const graphBatchSize = unknown
+      ? 1
+      : Math.max(1, Math.min(4, Math.floor(maxOutputTokens / graphBatchOutputTokensPerDocument)));
     if (
       !extractor?.extractBatch ||
       !storage.claimGraphBatch ||
@@ -299,7 +325,7 @@ export async function createMemoryService(
       anchor.chunks.length !== 1 ||
       Buffer.byteLength(anchor.chunks[0]!.content, 'utf8') > graphBatchDocumentBytes
     )
-      return execute(anchor, active);
+      return execute(anchor, active, limits);
 
     const followers = await storage.claimGraphBatch(
       anchor,
@@ -313,7 +339,7 @@ export async function createMemoryService(
       if (await admit(job)) jobs.push(job);
     }
     if (stopped) return;
-    if (jobs.length === 1) return execute(anchor, active);
+    if (jobs.length === 1) return execute(anchor, active, limits);
     let unavailable: string | undefined;
     let results: ReadonlyMap<string, readonly StoredMemoryFact[] | Error> | undefined;
     try {
@@ -321,7 +347,7 @@ export async function createMemoryService(
       if (!unavailable && !stopped) {
         const known = await knownEntities(anchor.context.scope, anchor.profile);
         if (stopped) return;
-        results = await extractor.extractBatch(jobs, { knownEntities: known });
+        results = await extractor.extractBatch(jobs, { ...limits, knownEntities: known });
       }
     } catch (error) {
       await recordJobFailure(jobs, error);

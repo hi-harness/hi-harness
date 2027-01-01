@@ -9,7 +9,12 @@ export {
   roundRobinMergeIds,
 } from './generation-service.js';
 export { prepareMemoryBatches, cleanMemoryText } from './prepare.js';
-export { maxInputTokens, memoryGenerationPrompt } from './generation-request.js';
+export {
+  DEFAULT_UNKNOWN_MEMORY_INPUT_BUDGET,
+  computeMemoryModelBudget,
+  maxInputTokens,
+  memoryGenerationPrompt,
+} from './generation-request.js';
 export { createCodexMemoryModel } from './model.js';
 export {
   createLlmMemoryModel,

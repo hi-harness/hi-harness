@@ -26,7 +26,7 @@ import { KimiSetupCard } from './kimi-setup-card.js';
 import { classifyKimiUnavailable } from './kimi-status.js';
 import { CliCode } from '../../ui/cli-code.js';
 import { HarnessSignInHint } from './harness-sign-in-hint.js';
-import { ModelSettingsPanel } from '../models/model-settings.js';
+import { RuntimeModelSources } from '../models/runtime-policy-settings.js';
 import { t } from '../../i18n/locale.js';
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import {
@@ -240,6 +240,8 @@ export function HarnessSettingsPanel({
   scope,
   codexWarning,
   initiallyExpandCodex,
+  targetKind,
+  onTargetApplied,
   codexProgress: hostProgress,
   onProfilesChanged,
   onConfigureModel,
@@ -254,6 +256,8 @@ export function HarnessSettingsPanel({
   scope: DataScope;
   codexWarning: string | undefined;
   initiallyExpandCodex: boolean;
+  targetKind?: RuntimeKind | undefined;
+  onTargetApplied?(): void;
   codexProgress: CodexCliProgress | null | undefined;
   onProfilesChanged?(): void;
   onConfigureModel(): void;
@@ -372,6 +376,11 @@ export function HarnessSettingsPanel({
   useEffect(() => {
     if (initiallyExpandCodex) setSelectedKind('codex');
   }, [initiallyExpandCodex]);
+  useEffect(() => {
+    if (!targetKind) return;
+    setSelectedKind(targetKind);
+    onTargetApplied?.();
+  }, [targetKind, onTargetApplied]);
   const [codex, setCodex] = useState<CodexCliStatus | null | undefined>(
     cache.codex.value ?? (cache.codex.failed ? null : undefined),
   );
@@ -912,6 +921,7 @@ export function HarnessSettingsPanel({
             return [];
           const chosen = readyProfiles.find((p) => p.profileId === selection.currentProfileId);
           const modelProfile = chosen ?? readyProfiles[0];
+          const modelProfiles = configured.filter((profile) => !!profile.modelProtocols?.length);
           const models = modelProfile
             ? catalogs.get(modelProfile.profileId)?.items.filter((m) => m.available !== false)
             : undefined;
@@ -937,7 +947,10 @@ export function HarnessSettingsPanel({
                       current={current}
                       selected={current ? selection.currentModel : undefined}
                       showUnlistedSelection={kind !== 'codex'}
-                      showSavedConfigurations={kind === 'pi'}
+                      showSavedConfigurations={
+                        !!profile.modelProtocols?.length &&
+                        profile.externalProviderMode === undefined
+                      }
                     />
                   );
                 })
@@ -1302,10 +1315,6 @@ export function HarnessSettingsPanel({
                                   onClick={() => void updateCodex()}
                                 >
                                   {t('settings.version.downloadNow')}
-                                </button>
-                              ) : isPi && result && !ready ? (
-                                <button className="channel-connect" onClick={onConfigureModel}>
-                                  {t('settings.nav.models')}
                                 </button>
                               ) : null)}
                         </div>
@@ -1855,13 +1864,18 @@ export function HarnessSettingsPanel({
                           </FeedbackToast>
                         )}
 
-                      {kind === 'pi' && !needsInstall && !progress && !job && (
-                        <ModelSettingsPanel
-                          actionsOnly
-                          protocols={['responses', 'chat-completions']}
-                          onChanged={onModelsChanged}
-                        />
-                      )}
+                      {!!modelProfiles.length &&
+                        !needsInstall &&
+                        !incompatible &&
+                        !progress &&
+                        !job && (
+                          <RuntimeModelSources
+                            key={kind}
+                            profiles={modelProfiles}
+                            onConfigureModel={onConfigureModel}
+                            onChanged={onModelsChanged}
+                          />
+                        )}
                       {!job &&
                         !progress &&
                         (kind !== 'codex' || !localHarnesses?.canManage) &&

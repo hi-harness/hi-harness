@@ -211,3 +211,19 @@ test('device and usage labels follow the app language while external titles rema
     );
   }
 });
+
+test('provider counts and runtime names use the same substitutions in both languages', () => {
+  for (const messages of [en, zhCN]) {
+    assert.deepEqual(parameters(messages['providers.enabledCount']), ['{enabled}', '{total}']);
+    assert.deepEqual(parameters(messages['providers.oneNative']), ['{runtime}']);
+    assert.deepEqual(parameters(messages['providers.oneLocked']), ['{runtime}']);
+    assert.deepEqual(parameters(messages['providers.availableIn']), ['{names}']);
+    for (const key of [
+      'providers.allNative',
+      'providers.advanced',
+      'providers.showMore',
+      'providers.restrictedCount',
+    ] as const)
+      assert.deepEqual(parameters(messages[key]), ['{count}']);
+  }
+});

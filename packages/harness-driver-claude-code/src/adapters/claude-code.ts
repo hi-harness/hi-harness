@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
+import { ClaudeHome } from './claude-home.js';
 import type { ClaudeCodeOptions } from '@hi-harness/harness-driver-claude-code/contract';
 import type {
   ApprovalDecision,
+  CustomModel,
   CapabilityDescriptor,
   DriverCapabilities,
   DriverExecution,
@@ -18,6 +20,8 @@ import type {
   UserInputRequest,
 } from '@hi-harness/harness-adapter/driver';
 import {
+  customCatalog,
+  customModels,
   optional,
   toolFailureText,
   traceText,
@@ -67,6 +71,8 @@ interface ClaudeCodeSession {
   hasTools: boolean;
   mcpCallSeq: number;
   activeModelId?: string;
+  provider?: string;
+  endpoint?: string;
   activeEffort?: string;
   activePermission?: Snapshot['permission'];
   initialPermissionMode: string;
@@ -272,7 +278,7 @@ async function applyPermissionMode(
 
 /** Local Claude Code CLI (`claude`) driver using bidirectional stream-json stdio & SDK MCP. */
 export class ClaudeCodeDriver implements DriverPort {
-  static readonly customModelProtocols = [] as const;
+  static readonly customModelProtocols = ['anthropic-messages'] as const;
   readonly name = 'claude-code';
   readonly capabilities = {
     tools: true,
@@ -294,7 +300,23 @@ export class ClaudeCodeDriver implements DriverPort {
   private modelDiscovering?: Promise<readonly HarnessModel[]>;
   private disposed = false;
 
+  private readonly custom: CustomModel[];
+  private readonly home: ClaudeHome;
+  private readonly customSessions = new Map<string, boolean>();
+
   constructor(private readonly options: ClaudeCodeOptions) {
+    this.home = new ClaudeHome(options);
+    this.custom = customModels(options.customModels);
+    if (
+      this.custom.some(
+        (m) => m.protocol !== 'anthropic-messages' || m.authHeader === 'x-goog-api-key',
+      )
+    )
+      throw new Error(
+        'Claude Code requires Anthropic Messages with API key or Bearer authentication',
+      );
+    if (options.customConfigDir && !isAbsolute(options.customConfigDir))
+      throw new Error('Claude Code customConfigDir must be absolute');
     if (
       options.timeoutMs !== undefined &&
       (!Number.isSafeInteger(options.timeoutMs) ||
@@ -312,10 +334,24 @@ export class ClaudeCodeDriver implements DriverPort {
     });
   }
 
+  private selected(model?: ModelSelection) {
+    if (!model?.provider) return;
+    const custom = this.custom.find((m) => m.provider === model.provider && m.id === model.id);
+    if (!custom) throw new Error('Unknown Claude Code model provider');
+    return custom;
+  }
+
+  private checkHome(id: string, target?: CustomModel) {
+    const custom = this.customSessions.get(id);
+    if (custom !== undefined && custom !== Boolean(target))
+      throw new Error('Cannot resume a Claude Code session in a different configuration directory');
+  }
+
   private async buildEnv(
     signal: AbortSignal | undefined,
     sessionEnv: Snapshot['env'],
     cwd: string,
+    custom?: CustomModel,
   ): Promise<NodeJS.ProcessEnv> {
     const shell = this.options.shellEnvironment
       ? await this.options.shellEnvironment.prepare(
@@ -324,15 +360,33 @@ export class ClaudeCodeDriver implements DriverPort {
           cwd,
         )
       : undefined;
-    return {
+    const env: NodeJS.ProcessEnv = {
       ...(this.options.env ?? process.env),
       ...shell,
       ...sessionEnv,
     };
+    if (custom) {
+      const home = await this.home.prepare();
+      for (const key of Object.keys(env)) {
+        if (
+          /^(?:ANTHROPIC_|CLAUDE_|CLAUDECODE|AWS_BEARER_TOKEN_BEDROCK|AWS_ENDPOINT_URL|GOOGLE_APPLICATION_CREDENTIALS)/i.test(
+            key,
+          )
+        )
+          delete env[key];
+      }
+      env.CLAUDE_CONFIG_DIR = home;
+      env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
+      env.ANTHROPIC_BASE_URL = custom.baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '');
+      env[custom.authHeader === 'authorization' ? 'ANTHROPIC_AUTH_TOKEN' : 'ANTHROPIC_API_KEY'] =
+        custom.apiKey ?? 'no-key-required';
+    }
+    return env;
   }
 
   private buildArgs(options: {
     forProbe?: boolean;
+    custom?: boolean;
     mode?: 'create' | 'resume' | 'fork';
     nativeId?: string;
     sourceNativeId?: string;
@@ -354,6 +408,7 @@ export class ClaudeCodeDriver implements DriverPort {
       'stdio',
       '--allow-dangerously-skip-permissions',
     ];
+    if (options.custom) args.push('--setting-sources', '', '--strict-mcp-config');
     if (options.forProbe) {
       args.push('--no-session-persistence');
       return args;
@@ -393,10 +448,10 @@ export class ClaudeCodeDriver implements DriverPort {
 
   private async probe(): Promise<ProbeSnapshot | undefined> {
     try {
-      const env = await this.buildEnv(undefined, undefined, this.options.cwd);
+      const env = await this.buildEnv(undefined, undefined, this.options.cwd, this.custom[0]);
       const { client, info } = await ClaudeCodeClient.start({
         command: this.options.command || 'claude',
-        args: this.buildArgs({ forProbe: true }),
+        args: this.buildArgs({ forProbe: true, custom: !!this.custom.length }),
         cwd: this.options.cwd,
         env,
         handshakeTimeoutMs: Math.min(this.options.timeoutMs ?? 30_000, 30_000),
@@ -516,6 +571,7 @@ export class ClaudeCodeDriver implements DriverPort {
             type: 'object',
             properties: {
               id: { type: 'string' },
+              provider: { type: 'string' },
               reasoningEffort: { type: 'string' },
             },
             required: ['id'],
@@ -530,6 +586,7 @@ export class ClaudeCodeDriver implements DriverPort {
 
   async listModels(): Promise<readonly HarnessModel[]> {
     if (this.disposed) throw new Error('Driver disposed');
+    if (this.custom.length) return customCatalog(this.custom);
     if (this.cachedModels?.length) return this.cachedModels;
     if (this.lastProbe?.models.length) return this.lastProbe.models;
     return this.track(
@@ -549,10 +606,15 @@ export class ClaudeCodeDriver implements DriverPort {
 
   async resume(nativeId: string, snapshot: Snapshot): Promise<void> {
     const existing = this.sessions.get(nativeId);
+    const custom = this.selected(snapshot.model);
+    this.checkHome(nativeId, custom);
+    if (existing?.run) throw new Error('Claude Code session busy');
     const desiredEffort = snapshot.model?.reasoningEffort;
     const needsReopen =
       existing &&
       (!existing.client.alive ||
+        existing.provider !== custom?.provider ||
+        existing.endpoint !== custom?.baseUrl ||
         existing.quarantined ||
         existing.activeSystemPrompt !== (snapshot.systemPrompt ?? '') ||
         existing.activeEffort !== desiredEffort ||
@@ -591,8 +653,11 @@ export class ClaudeCodeDriver implements DriverPort {
     const hasTools = snapshot.tools.length > 0;
     const targetModelId = snapshot.model?.id ?? this.options.model;
     const targetEffort = snapshot.model?.reasoningEffort;
-    const env = await this.buildEnv(undefined, snapshot.env, cwd);
+    const custom = this.selected(snapshot.model);
+    this.checkHome(sourceNativeId ?? nativeId, custom);
+    const env = await this.buildEnv(undefined, snapshot.env, cwd, custom);
     const args = this.buildArgs({
+      custom: Boolean(custom),
       mode,
       nativeId,
       ...(sourceNativeId ? { sourceNativeId } : {}),
@@ -668,6 +733,7 @@ export class ClaudeCodeDriver implements DriverPort {
         persisted: mode === 'resume' || mode === 'fork',
         hasTools,
         mcpCallSeq: 0,
+        ...(custom && { provider: custom.provider, endpoint: custom.baseUrl }),
         ...(targetModelId ? { activeModelId: targetModelId } : {}),
         ...(targetEffort ? { activeEffort: targetEffort } : {}),
         ...(snapshot.permission ? { activePermission: snapshot.permission } : {}),
@@ -677,6 +743,7 @@ export class ClaudeCodeDriver implements DriverPort {
       };
       sessionRef = session;
       this.sessions.set(nativeId, session);
+      if (this.custom.length) this.customSessions.set(nativeId, Boolean(custom));
       return nativeId;
     } catch (error) {
       await client?.stop().catch(() => {});
@@ -985,10 +1052,22 @@ export class ClaudeCodeDriver implements DriverPort {
     }
   }
 
-  setModel(nativeId: string, model?: ModelSelection): void {
+  canSetModel(nativeId: string, model?: ModelSelection) {
+    const session = this.sessions.get(nativeId);
+    if (!session || session.quarantined || session.run) return false;
+    const custom = this.custom.find((m) => m.id === model?.id && m.provider === model.provider);
+    return model?.provider ? Boolean(custom && session.provider) : !session.provider;
+  }
+
+  async setModel(nativeId: string, model?: ModelSelection) {
     const session = this.sessions.get(nativeId);
     if (!session) throw new Error('Native session not found');
     if (session.quarantined) throw new Error('Claude Code session retired after cancellation');
+    if (session.run) throw new Error('Claude Code session busy');
+    const custom = this.selected(model);
+    this.checkHome(nativeId, custom);
+    if (session.provider !== custom?.provider || session.endpoint !== custom?.baseUrl)
+      return this.resume(nativeId, { ...session.snapshot, ...(model && { model }) });
     if (model) session.snapshot.model = model;
     else delete session.snapshot.model;
   }
@@ -1418,7 +1497,7 @@ export class ClaudeCodeDriver implements DriverPort {
       ]);
       await Promise.all(Array.from(this.sessions.keys(), (id) => this.close(id)));
     } finally {
-      await this.options.shellEnvironment?.dispose();
+      await Promise.all([this.home.dispose(), this.options.shellEnvironment?.dispose()]);
     }
   }
 }

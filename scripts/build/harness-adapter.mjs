@@ -180,7 +180,12 @@ function implementation(kind) {
   return drivers[kind];
 }
 export function createDriver(kind, options) { return implementation(kind).createDriver(options); }
-export function modelProtocols(kind) { return implementation(kind).modelProtocols; }
+export function modelProtocols(kind, transport) {
+  const driver = implementation(kind);
+  if (kind === 'opencode' && transport === 'acp') return driver.acpModelProtocols;
+  if (kind === 'opencode' && transport === 'http') return driver.httpModelProtocols;
+  return driver.modelProtocols;
+}
 export function sidechatForks(kind) { return implementation(kind).sidechatForks; }
 `;
 const pluginSource = `${selected.map((item, index) => `import { nativePlugins as plugins${index} } from ${entryPath(item.workspace, './native-plugins')};`).join('\n')}

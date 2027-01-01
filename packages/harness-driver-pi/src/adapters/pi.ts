@@ -112,7 +112,12 @@ interface PiSession {
 
 /** External Pi CLI over RPC. The host owns resources, credentials and business tool authorization. */
 export class PiDriver implements DriverPort {
-  static readonly customModelProtocols = ['responses', 'chat-completions'] as const;
+  static readonly customModelProtocols = [
+    'responses',
+    'chat-completions',
+    'anthropic-messages',
+    'gemini',
+  ] as const;
   readonly name = 'pi';
   readonly capabilities = {
     tools: true,
@@ -157,6 +162,16 @@ export class PiDriver implements DriverPort {
       throw new Error('Pi session directory must be absolute');
     this.capabilities.resume = options.sessionDir !== undefined;
     this.custom = customModels(options.customModels);
+    for (const model of this.custom) {
+      const expected =
+        model.protocol === 'gemini'
+          ? 'x-goog-api-key'
+          : model.protocol === 'anthropic-messages'
+            ? 'x-api-key'
+            : 'authorization';
+      if (model.authHeader && model.authHeader !== expected)
+        throw new Error('Unsupported Pi authentication header');
+    }
   }
 
   async listHistorySessions(

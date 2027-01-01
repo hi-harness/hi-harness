@@ -159,6 +159,7 @@ enum DesktopGateways {
         }
         if let caps = raw["capabilities"] as? [String: Any] {
             var safeCaps: [String: Any] = [:]
+            if let configured = caps["configuredModelProviders"] as? Bool { safeCaps["configuredModelProviders"] = configured }
             if let providers = caps["modelProviders"] as? Bool { safeCaps["modelProviders"] = providers }
             result["capabilities"] = safeCaps
         }
@@ -299,11 +300,14 @@ enum DesktopGateways {
                 async let installations = details(base, "/v1/harness-installations", transport)
                 async let codex = details(base, "/v1/harness-installations/codex?view=selected", transport)
                 async let models = details(base, "/v1/model-configurations", transport)
+                async let providers = details(base, "/v1/configured-model-providers", transport)
                 async let codexProfiles = details(base, "/v1/runtime-profiles?kind=codex&view=selection", transport)
                 async let agyProfiles = details(base, "/v1/runtime-profiles?kind=antigravity&view=selection", transport)
-                for fields in await [installations, codex, models, codexProfiles, agyProfiles] {
+                for fields in await [installations, codex, codexProfiles, agyProfiles] {
                     status.merge(fields) { _, value in value }
                 }
+                let modelFlags = await [models, providers].compactMap { $0["modelsConfigured"] }
+                if !modelFlags.isEmpty { status["modelsConfigured"] = modelFlags.contains(true) }
             }
             return [
                 "ok": true,
@@ -325,8 +329,10 @@ enum DesktopGateways {
         guard let url = URL(string: path, relativeTo: base.url)?.absoluteURL else { return [:] }
         request.url = url
         request.timeoutInterval = 4
-        guard let (body, response) = try? await transport.boundedData(request, limit: maxStatusBytes),
-              (response as? HTTPURLResponse)?.statusCode == 200, body.count <= maxStatusBytes,
+        // Provider lists include per-model metadata and can exceed the small status envelope.
+        let limit = path == "/v1/configured-model-providers" ? 4 * 1024 * 1024 : maxStatusBytes
+        guard let (body, response) = try? await transport.boundedData(request, limit: limit),
+              (response as? HTTPURLResponse)?.statusCode == 200, body.count <= limit,
               let json = try? JSONSerialization.jsonObject(with: body) else { return [:] }
         if let profiles = json as? [[String: Any]], path.hasPrefix("/v1/runtime-profiles?") {
             let key = path.contains("kind=codex") ? "codexReady" : "antigravityReady"
@@ -334,6 +340,13 @@ enum DesktopGateways {
         }
         if let models = json as? [Any], path == "/v1/model-configurations" {
             return ["modelsConfigured": !models.isEmpty]
+        }
+        if let providers = json as? [[String: Any]], path == "/v1/configured-model-providers" {
+            let enabled = providers.contains { provider in
+                let children = provider["models"] as? [[String: Any]]
+                return children?.contains { $0["enabled"] as? Bool == true } == true
+            }
+            return ["modelsConfigured": enabled]
         }
         guard let info = json as? [String: Any] else { return [:] }
         var flags: [String: Bool] = [:]

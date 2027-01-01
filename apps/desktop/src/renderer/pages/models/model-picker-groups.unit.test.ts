@@ -150,3 +150,20 @@ test('dynamic model-specific efforts order off/on and never carry unsupported ef
   );
   assert.equal(resolveEffectiveEffort(binary, { id: tiered.id, reasoningEffort: 'on' }), 'on');
 });
+
+test('same-name models from different configured providers retain their provider labels', () => {
+  const sources = pickerSections(
+    ['First', 'Second'].map((sourceName) => ({
+      ...model('shared'),
+      source: 'custom',
+      providerConfigId: sourceName,
+      configurationId: sourceName + '-id',
+      sourceName,
+    })),
+    'Native',
+  );
+  assert.deepEqual(
+    sources.map((s) => s.label),
+    ['First', 'Second'],
+  );
+});

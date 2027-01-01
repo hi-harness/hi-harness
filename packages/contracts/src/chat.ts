@@ -3,6 +3,8 @@ import type { SteeringDelivery } from './conversation.js';
 export interface ChatProfile {
   profileId: string;
   hostId: string;
+  externalProviderMode?: import('./model.js').RuntimeExternalProviderMode;
+  externalProviderModeLocked?: boolean;
   modelProtocols?: readonly import('./model.js').RuntimeModelProtocol[];
   kind: RuntimeKind;
   availability: 'ready' | 'unavailable';

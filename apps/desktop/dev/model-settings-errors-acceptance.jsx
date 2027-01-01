@@ -8,6 +8,7 @@ import { SettingsDetailContext } from '../src/renderer/ui/components';
 import { initializeLanguage, t } from '../src/renderer/i18n/locale';
 import { SettingsFormDialog } from '../src/renderer/pages/settings/settings-form-dialog';
 import { SettingsDialog } from '../src/renderer/pages/settings/settings';
+import { ModelSettingsPanel } from '../src/renderer/pages/models/model-settings';
 
 const chat = {
   conversationId: 'fixture',
@@ -55,7 +56,12 @@ function ChatWithSettings({ initialChat = chat }) {
             runtimeCountRef={noop}
             detailHostRef={setHost}
           >
-            {page === 'models' && <div ref={setModels} />}
+            {page === 'models' && (
+              <>
+                <div ref={setModels} />
+                <ModelSettingsPanel onChanged={noop} />
+              </>
+            )}
             {page === 'runtime' && <div ref={setRuntime} />}
           </SettingsDialog>
         </SettingsDetailContext.Provider>
@@ -70,7 +76,32 @@ async function verify(language, replyAt) {
   initializeLanguage();
   if (document.documentElement.lang !== language) throw new Error('Unexpected display language');
   const probe = Promise.withResolvers();
-  client.profiles = () => probe.promise;
+  const originalFetch = window.fetch;
+  window.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith('/v1/status'))
+      return new Response(JSON.stringify({ capabilities: { configuredModelProviders: true } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    return originalFetch(input, init);
+  };
+  client.profiles = (_kind, view, profileId) =>
+    view === 'selection' && !profileId
+      ? Promise.resolve([
+          {
+            profileId: 'codex',
+            kind: 'codex',
+            hostId: 'local',
+            availability: 'ready',
+            modelProtocols: ['responses'],
+          },
+        ])
+      : probe.promise;
+  client.configuredModelProviders = async () => [];
+  client.modelConfigurations = async () => [];
+  client.modelProviderPresets = async () => [];
+  client.harnessInstallations = async () => ({ canManage: true, codex: true });
   client.watch = () => ({ close: noop, refresh: noop });
   client.models = async () => [];
   client.interrupt = async () => {
@@ -98,11 +129,17 @@ async function verify(language, replyAt) {
     if (document.activeElement !== document.querySelector('#settings-title'))
       throw new Error('Settings should focus its title on open');
     await navigate(t('settings.nav.models'));
-    const card = document.querySelector('dialog[open] .runtime-conversation-models');
-    const manage = card?.querySelector('button.settings-navigation-row');
-    if (!manage?.textContent.includes(t('settings.modelSettings.customModels')) || manage.disabled)
+    const deadline = Date.now() + 2000;
+    while (
+      !document.querySelector('dialog[open] .provider-settings-card button.pill.primary') &&
+      Date.now() < deadline
+    )
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    const card = document.querySelector('dialog[open] .provider-settings-card');
+    const add = card?.querySelector('button.pill.primary');
+    if (!add?.textContent.includes(t('providers.add')) || add.disabled)
       throw new Error('Expected custom model management in model settings');
-    if (card.querySelector('.settings-form-row, select'))
+    if (document.querySelector('dialog[open] .runtime-conversation-models'))
       throw new Error('Unexpected conversation model selector in main chat settings');
   }
   async function navigate(label) {
@@ -145,6 +182,7 @@ async function verify(language, replyAt) {
     await close();
     expectAlerts(chatAlert, [stopError]);
   } finally {
+    window.fetch = originalFetch;
     await act(async () => root.unmount());
   }
 }

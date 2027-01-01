@@ -367,3 +367,31 @@ export const mount = mediaModelForm({
 Standard model discovery reads `data[].id` from OpenAI-compatible gateways or `models[].slug` from Codex catalogs. If both lists are present, `data` takes precedence. The picker uses `display_name` when available and keeps the ID for requests. For a different catalog, pass `{ discoverModels }` as the fourth argument to `registerMediaModelSettings`. It receives `baseUrl`, the resolved `apiKey`, `kind` and an `AbortSignal`. Return model IDs, including deployment aliases, or `undefined` to fall back to standard discovery.
 
 For a private speech protocol, pass an optional third argument to `registerSpeechInput` with `sampleRate`, `supportsRealtime`, `openTranscription` and/or `transcribeFile`. Pass `{ synthesizeSpeech }` to `registerSpeechOutput` for custom TTS, including settings previews. Adapters receive `SpeechConnection` and cancellation signals; streaming implementations return `TranscriptionStream`. They must honor cancellation. The SDK retains authenticated routes, caller ownership, chunk limits and cleanup. Image generation remains in the image plugin's provider handler. Keep any Agent tools delegated to the same downstream adapters.
+
+## Ship an organization model catalog
+
+A distribution can supply a declarative `ModelCatalogContribution` for a team. Add the package as a distribution dependency and include `{ "kind": "model-catalog", "module": "@example/lab-models", "id": "lab", "modelCatalog": "catalog.json" }` in the `packages` array of its `plugin-packages.json`. The package can also declare `hhPlugin.id` and `hhPlugin.modelCatalog`. Ship this package-relative JSON file with the package.
+
+```json
+{
+  "presets": [
+    {
+      "id": "lab:research",
+      "name": "Research",
+      "endpoints": [{ "protocol": "responses", "baseUrl": "https://models.example.org/v1" }]
+    }
+  ],
+  "models": [
+    {
+      "presetId": "lab:research",
+      "model": "research-1",
+      "aliases": ["research-stable"],
+      "metadata": { "contextWindow": 64000, "maxOutputTokens": 4096 }
+    }
+  ]
+}
+```
+
+Rebuild the distribution and open [Add a custom model](../guides/runtime-model.md#add-a-custom-model). The build validates the JSON before loading plugin code. The SDK reads trusted distribution entries without executing a catalog factory. Installing an arbitrary npm extension at runtime does not add a trusted catalog.
+
+Keep each file within 512 KiB. Supply 1–64 presets with 1–4 distinct protocols per preset and at most 2,000 model entries. Namespace every preset as `plugin-id:local-id`. A model and its aliases must be unique within a preset owned by the same plugin. Duplicate IDs, foreign presets and unknown fields fail validation. Never include credentials. Users enter them when saving a provider. Preset metadata fills fields left unspecified by the user, provider defaults and live discovery.

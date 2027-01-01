@@ -38,6 +38,8 @@ export async function fetchGeminiApiModels(
       const payload = (await response.json()) as {
         models?: {
           name?: string;
+          inputTokenLimit?: number;
+          outputTokenLimit?: number;
           displayName?: string;
           description?: string;
           supportedGenerationMethods?: string[];
@@ -59,6 +61,16 @@ export async function fetchGeminiApiModels(
           id,
           name: name || id,
           source: 'native',
+          ...(entry.inputTokenLimit &&
+          Number.isSafeInteger(entry.inputTokenLimit) &&
+          entry.inputTokenLimit > 0
+            ? { maxInputTokens: entry.inputTokenLimit }
+            : {}),
+          ...(entry.outputTokenLimit &&
+          Number.isSafeInteger(entry.outputTokenLimit) &&
+          entry.outputTokenLimit > 0
+            ? { maxOutputTokens: entry.outputTokenLimit }
+            : {}),
           ...(description ? { description } : {}),
         });
       }

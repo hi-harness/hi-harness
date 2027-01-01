@@ -90,6 +90,7 @@ export interface ChatService {
     conversationId: string,
     input: {
       profileId: string;
+      fillMissingModel?: true;
       model?: import('@hi-harness/contracts').RuntimeModelSelection | null;
       permission?: import('@hi-harness/contracts').RuntimePermission | null;
     },
@@ -235,6 +236,12 @@ export interface RuntimeConversationOptions {
   ): Promise<Goal['state'] | Pick<Goal, 'state' | 'revision'>>;
   canStartBackground?: import('./ports.js').ConversationDependencies['canStartBackground'];
   runtimeProfileId?: string;
+  validateConfiguredModel?(
+    tx: import('@hi-harness/storage').StorageTransaction,
+    context: RequestContext,
+    model: import('@hi-harness/contracts').RuntimeModelSelection,
+    profileId?: string,
+  ): Promise<void>;
   modelSelection?(
     context: RequestContext,
     model: import('@hi-harness/contracts').RuntimeModelSelection,

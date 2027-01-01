@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -52,3 +52,57 @@ for await (const frame of createInterface({ input: process.stdin })) {
     ]);
   },
 );
+
+test('Codex scopes context overrides and login reads to the selected provider', async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'hh-codex-isolation-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const script = join(cwd, 'codex.mjs');
+  await writeFile(
+    script,
+    `
+    import {createInterface} from 'node:readline';
+    import {writeFileSync} from 'node:fs';
+    writeFileSync('args',JSON.stringify(process.argv.slice(2)));
+    for await (const line of createInterface({input:process.stdin})) {
+      const {id,method}=JSON.parse(line);
+      if(method==='initialize') console.log(JSON.stringify({id,result:{userAgent:'codex/0.1.0'}}));
+      if(method==='model/list') console.log(JSON.stringify({id,result:{data:[]}}));
+    }
+  `,
+  );
+  const model = {
+    provider: 'hh-one',
+    id: 'example',
+    protocol: 'responses',
+    baseUrl: 'https://example.invalid/v1',
+    contextWindow: 8192,
+  };
+  for (const provider of [undefined, 'hh-one', 'hh-two']) {
+    let reads = 0;
+    const driver = new CodexDriver({
+      cwd,
+      command: process.execPath,
+      commandArgs: [script],
+      modelProvider: provider,
+      customModels: [
+        model,
+        { ...model, provider: 'hh-two', contextWindow: undefined, maxInputTokens: 16384 },
+      ],
+      readChatgptLogin: async () => {
+        reads++;
+      },
+    });
+    try {
+      await driver.listModels();
+      await driver.shellConfiguration(cwd);
+      assert.equal(reads, provider ? 0 : 2);
+      const args = JSON.parse(await readFile(join(cwd, 'args'), 'utf8'));
+      assert.deepEqual(
+        args.filter((v) => v.startsWith('model_context_window=')),
+        provider === 'hh-one' ? ['model_context_window=8192'] : [],
+      );
+    } finally {
+      await driver.dispose();
+    }
+  }
+});

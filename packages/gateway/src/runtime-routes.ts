@@ -641,6 +641,87 @@ export async function routeRuntime(
       return true;
     }
   }
+  const models = services.models;
+  if (
+    models?.modelProviderPresets &&
+    url.pathname === '/v1/model-provider-presets' &&
+    request.method === 'GET'
+  ) {
+    send(await models.modelProviderPresets(context));
+    return true;
+  }
+  if (models && parts[0] === 'v1' && parts[1] === 'configured-model-providers') {
+    if (parts.length === 2 && request.method === 'GET' && models.configuredModelProviders) {
+      send(await models.configuredModelProviders(context));
+      return true;
+    }
+    if (request.method === 'POST') {
+      if (parts.length === 2 && models.saveConfiguredModelProvider) {
+        send(
+          await models.saveConfiguredModelProvider(
+            context,
+            (await input()) as unknown as import('@hi-harness/contracts').SaveConfiguredModelProvider,
+          ),
+        );
+        return true;
+      }
+      if (parts.length === 4 && parts[3] === 'delete' && models.deleteConfiguredModelProvider) {
+        const value = await input();
+        if (
+          Object.keys(value).length !== 1 ||
+          typeof value.expectedRevision !== 'number' ||
+          !Number.isSafeInteger(value.expectedRevision) ||
+          value.expectedRevision < 1
+        )
+          throw new ChannelError('invalid_input');
+        await models.deleteConfiguredModelProvider(context, text(parts[2]), value.expectedRevision);
+        send({ status: 'deleted' });
+        return true;
+      }
+      if (parts.length === 3 && (parts[2] === 'discover' || parts[2] === 'test')) {
+        if (
+          !(await services.harnessInstallations?.canManage(
+            context,
+            request.headers.authorization?.slice(7) ?? '',
+          ))
+        )
+          throw new ApplicationError('forbidden', 'Administrator required');
+        if (parts[2] === 'discover' && models.discoverProviderCatalog) {
+          send(
+            await models.discoverProviderCatalog(
+              context,
+              (await input()) as unknown as import('@hi-harness/contracts').ProviderCatalogDiscoveryInput,
+            ),
+          );
+          return true;
+        }
+        if (parts[2] === 'test' && models.testProviderEndpoint) {
+          send(
+            await models.testProviderEndpoint(
+              context,
+              (await input()) as unknown as import('@hi-harness/contracts').ProviderEndpointTestInput,
+            ),
+          );
+          return true;
+        }
+      }
+    }
+  }
+  if (url.pathname === '/v1/runtime-model-policies') {
+    if (request.method === 'GET') {
+      send((await services.runtimes?.modelPolicies?.(context)) ?? []);
+      return true;
+    }
+    if (request.method === 'POST' && services.runtimes?.saveModelPolicy) {
+      send(
+        await services.runtimes.saveModelPolicy(
+          context,
+          (await input()) as unknown as import('@hi-harness/contracts').SaveRuntimeModelPolicy,
+        ),
+      );
+      return true;
+    }
+  }
   if (
     services.models &&
     request.method === 'POST' &&
@@ -1644,7 +1725,13 @@ export async function routeRuntime(
   }
   if (parts.length === 4 && parts[3] === 'runtime' && request.method === 'POST') {
     const v = await input();
-    if (Object.keys(v).some((k) => !['profileId', 'model', 'permission'].includes(k)))
+    if (
+      Object.keys(v).some(
+        (k) => !['profileId', 'model', 'permission', 'fillMissingModel'].includes(k),
+      ) ||
+      (v.fillMissingModel !== undefined &&
+        (v.fillMissingModel !== true || v.model !== undefined || v.permission !== undefined))
+    )
       throw new ChannelError('invalid_input');
     if (
       v.permission !== undefined &&
@@ -1705,6 +1792,7 @@ export async function routeRuntime(
     }
     send(
       await conversations.selectRuntime(context, id, {
+        ...(v.fillMissingModel === true && { fillMissingModel: true as const }),
         profileId: text(v.profileId),
         ...(model !== undefined ? { model } : {}),
         ...(v.permission !== undefined

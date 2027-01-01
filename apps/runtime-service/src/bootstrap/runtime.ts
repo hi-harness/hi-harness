@@ -1,3 +1,4 @@
+import { withStaticModels, getConfiguredModel, chooseModelEndpoint } from '@hi-harness/runtime';
 import { withModelUsageSource } from '@hi-harness/model-usage';
 import { dataScopeKey, modelUsageSourceForTrigger } from '@hi-harness/contracts';
 import { createGoalTaskService, type GoalTaskService } from '@hi-harness/goals';
@@ -113,6 +114,7 @@ const schema = z.strictObject({
     z.union([
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        nativeModelsOnly: z.boolean().optional(),
         kind: z.literal('dsh'),
         scope: scope.optional(),
         cwd: filePath,
@@ -121,6 +123,7 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        nativeModelsOnly: z.boolean().optional(),
         kind: z.literal('kimi'),
         scope: scope.optional(),
         cwd: filePath,
@@ -129,12 +132,14 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        nativeModelsOnly: z.boolean().optional(),
         kind: z.literal('pi'),
         scope: scope.optional(),
         cwd: filePath,
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        nativeModelsOnly: z.boolean().optional(),
         kind: z.literal('antigravity'),
         scope: scope.optional(),
         cwd: filePath,
@@ -144,6 +149,7 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        nativeModelsOnly: z.boolean().optional(),
         kind: z.enum(['gemini', 'workbuddy']),
         scope: scope.optional(),
         cwd: filePath,
@@ -153,6 +159,7 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        nativeModelsOnly: z.boolean().optional(),
         kind: z.literal('qwen-code'),
         scope: scope.optional(),
         cwd: filePath,
@@ -162,6 +169,7 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        nativeModelsOnly: z.boolean().optional(),
         kind: z.literal('trae'),
         scope: scope.optional(),
         cwd: filePath,
@@ -171,6 +179,7 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        nativeModelsOnly: z.boolean().optional(),
         kind: z.literal('claude-code'),
         scope: scope.optional(),
         cwd: filePath,
@@ -181,6 +190,7 @@ const schema = z.strictObject({
       z
         .strictObject({
           profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+          nativeModelsOnly: z.boolean().optional(),
           kind: z.literal('codex'),
           requireConnection: z.boolean().optional(),
           scope: scope.optional(),
@@ -213,6 +223,7 @@ const schema = z.strictObject({
         }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        nativeModelsOnly: z.boolean().optional(),
         kind: z.literal('opencode'),
         transport: z.literal('acp'),
         scope,
@@ -223,6 +234,7 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        nativeModelsOnly: z.boolean().optional(),
         kind: z.literal('opencode'),
         scope: scope.optional(),
         transport: z.literal('http').optional(),
@@ -233,6 +245,7 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        nativeModelsOnly: z.boolean().optional(),
         kind: z.literal('openclaw'),
         scope: scope.optional(),
         nativeAgentId: z.string().min(1).optional(),
@@ -281,6 +294,7 @@ export async function assembleRuntime(
     sharedProfiles?: boolean;
     remoteGateway?: boolean;
     harnessInstallations?: import('../api.js').RuntimeServiceDependencies['harnessInstallations'];
+    dataRoot?: string;
     geminiDataRoot?: string;
     useHostCredentials?: (scope: RequestContext['scope']) => Promise<boolean>;
     backgroundSubagentRecovery?: boolean;
@@ -298,6 +312,7 @@ export async function assembleRuntime(
     prepareProfileMigration?: import('../api.js').RuntimeServiceDependencies['prepareProfileMigration'];
     conversationModelUpgrade?: import('../api.js').RuntimeServiceDependencies['conversationModelUpgrade'];
     defaultAccountModel?: import('../api.js').RuntimeServiceDependencies['defaultAccountModel'];
+    onModelPolicyChange?(context: RequestContext): void;
     modelSettings?: ReturnType<typeof import('@hi-harness/runtime').createRuntimeModelSettings>;
     tools?(): readonly ToolService[];
     messageExtension?: import('@hi-harness/conversations').RuntimeConversationOptions['messageExtension'];
@@ -417,12 +432,19 @@ export async function assembleRuntime(
           : {}),
     });
   }
-  const customModels = Object.values(integration?.models?.providers ?? {}).flatMap((model) => {
-    const protocol = ['responses', 'openai-responses'].includes(model.protocol)
+  const customModels: import('@hi-harness/harness-adapter').CustomModel[] = Object.values(
+    integration?.models?.providers ?? {},
+  ).flatMap((model) => {
+    const protocol: import('@hi-harness/contracts').RuntimeModelProtocol | undefined = [
+      'responses',
+      'openai-responses',
+    ].includes(model.protocol)
       ? ('responses' as const)
       : ['chat-completions', 'openai-compatible', 'openai-completions'].includes(model.protocol)
         ? ('chat-completions' as const)
-        : undefined;
+        : model.protocol === 'anthropic-messages' || model.protocol === 'gemini'
+          ? model.protocol
+          : undefined;
     if (!protocol) throw new Error('unsupported_native_model_protocol: ' + model.id);
     const parameters = model.parameters;
     if (
@@ -444,6 +466,7 @@ export async function assembleRuntime(
   const profiles: RuntimeProfileConfiguration[] = [];
   for (const profile of config.profiles) {
     const common = {
+      ...(profile.nativeModelsOnly ? { nativeModelsOnly: true } : {}),
       sidechat:
         profile.kind === 'codex' ||
         profile.kind === 'pi' ||
@@ -475,7 +498,6 @@ export async function assembleRuntime(
           ...(profile.codexHistoryHome ? { historyHome: profile.codexHistoryHome } : {}),
           options: {
             cwd: profile.cwd,
-            customModels: customModels.filter((m) => m.protocol === 'responses'),
             // The PA owns Agent instructions; do not pick up AGENTS.md from the Runtime cwd.
             config: { project_doc_max_bytes: 0 },
             ...(profile.codexHome && profile.reuseLocalCodexLogin
@@ -546,7 +568,7 @@ export async function assembleRuntime(
         ...common,
         driver: {
           kind: 'pi',
-          options: { cwd: profile.cwd, customModels },
+          options: { cwd: profile.cwd },
           historyDirectory: join(storage.databasePath, '..', '..', 'native', 'pi'),
         },
       });
@@ -594,7 +616,6 @@ export async function assembleRuntime(
             env: { ...process.env, ...openCodePaths(profile.home) },
             ...(profile.command && { command: profile.command }),
             ...(profile.commandArgs && { commandArgs: profile.commandArgs }),
-            customModels,
           },
         },
       });
@@ -609,7 +630,6 @@ export async function assembleRuntime(
           options: {
             baseUrl: profile.baseUrl,
             directory: profile.directory,
-            customModels,
             ...(password
               ? {
                   headers: {
@@ -650,7 +670,6 @@ export async function assembleRuntime(
           kind: 'openclaw',
           options: {
             url: profile.url,
-            customModels,
             // Legacy single-Agent assembly can use native main; shared profiles must bind explicitly.
             ...(profile.nativeAgentId
               ? { agentId: profile.nativeAgentId }
@@ -963,6 +982,7 @@ export async function assembleRuntime(
   let subagentResults: ReturnType<typeof createSubagentResults>;
   const log = createLogger('runtime-host');
   const runtimes = createRuntimeHost({
+    dataRoot: integration?.dataRoot ?? join(storage.databasePath, '..', '..'),
     ...(integration?.harnessInstallations
       ? { harnessInstallations: integration.harnessInstallations }
       : {}),
@@ -990,7 +1010,10 @@ export async function assembleRuntime(
     onSubagentError: () =>
       console.warn('Native subagent result processing failed; pending receipts will be retried'),
     computerUseAccess: createComputerUseAccess(storage),
-    ...(integration?.modelSettings ? { modelRegistry: integration.modelSettings.registry } : {}),
+    ...(integration?.onModelPolicyChange
+      ? { onModelPolicyChange: integration.onModelPolicyChange }
+      : {}),
+    modelRegistry: withStaticModels(integration?.modelSettings?.registry, customModels),
     profiles,
     tools,
     invokeBoundTool: invokeTool,
@@ -1047,18 +1070,43 @@ export async function assembleRuntime(
       ? { onRuntimeSelection: integration.onRuntimeSelection }
       : {}),
     ...(integration?.onRuntimeError ? { onRuntimeError: integration.onRuntimeError } : {}),
-    ...(integration?.modelSettings ? { modelSelection: integration.modelSettings.selection } : {}),
+    ...(integration?.modelSettings
+      ? {
+          modelSelection: integration.modelSettings.selection,
+          async validateConfiguredModel(tx, context, model, profileId) {
+            const found = await getConfiguredModel(tx, context, model.configurationId!);
+            const profile =
+              profileId && runtimes.list(context).find((item) => item.profileId === profileId);
+            if (
+              found.model !== model.id ||
+              (found.row &&
+                profile &&
+                !chooseModelEndpoint(
+                  found.row.value,
+                  found.child,
+                  profile.modelProtocols ?? [],
+                  profile.kind,
+                ))
+            )
+              throw new ApplicationError('conflict', 'Model configuration changed');
+          },
+        }
+      : {}),
     ...(profiles[0] ? { runtimeProfileId: profiles[0].profileId } : {}),
     async defaultModel(request, profileId) {
       const available = (await runtimes.models!(request, profileId)).filter(
         (model) => model.available !== false,
       );
-      const accountModel = await integration?.defaultAccountModel?.(
-        request,
-        available,
-        runtimes.list(request).find((profile) => profile.profileId === profileId)!.kind,
-      );
+      const nativeDefault = available.find((model) => model.source === 'native' && model.isDefault);
+      const accountModel = nativeDefault
+        ? undefined
+        : await integration?.defaultAccountModel?.(
+            request,
+            available,
+            runtimes.list(request).find((profile) => profile.profileId === profileId)!.kind,
+          );
       const model =
+        nativeDefault ??
         available.find(
           (model) =>
             accountModel &&

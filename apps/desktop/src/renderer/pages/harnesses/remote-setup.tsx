@@ -1,4 +1,9 @@
-import { ModelForm } from '../models/model-settings.js';
+import {
+  readInferenceCatalog,
+  modelEndpoints,
+  driverProtocol,
+} from '../models/use-model-settings.js';
+import { SetupModelButton } from '../models/setup-model-button.js';
 import { useEffect, useState } from 'react';
 import type { CodexInstallationStatus, NativeCliSetupStatus } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
@@ -16,7 +21,6 @@ export function RemoteSetup({
   codexProfileId?: string | undefined;
   onReady(kind: 'codex' | 'antigravity', configurationId?: string): void;
 }) {
-  const [adding, setAdding] = useState(false);
   const [access, setAccess] = useState<'checking' | 'restricted' | 'failed' | 'admin'>('checking');
   const [revision, reload] = useState(0);
   const [codexResult, setCodex] = useState<{
@@ -26,8 +30,11 @@ export function RemoteSetup({
   const codex = codexResult?.profileId === codexProfileId ? codexResult?.status : undefined;
   const [agy, setAgy] = useState<NativeCliSetupStatus | null>();
   const [configured, setConfigured] = useState<boolean>();
+  const [legacy, setLegacy] = useState<boolean>();
   useEffect(() => {
     let active = true;
+    setConfigured(undefined);
+    setLegacy(undefined);
     void client.harnessInstallations().then(
       (info) => {
         if (!active) return;
@@ -44,8 +51,34 @@ export function RemoteSetup({
           (value) => active && setAgy(value),
           () => active && setAgy(null),
         );
-        void client.modelConfigurations().then(
-          (items) => active && setConfigured(items.some((m) => m.protocol === 'responses')),
+        void Promise.all([
+          readInferenceCatalog(),
+          client.profiles('codex', 'selection', codexProfileId),
+        ]).then(
+          ([{ items, providers, legacy }, profiles]) => {
+            if (!active) return;
+            setLegacy(legacy);
+            const allowed =
+              profiles.length === 0 ||
+              profiles.some(
+                (p) =>
+                  p.externalProviderMode !== 'native-only' &&
+                  (!p.modelProtocols || p.modelProtocols.includes('responses')),
+              );
+            setConfigured(
+              allowed &&
+                (items.some((m) => m.protocol === 'responses') ||
+                  providers.some((provider) =>
+                    provider.models.some(
+                      (model) =>
+                        model.enabled &&
+                        modelEndpoints(provider, model).some(
+                          (e) => driverProtocol(e) === 'responses',
+                        ),
+                    ),
+                  )),
+            );
+          },
           () => active && setConfigured(undefined),
         );
       },
@@ -111,22 +144,14 @@ export function RemoteSetup({
           )}
           <section className="cr-section">
             <h3>{t('settings.nav.models')}</h3>
-            {adding ? (
-              <ModelForm
-                direct
-                value={null}
-                protocols={['responses']}
-                onCancel={() => setAdding(false)}
-                onSaved={async (id) => {
-                  setAdding(false);
-                  refresh('codex', id);
-                }}
-              />
-            ) : (
-              <Button type="button" size="sm" variant="secondary" onPress={() => setAdding(true)}>
-                {t('settings.remote.key')}
-              </Button>
-            )}
+            <SetupModelButton
+              direct
+              kind="codex"
+              profileId={codexProfileId}
+              protocols={['responses']}
+              legacy={legacy}
+              onSaved={(id) => refresh('codex', id)}
+            />
           </section>
           <div className="cr-section">
             <h3>Antigravity</h3>

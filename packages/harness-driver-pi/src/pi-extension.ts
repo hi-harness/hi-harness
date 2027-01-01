@@ -10,6 +10,7 @@ import { realpath, stat } from 'node:fs/promises';
 import type { CustomModel, Snapshot } from '@hi-harness/harness-adapter/driver';
 import { PiToolOutput } from './adapters/pi-tool-output.js';
 
+import { piModelBudget } from './model-budget.js';
 import { transcript } from './pi-history.js';
 export interface Bootstrap {
   models: CustomModel[];
@@ -162,7 +163,22 @@ export default async function extension(pi: ExtensionAPI) {
       } else await call('history', { file, cwd: manager.getCwd(), id });
     }
   }
+  const apis = {
+    responses: 'openai-responses',
+    'chat-completions': 'openai-completions',
+    'anthropic-messages': 'anthropic-messages',
+    gemini: 'google-generative-ai',
+  } as const;
   for (const model of boot.models) {
+    const api = apis[model.protocol];
+    const openai = model.protocol === 'responses' || model.protocol === 'chat-completions';
+    const root = model.baseUrl.replace(/\/+$/, '');
+    const baseUrl =
+      model.protocol === 'gemini'
+        ? root.replace(/\/v1(beta)?$/, '') + '/v1beta'
+        : model.protocol === 'anthropic-messages'
+          ? root.replace(/\/v1$/, '')
+          : root;
     const key = model.apiKey ?? 'no-key-required';
     // Pi uses $$ for a literal dollar and $! for a leading literal exclamation.
     const compat = {
@@ -173,19 +189,18 @@ export default async function extension(pi: ExtensionAPI) {
       ...(model.compat ?? {}),
     };
     pi.registerProvider(model.provider, {
-      baseUrl: model.baseUrl,
-      api: model.protocol === 'responses' ? 'openai-responses' : 'openai-completions',
+      baseUrl,
+      api,
       apiKey: key.replaceAll('$', () => '$$').replace(/^!/, () => '$!'),
       models: [
         {
           id: model.id,
           name: model.name ?? model.id,
-          reasoning: model.reasoning ?? false,
-          input: ['text', 'image'],
-          ...(Object.keys(compat).length > 0 ? { compat } : {}),
+          reasoning: model.reasoning ?? model.capabilities?.reasoning ?? false,
+          input: model.capabilities?.imageInput === false ? ['text'] : ['text', 'image'],
+          ...(openai && Object.keys(compat).length > 0 ? { compat } : {}),
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: model.contextWindow ?? 131072,
-          maxTokens: model.maxOutputTokens ?? 8192,
+          ...piModelBudget(model),
         },
       ],
     });

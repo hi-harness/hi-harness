@@ -11,6 +11,8 @@ export interface GeminiOptions {
   /** Setup probes require an authenticated API catalog, not just the CLI's built-in list. */
   requireAuthenticatedCatalog?: boolean;
   model?: string;
+  /** Identity of an explicitly isolated, API-key-only CLI launch. */
+  modelProvider?: string;
   /** Host-owned environment, prepared for this driver lifecycle. */
   shellEnvironment?: ShellEnvironment;
 }

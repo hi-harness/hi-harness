@@ -388,3 +388,118 @@ test('changing graph generation settings preserves the fact profile', async (t) 
   t.after(() => Promise.all(extractors.map((e) => e.close())));
   assert.equal(new Set(extractors.map((e) => e.profile)).size, 1);
 });
+
+test('graph claims follow live output caps and unknown models run singly', async (t) => {
+  const { createMemoryService, computeMemoryModelBudget } = await import('../dist/index.js');
+  const jobs = Array.from({ length: 8 }, (_, index) => ({
+    ...job('Atlas is online.'),
+    jobId: String(index),
+    memoryId: 'm' + index,
+  }));
+  const claimed = [];
+  const completed = [];
+  const calls = [];
+  const drained = Promise.withResolvers();
+  const storage = {
+    async configureProfiles() {},
+    async recoverJobs() {},
+    async claimJob() {
+      if (jobs.length) return jobs.shift();
+      drained.resolve();
+    },
+    async claimGraphBatch(anchor, limit) {
+      claimed.push([anchor.jobId, limit]);
+      return jobs.splice(0, limit);
+    },
+    async graphCandidates() {
+      return [];
+    },
+    async memoryLinks() {
+      return { entities: [], facts: [] };
+    },
+    async completeJob(job) {
+      completed.push(job.jobId);
+      return true;
+    },
+    async failJob(job, reason) {
+      drained.reject(new Error(job.jobId + ' ' + reason));
+    },
+  };
+  const limits = [12_000, 4096, undefined, 1500];
+  const service = await createMemoryService({
+    storage,
+    config: { enabled: true, graph: { enabled: true, llm: { maxOutputTokens: 8192 } } },
+    graphBudgetFor: async (ctx) => {
+      assert.equal(ctx.scope.agentId, 'test');
+      return computeMemoryModelBudget({
+        // The last model has ample output capacity but only an 8k total window.
+        ...(limits.length === 1 ? { contextWindow: 8192 } : {}),
+        maxOutputTokens: limits.shift(),
+        unknownInputBudget: 10_000,
+      });
+    },
+    graph: {
+      profile: 'profile',
+      async extractBatch(batch, input) {
+        calls.push([batch.length, input.maxOutputTokens, input.inputBudget]);
+        return new Map(batch.map((item) => [item.jobId, []]));
+      },
+      async extract(_, input) {
+        calls.push([1, input.maxOutputTokens, input.inputBudget]);
+        return [];
+      },
+      async close() {},
+    },
+    onError: drained.reject,
+  });
+  t.after(() => service.close());
+  await drained.promise;
+  assert.deepEqual(claimed, [
+    ['0', 3],
+    ['4', 1],
+  ]);
+  assert.deepEqual(calls, [
+    [4, 8192, 10_000],
+    [2, 4096, 10_000],
+    [1, 8192, 10_000],
+    [1, 1024, 6144],
+  ]);
+  assert.deepEqual(completed, ['0', '1', '2', '3', '4', '5', '6', '7']);
+});
+
+test('rendered graph prompts split without losing jobs, trimming optional entities before failing', async (t) => {
+  const { countPromptTokens } = await import('../dist/generation-request.js');
+  const calls = [];
+  const graph = createGraphExtractor(
+    {
+      provider: 'model-settings',
+      timeoutMs: 2000,
+      maxOutputTokens: 8192,
+    },
+    {
+      async complete(_, { prompt, maxOutputTokens }) {
+        calls.push({ prompt, maxOutputTokens });
+        return JSON.stringify({ entities: [], facts: [] });
+      },
+    },
+  );
+  t.after(() => graph.close());
+  const first = job('Atlas is online.');
+  const second = { ...first, jobId: 'other' };
+  const large = { ...job('Atlas is online. '.repeat(70)), jobId: 'large' };
+  await graph.extract(first);
+  const inputBudget = countPromptTokens(calls.pop().prompt);
+  const results = await graph.extractBatch([first, large, second], {
+    knownEntities: [{ key: 'atlas', name: 'Atlas', type: 'RESOURCE', identity: 'local' }],
+    inputBudget,
+    maxOutputTokens: 4100,
+  });
+  assert.deepEqual(results.get(first.jobId), []);
+  assert.equal(results.get('large').message, 'graph_input_exceeds_budget');
+  assert.deepEqual(results.get('other'), []);
+  assert.deepEqual(
+    calls.map((call) => call.maxOutputTokens),
+    [4100, 4100],
+  );
+  for (const { prompt } of calls) assert.ok(countPromptTokens(prompt) <= inputBudget);
+});

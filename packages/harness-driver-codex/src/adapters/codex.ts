@@ -320,7 +320,13 @@ export class CodexDriver implements DriverPort {
     this.custom = customModels(options.customModels);
     if (this.custom.some((model) => model.protocol !== 'responses'))
       throw new Error('Codex custom models require the Responses protocol');
+    if (this.custom.some((m) => m.authHeader && m.authHeader !== 'authorization'))
+      throw new Error('Unsupported Codex authentication header');
     this.transport = this.openTransport();
+  }
+  private get readLogin() {
+    const { modelProvider, readChatgptLogin } = this.options;
+    return !modelProvider || modelProvider === 'openai' ? readChatgptLogin : undefined;
   }
   private openTransport() {
     const options = this.options;
@@ -349,6 +355,9 @@ export class CodexDriver implements DriverPort {
     // Codex's list index can omit threadSource, so distinguish this child from the desktop launcher.
     if (options.preserveNativeSession) env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE = 'hh-sidechat';
     for (const model of this.custom) {
+      if (options.modelProvider && model.provider !== options.modelProvider) continue;
+      if (model.provider === options.modelProvider && model.contextWindow !== undefined)
+        config.model_context_window = model.contextWindow;
       const key = 'HH_CUSTOM_MODEL_' + createHash('sha256').update(model.provider).digest('hex');
       config[`model_providers.${model.provider}.name`] = model.name ?? model.provider;
       config[`model_providers.${model.provider}.base_url`] = model.baseUrl;
@@ -357,6 +366,8 @@ export class CodexDriver implements DriverPort {
       config[`model_providers.${model.provider}.supports_websockets`] = false;
       if (model.apiKey) {
         env[key] = model.apiKey;
+        // Both legacy and current shell policies apply set after inheritance.
+        config[`shell_environment_policy.set.${key}`] = '';
         config[`model_providers.${model.provider}.env_key`] = key;
       }
     }
@@ -376,7 +387,7 @@ export class CodexDriver implements DriverPort {
         const p = message.params ?? {};
         if (message.method === 'account/chatgptAuthTokens/refresh') {
           const previous = borrowedLogin;
-          const login = previous && (await options.readChatgptLogin?.());
+          const login = previous && (await this.readLogin?.());
           if (
             !previous ||
             !login ||
@@ -570,11 +581,10 @@ export class CodexDriver implements DriverPort {
           )?.[1] ?? null;
         rpc.notify('initialized');
         rpc.startup('initialized_sent');
-        if (options.readChatgptLogin) rpc.startup('login_read_started');
-        const login = await options.readChatgptLogin?.();
-        if (options.readChatgptLogin)
+        if (this.readLogin) rpc.startup('login_read_started');
+        const login = await this.readLogin?.();
+        if (this.readLogin)
           rpc.startup('login_read_finished', { outcome: login ? 'available' : 'absent' });
-        if (options.modelProvider && options.modelProvider !== 'openai') return;
         if (!login) return;
         rpc.startup('login_attach_started');
         try {
@@ -735,8 +745,7 @@ export class CodexDriver implements DriverPort {
     let errorType: string | undefined;
     try {
       const loginStart = performance.now();
-      // Child CLIs must see the current local login even when the parent uses a custom provider.
-      await this.options.readChatgptLogin?.();
+      await this.readLogin?.();
       loginMs = Math.round(performance.now() - loginStart);
       if (!this.options.shellEnvironment && !sessionEnv) return {};
       if (nativeId) {
@@ -838,6 +847,8 @@ export class CodexDriver implements DriverPort {
   async listModels(): Promise<readonly HarnessModel[]> {
     const started = performance.now();
     const rpc = await this.connected();
+    if (this.custom.some((m) => m.provider === this.options.modelProvider))
+      return customCatalog(this.custom);
     const readyMs = performance.now() - started;
     let rpcMs = 0;
     let pages = 0;

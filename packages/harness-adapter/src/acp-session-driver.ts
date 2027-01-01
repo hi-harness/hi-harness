@@ -861,9 +861,10 @@ export abstract class AcpSessionDriver implements DriverPort {
       : undefined;
     return {
       ...process.env,
-      ...this.options.env,
       ...shell,
       ...sessionEnv,
+      // Explicit driver overrides (including deletions) bind the child to its endpoint and home.
+      ...this.options.env,
     };
   }
 
@@ -879,6 +880,11 @@ export abstract class AcpSessionDriver implements DriverPort {
       serverName: `hi-harness-${this.name}`,
       callIdPrefix: `${this.name}-mcp-`,
     };
+  }
+
+  /** A launch-bound provider may use aliases absent from the peer's built-in catalog. */
+  protected boundModelProvider(_id: string): string | undefined {
+    return undefined;
   }
 
   /** Stable provider connection identity for a native model, when the ACP peer exposes one. */
@@ -902,7 +908,11 @@ export abstract class AcpSessionDriver implements DriverPort {
     nativeModels: readonly AcpModelInfo[] | undefined,
   ): string | undefined {
     if (!selection) return undefined;
-    if (selection.provider === undefined) return selection.id;
+    if (
+      selection.provider === undefined ||
+      this.boundModelProvider(selection.id) === selection.provider
+    )
+      return selection.id;
     const models = nativeModels ?? [];
     if (!models.length) throw new Error('model_provider_unavailable');
     const matches = models.filter((item) => this.matchModelSelection(item, selection));
@@ -1359,7 +1369,10 @@ export abstract class AcpSessionDriver implements DriverPort {
         : (modelConfig?.currentValue ??
           result.models?.currentModelId ??
           (this.selectsModelAtLaunch() ? targetModelId : undefined));
-      if (snapshot.model?.provider) {
+      if (
+        snapshot.model?.provider &&
+        this.boundModelProvider(snapshot.model.id) !== snapshot.model.provider
+      ) {
         if (!hasNativeModels) throw new Error('model_provider_unavailable');
         targetModelId = this.resolveNativeModelId(snapshot.model, nativeModelInfos);
         const active = nativeModelInfos.find((item) => item.modelId === activeModelId);

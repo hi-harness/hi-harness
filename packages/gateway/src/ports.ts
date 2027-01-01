@@ -145,7 +145,7 @@ export interface GatewayServices {
   };
   diagnostics?: import('@hi-harness/diagnostics').DiagnosticService;
   decisions?: import('@hi-harness/contracts').DecisionModelSettings;
-  models?: import('@hi-harness/contracts').RuntimeModelSettings;
+  models?: import('./api.js').GatewayModelSettings;
   outputReviewModels?: import('@hi-harness/contracts').OutputService['reviewModels'];
   sidechatTitleSettings?(
     context: RequestContext,

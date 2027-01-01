@@ -29,7 +29,12 @@ function rank(key: string) {
 }
 
 function pickerSourceId(model: RuntimeModel) {
-  return JSON.stringify([model.source, model.accountProviderId, model.catalogSource?.id]);
+  return JSON.stringify([
+    model.source,
+    model.accountProviderId,
+    model.catalogSource?.id,
+    ...(model.providerConfigId ? [model.providerConfigId] : []),
+  ]);
 }
 
 export function pickerSections(models: readonly RuntimeModel[], nativeLabel: string) {

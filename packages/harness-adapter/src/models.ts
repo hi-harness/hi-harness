@@ -32,11 +32,27 @@ const customSchema = modelSelectionSchema
   .extend({
     provider: z.string().regex(/^hh-[a-zA-Z0-9_-]{1,100}$/),
     name: identifier.optional(),
-    protocol: z.enum(['responses', 'chat-completions']),
+    protocol: z.enum(['responses', 'chat-completions', 'anthropic-messages', 'gemini']),
+    authHeader: z.enum(['authorization', 'x-api-key', 'x-goog-api-key']).optional(),
+    maxInputTokens: z.number().int().positive().optional(),
+    reasoningEfforts: z
+      .array(modelSelectionSchema.shape.reasoningEffort.unwrap())
+      .max(32)
+      .optional(),
+    defaultReasoningEffort: modelSelectionSchema.shape.reasoningEffort,
+    capabilities: z
+      .strictObject({
+        toolCalling: z.boolean().optional(),
+        imageInput: z.boolean().optional(),
+        structuredOutput: z.boolean().optional(),
+        reasoning: z.boolean().optional(),
+      })
+      .optional(),
     baseUrl: z
       .string()
       .url()
       .refine((value) => {
+        if (!URL.canParse(value)) return false;
         const url = new URL(value);
         return (
           ['http:', 'https:'].includes(url.protocol) &&
@@ -64,7 +80,16 @@ const customSchema = modelSelectionSchema
         message: 'Custom model compat reasoning options require reasoning: true',
       });
     }
-    if (model.protocol === 'responses' && model.compat?.thinkingFormat !== undefined) {
+    if (
+      model.defaultReasoningEffort &&
+      !model.reasoningEfforts?.includes(model.defaultReasoningEffort)
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['defaultReasoningEffort'],
+        message: 'Unsupported reasoning effort',
+      });
+    if (model.protocol !== 'chat-completions' && model.compat?.thinkingFormat !== undefined) {
       ctx.addIssue({
         code: 'custom',
         path: ['compat', 'thinkingFormat'],

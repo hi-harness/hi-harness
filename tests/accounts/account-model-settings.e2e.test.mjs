@@ -1,6 +1,10 @@
+import { createServer } from 'node:http';
+import { selectRuntimeModel } from '@hi-harness/contracts/model';
+import { sendSyntheticResponse } from '../../packages/harness-adapter/tests/responses-fixture.mjs';
+import { piInstallations } from '../fixtures/pi-cli.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -71,16 +75,11 @@ test('a saved custom model reappears only in its owner’s settings after restar
   await assert.rejects(chat(accounts[1]).saveSidechatTitleSettings({ model }), { status: 400 });
   for (const invalid of [{}, { model: { ...model, model: 'other' } }, { model, accountId: 'bob' }])
     await assert.rejects(chat(accounts[0]).saveSidechatTitleSettings(invalid), { status: 400 });
-  const remove = () =>
-    client(accounts[0]).request('POST', route + '/' + id + '/delete', {
-      expectedRevision: listing[0].revision,
-    });
-  await assert.rejects(remove(), { status: 409 });
-  assert.deepEqual(await chat(accounts[0]).saveSidechatTitleSettings({ model: null }), {
-    model: null,
+  await client(accounts[0]).request('POST', route + '/' + id + '/delete', {
+    expectedRevision: listing[0].revision,
   });
-  await remove();
   assert.deepEqual(await chat(accounts[0]).sidechatTitleSettings(), { model: null });
+  await assert.rejects(chat(accounts[0]).saveSidechatTitleSettings({ model }), { status: 400 });
 });
 
 test('standalone service offers only available account models and accepts the same title setting via the SDK', async (t) => {
@@ -135,3 +134,128 @@ test('standalone service offers only available account models and accepts the sa
   const unauthorized = await fetch(service.url + '/v1/sidechat-title/settings');
   assert.equal(unauthorized.status, 401);
 });
+
+test(
+  'deleting a configuration switches only its owner and the next Pi turn uses the replacement',
+  { timeout: 60000 },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'hh-account-fallback-'));
+    const models = [];
+    const server = createServer(async (req, res) => {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks));
+      models.push(body.model);
+      const delivered = body.input.some((item) => item.type === 'function_call_output');
+      sendSyntheticResponse(
+        res,
+        delivered
+          ? {
+              type: 'message',
+              id: 'msg_fixture',
+              role: 'assistant',
+              status: 'completed',
+              content: [{ type: 'output_text', text: 'Done.', annotations: [] }],
+            }
+          : {
+              type: 'function_call',
+              id: 'fc_reply',
+              name: 'request_output',
+              call_id: 'reply',
+              arguments: JSON.stringify({
+                reason: 'direct_reply',
+                content: { type: 'text', text: 'Ready.' },
+              }),
+            },
+        'resp_' + models.length,
+      );
+    });
+    await new Promise((done) => server.listen(0, '127.0.0.1', done));
+    let service;
+    t.after(async () => {
+      await service?.stop();
+      server.closeAllConnections();
+      await new Promise((done) => server.close(done));
+      await rm(root, { recursive: true, force: true, maxRetries: 5 });
+    });
+    const runtimeConfigPath = join(root, 'runtime.json');
+    await writeFile(
+      runtimeConfigPath,
+      JSON.stringify({ profiles: [{ kind: 'pi', profileId: 'pi', cwd: root }] }),
+    );
+    const accounts = ['alice', 'bob'].map((accountId) => ({
+      tenantId: 'test',
+      accountId,
+      token: randomUUID(),
+    }));
+    service = await startRuntimeService(
+      readConfig(
+        {},
+        {
+          version: 1,
+          logLevel: 'silent',
+          storage: { dataRoot: root },
+          gateway: { port: 0 },
+          agent: { config: { workspaceRoot: join(root, 'workspaces') } },
+          accounts,
+          runtimeConfigPath,
+        },
+      ),
+      {
+        harnessInstallations: piInstallations,
+        accountModelProviders: [
+          {
+            id: 'backup',
+            name: 'Backup',
+            runtimes: { pi: ['responses'] },
+            async models() {
+              return [{ id: 'replacement', name: 'Replacement', source: 'custom' }];
+            },
+            forward(_ctx, { body, signal }) {
+              return fetch('http://127.0.0.1:' + server.address().port, {
+                method: 'POST',
+                body: JSON.stringify(body),
+                signal,
+              });
+            },
+          },
+        ],
+      },
+    );
+    const configurationId = randomUUID();
+    const setup = async (account) => {
+      const gateway = createGatewayClient({ baseUrl: service.url, token: account.token });
+      const chat = createChatClient({
+        request: (path, method = 'GET', body) => gateway.request(method, path, body),
+      });
+      const saved = await chat.saveModelConfiguration({
+        id: configurationId,
+        name: 'First',
+        model: 'first',
+        expectedRevision: null,
+        protocol: 'responses',
+        baseUrl: 'https://model.example.test/v1',
+        apiKey: 'fixture',
+      });
+      const id = (await chat.main('pi')).conversationId;
+      const model = (await chat.models('pi')).find((item) => item.configurationId === saved.id);
+      await chat.selectRuntime(id, {
+        profileId: 'pi',
+        model: selectRuntimeModel(model),
+        permission: 'ask',
+      });
+      return { chat, id, saved };
+    };
+    const alice = await setup(accounts[0]);
+    const bob = await setup(accounts[1]);
+    await alice.chat.deleteModelConfiguration(alice.saved.id, alice.saved.revision);
+    assert.equal((await alice.chat.get(alice.id)).model.accountProviderId, 'backup');
+    assert.equal((await bob.chat.get(bob.id)).model.configurationId, bob.saved.id);
+    await alice.chat.send(alice.id, 'Say ready.', randomUUID());
+    await t.waitFor(
+      async () => assert.equal((await alice.chat.get(alice.id)).status, 'succeeded'),
+      { timeout: 20000, interval: 100 },
+    );
+    assert.deepEqual(models, ['replacement', 'replacement']);
+  },
+);

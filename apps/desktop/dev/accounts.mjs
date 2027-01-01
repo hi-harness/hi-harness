@@ -820,6 +820,16 @@ export function desktopAccounts(
             /^\/v1\/channel-applications(?:\?logos=deferred(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,3}|\/[a-z][a-z0-9-]{0,63}\/logos\/[a-f0-9]{64})$/.test(
               target,
             );
+          const modelSettingsRoute =
+            (request.method === 'GET' &&
+              (target === '/v1/status' || target === '/v1/model-provider-presets')) ||
+            ((request.method === 'GET' || request.method === 'POST') &&
+              (target === '/v1/configured-model-providers' ||
+                target === '/v1/runtime-model-policies')) ||
+            (request.method === 'POST' &&
+              /^\/v1\/configured-model-providers\/(?:discover|test|[a-f0-9-]{36}\/delete)$/.test(
+                target,
+              ));
           const deviceManagementRoute =
             (request.method === 'POST' && target === '/v1/devices/push/settings/test') ||
             (['GET', 'POST'].includes(request.method) && target === '/v1/devices/push/settings') ||
@@ -853,6 +863,7 @@ export function desktopAccounts(
             !runtimeProfileRoute &&
             !applicationLogoRoute &&
             !deviceManagementRoute &&
+            !modelSettingsRoute &&
             !/^\/v1\/(outputs\/(?:settings|review-models)|notifications\/voice-call\/(?:providers|settings|verify\/(?:start|confirm)|test|records(?:\/[a-zA-Z0-9_-]+(?:\/cancel)?|\?(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)(?:&(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)){0,3})?|watches(?:\/[a-zA-Z0-9_-]+\/cancel)?)|debug\/traces|themes(?:\/current|\/apply|\/[a-z][a-z0-9-]{0,63}\/delete)?|pets(?:\?petApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/delete)|diagnostics\/(?:export|upload)|plugins(?:\/catalog|\/ui\?platform=desktop&uiApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/(?:config|enable|disable|ideas\/[a-z][a-z0-9-]{0,63}\/(?:start|status)|http(?:\/[a-zA-Z0-9_-]+)+))?|agents(?:\/[a-zA-Z0-9_-]+\/name)?|me(?:\/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:\/catalog|\/[a-zA-Z0-9_-]+\/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization\/[a-zA-Z0-9_-]+|tasks\/counts|goals-tasks\/version|goal-updates(?:\?cursor=[a-zA-Z0-9_-]+)?|decision-settings(?:\/(providers|test|ollama-models))?|background-budget|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:\/(?:discover-gpt|import-gpt|[a-f0-9-]{36}\/delete))?|model-providers(?:\/[a-z][a-z0-9-]{0,63}\/models)?|computer-use\/apps(?:\/[a-f0-9]{64}\/revoke)?|conversations\/[a-zA-Z0-9_-]+\/artifacts(?:\/[a-f0-9-]{36}\/preview)?|chat\/(?:sidechats)|chat\/history-sources|chat\/history-sessions(?:\/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat\/references(?:\/(list|prepare|[a-f0-9]{64}))?|chat\/memory\/(agent|user)|schedules\/[a-zA-Z0-9_-]+\/runs(?:\?cursor=[a-zA-Z0-9%_.~-]+)?|schedules\/[a-zA-Z0-9_-]+\/edit|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|goals(?:\/[a-zA-Z0-9_-]+(?:\/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|events\/batches\/[a-zA-Z0-9_-]+|chat\/conversations(?:\/[a-zA-Z0-9_-]+(?:\/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|runs\/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$/.test(
               target,
             )

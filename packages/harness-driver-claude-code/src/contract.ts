@@ -1,4 +1,4 @@
-import type { ShellEnvironment } from '@hi-harness/harness-adapter/driver';
+import type { CustomModel, ShellEnvironment } from '@hi-harness/harness-adapter/driver';
 
 export interface ClaudeCodeOptions {
   cwd: string;
@@ -9,6 +9,9 @@ export interface ClaudeCodeOptions {
   /** Maximum idle wait for a turn or startup handshake, excluding interactive approvals. */
   timeoutMs?: number;
   model?: string;
+  customModels?: readonly CustomModel[];
+  /** Private, durable home for this account and provider. Defaults to a temporary home. */
+  customConfigDir?: string;
   /** Host-owned environment, prepared for this driver lifecycle. */
   shellEnvironment?: ShellEnvironment;
 }

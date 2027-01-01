@@ -302,6 +302,7 @@ function parseFile(input: unknown): HhConfigFile {
         const parsed = new URL(url);
         if (
           !['http:', 'https:'].includes(parsed.protocol) ||
+          /[?#\\\s]/.test(url) ||
           parsed.username ||
           parsed.password ||
           parsed.search ||

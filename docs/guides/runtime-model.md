@@ -25,15 +25,51 @@ In chat, type `@` to browse conversations from a reference source. If the Codex 
 
 ## Add a custom model
 
-For Codex or Pi, open **Settings → Models**. Next to **Custom models**, click **Manage → Add model**. Choose the provider, enter the API key and, for a custom service, enter the base URL and choose the protocol if prompted. Click **Verify key and get models**, then select a model and save it.
+Use **Settings → Models** to manage **Providers** shared across harnesses and set model capacity limits. Each provider stores one API key and one or more protocol endpoints. Each model has its own stable ID, enabled state and capacity overrides. Two providers can serve the same upstream model ID without sharing a selection or favorite.
 
-The list accepts OpenAI model IDs (`data[].id`) and Codex slugs (`models[].slug`). If the provider supplies a `display_name`, the picker shows it alongside the ID. For example, **Release assistant** below uses `release-assistant` in requests. The example domain is illustrative.
+1. Click **Add provider** and search for the preset that matches your region and plan. Presets include global vendors, China vendors and coding plans, local servers and organization plugins. For an unlisted service, choose **Custom provider** and enter its display name and endpoints.
+2. Enter the API key, or leave it blank for an unauthenticated local server. Presets fill in the endpoints, authentication headers and preferred protocol. Open **Advanced settings** to change them or set capacity defaults. The key stays on the Runtime host. Adding a new origin (scheme, host or port) requires re-entering the key.
+3. Click **Discover models** and check the models to save, or enter an ID and click **Add model manually**. Discovered, saved and manually added models share one list. Check a model to test it or override its capacity. Discovery and testing require administrator access. A successful catalog read alone does not verify inference.
+4. Click **Save provider**. The first save retains discovered capacity information. Click the provider name to edit it. Choose **··· → Refresh discovery** to update live metadata with the saved credential and review new models.
 
-![Custom models shows Release assistant, its model ID, Chat Completions protocol and a sample provider address.](../assets/model/example.png)
+Each provider shows the first three models. Expand the list to see the rest and use the switches to enable or disable individual models. When you disable a model or delete its provider, idle chats automatically switch to another available model on the same runtime. Only tasks already using the model need to finish first. If no models remain, add a model or switch runtimes. For an OpenClaw side chat already bound to the removed model, start a new side chat. The summary below the provider name counts enabled models and shows which installed runtimes support them. Click the summary for matched protocols and policies by runtime. Click a model name for its own compatibility, exact token limits and their sources. An input limit alone leaves the context window **Unknown**.
 
-_Check the model ID and protocol on the saved row. A saved row alone does not test connectivity._
+You can also choose the event processing model here. When you open Models from a goal conversation, you can choose that goal’s model too.
 
-Optionally set **Max output tokens** to cap how many tokens each request may generate. Responses API models receive the limit as `max_output_tokens` on every request; leave it empty to use the provider default. Chat Completions providers cannot honor this limit, so the field is disabled for that protocol. The saved limit appears on the model row.
+A missing organization pack shows **Preset unavailable**. The saved endpoints and models remain editable. Existing **Legacy custom models** keep their IDs and can still be edited or removed. Older Runtime versions offer only the legacy editor. This editor supports Responses and Chat Completions. A failed save is never retried against another endpoint.
+
+### Choose a compatible protocol
+
+The Runtime matches each model to the protocols and authentication schemes advertised by the actual driver. Compatibility describes the protocol and policy match. Test the model to verify the credential. An installed CLI or a signed-in account alone does not guarantee support for a particular endpoint.
+
+| Harness                                     | Native external protocols                               |
+| ------------------------------------------- | ------------------------------------------------------- |
+| Codex                                       | Responses                                               |
+| Pi and OpenCode 2.x over ACP                | Responses, Chat Completions, Anthropic Messages, Gemini |
+| Claude Code                                 | Anthropic Messages                                      |
+| OpenCode 1.x over HTTP and managed OpenClaw | Responses, Chat Completions                             |
+| Other harnesses                             | Native models only                                      |
+
+Configured providers use the driver’s native wire protocol. **hi harness does not run a reverse proxy to translate protocols** or convert a Chat Completions endpoint into Responses. A legacy Responses request cap remains a separate feature.
+
+### Choose model sources for each profile
+
+Open a harness under **Settings → Runtime**, for example **Codex**. **Model sources** lists the supported external protocols. Click **Manage model providers** to go directly to **Settings → Models**. Older Gateways without policy controls still show the protocols and the link.
+
+By default, compatible external providers coexist with native models (`coexist`). Turn on **Native models only** (`native-only`) for a profile to restrict just that profile. Other profiles keep their own settings. Both modes preserve your CLI sign-in, subscription and defaults.
+
+When **Native models only** hides external models, the model picker explains why on that runtime’s tab. Click **Runtime settings ↗** to open the runtime details and turn off the switch under **Model sources**. A provider summary with one restricted runtime also links directly to its details. If your host administrator locked the policy, **View settings ↗** shows the restriction.
+
+A host administrator can enforce `nativeModelsOnly`, which locks the switch. If a profile such as Pi has no native models, choose another profile or turn off the switch when allowed. A blocked selection or favorite is never silently replaced.
+
+### Understand capacity and memory batches
+
+Each field is resolved separately, in order, from a model override, provider default, live catalog snapshot for the endpoint, bound preset, then the built-in catalog using exact vendor and model or alias matches. Clear a field to resume automatic lookup. **Unknown** means no source reported a value.
+
+- `contextWindow` covers input and output together. `maxInputTokens` limits input alone. If only the input limit is known, the total remains unknown.
+- `maxOutputTokens` describes output capacity. When both are explicit it must be smaller than the total window. The legacy **Max output tokens** field separately sets the Responses request cap (`max_output_tokens`).
+- Memory generation and Graph use the selected model’s budget for each processing pass. They reserve room for output and overhead, compact existing context and split large inputs into batches. An unknown limit uses a conservative internal budget that never appears as measured capacity. Graph can follow generation or use its own model.
+- Memory settings hide account providers that explicitly lack inference support. To configure a separate service, expand **Advanced · Independent inference endpoint**.
 
 ## Change the next run
 
@@ -63,7 +99,7 @@ While the assistant is working, type a follow-up and click the send arrow or pre
 
 In an OpenCode 1.x side chat, select another available model to use it from the next message. The conversation keeps its native session and earlier messages, including after a Runtime Service restart.
 
-To start a side chat with Pi, add a usable model under **Settings → Runtime → Pi**. Pi appears in New chat once a model is available.
+To start a side chat with Pi, open **Settings → Runtime → Pi**, click **Manage model providers** and add a compatible model. Pi appears in New chat once a model is available.
 
 A new side chat initially uses the beginning of your first message as its title. As soon as that message is saved, the harness that opened the chat makes one background attempt to name it in the language of your request. The title can appear while the first turn is waiting for approval.
 

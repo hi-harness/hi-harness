@@ -4,6 +4,7 @@ import { createPromptService } from '@hi-harness/prompts';
 import {
   inputSchema,
   type MemoryModel,
+  type MemoryModelBudget,
   type MemoryExistingContext,
   type MemoryRequest,
   type MemorySource,
@@ -12,9 +13,11 @@ import {
 import {
   estimateMemoryInputTokens,
   estimateMemorySourceTokens,
-  memoryInputBudget,
+  computeMemoryModelBudget,
+  sourceReserve,
 } from './generation-request.js';
 
+import { compactExistingContextWithStats } from './generation-context.js';
 import { operationsSchema } from './generation-operations.js';
 export const memoryOrganizerVersion = '1.24.0';
 const maxSessionContextMessages = 16;
@@ -31,13 +34,28 @@ export async function prepareMemoryBatches(
   input: unknown,
   model: Omit<MemoryModel, 'generate'>,
   existingContext?: MemoryExistingContext,
+  budget = computeMemoryModelBudget(model),
+) {
+  const { batches, filtered } = await prepareMemorySweep(input, model, budget, existingContext);
+  return { batches, filtered };
+}
+
+export interface SourceProgress {
+  length: number;
+  parts: number;
+}
+
+export async function prepareMemorySweep(
+  input: unknown,
+  model: Omit<MemoryModel, 'generate'>,
+  budget: MemoryModelBudget,
+  existingContext?: MemoryExistingContext,
+  resident: readonly string[] = [],
+  related: readonly string[] = [],
+  consumed?: ReadonlyMap<string, SourceProgress>,
 ) {
   const parsed = inputSchema.parse(input);
   new Intl.DateTimeFormat('en', { timeZone: parsed.environment.timezone });
-  if (!Number.isInteger(model.contextWindow) || memoryInputBudget(model.contextWindow) <= 1024)
-    throw new Error('memory_invalid_context_window');
-  const budget = memoryInputBudget(model.contextWindow);
-
   const prompt = await createPromptService().render({
     id: 'memory.organize',
     version: memoryOrganizerVersion,
@@ -45,17 +63,32 @@ export async function prepareMemoryBatches(
   });
   type Part = MemorySource & { kind: 'event' | 'session'; part: number; parts: number };
   const outputSchema = z.toJSONSchema(operationsSchema) as Record<string, unknown>;
+  const template = { systemPrompt: prompt.text, environment: parsed.environment };
+  const empty = { ...template, outputSchema, events: [], sessions: [] };
+  for (const key of ['enterpriseContext', 'userPreferences'] as const) {
+    if (
+      template.environment[key] &&
+      estimateMemoryInputTokens(empty) + sourceReserve > budget.inputBudget
+    )
+      delete template.environment[key];
+  }
+  const compacted =
+    existingContext &&
+    compactExistingContextWithStats(existingContext, input, resident, related, {
+      request: empty,
+      inputBudget: budget.inputBudget,
+    });
   const request = (parts: Part[], sessionContext?: MemorySource[]): MemoryRequest => ({
-    systemPrompt: prompt.text,
-    ...(existingContext ? { existingContext } : {}),
-    environment: parsed.environment,
+    ...template,
+    ...(compacted ? { existingContext: compacted.context } : {}),
     events: parts.filter((p) => p.kind === 'event'),
     ...(sessionContext?.length ? { sessionContext } : {}),
     sessions: parts.filter((p) => p.kind === 'session'),
+    // Keep the legacy field order used by the batch fingerprint.
     outputSchema,
   });
-  const baseTokens = estimateMemoryInputTokens(request([])) + (model.inputTokenReserve ?? 0);
-  const sourceBudget = budget - baseTokens;
+  const baseTokens = estimateMemoryInputTokens(request([]));
+  const sourceBudget = budget.inputBudget - baseTokens;
   if (sourceBudget <= 0) throw new Error('memory_environment_exceeds_budget');
   const sourceTokens = new Map<Part, number>();
   const seen = new Map<string, string>();
@@ -73,11 +106,16 @@ export async function prepareMemoryBatches(
         continue;
       }
       seen.set(source.sourceId, hash);
-      const text = cleanMemoryText(source.text);
-      if (!text) {
+      const cleaned = cleanMemoryText(source.text);
+      if (!cleaned) {
         filtered++;
         continue;
       }
+      // Repacking after a budget change must not replay already committed fragments.
+      const progress = consumed?.get(source.sourceId);
+      const text = cleaned.slice(progress?.length ?? 0);
+      if (!text) continue;
+      const previousParts = progress?.parts ?? 0;
       const split = (text: string): string[] => {
         if (
           estimateMemorySourceTokens({
@@ -99,7 +137,13 @@ export async function prepareMemoryBatches(
       };
       const fragments = split(text);
       fragments.forEach((text, index) => {
-        const part = { ...source, text, kind, part: index + 1, parts: fragments.length };
+        const part = {
+          ...source,
+          text,
+          kind,
+          part: previousParts + index + 1,
+          parts: previousParts + fragments.length,
+        };
         sourceTokens.set(part, estimateMemorySourceTokens(part));
         group.push(part);
       });
@@ -178,19 +222,15 @@ export async function prepareMemoryBatches(
     let context = convIds.flatMap((id) => sessionContexts.get(id) ?? []);
     let body = request(pending, context);
     let inputTokenUpperBound =
-      context.length > 0
-        ? estimateMemoryInputTokens(body) + (model.inputTokenReserve ?? 0)
-        : baseTokens + pendingTokens;
+      context.length > 0 ? estimateMemoryInputTokens(body) : baseTokens + pendingTokens;
     // Gracefully drop oldest optional background context if a batch approaches budget.
-    while (context.length > 0 && inputTokenUpperBound > budget) {
+    while (context.length > 0 && inputTokenUpperBound > budget.inputBudget) {
       context = context.slice(1);
       body = request(pending, context);
       inputTokenUpperBound =
-        context.length > 0
-          ? estimateMemoryInputTokens(body) + (model.inputTokenReserve ?? 0)
-          : baseTokens + pendingTokens;
+        context.length > 0 ? estimateMemoryInputTokens(body) : baseTokens + pendingTokens;
     }
-    if (inputTokenUpperBound > budget) throw new Error('memory_input_exceeds_budget');
+    if (inputTokenUpperBound > budget.inputBudget) throw new Error('memory_input_exceeds_budget');
     const { existingContext: _existing, sessionContext: _sessionContext, ...stableBody } = body;
     // Live relevance and read-only lookback context must not turn a committed source batch into new work on retry.
     const identityRequest = {
@@ -200,7 +240,7 @@ export async function prepareMemoryBatches(
     batches.push({
       batchId: fingerprint({ model: model.model, request: identityRequest }),
       request: body,
-      inputTokenUpperBound,
+      inputTokenUpperBound: inputTokenUpperBound + (model.inputTokenReserve ?? 0),
       sources: pending,
     });
     pending = [];
@@ -218,5 +258,5 @@ export async function prepareMemoryBatches(
     }
   }
   flush();
-  return { batches, filtered };
+  return { batches, filtered, compacted };
 }

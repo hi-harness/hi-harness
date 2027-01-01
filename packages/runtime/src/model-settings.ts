@@ -1,4 +1,28 @@
 import {
+  assertFreeModelId,
+  createConfiguredProviders,
+  detachModelReferences,
+  getConfiguredModel,
+} from './model-providers.js';
+import {
+  boundedJson,
+  completionRequest,
+  completionText,
+  modelFetch,
+  modelHeaders,
+  verifyProtocolProbe,
+} from './model-transport.js';
+import { standardModelMetadata } from './model-standard-catalog.js';
+import {
+  modelMetadataSchema,
+  resolveModelMetadata,
+  type ModelMetadata,
+  type LegacyRuntimeModelProtocol,
+  type AccountModelProtocol,
+  type ResolvedModelMetadata,
+  type ConfiguredModelSettings,
+} from '@hi-harness/contracts';
+import {
   captureModelPrompt,
   captureModelResponse,
   modelPromptFields,
@@ -24,10 +48,19 @@ import {
 } from '@hi-harness/contracts';
 import type { StorageService, StorageTransaction, StoredRecord } from '@hi-harness/storage';
 import { createScopedSecretStore, type SecretStore } from '@hi-harness/credentials';
+import { createLogger } from '@hi-harness/observability';
 import type { AccountModelProvider } from '@hi-harness/plugin-sdk';
 import { observeModelCall } from './model-call-receipt.js';
-import type { RuntimeModelRegistry } from './api.js';
+import type {
+  AfterModelDetach,
+  DetachConversationModels,
+  RuntimeModelTarget,
+  RuntimeModelRegistry,
+  ModelChangeListener,
+  ModelBindingSnapshot,
+} from './api.js';
 
+const modelLog = createLogger('runtime-models');
 const collection = 'runtime-model-configurations';
 const titleCollection = 'sidechat-title-settings';
 export const managedModelProviderPrefix = 'hh-user-';
@@ -60,26 +93,32 @@ const inputSchema = z.strictObject({
   model: text,
   protocol: z.enum(['responses', 'chat-completions']),
   baseUrl: z.url().refine((value) => {
+    if (!URL.canParse(value)) return false;
     const u = new URL(value);
     return (
       ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password && !u.search && !u.hash
     );
   }),
   apiKey: z.string().min(1).max(16384).nullable().optional(),
+  contextWindow: z.int().positive().nullish(),
+  metadataOverrides: modelMetadataSchema.nullish(),
   maxOutputTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
 });
 type Saved = {
   principalId: string;
   name: string;
   model: string;
-  protocol: 'responses' | 'chat-completions';
+  protocol: LegacyRuntimeModelProtocol;
   baseUrl?: string;
   accountProviderId?: string;
   secretRef?: string;
   retiredSecretRefs?: string[];
   maxOutputTokens?: number;
+  contextWindow?: number;
+  metadataOverrides?: ModelMetadata;
 };
 type InferenceReference = Pick<RuntimeModelSelection, 'configurationId' | 'accountProviderId'> & {
+  originProfileId?: string;
   model: string;
 };
 const safe = (row: StoredRecord<Saved>): RuntimeModelConfiguration => ({
@@ -93,6 +132,8 @@ const safe = (row: StoredRecord<Saved>): RuntimeModelConfiguration => ({
   ...(row.value.maxOutputTokens !== undefined
     ? { maxOutputTokens: row.value.maxOutputTokens }
     : {}),
+  ...(row.value.contextWindow && { contextWindow: row.value.contextWindow }),
+  ...(row.value.metadataOverrides && { metadataOverrides: row.value.metadataOverrides }),
   hasApiKey: Boolean(row.value.secretRef),
 });
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -120,11 +161,13 @@ export function createSidechatTitleSettings(
       if (!update) return row?.value ?? { model: null };
       // A saved configuration can change between catalog discovery and this write.
       if (update.model && 'configurationId' in update.model) {
-        const config = await tx.get<Saved>(collection, update.model.configurationId);
-        if (
-          config?.value.principalId !== context.principalId ||
-          config.value.model !== update.model.model
-        )
+        const config = await getConfiguredModel(tx, context, update.model.configurationId).catch(
+          (error) => {
+            if (error instanceof ApplicationError && error.code === 'not_found') return null;
+            throw error;
+          },
+        );
+        if (config?.model !== update.model.model)
           throw new ApplicationError('invalid_request', 'Side chat title model unavailable');
       }
       if (update.model)
@@ -145,13 +188,153 @@ export function createRuntimeModelSettings(options: {
   secrets: SecretStore;
   providers: readonly AccountModelProvider[];
   modelUsage?: Pick<ModelUsageService, 'capturePrompt' | 'recordCall' | 'isPromptRetentionEnabled'>;
-  assertUnused(context: RequestContext, id: string): Promise<void>;
+  detachConversationModels?: DetachConversationModels | undefined;
+  modelTarget?(context: RequestContext, profileId: string): RuntimeModelTarget | undefined;
+  assertUnused?(context: RequestContext, id: string): Promise<void>;
+  assertModelsUnused?(context: RequestContext, ids: readonly string[]): Promise<void>;
+  pluginCatalogs?: readonly import('@hi-harness/plugin-sdk').InstalledModelCatalog[];
+  shared?: boolean;
+  authorizeOrigin?(
+    context: RequestContext,
+    profileId: string,
+    ref: RuntimeModelSelection,
+  ): Promise<void>;
 }) {
   const providers = new Map(options.providers.map((p) => [p.id, p]));
   if (providers.size !== options.providers.length)
     throw new Error('duplicate_account_model_provider');
   const secretStore = (context: RequestContext) =>
     createScopedSecretStore(options.secrets, context, 'runtime-models', 'settings');
+  const shared = options.shared ?? false;
+  const listeners = new Set<ModelChangeListener>();
+  async function changed(
+    context: RequestContext,
+    ids: readonly string[],
+    snapshot?: ModelBindingSnapshot,
+  ) {
+    await Promise.all(
+      [...listeners].map(async (listener) => {
+        try {
+          await listener(context, ids, snapshot);
+        } catch {
+          modelLog.warn('model_change_listener_failed', { count: ids.length });
+        }
+      }),
+    );
+  }
+  const deleting = new Set<string>();
+  const temporary = new Map<string, number>();
+  const scopedId = (context: RequestContext, id: string) =>
+    JSON.stringify([dataScopeKey(context.scope), context.principalId, id]);
+  function retain(context: RequestContext, id: string) {
+    const key = scopedId(context, id);
+    if (deleting.has(key)) throw new ApplicationError('conflict', 'Model is being removed');
+    temporary.set(key, (temporary.get(key) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const count = temporary.get(key)! - 1;
+      if (count) temporary.set(key, count);
+      else temporary.delete(key);
+    };
+  }
+  async function assertModelsUnused(context: RequestContext, ids: readonly string[]) {
+    if (ids.some((id) => temporary.has(scopedId(context, id))))
+      throw new ApplicationError('conflict', 'Model is in use');
+    if (options.assertModelsUnused) await options.assertModelsUnused(context, ids);
+    else for (const id of ids) await options.assertUnused?.(context, id);
+  }
+  async function writeModels<T>(
+    context: RequestContext,
+    ids: readonly string[],
+    write: (tx: StorageTransaction) => Promise<T>,
+  ) {
+    const keys = ids.map((id) => scopedId(context, id));
+    if (keys.some((key) => deleting.has(key)))
+      throw new ApplicationError('conflict', 'Model is being removed');
+    for (const key of keys) deleting.add(key);
+    try {
+      if (ids.length) await assertModelsUnused(context, ids);
+      return await options.storage.transaction(context, write);
+    } finally {
+      for (const key of keys) deleting.delete(key);
+    }
+  }
+  async function afterDetach(callback: AfterModelDetach | undefined) {
+    try {
+      await callback?.();
+    } catch (error) {
+      modelLog.warn('model_fallback_failed', {
+        reason: error instanceof ApplicationError ? error.code : 'unavailable',
+        count: error instanceof AggregateError ? error.errors.length : 1,
+      });
+    }
+  }
+  const configured = createConfiguredProviders({
+    storage: options.storage,
+    shared,
+    secretStore,
+    writeModels,
+    afterDetach,
+    get detachConversationModels() {
+      return options.detachConversationModels;
+    },
+    ...(options.modelTarget && { modelTarget: options.modelTarget }),
+    changed,
+    pluginCatalogs: options.pluginCatalogs,
+  });
+  function legacyMetadata(value: Saved) {
+    return resolveModelMetadata({
+      userOverride: {
+        ...value.metadataOverrides,
+        ...(value.contextWindow ? { contextWindow: value.contextWindow } : {}),
+      },
+      builtinCatalog: usesOpenAi(value.baseUrl)
+        ? standardModelMetadata('openai', value.model)
+        : undefined,
+    });
+  }
+  const cachedAccounts = new Map<string, Map<string, ModelMetadata>>();
+  const accountCatalogKey = (context: RequestContext, id: string, protocol: AccountModelProtocol) =>
+    scopedId(context, JSON.stringify([id, protocol]));
+  function accountMetadata(model: RuntimeModel) {
+    const { sources: _sources, ...metadata } = resolveModelMetadata({ liveCatalog: model });
+    return metadata;
+  }
+  async function accountModels(
+    context: RequestContext,
+    source: AccountModelProvider,
+    protocol?: AccountModelProtocol,
+  ) {
+    const models = (await source.models(context, protocol)).map(
+      ({ isDefault: _default, ...model }) => model,
+    );
+    if (protocol) {
+      const catalog = new Map<string, ModelMetadata>();
+      for (const model of models) catalog.set(model.id, accountMetadata(model));
+      cachedAccounts.set(accountCatalogKey(context, source.id, protocol), catalog);
+    }
+    return models;
+  }
+  async function* accountCatalogs(
+    context: RequestContext,
+    source: AccountModelProvider,
+    target: import('./api.js').RuntimeModelTarget,
+  ) {
+    for (const protocol of protocolsFor(source, target.kind) ?? []) {
+      if (!target.protocols.includes(protocol)) continue;
+      try {
+        yield { protocol, models: await accountModels(context, source, protocol) };
+      } catch (error) {
+        modelLog.warn('account_model_catalog_unavailable', {
+          providerId: source.id,
+          protocol,
+          reason: error instanceof ApplicationError ? error.code : 'unavailable',
+        });
+      }
+    }
+  }
   const scopedRecords = async (context: RequestContext, tx: StorageTransaction) => {
     const rows: StoredRecord<Saved>[] = [];
     let cursor: string | undefined;
@@ -205,7 +388,7 @@ export function createRuntimeModelSettings(options: {
   };
   async function available(context: RequestContext, row: Saved, protocol?: Saved['protocol']) {
     if (!row.accountProviderId) return undefined;
-    const found = (await provider(row.accountProviderId).models(context, protocol)).find(
+    const found = (await accountModels(context, provider(row.accountProviderId), protocol)).find(
       (m) => m.id === row.model,
     );
     if (!found || found.available === false)
@@ -228,7 +411,8 @@ export function createRuntimeModelSettings(options: {
     if (!key) throw new ApplicationError('not_found', 'Saved OpenAI key unavailable');
     return key;
   }
-  const api: RuntimeModelSettings = {
+  const api: RuntimeModelSettings & ConfiguredModelSettings = {
+    ...configured.api,
     async testResponses(input) {
       const parsed = credentialSchema.options[0]
         .extend({ baseUrl: inputSchema.shape.baseUrl, model: text })
@@ -236,35 +420,27 @@ export function createRuntimeModelSettings(options: {
       if (!parsed.success)
         throw new ApplicationError('invalid_request', 'Invalid Responses provider');
       const { baseUrl, apiKey, model } = parsed.data;
-      const response = await fetch(baseUrl.replace(/\/+$/, '') + '/responses', {
-        method: 'POST',
-        redirect: 'error',
-        signal: AbortSignal.timeout(12000),
-        headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model,
-          input: [{ role: 'user', content: 'Reply OK.' }],
-          store: false,
-          max_output_tokens: 32,
-        }),
-      }).catch(() => null);
+      const response = await modelFetch(
+        new URL(baseUrl.replace(/\/+$/, '') + '/responses'),
+        {
+          method: 'POST',
+          signal: AbortSignal.timeout(12000),
+          headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model,
+            input: [{ role: 'user', content: 'Reply OK.' }],
+            store: false,
+            max_output_tokens: 64,
+          }),
+        },
+        shared,
+      ).catch(() => null);
       if (!response) return { ok: false, reason: 'network' };
       if (!response.ok) {
         await response.body?.cancel();
         return { ok: false, httpStatus: response.status };
       }
-      const result = z
-        .object({ status: z.literal('completed'), output: z.array(z.unknown()) })
-        .safeParse(await response.json().catch(() => null));
-      const message = z.object({
-        type: z.literal('message'),
-        content: z
-          .array(z.object({ type: z.literal('output_text'), text: z.string().min(1) }))
-          .min(1),
-      });
-      return result.success && result.data.output.some((item) => message.safeParse(item).success)
-        ? { ok: true }
-        : { ok: false, reason: 'protocol' };
+      return verifyProtocolProbe('responses', await boundedJson(response).catch(() => null));
     },
     async discoverGptModels(context, input) {
       return (await api.discoverModelCatalog(context, input)).map(({ id }) => id);
@@ -280,11 +456,14 @@ export function createRuntimeModelSettings(options: {
         throw new ApplicationError('invalid_request', 'Invalid OpenAI credential');
       const key = await importKey(context, parsed.data);
       const base = 'baseUrl' in parsed.data ? parsed.data.baseUrl.replace(/\/+$/, '') : openAiUrl;
-      const response = await fetch(base + '/models', {
-        headers: { authorization: 'Bearer ' + key },
-        redirect: 'error',
-        signal: AbortSignal.timeout(10000),
-      }).catch(() => {
+      const response = await modelFetch(
+        new URL(base + '/models'),
+        {
+          headers: { authorization: 'Bearer ' + key },
+          signal: AbortSignal.timeout(10000),
+        },
+        shared,
+      ).catch(() => {
         throw new ApplicationError('unavailable', 'OpenAI model catalog unreachable');
       });
       if (!response.ok) {
@@ -296,7 +475,7 @@ export function createRuntimeModelSettings(options: {
               : 'unavailable';
         throw new ApplicationError(code, 'OpenAI model catalog request failed');
       }
-      const catalog = parseModelCatalog(await response.json().catch(() => null));
+      const catalog = parseModelCatalog(await boundedJson(response));
       return base === openAiUrl ? catalog.filter(({ id }) => isGptModel(id)) : catalog;
     },
     async importGptModels(context, input) {
@@ -321,8 +500,10 @@ export function createRuntimeModelSettings(options: {
             const secretRef = randomUUID();
             await store.write(secretRef, key);
             written.push(secretRef);
+            const id = randomUUID();
+            await assertFreeModelId(tx, id);
             await tx.put<Saved>(collection, {
-              id: randomUUID(),
+              id,
               expectedRevision: null,
               value: {
                 principalId: context.principalId,
@@ -374,6 +555,34 @@ export function createRuntimeModelSettings(options: {
         previous.value.maxOutputTokens !== undefined
       )
         next.maxOutputTokens = previous.value.maxOutputTokens;
+      const contextWindow =
+        value.contextWindow === undefined ? previous?.value.contextWindow : value.contextWindow;
+      const overrides =
+        value.metadataOverrides === undefined
+          ? previous?.value.metadataOverrides
+          : value.metadataOverrides;
+      if (contextWindow) next.contextWindow = contextWindow;
+      if (overrides) next.metadataOverrides = overrides as ModelMetadata;
+      const capacity = contextWindow ?? overrides?.contextWindow;
+      if (
+        capacity &&
+        Math.max(next.maxOutputTokens ?? 0, overrides?.maxOutputTokens ?? 0) >= capacity
+      )
+        throw new ApplicationError(
+          'invalid_request',
+          'Output tokens must be smaller than the context window',
+        );
+      if (
+        previous?.value.secretRef &&
+        value.apiKey === undefined &&
+        new URL(previous.value.baseUrl!).origin !== new URL(value.baseUrl).origin
+      )
+        throw new ApplicationError(
+          'invalid_request',
+          'Re-enter the credential for the new endpoint',
+        );
+      const replaced = previous && previous.value.model !== value.model;
+      let detached: AfterModelDetach | undefined;
       const store = secretStore(context);
       if (typeof value.apiKey === 'string') {
         next.secretRef = randomUUID();
@@ -384,7 +593,8 @@ export function createRuntimeModelSettings(options: {
       if (previous?.value.secretRef && previous.value.secretRef !== next.secretRef)
         retired.push(previous.value.secretRef);
       if (retired.length) next.retiredSecretRefs = retired;
-      const result = await options.storage.transaction(context, async (tx) => {
+      const result = await writeModels(context, replaced ? [value.id] : [], async (tx) => {
+        if (!previous) await assertFreeModelId(tx, value.id);
         const existing = await tx.get<Saved>(collection, value.id);
         if (existing?.value.principalId && existing.value.principalId !== context.principalId)
           throw new ApplicationError('forbidden', 'Model configuration is not owned');
@@ -393,35 +603,36 @@ export function createRuntimeModelSettings(options: {
             'conflict',
             'Model configuration changed; refresh before saving',
           );
+        if (replaced)
+          detached = await detachModelReferences(tx, context, new Set([value.id]), options);
         return tx.put(collection, {
           id: value.id,
           expectedRevision: value.expectedRevision,
           value: next,
         });
+      }).catch(async (error) => {
+        if (typeof value.apiKey === 'string' && next.secretRef) await store.delete(next.secretRef);
+        throw error;
       });
+      await changed(context, [value.id]);
+      await afterDetach(detached);
       // The old immutable credential may still serve an accepted native Run. Do not revoke it here.
       return safe(result);
     },
     async remove(context, id, expectedRevision) {
       await get(context, id);
-      await options.assertUnused(context, id);
-      const removed = await options.storage.transaction(context, async (tx) => {
-        const title = (await tx.get<SidechatTitleSettings>(titleCollection, context.principalId))
-          ?.value.model;
-        if (title && 'configurationId' in title && title.configurationId === id)
-          throw new ApplicationError(
-            'conflict',
-            'Change the side chat title model before deleting this configuration',
-          );
+      const { removed, detached } = await writeModels(context, [id], async (tx) => {
         const current = await tx.get<Saved>(collection, id);
         if (!current || current.revision !== expectedRevision)
           throw new ApplicationError(
             'conflict',
             'Model configuration changed; refresh before deleting',
           );
+        const detached = await detachModelReferences(tx, context, new Set([id]), options);
         await tx.delete(collection, id);
-        return current.value;
+        return { removed: current.value, detached };
       });
+      await changed(context, [id]);
       for (const [key, route] of routes) {
         if (
           route.configurationId === id &&
@@ -430,6 +641,7 @@ export function createRuntimeModelSettings(options: {
         )
           routes.delete(key);
       }
+      await afterDetach(detached);
       for (const reference of [
         ...(removed.retiredSecretRefs ?? []),
         ...(removed.secretRef ? [removed.secretRef] : []),
@@ -437,8 +649,16 @@ export function createRuntimeModelSettings(options: {
         await secretStore(context).delete(reference);
     },
     providers: async () =>
-      options.providers.map(({ id, name, runtimes }) => ({ id, name, runtimes })),
-    providerModels: (context, id) => provider(id).models(context),
+      options.providers.map(({ id, name, runtimes, inferenceProtocol }) => ({
+        id,
+        name,
+        runtimes,
+        inferenceSupported: Boolean(inferenceProtocol),
+      })),
+    providerModels(context, id) {
+      const source = provider(id);
+      return accountModels(context, source, source.inferenceProtocol);
+    },
   };
   type Route = {
     context: RequestContext;
@@ -491,9 +711,13 @@ export function createRuntimeModelSettings(options: {
       baseUrl: baseUrl + key,
       apiKey: route.token,
       ...(lifetime === 'one-shot' && {
-        release: () => {
-          routes.delete(key);
-        },
+        release: (() => {
+          const release = retain(context, routeId);
+          return () => {
+            release();
+            routes.delete(key);
+          };
+        })(),
       }),
       beginRun: (runId: string, namespace = 'direct') => {
         route.runId = runId;
@@ -523,16 +747,19 @@ export function createRuntimeModelSettings(options: {
     const outbound = { ...body, max_output_tokens: route.row.maxOutputTokens };
     observation?.onModelRequest(outbound);
     signal.throwIfAborted();
-    const response = await fetch(route.row.baseUrl!.replace(/\/+$/, '') + '/responses', {
-      method: 'POST',
-      redirect: 'error',
-      signal,
-      headers: {
-        'content-type': 'application/json',
-        ...(key ? { authorization: 'Bearer ' + key } : {}),
+    const response = await modelFetch(
+      new URL(route.row.baseUrl!.replace(/\/+$/, '') + '/responses'),
+      {
+        method: 'POST',
+        signal,
+        headers: {
+          'content-type': 'application/json',
+          ...(key ? { authorization: 'Bearer ' + key } : {}),
+        },
+        body: JSON.stringify(outbound),
       },
-      body: JSON.stringify(outbound),
-    });
+      shared,
+    );
     return observation ? observation.onModelResponse(response, 'responses') : response;
   }
   let address: string | undefined;
@@ -704,43 +931,88 @@ export function createRuntimeModelSettings(options: {
     return listening;
   }
   const registry: RuntimeModelRegistry = {
+    onChanged(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     async list(context, target) {
       const custom = (await records(context))
         .filter((row) => !row.value.accountProviderId && compatible(target, row.value))
         .map((row) => ({
           ...reference(context, row),
+          ...publicMetadata(legacyMetadata(row.value)),
           name: row.value.name,
           source: 'custom' as const,
           sourceName: '自定义服务',
           ...(row.value.baseUrl && { vendor: new URL(row.value.baseUrl).hostname }),
         }));
       const accounts: RuntimeModel[] = [];
-      for (const source of providers.values()) {
-        const protocol = protocolsFor(source, target.kind)?.find((item) =>
-          target.protocols.includes(item),
-        );
-        if (!protocol) continue;
-        for (const model of await source.models(context, protocol)) {
-          accounts.push({
-            ...model,
-            ...accountReference(context, source.id, model.id),
-            source: 'custom',
-            sourceName: source.name,
+      for (const [providerId, source] of providers) {
+        try {
+          const selected = new Map<string, RuntimeModel>();
+          for await (const { protocol, models } of accountCatalogs(context, source, target)) {
+            for (const model of models) {
+              const prior = selected.get(model.id);
+              if (prior && (prior.available !== false || model.available === false)) continue;
+              selected.set(model.id, {
+                ...model,
+                ...accountReference(context, source.id, model.id),
+                protocol,
+                source: 'custom',
+                sourceName: source.name,
+              });
+            }
+          }
+          for (const model of selected.values()) accounts.push(model);
+        } catch (error) {
+          modelLog.warn('account_model_provider_unavailable', {
+            providerId,
+            reason: error instanceof ApplicationError ? error.code : 'unavailable',
           });
         }
       }
-      return [...custom, ...accounts];
+      return [...custom, ...(await configured.list(context, target)), ...accounts];
     },
-    async resolve(context, target, selection, conversationId, lifetime) {
+    resolve: reserveOneShot(async (context, target, selection, conversationId, lifetime) => {
+      if (Boolean(selection.configurationId) === Boolean(selection.accountProviderId))
+        throw new ApplicationError('invalid_request', 'model_reference_required');
+      if (selection.configurationId) {
+        const match = await configured.find(context, selection.configurationId, target);
+        if (match) {
+          if (match.driver.id !== selection.id || match.driver.provider !== selection.provider)
+            throw new ApplicationError(
+              'conflict',
+              'Model configuration changed; refresh the selection',
+            );
+          const key = await configured.credential(context, match.secretRef);
+          return {
+            bindingFingerprint: match.bindingFingerprint,
+            model: { ...match.driver, ...(key ? { apiKey: key } : {}) },
+            ...(lifetime === 'one-shot'
+              ? { release: retain(context, selection.configurationId) }
+              : {}),
+          };
+        }
+      }
       let value: Saved;
       let ref: RuntimeModelSelection;
       let routeId: string;
       let revision: number;
+      let accountModel: RuntimeModel | undefined;
       if (selection.accountProviderId) {
         const source = provider(selection.accountProviderId);
-        const protocol = protocolsFor(source, target.kind)?.find((protocol) =>
-          target.protocols.includes(protocol),
-        );
+        let protocol: AccountModelProtocol | undefined;
+        for await (const { protocol: candidate, models } of accountCatalogs(
+          context,
+          source,
+          target,
+        )) {
+          accountModel = models.find((m) => m.id === selection.id && m.available !== false);
+          if (accountModel) {
+            protocol = candidate;
+            break;
+          }
+        }
         if (!protocol)
           throw new ApplicationError(
             'invalid_request',
@@ -749,7 +1021,7 @@ export function createRuntimeModelSettings(options: {
         ref = accountReference(context, source.id, selection.id);
         value = {
           principalId: context.principalId,
-          name: selection.id,
+          name: accountModel?.name ?? selection.id,
           model: selection.id,
           accountProviderId: source.id,
           protocol,
@@ -773,9 +1045,9 @@ export function createRuntimeModelSettings(options: {
           'invalid_request',
           'This Harness does not support the model protocol',
         );
-      const model = await available(context, value, value.protocol);
-      if (model) value = { ...value, name: model.name };
       if (value.accountProviderId) {
+        accountModel ??= await available(context, value, value.protocol);
+        if (accountModel) value = { ...value, name: accountModel.name };
         const proxy = await routeBinding(
           context,
           routeId,
@@ -792,12 +1064,15 @@ export function createRuntimeModelSettings(options: {
             name: value.name,
             baseUrl: proxy.baseUrl,
             apiKey: proxy.apiKey,
+            ...(accountModel && accountMetadata(accountModel)),
           },
           ...(proxy.release ? { release: proxy.release } : {}),
           beginRun: proxy.beginRun,
         };
       }
-      if (value.maxOutputTokens !== undefined && value.protocol === 'responses') {
+      const responsesRequestMaxOutputTokens = value.maxOutputTokens;
+      const { sources: _sources, ...metadata } = legacyMetadata(value);
+      if (responsesRequestMaxOutputTokens !== undefined && value.protocol === 'responses') {
         const proxy = await routeBinding(
           context,
           routeId,
@@ -814,7 +1089,8 @@ export function createRuntimeModelSettings(options: {
             name: value.name,
             baseUrl: proxy.baseUrl,
             apiKey: proxy.apiKey,
-            maxOutputTokens: value.maxOutputTokens,
+            ...metadata,
+            maxOutputTokens: responsesRequestMaxOutputTokens,
           },
           ...(proxy.release ? { release: proxy.release } : {}),
           beginRun: proxy.beginRun,
@@ -830,14 +1106,81 @@ export function createRuntimeModelSettings(options: {
           protocol: value.protocol,
           name: value.name,
           baseUrl: value.baseUrl!,
+          ...metadata,
           ...(key ? { apiKey: key } : {}),
         },
+        ...(lifetime === 'one-shot' ? { release: retain(context, routeId) } : {}),
       };
-    },
+    }),
   };
-  async function inferenceTarget(context: RequestContext, input: InferenceReference) {
+  function reserveOneShot(
+    resolve: RuntimeModelRegistry['resolve'],
+  ): RuntimeModelRegistry['resolve'] {
+    return async (context, target, selection, conversationId, lifetime) => {
+      // Reserve before the first asynchronous lookup. The returned binding then owns its lease.
+      const release =
+        lifetime === 'one-shot' && selection.configurationId
+          ? retain(context, selection.configurationId)
+          : undefined;
+      try {
+        return await resolve(context, target, selection, conversationId, lifetime);
+      } finally {
+        release?.();
+      }
+    };
+  }
+  function publicMetadata({ sources, ...metadata }: ResolvedModelMetadata) {
+    return Object.keys(metadata).length ? { ...metadata, metadataSources: sources } : {};
+  }
+  async function authorizeOrigin(context: RequestContext, input: InferenceReference) {
+    if (input.originProfileId)
+      await options.authorizeOrigin?.(context, input.originProfileId, {
+        id: input.model,
+        ...(input.configurationId ? { configurationId: input.configurationId } : {}),
+        ...(input.accountProviderId ? { accountProviderId: input.accountProviderId } : {}),
+      });
+  }
+  async function resolveMetadata(context: RequestContext, input: InferenceReference) {
+    await authorizeOrigin(context, input);
     if (Boolean(input.configurationId) === Boolean(input.accountProviderId))
       throw new ApplicationError('invalid_request', 'model_reference_required');
+    if (input.configurationId) {
+      const match = await configured.find(context, input.configurationId);
+      if (match) {
+        if (match.driver.id !== input.model)
+          throw new ApplicationError('conflict', 'model_configuration_changed');
+        return match.metadata;
+      }
+      const { value } = await get(context, input.configurationId);
+      if (value.model !== input.model)
+        throw new ApplicationError('conflict', 'model_configuration_changed');
+      return legacyMetadata(value);
+    }
+    const source = providers.get(input.accountProviderId!);
+    const protocol = source?.inferenceProtocol;
+    return resolveModelMetadata({
+      liveCatalog:
+        source && protocol
+          ? cachedAccounts.get(accountCatalogKey(context, source.id, protocol))?.get(input.model)
+          : undefined,
+    });
+  }
+  async function inferenceTarget(context: RequestContext, input: InferenceReference) {
+    await authorizeOrigin(context, input);
+    if (Boolean(input.configurationId) === Boolean(input.accountProviderId))
+      throw new ApplicationError('invalid_request', 'model_reference_required');
+    if (input.configurationId) {
+      const match = await configured.find(context, input.configurationId);
+      if (match) {
+        if (match.driver.id !== input.model)
+          throw new ApplicationError('conflict', 'model_configuration_changed');
+        return {
+          row: { ...match.driver, model: match.driver.id, accountProviderId: undefined },
+          key: await configured.credential(context, match.secretRef),
+          metadata: match.metadata,
+        };
+      }
+    }
     let row: Saved;
     if (input.configurationId) {
       row = (await get(context, input.configurationId)).value;
@@ -855,16 +1198,22 @@ export function createRuntimeModelSettings(options: {
         protocol,
       };
     }
-    if (row.accountProviderId) await available(context, row);
+    if (row.accountProviderId) await available(context, row, row.protocol);
     const key = row.secretRef ? await secretStore(context).read(row.secretRef) : null;
     if (row.secretRef && !key)
       throw new ApplicationError('unavailable', 'model_credential_missing');
-    return { row, key };
+    return {
+      row,
+      key,
+      metadata: row.accountProviderId ? await resolveMetadata(context, input) : legacyMetadata(row),
+    };
   }
 
   return {
     api,
     registry,
+    resolveMetadata,
+    assertModelsUnused,
     // Keep catalogs independent: a signed-out provider must not hide local configurations.
     inferenceModelCatalogs(context: RequestContext): Promise<RuntimeModel[]>[] {
       const saved = api.list(context).then((rows) =>
@@ -877,10 +1226,11 @@ export function createRuntimeModelSettings(options: {
       );
       return [
         saved,
+        configured.list(context),
         ...options.providers
           .filter((source) => source.inferenceProtocol)
           .map(async (source) =>
-            (await source.models(context, source.inferenceProtocol))
+            (await accountModels(context, source, source.inferenceProtocol))
               .filter((m) => m.available !== false)
               .map((m) => ({
                 ...m,
@@ -903,22 +1253,19 @@ export function createRuntimeModelSettings(options: {
         signal: AbortSignal;
       },
     ): Promise<string> {
-      const { row, key } = await inferenceTarget(context, input);
-      const body =
-        row.protocol === 'responses'
-          ? {
-              model: row.model,
-              stream: false,
-              store: false,
-              input: [{ role: 'user', content: input.prompt }],
-              max_output_tokens: input.maxOutputTokens,
-            }
-          : {
-              model: row.model,
-              stream: false,
-              messages: [{ role: 'user', content: input.prompt }],
-              max_tokens: input.maxOutputTokens,
-            };
+      const { row, key, metadata } = await inferenceTarget(context, input);
+      const endpoint = {
+        protocol: row.protocol,
+        baseUrl: row.baseUrl ?? openAiUrl,
+        ...('authHeader' in row && row.authHeader ? { authHeader: row.authHeader } : {}),
+      };
+      const limit = Math.min(
+        input.maxOutputTokens,
+        metadata.maxOutputTokens ?? Infinity,
+        row.accountProviderId ? Infinity : (row.maxOutputTokens ?? Infinity),
+      );
+      const { url, body } = completionRequest(endpoint, row.model, input.prompt, limit);
+      await authorizeOrigin(context, input);
       let response: Response;
       if (row.accountProviderId) {
         const requestId = randomUUID();
@@ -933,21 +1280,18 @@ export function createRuntimeModelSettings(options: {
           signal: input.signal,
         });
       } else {
-        const endpoint =
-          row.baseUrl!.replace(/\/$/, '') +
-          (row.protocol === 'responses' ? '/responses' : '/chat/completions');
         input.signal.throwIfAborted();
         captureModelPrompt(body);
-        response = await fetch(endpoint, {
-          method: 'POST',
-          redirect: 'error',
-          signal: input.signal,
-          headers: {
-            'content-type': 'application/json',
-            ...(key ? { authorization: 'Bearer ' + key } : {}),
+        response = await modelFetch(
+          url,
+          {
+            method: 'POST',
+            signal: input.signal,
+            headers: modelHeaders(endpoint, key),
+            body: JSON.stringify(body),
           },
-          body: JSON.stringify(body),
-        });
+          shared,
+        );
       }
       if (!response.ok) {
         await response.body?.cancel();
@@ -955,65 +1299,37 @@ export function createRuntimeModelSettings(options: {
       }
       const value: unknown = await response.json();
       captureModelResponse(
-        row.protocol === 'responses' ? 'responses' : 'openai',
+        row.protocol === 'responses'
+          ? 'responses'
+          : row.protocol === 'gemini'
+            ? 'google'
+            : row.protocol === 'anthropic-messages'
+              ? 'anthropic'
+              : 'openai',
         row.model,
         value,
         row.accountProviderId,
       );
-      if (row.protocol === 'responses') {
-        const parsed = z
-          .object({
-            status: z.literal('completed'),
-            output: z.array(
-              z.object({
-                type: z.string(),
-                content: z
-                  .array(z.object({ type: z.string(), text: z.string().optional() }))
-                  .optional(),
-              }),
-            ),
-          })
-          .safeParse(value);
-        if (
-          !parsed.success ||
-          parsed.data.output.some((item) => !['message', 'reasoning'].includes(item.type))
-        )
-          throw new ApplicationError('unavailable', 'model_invalid_response');
-        const parts = parsed.data.output
-          .filter((item) => item.type === 'message')
-          .flatMap((item) => item.content ?? []);
-        if (parts.some((item) => item.type !== 'output_text'))
-          throw new ApplicationError('unavailable', 'model_invalid_response');
-        const text = parts.map((item) => item.text ?? '').join('');
-        if (!text) throw new ApplicationError('unavailable', 'model_invalid_response');
-        return text;
-      }
-      // Reasoning models can spend the whole output budget before answering; name that case.
-      if (
-        z
-          .object({ choices: z.array(z.object({ finish_reason: z.literal('length') })).min(1) })
-          .safeParse(value).success
-      )
-        throw new ApplicationError('unavailable', 'model_output_truncated');
-      const parsed = z
-        .object({
-          choices: z
-            .array(
-              z.object({
-                finish_reason: z.literal('stop'),
-                message: z.object({ content: z.string().min(1), tool_calls: z.never().optional() }),
-              }),
-            )
-            .length(1),
-        })
-        .safeParse(value);
-      if (!parsed.success) throw new ApplicationError('unavailable', 'model_invalid_response');
-      return parsed.data.choices[0]!.message.content;
+      return completionText(row.protocol, value);
     },
     async selection(context: RequestContext, model: RuntimeModelSelection) {
-      return model.configurationId
-        ? reference(context, await get(context, model.configurationId))
-        : model;
+      if (model.configurationId && model.accountProviderId)
+        throw new ApplicationError('invalid_request', 'model_reference_required');
+      if (!model.configurationId) return model;
+      const match = await configured.find(context, model.configurationId);
+      const ref = match
+        ? {
+            id: match.driver.id,
+            provider: match.driver.provider,
+            configurationId: model.configurationId,
+          }
+        : reference(context, await get(context, model.configurationId));
+      if (model.id !== ref.id)
+        throw new ApplicationError('conflict', 'model_configuration_changed');
+      return {
+        ...ref,
+        ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}),
+      };
     },
     async close() {
       if (address) {
@@ -1024,6 +1340,9 @@ export function createRuntimeModelSettings(options: {
       }
       await Promise.allSettled(activeRequests);
       routes.clear();
+      listeners.clear();
+      cachedAccounts.clear();
+      configured.close();
     },
   };
 }

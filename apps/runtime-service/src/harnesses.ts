@@ -1,7 +1,7 @@
 import { managedCodexArgs } from './install/codex-entry.js';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { ApplicationError, isHhHistory, isRuntimeKind, dataScopeKey } from '@hi-harness/contracts';
 import {
   createHarness,
@@ -34,6 +34,7 @@ const startupLog = createLogger('runtime-native');
 
 function nativeCodexOptions(
   driver: Extract<RuntimeProfileConfiguration['driver'], { kind: 'codex' }>,
+  custom = false,
 ) {
   const args = driver.options.commandArgs ?? [];
   const home = driver.historyHome ?? process.env['CODEX_HOME'] ?? join(homedir(), '.codex');
@@ -45,7 +46,7 @@ function nativeCodexOptions(
       ...(driver.options.env ?? process.env),
       CODEX_HOME: home,
     },
-    ...(sameHome && driver.options.readChatgptLogin
+    ...(!custom && sameHome && driver.options.readChatgptLogin
       ? { readChatgptLogin: driver.options.readChatgptLogin }
       : {}),
     ...(sameHome && driver.options.model ? { model: driver.options.model } : {}),
@@ -110,6 +111,7 @@ function configureRuntimeProfile(
       | 'kimi',
     native: { command?: string; commandArgs?: readonly string[]; env?: NodeJS.ProcessEnv },
     missingCliError = (): Error => new Error('harness_cli_missing'),
+    custom = false,
   ): Promise<{
     env: NodeJS.ProcessEnv;
     command?: string;
@@ -133,7 +135,7 @@ function configureRuntimeProfile(
       native.command && native.command !== kind && native.command !== commandAlias
         ? undefined
         : options.harnessInstallations;
-    const googleCli = kind === 'gemini' || kind === 'antigravity';
+    const googleCli = !custom && (kind === 'gemini' || kind === 'antigravity');
     const [baseEnv, selected, savedGeminiKey] = await Promise.all([
       localHarnessEnvironment(kind === 'workbuddy' ? workBuddyEnvironment(native.env) : native.env),
       kind === 'opencode'
@@ -180,7 +182,18 @@ function configureRuntimeProfile(
       entry,
       installations: options.harnessInstallations,
     });
-  const protocols = configured.kind === 'registered' ? [] : harnessModelProtocols(configured.kind);
+  // External servers must never be modified to register a provider.
+  const protocols =
+    configured.kind === 'registered' ||
+    (configured.kind === 'openclaw' && !configured.options.managedGateway) ||
+    (configured.kind === 'opencode' &&
+      configured.options.transport !== 'acp' &&
+      !configured.options.writeProviders)
+      ? []
+      : harnessModelProtocols(
+          configured.kind,
+          configured.kind === 'opencode' ? (openCodeAcp ? 'acp' : 'http') : undefined,
+        );
   const sidechatForks =
     configured.kind === 'registered' ? registeredForks : harnessSidechatForks(configured.kind);
   return {
@@ -240,7 +253,7 @@ function configureRuntimeProfile(
       (configured.kind === 'opencode' && configured.options.transport === 'acp'),
     ...(configured.kind === 'codex' || configured.kind === 'workbuddy' || openCodeAcp
       ? { nativeSessionScope: 'thread' as const }
-      : configured.kind === 'pi'
+      : configured.kind === 'pi' || configured.kind === 'claude-code'
         ? { nativeSessionScope: 'conversation-model' as const }
         : {}),
     ...(source && { referenceSource: source }),
@@ -277,7 +290,7 @@ function configureRuntimeProfile(
         withPrivateTempDirectory(async (cwd) => {
           let harness: Harness;
           if (configured.kind === 'codex') {
-            const native = nativeCodexOptions(configured);
+            const native = nativeCodexOptions(configured, Boolean(customModel));
             const resolved = await entry('codex', native);
             input.signal.throwIfAborted();
             harness = createCodexInferenceConnection({
@@ -372,34 +385,45 @@ function configureRuntimeProfile(
       const trusted = structuredClone(context);
       let connectionProfile = profile;
       if (model) {
-        if (
-          configured.kind === 'registered' ||
-          configured.kind === 'antigravity' ||
-          configured.kind === 'gemini' ||
-          configured.kind === 'workbuddy' ||
-          configured.kind === 'qwen-code' ||
-          configured.kind === 'trae' ||
-          configured.kind === 'claude-code' ||
-          configured.kind === 'dsh' ||
-          configured.kind === 'kimi'
-        )
+        if (configured.kind === 'registered' || !protocols.includes(model.protocol))
           throw new Error('runtime_custom_model_unsupported');
-        connectionProfile = {
-          ...profile,
-          driver: {
-            ...configured,
-            options: {
-              ...configured.options,
-              customModels: [
-                ...(configured.options.customModels ?? []).filter(
-                  (item) => item.provider !== model.provider,
-                ),
-                model,
-              ],
-              ...(configured.kind === 'codex' ? { modelProvider: model.provider } : {}),
+        const customOptions = { ...configured.options, customModels: [model] };
+        if (configured.kind === 'codex') {
+          const { readChatgptLogin: _login, ...native } = configured.options;
+          connectionProfile = {
+            ...profile,
+            driver: {
+              ...configured,
+              options: { ...native, customModels: [model], modelProvider: model.provider },
             },
-          },
-        } as RuntimeProfileConfiguration;
+          };
+        } else if (configured.kind === 'claude-code') {
+          if (!options.dataRoot) throw new Error('claude_custom_data_root_required');
+          const key = JSON.stringify([
+            dataScopeKey(trusted.scope),
+            trusted.principalId,
+            profile.profileId,
+            model.provider,
+          ]);
+          const customConfigDir = resolve(
+            options.dataRoot,
+            'harnesses',
+            'claude-custom',
+            createHash('sha256').update(key).digest('hex'),
+          );
+          connectionProfile = {
+            ...profile,
+            driver: {
+              ...configured,
+              options: { ...configured.options, customModels: [model], customConfigDir },
+            },
+          };
+        } else {
+          connectionProfile = {
+            ...profile,
+            driver: { ...configured, options: customOptions },
+          } as RuntimeProfileConfiguration;
+        }
       }
       if (nativeSession && connectionProfile.driver.kind === 'pi') {
         const driver = connectionProfile.driver;
@@ -452,7 +476,9 @@ function configureRuntimeProfile(
             nativeSession,
           );
         else if (config.kind === 'codex') {
-          const native = nativeSession ? nativeCodexOptions(config) : config.options;
+          const native = nativeSession
+            ? nativeCodexOptions(config, Boolean(model))
+            : config.options;
           const resolved = await entry('codex', native);
           entryPath = resolved.command;
           recordStartup?.({ phase: 'spawn_requested' });
@@ -554,7 +580,11 @@ function configureRuntimeProfile(
           });
         } else if (config.kind === 'openclaw') {
           await profile.waitUntilReady?.();
-          harness = createHarness('openclaw', { ...config.options, bridge: await bridge() });
+          harness = createHarness('openclaw', {
+            ...config.options,
+            managedGateway: config.options.managedGateway === true,
+            bridge: await bridge(),
+          });
         } else if (config.kind === 'opencode') {
           await profile.waitUntilReady?.();
           if (config.options.transport === 'acp') {
@@ -584,7 +614,7 @@ function configureRuntimeProfile(
         else if (config.kind === 'gemini')
           harness = createHarness('gemini', {
             ...config.options,
-            ...(await entry('gemini', config.options)),
+            ...(await entry('gemini', config.options, undefined, Boolean(model))),
             ...(options.shellEnvironment
               ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
               : {}),

@@ -9,7 +9,8 @@ import type { MemoryModel, MemoryRequest } from './generation-api.js';
 import {
   estimateMemoryInputTokens,
   maxInputTokens,
-  memoryInputBudget,
+  checkMemoryBudget,
+  computeMemoryModelBudget,
   sessionContextGuidance,
 } from './generation-request.js';
 
@@ -50,13 +51,16 @@ export function createCodexMemoryModel(
   } = {},
 ): MemoryModel {
   const log = createLogger('memory-model');
-  const contextWindow = options.contextWindow ?? 128_000;
+  const { contextWindow } = options;
   const inputTokenReserve = 16_000;
+  const current = computeMemoryModelBudget({ contextWindow, inputTokenReserve });
   return {
     model: options.model ?? 'codex-default',
-    contextWindow,
+    ...(contextWindow === undefined ? {} : { contextWindow }),
     inputTokenReserve,
-    async generate(_context: unknown, request: MemoryRequest, { signal } = {}) {
+    budgetFor: async () => current,
+    async generate(_context: unknown, request: MemoryRequest, { signal, budget = current } = {}) {
+      checkMemoryBudget(budget, current);
       signal?.throwIfAborted();
       const requestBytes = Buffer.byteLength(JSON.stringify(request), 'utf8');
       const sourceIds = [
@@ -77,7 +81,7 @@ export function createCodexMemoryModel(
           ),
         ],
       });
-      if (estimateMemoryInputTokens(request) + inputTokenReserve > memoryInputBudget(contextWindow))
+      if (estimateMemoryInputTokens(request) > budget.inputBudget)
         throw new Error('memory_input_exceeds_budget');
       return withPrivateTempDirectory(async (directory) => {
         const instructions = path.join(directory, 'instructions.md');

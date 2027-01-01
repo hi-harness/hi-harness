@@ -107,6 +107,7 @@ import { MemorySettingsPage } from '../pages/memory/memory-settings.js';
 import { preserveNewerGoals, useGoalPages, useGoalVersions } from '../pages/goals/goal-pages.js';
 import { client, subscribeThemeChanges, runtimeConnection } from '../host/chat-client.js';
 import type {
+  RuntimeKind,
   Goal as FullGoal,
   GoalProgress,
   GoalSummary,
@@ -138,6 +139,7 @@ import {
   HarnessSettingsPanel,
   type CodexCliProgress,
 } from '../pages/harnesses/harness-settings.js';
+import { ModelSettingsPanel } from '../pages/models/model-settings.js';
 import { ModelUsagePanel } from '../pages/models/model-usage.js';
 import { SettingsFormGroup, SettingsFormLabel } from '../pages/settings/settings-form-row.js';
 import {
@@ -1435,6 +1437,7 @@ function PersonalAgentApp({
     installedWindows() || installedStatus?.storageSpaceAvailable === true;
   const showStorageSpace = settingsPage === 'storage-space' && storageSpaceAvailable;
   const storageSpace = useStorageSpace(showStorageSpace);
+  const [runtimeFocusKind, setRuntimeFocusKind] = useState<RuntimeKind>();
   const [openCodexRepair, setOpenCodexRepair] = useState(false);
   const [settingsDetailHost, setSettingsDetailHost] = useState<HTMLDivElement | null>(null);
   const settingsNavigationFrame = { host: settingsDetailHost, closeSettings };
@@ -1633,7 +1636,11 @@ function PersonalAgentApp({
   useEffect(() => {
     const refresh = () => setModelSettingsRevision((value) => value + 1);
     window.addEventListener('hh-codex-cli-applied', refresh);
-    return () => window.removeEventListener('hh-codex-cli-applied', refresh);
+    window.addEventListener('hh-model-settings-changed', refresh);
+    return () => {
+      window.removeEventListener('hh-codex-cli-applied', refresh);
+      window.removeEventListener('hh-model-settings-changed', refresh);
+    };
   }, []);
   const [runtimeSettingsContainer, setRuntimeSettingsContainer] = useState<HTMLDivElement | null>(
     null,
@@ -1747,10 +1754,7 @@ function PersonalAgentApp({
     }
   }
   const configuringGoalModel = page === 'goals' && Boolean(selectedId);
-  const mainChatRequired =
-    mainChatOpened ||
-    settingsPage === 'runtime' ||
-    (settingsPage === 'models' && !configuringGoalModel);
+  const mainChatRequired = mainChatOpened || settingsPage === 'runtime';
 
   const [itemsOpened, setItemsOpened] = useState(page === 'todo');
   useEffect(() => {
@@ -1879,6 +1883,7 @@ function PersonalAgentApp({
     if (!chatsPinned && sessionDrawerRef.current?.contains(document.activeElement)) {
       sessionToggleRef.current?.focus();
     }
+    setRuntimeFocusKind(undefined);
     setSettingsPage(null);
     setPage(next);
     if (next === 'todo') setItemsOpened(true);
@@ -1886,9 +1891,14 @@ function PersonalAgentApp({
     setDrawerOverride(undefined);
     selectGoal('');
   }
+  function openModelSettings(page: 'runtime' | 'models', kind?: RuntimeKind) {
+    navigate(page);
+    if (page === 'runtime') setRuntimeFocusKind(kind);
+  }
   function navigate(next: Page, message?: string, submit = true, contextText?: string) {
     if (!/^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)?$/.test(next)) return;
     next = normalizeAppPage(next);
+    setRuntimeFocusKind(undefined);
     setOpenCodexRepair(false);
     if (next === 'memory') {
       navigate('chat');
@@ -1899,8 +1909,7 @@ function PersonalAgentApp({
       setSearchPaletteOpen(false);
       finishNavigation('settings');
       setAttentionOpenError('');
-      if (next === 'runtime' || (next === 'models' && !configuringGoalModel))
-        setMainChatOpened(true);
+      if (next === 'runtime') setMainChatOpened(true);
       setAddGateway(false);
       setSettingsPage(next);
       setDrawerOverride(undefined);
@@ -1929,6 +1938,7 @@ function PersonalAgentApp({
   }
   function closeSettings() {
     setOpenCodexRepair(false);
+    setRuntimeFocusKind(undefined);
     setSettingsPage(null);
     history.replaceState(null, '', '#' + page);
   }
@@ -2296,7 +2306,6 @@ function PersonalAgentApp({
           initiallyManage={manage}
         />
       )}
-      modelSettingsContainer={configuringGoalModel ? null : modelSettingsContainer}
       runtimeSettingsContainer={runtimeSettingsContainer}
       renderRuntimeSettings={(selection) => (
         <SettingsDetailContext.Provider value={settingsNavigationFrame}>
@@ -2324,6 +2333,8 @@ function PersonalAgentApp({
             selection={selection}
             codexWarning={installedStatus?.codexWarning}
             initiallyExpandCodex={openCodexRepair}
+            targetKind={runtimeFocusKind}
+            onTargetApplied={() => setRuntimeFocusKind(undefined)}
             codexProgress={installedStatus?.codexCliProgress}
             onConfigureModel={() => navigate('models')}
             modelSettingsRevision={modelSettingsRevision}
@@ -2334,7 +2345,7 @@ function PersonalAgentApp({
           />
         </SettingsDetailContext.Provider>
       )}
-      onOpenSettings={navigate}
+      onOpenSettings={openModelSettings}
       harnessRevision={harnessRevision}
       modelSettingsRevision={modelSettingsRevision}
       remoteModel={remoteModel?.scope === connectionScope ? remoteModel : undefined}
@@ -2516,7 +2527,7 @@ function PersonalAgentApp({
                     {...attentionProps}
                     agentName={agentName}
                     modelSettingsContainer={modelSettingsContainer}
-                    onOpenSettings={navigate}
+                    onOpenSettings={openModelSettings}
                     harnessRevision={harnessRevision}
                     modelSettingsRevision={modelSettingsRevision}
                     goal={{ goalId: selectedGoal.goalId, title: selectedGoal.title }}
@@ -2585,7 +2596,7 @@ function PersonalAgentApp({
           key={chatTarget.snapshot.conversationId}
           {...attentionProps}
           agentName={agentName}
-          onOpenSettings={navigate}
+          onOpenSettings={openModelSettings}
           harnessRevision={harnessRevision}
           modelSettingsRevision={modelSettingsRevision}
           initialChat={chatTarget.snapshot}
@@ -2639,7 +2650,7 @@ function PersonalAgentApp({
                 : current,
             )
           }
-          onOpenSettings={(settings) => navigate(settings)}
+          onOpenSettings={openModelSettings}
         />
       )}
       {page === 'updates' && (
@@ -2817,6 +2828,7 @@ function PersonalAgentApp({
             setOpenCodexRepair(true);
           }}
           onModelsChanged={() => setModelSettingsRevision((v) => v + 1)}
+          onOpenModels={() => navigate('models')}
           onRemoteModelSaved={(id) => setRemoteModel({ scope: connectionScope, id })}
         />
       )}
@@ -2847,7 +2859,11 @@ function PersonalAgentApp({
       )}
       {settingsPage === 'models' && (
         <section className="page unified-model-settings grouped-settings">
-          <div ref={setModelSettingsContainer} />
+          {configuringGoalModel && <div ref={setModelSettingsContainer} />}
+          <ModelSettingsPanel
+            onOpenRuntime={(kind) => openModelSettings('runtime', kind)}
+            onChanged={() => window.dispatchEvent(new Event('hh-model-settings-changed'))}
+          />
           <DecisionSettingsPanel />
           {featureOptions('settings.models')}
         </section>

@@ -3,9 +3,10 @@ import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { createServer as socketServer } from 'node:net';
 import { spawn } from 'node:child_process';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { generateKeyPairSync, createHash } from 'node:crypto';
+import { managedProviderOverlay } from '../../apps/runtime-service/dist/launch/managed-harnesses.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createFileSecretStore } from '../../packages/credentials/dist/index.js';
 import { createRuntimeModelSettings } from '../../packages/runtime/dist/index.js';
@@ -33,22 +34,25 @@ for (const kind of ['codex', 'opencode', 'openclaw'])
       const storage = await openSqliteStorage({ dataRoot: root });
       let child, h, settings;
       t.after(async () => {
-        await h?.dispose();
-        if (child) {
-          for (const signal of ['SIGTERM', 'SIGKILL']) {
-            try {
-              process.kill(-child.pid, signal);
-            } catch (error) {
-              if (error.code !== 'ESRCH') throw error;
+        try {
+          await h?.dispose();
+        } finally {
+          if (child) {
+            for (const signal of ['SIGTERM', 'SIGKILL']) {
+              try {
+                process.kill(-child.pid, signal);
+              } catch (error) {
+                if (error.code !== 'ESRCH') throw error;
+              }
+              if (signal === 'SIGTERM') await new Promise((r) => setTimeout(r, 500));
             }
-            if (signal === 'SIGTERM') await new Promise((r) => setTimeout(r, 500));
+            child.stdout.destroy();
+            child.stderr.destroy();
           }
-          child.stdout.destroy();
-          child.stderr.destroy();
+          await settings?.close();
+          await storage.close();
+          await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         }
-        await settings?.close();
-        await storage.close();
-        await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       });
       const requests = [];
       let count = 0;
@@ -144,7 +148,9 @@ for (const kind of ['codex', 'opencode', 'openclaw'])
           }),
         );
       else if (kind === 'opencode') {
-        child = spawn('opencode', ['serve', '--pure', '--hostname', '127.0.0.1', '--port', '0'], {
+        const overlay = root + '/opencode.json';
+        await writeFile(overlay, '{}', { mode: 0o600 });
+        child = spawn('opencode', ['serve', '--hostname', '127.0.0.1', '--port', '0'], {
           cwd: root,
           detached: true,
           env: {
@@ -154,7 +160,8 @@ for (const kind of ['codex', 'opencode', 'openclaw'])
             XDG_CACHE_HOME: root + '/cache',
             XDG_STATE_HOME: root + '/state',
             OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
-            OPENCODE_CONFIG_CONTENT: '{}',
+            OPENCODE_CONFIG: overlay,
+            HOME: root,
             OPENCODE_SERVER_PASSWORD: 'synthetic-native',
           },
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -178,6 +185,7 @@ for (const kind of ['codex', 'opencode', 'openclaw'])
           new OpenCodeDriver({
             baseUrl,
             directory: root,
+            writeProviders: managedProviderOverlay(overlay, {}),
             headers: {
               authorization: 'Basic ' + Buffer.from('opencode:synthetic-native').toString('base64'),
             },
@@ -276,6 +284,7 @@ for (const kind of ['codex', 'opencode', 'openclaw'])
             token: 'synthetic-native-claw',
             agentId: 'main',
             deviceIdentity,
+            managedGateway: true,
             customModels,
           }),
         );
@@ -301,5 +310,10 @@ for (const kind of ['codex', 'opencode', 'openclaw'])
         401,
       );
       assert.deepEqual(await settings.api.list(context), []);
+      if (kind === 'opencode') {
+        await h.dispose();
+        h = undefined;
+        assert.deepEqual(JSON.parse(await readFile(root + '/opencode.json', 'utf8')).provider, {});
+      }
     },
   );

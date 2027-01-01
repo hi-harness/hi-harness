@@ -1,60 +1,10 @@
-import { parseHTML } from 'linkedom';
+import { createRoot, window, document, stub } from './model-test-dom.js';
 import { act, useState } from 'react';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ExecutionSelectionPatch } from './model-picker.js';
 import type { ChatProfile, RuntimeModel } from '@hi-harness/contracts';
 
-// Radix and React Aria need browser globals before import. Linkedom handles real DOM events,
-// while layout and media queries are outside the scope of these interaction tests.
-const { window, document } = parseHTML('<html><body><div id="app"></div></body></html>');
-const stub = () => {};
-class Observer {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-const globals: Record<string, unknown> = {
-  screen: {},
-  window,
-  document,
-  IS_REACT_ACT_ENVIRONMENT: true,
-  getComputedStyle: (node: HTMLElement) =>
-    new Proxy(node.style, { get: (style, key) => Reflect.get(style, key) ?? '' }),
-  ResizeObserver: Observer,
-  requestAnimationFrame: (cb: () => void) => setTimeout(cb, 1),
-  cancelAnimationFrame: clearTimeout,
-  matchMedia: () => ({
-    matches: false,
-    addListener: stub,
-    removeListener: stub,
-    addEventListener: stub,
-    removeEventListener: stub,
-  }),
-  NodeFilter: { SHOW_ELEMENT: 1, FILTER_ACCEPT: 1, FILTER_SKIP: 3 },
-  navigator: { platform: 'MacIntel', userAgent: 'node' },
-  CSS: { escape: String, supports: () => false },
-  localStorage: { getItem: () => 'en' },
-};
-for (const key of [
-  'Window',
-  'Document',
-  'Node',
-  'Element',
-  'HTMLElement',
-  'HTMLInputElement',
-  'HTMLButtonElement',
-  'SVGElement',
-  'MutationObserver',
-  'CustomEvent',
-  'Event',
-  'DocumentFragment',
-])
-  globals[key] = Reflect.get(window, key);
-for (const [key, value] of Object.entries(globals))
-  Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-document.oninput = null;
-const { createRoot } = await import('react-dom/client');
 const { ModelPicker } = await import('./model-picker.js');
 const { PermissionMenu } = await import('../chat/permission-menu.js');
 const profiles: ChatProfile[] = ['codex', 'pi'].map((kind) => ({
@@ -370,4 +320,152 @@ test('a diagonal path across other rows preserves the intended preview until the
   assert.equal(rows[4]!.parentElement!.getAttribute('data-preview'), 'true');
   await point(2, 100, 162);
   assert.equal(rows[2]!.parentElement!.getAttribute('data-preview'), 'true');
+});
+
+test('native-only policy hides stale provider favorites and retains the saved selection', async (t) => {
+  const root = createRoot(find('#app'));
+  t.after(async () => {
+    await act(async () => root.unmount());
+  });
+  const selected = { id: 'outside', configurationId: 'saved' };
+  const calls: ExecutionSelectionPatch[] = [];
+  const render = async (native: boolean) =>
+    act(async () =>
+      root.render(
+        <ModelPicker
+          profileId="codex"
+          kind="codex"
+          scope="main"
+          profiles={[{ ...profiles[0]!, externalProviderMode: native ? 'native-only' : 'coexist' }]}
+          catalogs={
+            new Map([
+              [
+                'codex',
+                {
+                  profileId: 'codex',
+                  loading: false,
+                  items: [{ ...selected, name: 'External', source: 'custom' }],
+                },
+              ],
+            ])
+          }
+          selected={selected}
+          disabled={false}
+          busy={false}
+          label="pick"
+          placeholder="choose"
+          favorites={{
+            entries: [
+              {
+                profileId: 'codex',
+                modelKey: 'saved',
+                name: 'External',
+                kind: 'codex',
+                addedAt: 1,
+              },
+            ],
+            toggle: stub,
+          }}
+          loadProfiles={stub}
+          loadCatalog={stub}
+          onSelectExecution={(patch) => calls.push(patch)}
+          onSettings={stub}
+        />,
+      ),
+    );
+  await render(false);
+  await click('.model-picker-trigger');
+  assert.match(find('.model-picker-choice').textContent!, /External/);
+  await render(true);
+  assert.equal(document.querySelector('.model-picker-choice'), null);
+  assert.match(find('.model-picker-list').textContent!, /native models only/);
+  assert.equal(document.querySelectorAll('.model-picker-policy-link').length, 1);
+  assert.doesNotMatch(find('.model-picker-list').textContent!, /External models are hidden/);
+  assert.match(find('.model-picker-trigger').textContent!, /outside/);
+  assert.deepEqual(calls, []);
+});
+
+test('native-only guidance follows browsing without loading extra catalogs or taking model shortcuts', async (context) => {
+  const root = createRoot(find('#app'));
+  context.after(async () => {
+    await act(async () => root.unmount());
+  });
+  const navigate = context.mock.fn();
+  const select = context.mock.fn();
+  const { createRuntimeCatalogs } = await import('./use-runtime-catalogs.js');
+  const load = context.mock.fn(async (id: string) => catalogs.get(id)!.items);
+  const directory = context.mock.fn(async () => profiles);
+  const store = createRuntimeCatalogs({ models: load, profiles: directory });
+  const render = async (selected: boolean, pi: Partial<ChatProfile> = {}, error = false) =>
+    act(async () =>
+      root.render(
+        <ModelPicker
+          profileId="codex"
+          kind="codex"
+          scope="main"
+          profiles={[
+            { ...profiles[0]!, externalProviderMode: 'native-only', modelProtocols: ['responses'] },
+            { ...profiles[1]!, ...pi },
+          ]}
+          catalogs={catalogs}
+          selected={selected ? { id: 'm0' } : undefined}
+          disabled={false}
+          busy={false}
+          label="pick"
+          placeholder="choose"
+          directoryError={error}
+          favorites={{ entries: [], toggle: stub }}
+          loadProfiles={store.loadSelectableProfiles}
+          loadCatalog={store.ensureCatalog}
+          onSettings={navigate}
+          onSelectExecution={select}
+        />,
+      ),
+    );
+  await render(false);
+  await click('.model-picker-trigger');
+  const banner = () => document.querySelector('.model-picker-policy');
+  assert.match(banner()!.textContent!, /Native models only. External models are hidden./);
+  await render(true);
+  assert.ok(banner());
+  assert.equal(document.querySelector('.model-picker-policy-link.model-picker-choice'), null);
+  let focused = false;
+  find('.model-picker-choice').addEventListener('focus', () => {
+    focused = true;
+  });
+  await key('ArrowDown');
+  assert.equal(focused, true);
+  await key('Enter');
+  await key('2', { metaKey: true });
+  assert.deepEqual(
+    select.mock.calls.map((c) => c.arguments[0].model.id),
+    ['m0', 'm1'],
+  );
+  await click('[aria-label="Pi"]');
+  assert.equal(banner(), null);
+  await render(true, { externalProviderMode: 'native-only', modelProtocols: [] });
+  assert.equal(banner(), null);
+  await render(true, { externalProviderMode: 'native-only' }, true);
+  assert.equal(banner(), null);
+  await render(true, { externalProviderMode: 'native-only', externalProviderModeLocked: true });
+  assert.match(
+    banner()!.textContent!,
+    /Your host administrator requires native models only for this runtime.*View settings ↗/,
+  );
+  await click('.model-picker-favorites button');
+  assert.equal(banner(), null);
+  await click('[aria-label="Pi"]');
+  assert.deepEqual(
+    load.mock.calls.map((c) => c.arguments[0]),
+    ['codex', 'pi'],
+  );
+  await click('.model-picker-policy-link');
+  assert.deepEqual(navigate.mock.calls[0]?.arguments, ['runtime', 'pi']);
+  assert.equal(directory.mock.callCount(), 1);
+  assert.equal(load.mock.callCount(), 2);
+  await click('.model-picker-trigger');
+  await click('.model-picker-policy-link');
+  assert.deepEqual(navigate.mock.calls[1]?.arguments, ['runtime', 'codex']);
+  assert.equal(load.mock.callCount(), 2);
+  assert.equal(directory.mock.callCount(), 1);
 });

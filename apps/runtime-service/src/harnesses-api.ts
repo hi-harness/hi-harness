@@ -59,6 +59,7 @@ export interface RuntimeProfileConfiguration
 }
 export interface RuntimeHarnessOptions extends RuntimeHostOptions {
   harnessInstallations?: import('./api.js').RuntimeServiceDependencies['harnessInstallations'];
+  dataRoot?: string;
   geminiDataRoot?: string;
   useHostCredentials?: (scope: RequestContext['scope']) => Promise<boolean>;
   profiles: readonly RuntimeProfileConfiguration[];

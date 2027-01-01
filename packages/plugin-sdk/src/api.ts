@@ -431,25 +431,25 @@ export interface PluginHost {
 /** Account-authenticated model access. Distribution supplies trusted providers; no client credentials. */
 export interface AccountModelProvider {
   /** Optional protocol for tool-free host inference, independent of native Harness support. */
-  inferenceProtocol?: import('@hi-harness/contracts').RuntimeModelProtocol;
+  inferenceProtocol?: import('@hi-harness/contracts').AccountModelProtocol;
   /** Explicitly integrated Harness/protocol pairs, supplied by the distribution plugin. */
   runtimes: Partial<
     Record<
       import('@hi-harness/contracts').RuntimeKind,
-      readonly import('@hi-harness/contracts').RuntimeModelProtocol[]
+      readonly import('@hi-harness/contracts').AccountModelProtocol[]
     >
   >;
   id: string;
   name: string;
   models(
     context: RequestContext,
-    protocol?: import('@hi-harness/contracts').RuntimeModelProtocol,
+    protocol?: import('@hi-harness/contracts').AccountModelProtocol,
   ): Promise<readonly import('@hi-harness/contracts').RuntimeModel[]>;
   forward(
     context: RequestContext,
     input: {
       model: string;
-      protocol: import('@hi-harness/contracts').RuntimeModelProtocol;
+      protocol: import('@hi-harness/contracts').AccountModelProtocol;
       conversationId: string;
       runId: string;
       /** Trusted host purpose for upstream observation; never used to grant access. */
@@ -462,4 +462,9 @@ export interface AccountModelProvider {
       signal: AbortSignal;
     },
   ): Promise<Response>;
+}
+
+export interface InstalledModelCatalog {
+  pluginId: string;
+  catalog: import('@hi-harness/contracts').ModelCatalogContribution;
 }

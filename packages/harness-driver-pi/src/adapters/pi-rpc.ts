@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import type { AgentSessionEvent, RpcCommand, RpcResponse } from '@earendil-works/pi-coding-agent';
+import { piModelBudget } from '../model-budget.js';
 import type { PiOptions } from '../contract.js';
 
 type Reply<T extends RpcCommand['type']> = Extract<RpcResponse, { command: T; success: true }>;
@@ -189,9 +190,25 @@ export class PiRpc {
     try {
       // The native HTTP client has a separate retry budget from Pi's agent-turn retry.
       // Disable Pi's Photon-based auto-resize so validated inline images are not dropped when Photon WASM is absent.
+      // Pi's default 16k reserve and 20k recent history can exceed the entire window.
+      const modelOverrides: Record<string, { reserveTokens: number; keepRecentTokens: number }> =
+        {};
+      for (const model of options.customModels ?? []) {
+        const { contextWindow: window } = piModelBudget(model);
+        if (window <= 32768) {
+          modelOverrides[model.provider + '/' + model.id] = {
+            reserveTokens: Math.floor(window / 4),
+            keepRecentTokens: Math.floor(window / 4),
+          };
+        }
+      }
       await writeFile(
         join(directory, 'settings.json'),
-        JSON.stringify({ retry: { provider: { maxRetries: 0 } }, images: { autoResize: false } }),
+        JSON.stringify({
+          compaction: { modelOverrides },
+          retry: { provider: { maxRetries: 0 } },
+          images: { autoResize: false },
+        }),
         { mode: 0o600 },
       );
       server.listen(0, '127.0.0.1');

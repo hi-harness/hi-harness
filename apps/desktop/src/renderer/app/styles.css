@@ -6146,14 +6146,6 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   color: var(--muted);
   font-size: 12px;
 }
-.model-settings.embedded .model-settings-header button {
-  padding: 4px 0;
-  background: transparent;
-  color: var(--blue);
-  border: 0;
-  white-space: nowrap;
-  font-size: 14px;
-}
 .runtime-settings .conversation-settings {
   padding: 0;
   border-radius: 0;
@@ -6231,17 +6223,6 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
 }
 .runtime-settings .codex-isolation-heading {
   align-items: center;
-}
-.model-settings.embedded .model-settings-header {
-  flex-wrap: wrap;
-  align-items: center;
-  margin: 24px 0 12px;
-}
-.model-settings.embedded .model-settings-header h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
 }
 .gpt-import-endpoint {
   display: flex;
@@ -7030,6 +7011,12 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   color: var(--muted);
   font-size: 13px;
   line-height: 1.6;
+}
+.memory-advanced > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  padding-block: 6px;
 }
 .memory-settings-direct {
   display: flex;

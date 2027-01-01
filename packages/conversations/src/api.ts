@@ -113,6 +113,14 @@ export type ConversationSnapshotView = Omit<ConversationSnapshot, 'turns'> & {
 };
 
 export interface ConversationService {
+  detachConversationModels: import('@hi-harness/runtime').DetachConversationModels;
+  subscribeChanges?(context: RequestContext, notify: () => void): () => void;
+  fillMissingModel(
+    context: RequestContext,
+    conversationId: string,
+    profileId: string,
+    resolve: (view: ConversationView) => Promise<RuntimeModelSelection | undefined>,
+  ): Promise<void>;
   sidechatConversations(
     context: RequestContext,
     page?: { limit: number; before?: string; onlyId?: string; archived?: boolean },

@@ -96,6 +96,34 @@ test('desktopAccounts forwards direct-access and device routes with X-HH-Host-Cr
     assert.equal(seen.at(-1).hostCred, undefined);
   }
 
+  // Provider access never grants the host device management credential.
+  const id = '170f35ac-c669-4ad6-81d5-6ba4bb66f87a';
+  for (const [method, path, expected] of [
+    ['GET', 'status', 200],
+    ['POST', 'status', 403],
+    ['GET', 'model-provider-presets', 200],
+    ['POST', 'model-provider-presets', 403],
+    ['GET', 'configured-model-providers', 200],
+    ['POST', 'configured-model-providers', 200],
+    ['POST', 'configured-model-providers/discover', 200],
+    ['POST', 'configured-model-providers/test', 200],
+    ['POST', 'configured-model-providers/' + id + '/delete', 200],
+    ['POST', 'configured-model-providers/bad/delete', 403],
+    ['GET', 'configured-model-providers/' + id + '/delete', 403],
+    ['GET', 'configured-model-providers/test', 403],
+    ['GET', 'runtime-model-policies', 200],
+    ['POST', 'runtime-model-policies', 200],
+    ['POST', 'runtime-model-policies/extra', 403],
+  ]) {
+    const result = await fetch(owned.base + '/hh-api/v1/' + path, {
+      method,
+      headers: { 'content-type': 'application/json', 'x-hh-identity': owned.identity },
+      ...(method === 'POST' && { body: '{}' }),
+    });
+    assert.equal(result.status, expected, method + ' ' + path);
+    if (expected === 200) assert.equal(seen.at(-1).hostCred, undefined);
+  }
+
   // Disallowed device route must be blocked with 403.
   const badRes = await fetch(owned.base + '/hh-api/v1/devices/bad/extra/revoke', {
     method: 'POST',

@@ -151,6 +151,7 @@ export const statusCodes: Record<ErrorCode, number> = {
   harness_startup_failed: 503,
   unavailable: 503,
   unknown_outcome: 503,
+  provider_auth_failed: 502,
   too_large: 413,
   rate_limited: 429,
   not_implemented: 501,

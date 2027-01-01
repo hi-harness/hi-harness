@@ -67,7 +67,14 @@ import {
   listConversationArtifacts,
   readArtifactRecord,
 } from './artifacts.js';
+import { backfillModels } from './model-backfill.js';
 import {
+  sameModelSelection,
+  readAgentRuntimeSelection,
+  clearInvalidModels,
+  invalidModel,
+  missingModelTarget,
+  type MissingModelTarget,
   deleteGoalModelSelection,
   readRuntimeSelection,
   readGoalModelSelection,
@@ -425,7 +432,15 @@ export function createConversationService(deps: ConversationDependencies): Conve
 export function createManagedConversationService(
   deps: ConversationDependencies,
   runtime?: {
+    defaultModel?: import('./chat-api.js').RuntimeConversationOptions['defaultModel'];
+    authorizeModelSelection?: import('@hi-harness/runtime').RuntimeHost['authorizeModelSelection'];
+    boundSidechat(
+      tx: StorageTransaction,
+      context: RequestContext,
+      view: ConversationView,
+    ): Promise<boolean>;
     hasRunRecord(tx: StorageTransaction, work: Work): Promise<boolean>;
+    validateConfiguredModel?: import('./chat-api.js').RuntimeConversationOptions['validateConfiguredModel'];
     sidechatRuntimeIds(context: RequestContext, view: ConversationView): string[] | undefined;
     permissionModes(
       context: RequestContext,
@@ -2043,6 +2058,14 @@ export function createManagedConversationService(
               await update(state, current, { state: 'cancelled', reason: backgroundExpired });
               return false;
             }
+            const model = request!.context.runtime?.model;
+            if (model?.configurationId)
+              await runtime?.validateConfiguredModel?.(
+                state.tx,
+                current.origin,
+                model,
+                request!.runtimeProfileId,
+              );
             delete current.eventRetryRef;
             current.requestRef = await putWorkRequest(state.tx, current.view.turnId, request!);
             current.phase = 'dispatching';
@@ -2313,7 +2336,197 @@ export function createManagedConversationService(
     return reconcileDuplicate(context, receipt);
   }
 
+  const changeListeners = new Map<string, Set<() => void>>();
+  function notifyChanges(context: RequestContext) {
+    for (const listener of changeListeners.get(key(context)) ?? []) {
+      try {
+        listener();
+      } catch {
+        backgroundWorkLog.warn('conversation.change_listener_failed');
+      }
+    }
+  }
+
+  async function projectSelections(
+    state: ConversationRows,
+    views: ConversationView[],
+    main?: ConversationView,
+  ) {
+    const selected = new Map<string, ConversationView>();
+    for (const view of views)
+      selected.set(view.conversationId, await readSelectedRuntime(state.tx, view, main));
+    return selected;
+  }
+
+  async function publishSelections(
+    state: ConversationRows,
+    before: Map<string, ConversationView>,
+    views: ConversationView[],
+    main?: ConversationView,
+  ) {
+    const changed: ConversationView[] = [];
+    for (const view of views) {
+      const previous = before.get(view.conversationId)!;
+      const conversation = await readSelectedRuntime(state.tx, view, main);
+      if (
+        previous.runtimeProfileId === conversation.runtimeProfileId &&
+        previous.runtimePermission === conversation.runtimePermission &&
+        sameModelSelection(previous.runtimeModel, conversation.runtimeModel)
+      )
+        continue;
+      await change(state, { type: 'conversation.created', conversation });
+      changed.push(conversation);
+    }
+    return changed;
+  }
+
+  async function emptyTarget(
+    state: ConversationRows,
+    context: RequestContext,
+    view?: ConversationView,
+    main?: ConversationView,
+  ) {
+    const target = await missingModelTarget(state.tx, view, main);
+    if (
+      !target ||
+      (view?.purpose === 'history' &&
+        (await runtime?.boundSidechat(state.tx, context, {
+          ...view,
+          runtimeProfileId: target.profileId,
+        })))
+    )
+      return;
+    return target;
+  }
+
+  async function commitModel(
+    context: RequestContext,
+    target: MissingModelTarget,
+    model: RuntimeModelSelection,
+  ) {
+    const changed = await transaction(context, async (state) => {
+      const { profileId, conversationId } = target;
+      const view = conversationId
+        ? await state.get('conversation-views', conversationId)
+        : undefined;
+      if (conversationId && !view) return false;
+      const main = (await state.views({ main: true, limit: 1 }))[0];
+      const current = await emptyTarget(state, context, view, main);
+      if (
+        !current ||
+        current.source !== target.source ||
+        current.revision !== target.revision ||
+        current.independent !== target.independent ||
+        current.profileId !== profileId
+      )
+        return false;
+      await runtime?.authorizeModelSelection?.(context, profileId, model, state.tx);
+      if (model.configurationId)
+        await runtime?.validateConfiguredModel?.(state.tx, context, model, profileId);
+
+      const views = target.independent
+        ? [view!]
+        : (await state.views()).filter((item) => item.purpose !== 'history');
+      const before = await projectSelections(state, views, main);
+      const permission = view
+        ? before.get(view.conversationId)?.runtimePermission
+        : (await readAgentRuntimeSelection(state.tx, main))?.permission;
+      await writeRuntimeSelection(
+        state.tx,
+        {
+          profileId,
+          model,
+          ...(permission && { permission }),
+        },
+        target.independent ? conversationId : undefined,
+      );
+      return (await publishSelections(state, before, views, main)).length > 0;
+    });
+    if (changed) notifyChanges(context);
+  }
+
   const service: ConversationService = {
+    subscribeChanges(context, notify) {
+      const scope = key(context);
+      const listeners = changeListeners.get(scope) ?? new Set();
+      changeListeners.set(scope, listeners);
+      listeners.add(notify);
+      return () => {
+        listeners.delete(notify);
+        if (!listeners.size) changeListeners.delete(scope);
+      };
+    },
+    async fillMissingModel(context, id, profileId, resolve) {
+      const pending = await read(context, async (state) => {
+        const view = await requireConversation(state, id);
+        const main = (await state.views({ main: true, limit: 1 }))[0];
+        const target = await emptyTarget(state, context, view, main);
+        if (target?.profileId !== profileId) return;
+        return { target, conversation: await readSelectedRuntime(state.tx, view, main) };
+      });
+      if (!pending) return;
+      const model = await resolve(pending.conversation);
+      if (model) await commitModel(context, pending.target, model);
+    },
+    async detachConversationModels(tx, context, input) {
+      const control =
+        (await tx.get<Control>('conversation-control', 'main')) ?? (await createControl(tx));
+      const state = new ConversationRows(tx, control, true);
+      for (const work of await state.work({ unfinished: true })) {
+        if (work.phase === 'settled') continue;
+        const detail = work.view.runId && (await getRunDetail(tx, work.view.runId))?.value;
+        const ref = work.requestRef ?? work.eventRetryRef;
+        const frozen = ref && (await getWorkRequest(tx, work.view.turnId, ref));
+        if (
+          (detail &&
+            !['succeeded', 'failed', 'cancelled'].includes(detail.run.status) &&
+            invalidModel(input, detail.session.profileId, detail.session.model)) ||
+          (frozen && invalidModel(input, frozen.runtimeProfileId, frozen.context.runtime?.model))
+        )
+          throw new ApplicationError(
+            'conflict',
+            'Wait for pending runs using this model before deleting this configuration',
+          );
+      }
+      const views = await state.views();
+      const main = views.find((view) => !view.purpose || view.purpose === 'main');
+      const before = await projectSelections(state, views, main);
+      const sharedCleared = await clearInvalidModels(tx, views, input);
+      const changed = await publishSelections(state, before, views, main);
+      await state.flush();
+
+      // Capture legacy view revisions after flush. A shared owner is filled once for all Goals.
+      const targets: MissingModelTarget[] = [];
+      let shared = false;
+      for (const view of changed) {
+        if (view.runtimeModel) continue;
+        // When Main owns the selection it also owns the shared CAS, even if a Goal is listed first.
+        if (
+          view.purpose === 'goal' &&
+          (sharedCleared || (main && before.get(main.conversationId)?.runtimeProfileId)) &&
+          !(await readRuntimeSelection(tx, view.conversationId))
+        )
+          continue;
+        const target = await emptyTarget(state, context, view, main);
+        if (!target || (!target.independent && shared)) continue;
+        targets.push(target);
+        if (!target.independent) shared = true;
+      }
+      if (sharedCleared && !shared) {
+        const target = await emptyTarget(state, context, main, main);
+        if (target) targets.push(target);
+      }
+      if (!changed.length && !targets.length) return;
+      return async () => {
+        if (changed.length) notifyChanges(context);
+        if (runtime?.defaultModel && targets.length)
+          await backfillModels(
+            targets,
+            (id) => runtime.defaultModel!(context, id),
+            (target, model) => commitModel(context, target, model),
+          );
+      };
+    },
     async saveSidechatFork(context, input, creationKey, nativeSessionId) {
       identifier(nativeSessionId);
       if (input.title !== undefined) textInput(input.title, 120);
@@ -2363,6 +2576,13 @@ export function createManagedConversationService(
           await state.put('sidechat-title-policy', conversationId, 'manual');
         await state.insert('conversation-creations', creationKey, conversationId);
         await state.tx.delete('sidechat-fork-intents', creationKey);
+        if (source.runtimeModel?.configurationId)
+          await runtime?.validateConfiguredModel?.(
+            state.tx,
+            context,
+            source.runtimeModel,
+            profileId,
+          );
         await writeRuntimeSelection(
           state.tx,
           {
@@ -2487,6 +2707,13 @@ export function createManagedConversationService(
             input.dispatchPermission === undefined
               ? await initialSidechatPermission(state.tx, input.historyProfileId, main)
               : input.dispatchPermission;
+          if (model?.configurationId)
+            await runtime?.validateConfiguredModel?.(
+              state.tx,
+              context,
+              model,
+              input.historyProfileId,
+            );
           if (permission || model)
             await writeRuntimeSelection(
               state.tx,
@@ -2561,6 +2788,8 @@ export function createManagedConversationService(
           JSON.stringify(view.runtimeModel) !== JSON.stringify(selected);
         if (!changed && (!goal || (await readRuntimeSelection(state.tx, id)))) return [];
 
+        if (selected?.configurationId)
+          await runtime?.validateConfiguredModel?.(state.tx, context, selected, profileId);
         await writeRuntimeSelection(
           state.tx,
           {
@@ -2843,6 +3072,8 @@ export function createManagedConversationService(
           });
         }
         for (const { view, profileId, model, permission } of changed) {
+          if (model?.configurationId)
+            await runtime?.validateConfiguredModel?.(state.tx, context, model, profileId);
           if (
             view.purpose === 'goal' &&
             !(await readRuntimeSelection(state.tx, view.conversationId))
@@ -4133,6 +4364,7 @@ export function createManagedConversationService(
           // Usage and terminal events still read their conversation while execution drains.
           await deps.execution?.close?.();
         } finally {
+          changeListeners.clear();
           contexts.clear();
           pending.clear();
           closed = true;

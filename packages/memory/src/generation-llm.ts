@@ -7,11 +7,13 @@ import type {
   MemoryModelCompletion,
 } from './ports.js';
 import { requestModelJson, jsonText } from './llm.js';
-import type { MemoryModel, MemoryRequest } from './generation-api.js';
+import type { MemoryModel, MemoryModelBudget, MemoryRequest } from './generation-api.js';
 import {
   estimateMemoryInputTokens,
   memoryGenerationPrompt,
-  memoryInputBudget,
+  checkMemoryBudget,
+  computeMemoryModelBudget,
+  freezeMemoryBudget,
 } from './generation-request.js';
 
 export interface MemoryGenerationModelSelection {
@@ -56,24 +58,47 @@ export function createLlmMemoryModel(options: {
       signal: AbortSignal;
     },
   ) => Promise<string>;
+  /** Planning passes null so the host can read metadata without resolving credentials.
+   * Dispatch passes the selected reference for a final check before inference. */
+  resolveBudget?: (
+    context: RequestContext,
+    ref: MemoryGenerationModelRef | null,
+  ) => Promise<MemoryModelBudget | undefined>;
+  unknownInputBudget?: number;
   contextWindow?: number;
   timeoutMs?: number;
 }): MemoryModel {
   const log = createLogger('memory-model');
-  const contextWindow = options.contextWindow ?? 128_000;
+  const { contextWindow, unknownInputBudget } = options;
+  async function resolveBudget(context: RequestContext, ref: MemoryGenerationModelRef | null) {
+    const resolved = await options.resolveBudget?.(context, ref);
+    if (!resolved) return computeMemoryModelBudget({ contextWindow, unknownInputBudget });
+    if (contextWindow === undefined) return freezeMemoryBudget(resolved);
+    return computeMemoryModelBudget({
+      contextWindow,
+      maxInputTokens: resolved.maxInputTokens,
+      maxOutputTokens: resolved.maxOutputTokens,
+      desiredOutputTokens: resolved.outputBudget,
+      sources: { ...resolved.sources, contextWindow: 'explicit' },
+    });
+  }
   return {
     model: 'model-settings',
-    contextWindow,
+    ...(contextWindow === undefined ? {} : { contextWindow }),
+    budgetFor: (context) => resolveBudget(context, null),
     async generate(context, request: MemoryRequest, callOptions) {
       callOptions?.signal?.throwIfAborted();
       const resolved = await options.resolve(context);
       if (!resolved) throw new Error('memory_generation_model_unselected');
+      const current = await resolveBudget(context, resolved);
+      const budget = callOptions?.budget ?? current;
+      checkMemoryBudget(budget, current);
       const requestBytes = Buffer.byteLength(JSON.stringify(request), 'utf8');
       const sourceIds = [
         ...request.events.map((event) => event.sourceId),
         ...request.sessions.map((session) => session.sourceId),
       ];
-      if (estimateMemoryInputTokens(request) > memoryInputBudget(contextWindow))
+      if (estimateMemoryInputTokens(request) > budget.inputBudget)
         throw new Error('memory_input_exceeds_budget');
       const prompt = memoryGenerationPrompt(request);
       const timeout = AbortSignal.timeout(options.timeoutMs ?? 600_000);
@@ -86,7 +111,7 @@ export function createLlmMemoryModel(options: {
         const text = await options.completeProfile(context, {
           ...(resolved.profile ? { profile: resolved.profile } : {}),
           prompt,
-          maxOutputTokens: 8192,
+          maxOutputTokens: budget.outputBudget,
           signal,
         });
         captureModelOutput(text);
@@ -94,12 +119,15 @@ export function createLlmMemoryModel(options: {
       } else {
         const config: GraphLlmConfiguration =
           resolved.kind === 'direct'
-            ? resolved.direct
+            ? {
+                ...resolved.direct,
+                maxOutputTokens: Math.min(resolved.direct.maxOutputTokens, budget.outputBudget),
+              }
             : {
                 provider: 'model-settings',
                 ...resolved.settings,
                 timeoutMs: options.timeoutMs ?? 600_000,
-                maxOutputTokens: 8192,
+                maxOutputTokens: budget.outputBudget,
               };
         log.info('memory_model.started', {
           model: config.provider === 'model-settings' ? 'model-settings' : config.model,

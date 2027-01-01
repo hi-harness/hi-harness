@@ -7,6 +7,7 @@ import {
   clearHarnessInstallationsCache,
   createRuntimeCatalogs,
   filterInstalledProfiles,
+  loadHarnessInstallations,
   markHarnessInstallationsStale,
   rememberHarnessInstallations,
   UNCONNECTED_OPENCODE_PROFILE_ID,
@@ -51,6 +52,9 @@ test('identity and revisions reset directory and catalogs, ignoring a late respo
   const root = createRoot(document.body);
   t.after(async () => {
     await act(async () => root.unmount());
+    Reflect.deleteProperty(globalThis, 'window');
+    Reflect.deleteProperty(globalThis, 'document');
+    Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
   });
   let finish!: (items: RuntimeModel[]) => void;
   const old = new Promise<RuntimeModel[]>((resolve) => {
@@ -327,15 +331,96 @@ test('catalogs render immediately from localStorage cache without loading spinne
     const pending = second.ensureCatalog('codex');
     // Immediately shows cached models with loading: false before network finishes.
     assert.equal(second.getSnapshot().catalogs.get('codex')?.loading, false);
+    assert.ok(!second.getSnapshot().catalogs.get('codex')?.live);
+    assert.equal(second.getSnapshot().catalogs.get('codex')?.generation, undefined);
     assert.equal(second.getSnapshot().catalogs.get('codex')?.items[0]?.id, 'cached-model');
 
     finishRefresh([{ id: 'fresh-model', name: 'Fresh Model', source: 'native' }]);
     await pending;
     assert.equal(second.getSnapshot().catalogs.get('codex')?.items[0]?.id, 'fresh-model');
+    assert.equal(second.getSnapshot().catalogs.get('codex')?.live, true);
+    assert.ok(second.getSnapshot().catalogs.get('codex')?.generation);
   } finally {
     Object.defineProperty(globalThis, 'localStorage', {
       configurable: true,
       value: previousStorage,
     });
   }
+});
+
+test('policy refresh never restores a saved external favorite from cache after catalog failure', async () => {
+  let fail = false;
+  const store = createRuntimeCatalogs({
+    profiles: async () => [],
+    models: async () => {
+      if (fail) throw new Error('offline');
+      return [{ id: 'saved', name: 'Saved', source: 'custom', configurationId: 'id' }];
+    },
+  });
+  await store.ensureCatalog('pi');
+  assert.equal(store.getSnapshot().catalogs.get('pi')?.items.length, 1);
+  fail = true;
+  await store.ensureCatalog('pi', true);
+  assert.deepEqual(store.getSnapshot().catalogs.get('pi')?.items, []);
+});
+
+test('Models and picker share installation reads per identity and recover from probe failures', async () => {
+  clearHarnessInstallationsCache();
+  let reads = 0;
+  const status = { canManage: true, codex: true, pi: false, openclaw: false, opencode: true };
+  const api = {
+    profiles: async () => [],
+    models: async () => [],
+    harnessInstallations: async () => {
+      reads++;
+      return status;
+    },
+  };
+  const store = createRuntimeCatalogs(api, 'alice');
+  await Promise.all([store.loadSelectableProfiles(), loadHarnessInstallations(api, 'alice')]);
+  assert.equal(reads, 1);
+  assert.deepEqual(await loadHarnessInstallations(api, 'alice'), status);
+  assert.equal(reads, 1);
+  await loadHarnessInstallations(api, 'bob');
+  assert.equal(reads, 2);
+  markHarnessInstallationsStale();
+  assert.equal(
+    await loadHarnessInstallations(
+      {
+        harnessInstallations: async () => {
+          throw Error('offline');
+        },
+      },
+      'bob',
+    ),
+    undefined,
+  );
+  assert.equal(await loadHarnessInstallations({}, 'bob'), undefined);
+  assert.deepEqual(await loadHarnessInstallations(api, 'bob'), status);
+  assert.equal(reads, 3);
+  clearHarnessInstallationsCache();
+});
+
+test('only successful live loads advance the generation, including recovery after an error', async () => {
+  let loads = 0;
+  const store = createRuntimeCatalogs({
+    profiles: async () => [],
+    async models() {
+      if (++loads === 2) throw Error('offline');
+      return loads === 1 ? [] : [{ id: 'recovered', name: 'Recovered', source: 'native' as const }];
+    },
+  });
+  const current = () => store.getSnapshot().catalogs.get('pi')!;
+  await store.ensureCatalog('pi');
+  const empty = current().generation!;
+  assert.equal(current().live, true);
+  await store.ensureCatalog('pi');
+  assert.equal(current().generation, empty);
+  await store.ensureCatalog('pi', true);
+  assert.ok(current().error);
+  assert.ok(!current().live);
+  await Promise.all([store.ensureCatalog('pi', true), store.ensureCatalog('pi', true)]);
+  assert.equal(loads, 3);
+  assert.ok(current().generation! > empty);
+  assert.equal(current().items[0]?.id, 'recovered');
 });

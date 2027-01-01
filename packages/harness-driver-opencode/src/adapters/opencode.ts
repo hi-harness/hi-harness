@@ -26,6 +26,10 @@ import {
   WorkspaceError,
 } from '@hi-harness/harness-adapter/driver';
 
+// OpenCode 1.x accepts no limit, but requires both context and output when set.
+// Preserve a known window with a modest output budget if the provider omits one.
+const UNKNOWN_MODEL_MAX_OUTPUT_BUDGET = 4_096;
+
 interface NativeSession {
   id: string;
   title?: string;
@@ -57,6 +61,12 @@ function modelFailure(error: NonNullable<NativeMessage['info']['error']>): RunFa
   if (typeof status === 'number' && status >= 500) return 'model_service_unavailable';
   return 'runtime_failed';
 }
+// A replacement connection can take ownership before an old run finishes.
+const overlayOwners = new WeakMap<
+  NonNullable<OpenCodeOptions['writeProviders']>,
+  Map<string, symbol>
+>();
+
 /** HTTP control port. Native tool/plugin installation is a distinct capability. */
 export class OpenCodeDriver implements DriverPort {
   static readonly customModelProtocols = ['responses', 'chat-completions'] as const;
@@ -72,10 +82,19 @@ export class OpenCodeDriver implements DriverPort {
   };
   private readonly custom: CustomModel[];
   private customReady?: Promise<void>;
+  private readonly owner = Symbol();
   private readonly sessions = new Map<string, Snapshot>();
   private disposed = false;
   constructor(private readonly options: OpenCodeOptions) {
     this.custom = customModels(options.customModels);
+    if (
+      this.custom.some(
+        (m) =>
+          !OpenCodeDriver.customModelProtocols.some((protocol) => protocol === m.protocol) ||
+          (m.authHeader && m.authHeader !== 'authorization'),
+      )
+    )
+      throw new Error('Unsupported OpenCode HTTP provider');
     this.capabilities = {
       tools: !!options.bridge,
       systemPrompt: true,
@@ -117,7 +136,8 @@ export class OpenCodeDriver implements DriverPort {
     this.options.bridge?.validate(extension);
   }
   private async prepareModels(): Promise<void> {
-    if (!this.custom.length) return;
+    const write = this.options.writeProviders;
+    if (!this.custom.length || !write) return;
     this.customReady ??= (async () => {
       const providers = Object.fromEntries(
         this.custom.map((m) => [
@@ -127,30 +147,33 @@ export class OpenCodeDriver implements DriverPort {
             name: m.name ?? m.provider,
             options: {
               baseURL: m.baseUrl,
-              ...(this.options.writeProviders && m.apiKey && { apiKey: m.apiKey }),
+              ...(m.apiKey && { apiKey: m.apiKey }),
             },
             models: {
               [m.id]: {
                 name: m.name ?? m.id,
-                limit: { context: m.contextWindow ?? 131072, output: m.maxOutputTokens ?? 8192 },
+                ...(m.contextWindow !== undefined && {
+                  limit: {
+                    context: m.contextWindow,
+                    ...(m.maxInputTokens !== undefined && { input: m.maxInputTokens }),
+                    output:
+                      m.maxOutputTokens ??
+                      Math.max(
+                        1,
+                        Math.min(UNKNOWN_MODEL_MAX_OUTPUT_BUDGET, Math.floor(m.contextWindow / 2)),
+                      ),
+                  },
+                }),
               },
             },
           },
         ]),
       );
-      if (this.options.writeProviders) {
-        await this.options.writeProviders(providers);
-        // Reload just the managed workspace after its private provider file changes.
-        await this.request('POST', '/instance/dispose');
-        return;
-      }
-      for (const model of this.custom)
-        if (model.apiKey)
-          await this.request('PUT', '/auth/' + encodeURIComponent(model.provider), {
-            type: 'api',
-            key: model.apiKey,
-          });
-      await this.request('PATCH', '/global/config', { provider: providers });
+      await write(providers);
+      const owners = overlayOwners.get(write) ?? new Map<string, symbol>();
+      overlayOwners.set(write, owners);
+      for (const model of this.custom) owners.set(model.provider, this.owner);
+      await this.request('POST', '/instance/dispose');
     })();
     return this.customReady;
   }
@@ -183,9 +206,13 @@ export class OpenCodeDriver implements DriverPort {
           };
         }),
       );
+    // External servers own their catalog. A supplied model must already be connected.
+    const registered = this.options.writeProviders
+      ? this.custom
+      : this.custom.filter((c) => models.some((m) => m.provider === c.provider && m.id === c.id));
     return [
       ...models.filter((m) => !this.custom.some((c) => c.provider === m.provider && c.id === m.id)),
-      ...customCatalog(this.custom),
+      ...customCatalog(registered),
     ];
   }
   async describeCapabilities(): Promise<DriverCapabilities> {
@@ -640,5 +667,19 @@ export class OpenCodeDriver implements DriverPort {
     for (const id of this.sessions.keys()) this.options.bridge?.release(id);
     this.sessions.clear();
     this.disposed = true;
+    const write = this.options.writeProviders;
+    if (!write || !this.customReady) return;
+    try {
+      await this.customReady;
+    } finally {
+      const owners = overlayOwners.get(write);
+      const remove = this.custom
+        .map((m) => m.provider)
+        .filter((key) => owners?.get(key) === this.owner);
+      if (remove.length) {
+        await write({}, remove);
+        for (const key of remove) if (owners?.get(key) === this.owner) owners.delete(key);
+      }
+    }
   }
 }

@@ -54,6 +54,19 @@ function historyTitle(row: HistoryRow) {
     row.key
   );
 }
+// All agents on one Gateway share a single configuration revision.
+const writes = new Map<string, Promise<void>>();
+const owners = new Map<string, Map<string, { owner: symbol; alias: boolean }>>();
+async function serialize(url: string, update: () => Promise<void>) {
+  const pending = (writes.get(url) ?? Promise.resolve()).then(update, update);
+  writes.set(url, pending);
+  try {
+    await pending;
+  } finally {
+    if (writes.get(url) === pending) writes.delete(url);
+  }
+}
+
 /** Gateway control; extension injection is performed by the separately installed native plugin. */
 export class OpenClawDriver implements DriverPort {
   static readonly customModelProtocols = ['responses', 'chat-completions'] as const;
@@ -71,6 +84,8 @@ export class OpenClawDriver implements DriverPort {
   private readonly ready: Promise<void>;
   private readonly custom: CustomModel[];
   private customReady?: Promise<void>;
+  private readonly owner = Symbol();
+  private readonly gateway: string;
   private readonly handshakeTimer: ReturnType<typeof setTimeout>;
   private rejectReady: (error: Error) => void = () => {};
   private disposed = false;
@@ -101,6 +116,15 @@ export class OpenClawDriver implements DriverPort {
   private readonly disconnects = new Set<() => void>();
   constructor(private readonly options: OpenClawOptions) {
     this.custom = customModels(options.customModels);
+    this.gateway = new URL(options.url).href;
+    if (
+      this.custom.some(
+        (m) =>
+          !OpenClawDriver.customModelProtocols.some((protocol) => protocol === m.protocol) ||
+          (m.authHeader && m.authHeader !== 'authorization'),
+      )
+    )
+      throw new Error('Unsupported OpenClaw provider');
     this.capabilities = {
       tools: !!options.bridge,
       systemPrompt: !!options.bridge,
@@ -592,58 +616,106 @@ export class OpenClawDriver implements DriverPort {
   validateExtension(extension: Extension): void {
     this.options.bridge?.validate(extension);
   }
+  private updateProviders(remove: boolean) {
+    return serialize(this.gateway, async () => {
+      const registered =
+        owners.get(this.gateway) ?? new Map<string, { owner: symbol; alias: boolean }>();
+      const models = this.custom.filter(
+        (m) => !remove || registered.get(m.provider)?.owner === this.owner,
+      );
+      if (!models.length) return;
+      for (let attempt = 0; ; attempt++) {
+        const current = await this.client.request<{
+          hash: string;
+          config?: { agents?: { defaults?: { models?: Record<string, unknown> } } };
+        }>('config.get', {});
+        if (!current.hash || typeof current.hash !== 'string')
+          throw new Error('Native configuration revision missing');
+        const providers = Object.fromEntries(
+          models.map((m) => [
+            m.provider,
+            remove
+              ? null
+              : {
+                  baseUrl: m.baseUrl,
+                  api: m.protocol === 'responses' ? 'openai-responses' : 'openai-completions',
+                  ...(m.apiKey ? { apiKey: m.apiKey } : {}),
+                  models: [
+                    {
+                      id: m.id,
+                      name: m.name ?? m.id,
+                      ...(m.contextWindow !== undefined && { contextWindow: m.contextWindow }),
+                      ...(m.maxOutputTokens !== undefined && { maxTokens: m.maxOutputTokens }),
+                      input: m.capabilities?.imageInput ? ['text', 'image'] : ['text'],
+                      ...(typeof m.reasoning === 'boolean' ? { reasoning: m.reasoning } : {}),
+                      ...(m.compat && Object.keys(m.compat).length > 0 ? { compat: m.compat } : {}),
+                    },
+                  ],
+                },
+          ]),
+        );
+        const allowlist = current.config?.agents?.defaults?.models;
+        const aliases: Record<string, { alias: string } | null> = {};
+        if (allowlist && Object.keys(allowlist).length) {
+          for (const m of models) {
+            const ref = nativeModelRef(m);
+            if (registered.get(m.provider)?.alias || (!remove && !(ref in allowlist)))
+              aliases[ref] = remove ? null : { alias: m.name ?? m.id };
+          }
+        }
+        try {
+          await this.client.request('config.patch', {
+            baseHash: current.hash,
+            // Gateway requires explicit confirmation for each removed model array.
+            ...(remove && {
+              replacePaths: models.map((m) => `models.providers.${m.provider}.models`),
+            }),
+            raw: JSON.stringify({
+              models: { providers },
+              ...(Object.keys(aliases).length && { agents: { defaults: { models: aliases } } }),
+            }),
+          });
+        } catch (error) {
+          // Only a revision rejection is known to have left the configuration unchanged.
+          if (
+            attempt >= 2 ||
+            !(error instanceof Error) ||
+            !/base.?hash|config(?:uration)? (?:has )?changed|revision conflict/i.test(error.message)
+          )
+            throw error;
+          continue;
+        }
+        if (this.options.managedGateway) {
+          for (const m of models) {
+            if (remove) registered.delete(m.provider);
+            else
+              registered.set(m.provider, {
+                owner: this.owner,
+                alias: nativeModelRef(m) in aliases,
+              });
+          }
+          if (registered.size) owners.set(this.gateway, registered);
+          else owners.delete(this.gateway);
+        }
+        return;
+      }
+    });
+  }
+
   private async prepareModels(): Promise<void> {
     await this.ready;
-    if (!this.custom.length) return;
+    if (
+      !this.custom.length ||
+      this.options.managedGateway === false ||
+      (this.options.managedGateway === undefined &&
+        this.custom.some((m) => m.provider.startsWith('hh-user-')))
+    )
+      return;
     this.customReady ??= (async () => {
-      const current = await this.client.request<{
-        hash: string;
-        config?: { agents?: { defaults?: { models?: Record<string, unknown> } } };
-      }>('config.get', {});
-      if (typeof current.hash !== 'string' || !current.hash)
-        throw new Error('Native configuration revision missing');
-      const providers = Object.fromEntries(
-        this.custom.map((m) => [
-          m.provider,
-          {
-            baseUrl: m.baseUrl,
-            api: m.protocol === 'responses' ? 'openai-responses' : 'openai-completions',
-            ...(m.apiKey ? { apiKey: m.apiKey } : {}),
-            models: [
-              {
-                id: m.id,
-                name: m.name ?? m.id,
-                contextWindow: m.contextWindow ?? 131072,
-                maxTokens: m.maxOutputTokens ?? 8192,
-                input: ['text'],
-                ...(typeof m.reasoning === 'boolean' ? { reasoning: m.reasoning } : {}),
-                ...(m.compat && Object.keys(m.compat).length > 0 ? { compat: m.compat } : {}),
-              },
-            ],
-          },
-        ]),
-      );
-      const allowlist = current.config?.agents?.defaults?.models;
-      await this.client.request('config.patch', {
-        baseHash: current.hash,
-        raw: JSON.stringify({
-          models: { providers },
-          ...(allowlist && Object.keys(allowlist).length
-            ? {
-                agents: {
-                  defaults: {
-                    models: Object.fromEntries(
-                      this.custom.map((m) => [nativeModelRef(m), { alias: m.name ?? m.id }]),
-                    ),
-                  },
-                },
-              }
-            : {}),
-        }),
-      });
+      await this.updateProviders(false);
       // A successful native config write can reload the Gateway. Only read probes are retried.
       const deadline = Date.now() + 120000;
-      while (Date.now() < deadline) {
+      while (!this.disposed && Date.now() < deadline) {
         try {
           const result = await this.readModels();
           if (
@@ -679,12 +751,18 @@ export class OpenClawDriver implements DriverPort {
       id: m.id,
       provider: m.provider,
       name: m.name ?? m.id,
-      source: 'native',
+      source:
+        this.custom.some((c) => c.provider === m.provider && c.id === m.id) ||
+        owners.get(this.gateway)?.has(m.provider) ||
+        (this.options.managedGateway && m.provider.startsWith('hh-'))
+          ? 'custom'
+          : 'native',
     }));
   }
   async listModels(): Promise<readonly HarnessModel[]> {
     await this.prepareModels();
     const native = await this.readModels();
+    if (!this.customReady) return native;
     return [
       ...native.filter((m) => !this.custom.some((c) => c.provider === m.provider && c.id === m.id)),
       ...customCatalog(this.custom),
@@ -925,9 +1003,19 @@ export class OpenClawDriver implements DriverPort {
     this.disposed = true;
     clearTimeout(this.handshakeTimer);
     this.rejectReady(new Error('Driver disposed'));
-    await this.client.stopAndWait({ timeoutMs: 3000 });
-    this.sessions.clear();
-    this.sdkTools.clear();
-    this.executions.clear();
+    try {
+      if (this.options.managedGateway && this.customReady) {
+        try {
+          await this.customReady;
+        } finally {
+          await this.updateProviders(true);
+        }
+      }
+    } finally {
+      await this.client.stopAndWait({ timeoutMs: 3000 });
+      this.sessions.clear();
+      this.sdkTools.clear();
+      this.executions.clear();
+    }
   }
 }

@@ -103,6 +103,7 @@ for (const kind of ['pi', 'codex'])
         kind === 'pi' ? { harnessInstallations: piInstallations } : {},
       );
       const gateway = createGatewayClient({ baseUrl: service.url, token });
+      assert.equal((await gateway.status()).capabilities?.configuredModelProviders, true);
       const chat = createChatClient({
         request: (path, method = 'GET', body) => gateway.request(method, path, body),
       });

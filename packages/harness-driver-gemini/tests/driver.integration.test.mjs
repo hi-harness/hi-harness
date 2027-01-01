@@ -467,3 +467,78 @@ test('Gemini cannot accept a more permissive mode after native rejection', async
     assert.equal(h.listSessions().length, 0);
   }
 });
+
+test('Gemini locks the isolated endpoint, key and model and retains API metadata on ACP entries', async (t) => {
+  const { GeminiDriver } = await import('../dist/index.js');
+  const cwd = process.cwd();
+  const base = 'https://example.invalid/prefix';
+  const driver = new GeminiDriver({
+    cwd,
+    command: process.execPath,
+    commandArgs: [fixture, '--acp', '--model=stale', '-m', 'duplicate'],
+    model: 'private-alias',
+    modelProvider: 'hh-fixture',
+    env: {
+      GOOGLE_GEMINI_BASE_URL: base + '/v1beta/',
+      GEMINI_CLI_HOME: cwd,
+      GEMINI_API_KEY: 'fixture',
+      MOCK_ACP_NO_MODEL_INFO: '1',
+    },
+    shellEnvironment: {
+      async prepare() {
+        return { GEMINI_API_KEY: 'shell', GOOGLE_API_KEY: 'shell' };
+      },
+      async dispose() {},
+    },
+  });
+  t.after(() => driver.dispose());
+  assert.deepEqual(driver.buildStartArgs({ modelId: 'private-alias' }), [
+    fixture,
+    '--acp',
+    '--model',
+    'private-alias',
+  ]);
+  const env = await driver.buildEnv(
+    undefined,
+    {
+      GEMINI_API_KEY: 'session',
+      GEMINI_CLI_HOME: 'other',
+      GEMINI_API_BASE_URL: 'https://other.invalid',
+    },
+    cwd,
+  );
+  assert.equal(env.GEMINI_API_KEY, 'fixture');
+  assert.equal(env.GOOGLE_API_KEY, undefined);
+  assert.equal(env.GEMINI_CLI_AUTH_OVERRIDE, 'gemini-api-key');
+  assert.equal(env.GEMINI_CLI_HOME, cwd);
+  assert.equal(env.GEMINI_API_BASE_URL, base);
+  assert.equal(env.GOOGLE_GEMINI_BASE_URL, base);
+  const nativeId = await driver.create({
+    model: { id: 'private-alias', provider: 'hh-fixture' },
+    systemPrompt: '',
+    tools: [],
+    fingerprint: 'test',
+  });
+  assert.match((await driver.run(nativeId, 'test', async () => {})).text, /model=private-alias/);
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(new URL(url).pathname, '/prefix/v1beta/models');
+    return Response.json({
+      models: [
+        {
+          name: 'models/gemini-2.5-pro',
+          description: 'from API',
+          supportedGenerationMethods: ['generateContent'],
+        },
+      ],
+    });
+  });
+  const harness = createScriptedHarness({
+    env: { GOOGLE_GEMINI_BASE_URL: base, GEMINI_API_KEY: 'fixture' },
+  });
+  t.after(() => harness.dispose());
+  const [model] = await harness.listModels();
+  assert.equal(model.name, 'Gemini 2.5 Pro');
+  assert.equal(model.isDefault, true);
+  assert.equal(model.description, 'from API');
+  assert.deepEqual(GeminiDriver.customModelProtocols, []);
+});

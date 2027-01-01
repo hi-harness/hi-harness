@@ -473,6 +473,46 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         credential,
         models,
       }),
+    modelProviderPresets: () =>
+      request<import('@hi-harness/contracts').ModelProviderPreset[]>('/v1/model-provider-presets'),
+    configuredModelProviders: () =>
+      request<import('@hi-harness/contracts').ConfiguredModelProvider[]>(
+        '/v1/configured-model-providers',
+      ),
+    saveConfiguredModelProvider: (
+      input: import('@hi-harness/contracts').SaveConfiguredModelProvider,
+    ) =>
+      request<import('@hi-harness/contracts').ConfiguredModelProvider>(
+        '/v1/configured-model-providers',
+        'POST',
+        input,
+      ),
+    deleteConfiguredModelProvider: (id: string, expectedRevision: number) =>
+      request('/v1/configured-model-providers/' + encodeURIComponent(id) + '/delete', 'POST', {
+        expectedRevision,
+      }),
+    discoverProviderCatalog: (
+      input: import('@hi-harness/contracts').ProviderCatalogDiscoveryInput,
+    ) =>
+      request<import('@hi-harness/contracts').ProviderCatalogDiscoveryResult>(
+        '/v1/configured-model-providers/discover',
+        'POST',
+        input,
+      ),
+    testProviderEndpoint: (input: import('@hi-harness/contracts').ProviderEndpointTestInput) =>
+      request<import('@hi-harness/contracts').ProviderEndpointTestResult>(
+        '/v1/configured-model-providers/test',
+        'POST',
+        input,
+      ),
+    runtimeModelPolicies: () =>
+      request<import('@hi-harness/contracts').RuntimeModelPolicy[]>('/v1/runtime-model-policies'),
+    saveRuntimeModelPolicy: (input: import('@hi-harness/contracts').SaveRuntimeModelPolicy) =>
+      request<import('@hi-harness/contracts').RuntimeModelPolicy>(
+        '/v1/runtime-model-policies',
+        'POST',
+        input,
+      ),
     modelConfigurations: () =>
       request<import('@hi-harness/contracts').RuntimeModelConfiguration[]>(
         '/v1/model-configurations',
@@ -702,6 +742,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       id: string,
       input: {
         profileId: string;
+        fillMissingModel?: true;
         model?: import('@hi-harness/contracts').RuntimeModelSelection | null;
         permission?: import('@hi-harness/contracts').RuntimePermission | null;
       },
