@@ -264,6 +264,8 @@ For a channel with `setupBeforeConnect`, put the form in the first plugin tab an
 
 ### Add a desktop settings page
 
+The desktop host exposes the active language through `context.locale`. Return an optional `updateLocale()` method from `mount` to refresh labels in place when the UI mounts or the language changes. Keep input values and pending requests intact. For feedback that should follow the language while visible, pass a synchronous function returning a string as the second argument to `context.showFeedback`. Read `context.locale` inside the function and avoid side effects. Pass a plain string for text that should stay verbatim.
+
 The repository includes an unpublished local test package in `tests/fixtures/clock`. In `package.json`, declare `contractVersion: 1`, `entries.desktop`, `files` and `contributions` under `hhPlugin.ui`. The browser JS entry exports `mount(element, context)`. List each file with its `path` relative to the package's `ui/` directory and its hex `sha256` digest. Update the digests when editing files. To add a settings page, use `kind: "page"`, `target: "app.navigation"` and `mode: "append"`. Only install trusted UI code, as it runs in the desktop WebView.
 
 After installing the local fixture, open **Settings → Test clock**. The page reads the time, account and assistant ID from the plugin's `GET /status`. Switch between local time and UTC or sync manually. Disabling the plugin removes the page and revokes its asset URLs. Run `node --import ./scripts/dev/distribution.mjs --test tests/plugins/npm-install.integration.test.mjs` from the repository root to test installation and asset retrieval against a temporary local npm registry.

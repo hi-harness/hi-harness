@@ -113,6 +113,11 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
               '当前版本与判断服务为导出时的配置。',
               '运行日志按时间戳近似定位，无时间戳的续行随前一条日志导出。',
               '包内包含所选记录中的消息、判断上下文和工具执行内容。',
+              'Decision and execution records are scoped to the current account and assistant. Runtime logs come from this application.',
+              'The export uses event, decision, and delivery times and includes runs that overlap the selected range.',
+              'The build and decision provider reflect the configuration at export time.',
+              'Runtime logs are selected by timestamp. Untimestamped continuation lines follow their preceding entry.',
+              'Includes messages, decision context, and tool activity from the selected records.',
             ],
           })),
         );

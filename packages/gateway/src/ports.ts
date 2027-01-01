@@ -108,13 +108,14 @@ export interface GatewayServices {
       kind: 'gemini' | 'antigravity',
     ): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
   };
-  goalDraft?(context: RequestContext, goalId: string): Promise<{ text: string }>;
+  goalDraft?(context: RequestContext, goalId: string, locale?: string): Promise<{ text: string }>;
   goalAttentionDraft?(
     context: RequestContext,
     goalId: string,
     input: {
       note: string;
       eventReference: import('@hi-harness/contracts').MessageEventReference;
+      locale?: string;
     },
   ): Promise<{ text: string; displayText: string }>;
   desktopGoals?(context: RequestContext): DesktopGoals;

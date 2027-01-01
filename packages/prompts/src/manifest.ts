@@ -495,6 +495,13 @@ export const promptManifest = [
     variables: [],
   },
   {
+    id: 'goal.draft-attention.en',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/goal/draft-attention.en.v1.md',
+    variables: ['title', 'note'],
+  },
+  {
     id: 'goal.draft-attention',
     version: '1.2.0',
     status: 'draft',
@@ -607,6 +614,13 @@ export const promptManifest = [
     version: '1.0.0',
     status: 'draft',
     templatePath: 'templates/goal/draft-continue.v1.md',
+    variables: ['title', 'description', 'goalId'],
+  },
+  {
+    id: 'goal.draft-edit.en',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/goal/draft-edit.en.v1.md',
     variables: ['title', 'description', 'goalId'],
   },
   {

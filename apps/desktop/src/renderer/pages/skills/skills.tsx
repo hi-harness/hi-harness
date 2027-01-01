@@ -2,9 +2,10 @@ import { FeedbackToast } from '../../ui/result-toast.js';
 import { Tabs } from '@heroui/react/tabs';
 import { presentation, setupHost } from '../../app/desktop-presentation.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
-import { t } from '../../i18n/locale.js';
+import { t, useDesktopLanguage } from '../../i18n/locale.js';
+import type { MessageKey } from '../../i18n/locale-messages.js';
 import { LoadingLabel } from '../../ui/loading.js';
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { SkillPackage, SkillSummary } from '@hi-harness/client-sdk';
 import { client } from '../../host/chat-client.js';
 import { Drawer } from '../../ui/components.js';
@@ -13,6 +14,8 @@ import { UiSearchField } from '../../ui/ui-search-field.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
 
 type SkillFile = { path: string; file: File };
+type SkillMessage = { key: MessageKey; values?: Readonly<Record<string, string | number>> };
+type SkillError = SkillMessage | { text: string };
 const synced = presentation?.skillSource;
 function sourceLabel(id: string) {
   if (id === 'builtin') return t('settings.skills.builtIn');
@@ -50,13 +53,13 @@ async function readEntry(entry: FileSystemEntry, path: string): Promise<SkillFil
   }
 }
 
-async function readPackage(sources: SkillFile[]): Promise<SkillPackage | string> {
+async function readPackage(sources: SkillFile[]): Promise<SkillPackage | SkillMessage> {
   const files: SkillPackage['files'] = [];
   let size = 0;
   for (const { path, file } of sources) {
     if (path.split('/').some((part) => part.startsWith('.'))) continue;
     if (!/^[\w./-]+$/.test(path))
-      return t('settings.skills.fileNamesMayContainAscii', { path: path });
+      return { key: 'settings.skills.fileNamesMayContainAscii', values: { path } };
     const bytes = await file.arrayBuffer();
     let text: string;
     try {
@@ -66,11 +69,11 @@ async function readPackage(sources: SkillFile[]): Promise<SkillPackage | string>
     }
     if (text.includes('\0')) continue;
     size += file.size;
-    if (size > maxSkillBytes) return t('settings.skills.skillFilesMustTotal1');
+    if (size > maxSkillBytes) return { key: 'settings.skills.skillFilesMustTotal1' };
     files.push({ path, text });
   }
   if (!files.some((file) => file.path === 'SKILL.md'))
-    return t('settings.skills.theFolderIsMissingSkill');
+    return { key: 'settings.skills.theFolderIsMissingSkill' };
   return { files };
 }
 
@@ -83,7 +86,7 @@ function SkillDetail({
 }: {
   skill: SkillSummary;
   busy: boolean;
-  error: string;
+  error?: ReactNode;
   onClose(): void;
   onDelete(): void;
 }) {
@@ -132,7 +135,7 @@ function SkillDetail({
       </div>
       {(confirmDelete || error) && (
         <footer className="memory-modal-foot">
-          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+          {error}
           {confirmDelete && (
             <div className="skill-delete-confirm">
               <span>{t('settings.skills.confirmNamedDeletion', { name: title })}</span>
@@ -155,10 +158,11 @@ function SkillDetail({
 }
 
 export function SkillsPanel() {
-  const [items, setItems] = useState<SkillSummary[]>();
+  useDesktopLanguage();
+  const [items, setItems] = useState<SkillSummary[] | null>();
   const [selected, setSelected] = useState<SkillSummary>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<SkillError>();
   const [dragging, setDragging] = useState(false);
   const [tab, setTab] = useState<SkillSummary['source']>('workspace');
   const [query, setQuery] = useState('');
@@ -182,7 +186,11 @@ export function SkillsPanel() {
         setItems(result.items);
         if (!result.items.some((skill) => skill.source === 'workspace')) setTab('builtin');
       },
-      () => !stale && setError(t('settings.skills.couldNotLoadTheSkill2')),
+      () => {
+        if (stale) return;
+        setItems(null);
+        setError({ key: 'settings.skills.couldNotLoadTheSkill2' });
+      },
     );
     return () => {
       stale = true;
@@ -191,23 +199,23 @@ export function SkillsPanel() {
   async function refresh() {
     setItems((await client.skills()).items);
   }
-  const defaultFailure = t('settings.skills.theActionIsUnconfirmedCheck');
-  async function change(run: () => Promise<unknown>, failure = defaultFailure) {
+  async function change(
+    run: () => Promise<unknown>,
+    onFailure: (error: unknown) => SkillError = () => ({
+      key: 'settings.skills.theActionIsUnconfirmedCheck',
+    }),
+  ) {
     setBusy(true);
-    setError('');
+    setError(undefined);
     try {
       await run();
     } catch (error) {
-      setError(
-        failure === defaultFailure && error instanceof Error && error.message
-          ? error.message
-          : failure,
-      );
+      setError(onFailure(error));
     } finally {
       try {
         await refresh();
       } catch {
-        setError(t('settings.skills.couldNotRefreshSkillsCheck'));
+        setError({ key: 'settings.skills.couldNotRefreshSkillsCheck' });
       }
       setBusy(false);
     }
@@ -215,28 +223,39 @@ export function SkillsPanel() {
   async function syncSkills() {
     if (busy || !synced) return;
     setNotice('');
-    await change(async () => setNotice(await synced.sync(client, setupHost())));
+    await change(
+      async () => setNotice(await synced.sync(client, setupHost())),
+      (error) =>
+        error instanceof Error && error.message
+          ? { text: error.message }
+          : { key: 'settings.skills.theActionIsUnconfirmedCheck' },
+    );
   }
   async function install(readFiles: () => Promise<SkillFile[]>) {
     if (busy) return;
     setBusy(true);
-    setError('');
-    let pkg: SkillPackage | string;
+    setError(undefined);
+    let pkg: SkillPackage | SkillMessage;
     try {
       pkg = await readPackage(await readFiles());
     } catch {
-      setError(t('settings.skills.couldNotReadFilesChoose'));
+      setError({ key: 'settings.skills.couldNotReadFilesChoose' });
       setBusy(false);
       return;
     }
-    if (typeof pkg === 'string') {
+    if (!('files' in pkg)) {
       setError(pkg);
       setBusy(false);
       return;
     }
     await change(
       () => client.installSkill(pkg),
-      t('settings.skills.installationFailedStartSkillMd'),
+      (error) => ({
+        key:
+          error instanceof Error && error.message === 'invalid_request'
+            ? 'settings.skills.installationFailedStartSkillMd'
+            : 'settings.skills.installationUnconfirmed',
+      }),
     );
   }
   function drop(event: DragEvent<HTMLDivElement>) {
@@ -246,7 +265,7 @@ export function SkillsPanel() {
     const items = Array.from(event.dataTransfer.items).filter((item) => item.kind === 'file');
     const [item] = items;
     if (items.length !== 1 || !item) {
-      setError(t('settings.skills.dropASkillFolderOr'));
+      setError({ key: 'settings.skills.dropASkillFolderOr' });
       return;
     }
     const entry = item.webkitGetAsEntry();
@@ -256,9 +275,18 @@ export function SkillsPanel() {
     } else if (file?.name === 'SKILL.md') {
       void install(async () => [{ path: 'SKILL.md', file }]);
     } else {
-      setError(t('settings.skills.dropASkillFolderOr'));
+      setError({ key: 'settings.skills.dropASkillFolderOr' });
     }
   }
+  const errorToast = error && (
+    <FeedbackToast
+      tone="danger"
+      event={error}
+      onDismiss={() => setError((current) => (current === error ? undefined : current))}
+    >
+      {'key' in error ? t(error.key, error.values) : error.text}
+    </FeedbackToast>
+  );
   return (
     <section
       className={`page skills-page ${dragging ? 'dragging' : ''}`}
@@ -362,8 +390,8 @@ export function SkillsPanel() {
               {notice && !error && <FeedbackToast>{notice}</FeedbackToast>}
             </div>
           )}
-          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
-          {!items && !error && (
+          {!selected && errorToast}
+          {items === undefined && !error && (
             <p role="status">
               <LoadingLabel>{t('settings.skills.loadingSkills')}</LoadingLabel>
             </p>
@@ -403,7 +431,7 @@ export function SkillsPanel() {
                       aria-haspopup="dialog"
                       disabled={busy}
                       onClick={() => {
-                        setError('');
+                        setError(undefined);
                         setSelected(skill);
                       }}
                     >
@@ -445,7 +473,7 @@ export function SkillsPanel() {
             key={`${selected.source}:${selected.name}`}
             skill={selected}
             busy={busy}
-            error={error}
+            error={errorToast}
             onClose={() => setSelected(undefined)}
             onDelete={() =>
               void change(async () => {

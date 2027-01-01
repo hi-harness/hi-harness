@@ -578,8 +578,8 @@ function useProgressFeed(key: string, goalId: string | undefined) {
   const [cursor, setCursor] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [refreshError, setRefreshError] = useState('');
-  const [moreError, setMoreError] = useState('');
+  const [refreshError, setRefreshError] = useState<{ dismissed: boolean }>();
+  const [moreError, setMoreError] = useState(false);
   const mounted = useRef(false);
   const morePending = useRef(false);
   const initializedRef = useRef(false);
@@ -611,8 +611,8 @@ function useProgressFeed(key: string, goalId: string | undefined) {
     setLatestDelta(undefined);
     setCursor(undefined);
     setLoading(true);
-    setRefreshError('');
-    setMoreError('');
+    setRefreshError(undefined);
+    setMoreError(false);
 
     async function refreshLegacy() {
       const page = await client.goalUpdates();
@@ -634,7 +634,7 @@ function useProgressFeed(key: string, goalId: string | undefined) {
         cursorRef.current = page.nextCursor;
         setCursor(page.nextCursor);
       }
-      setRefreshError('');
+      setRefreshError(undefined);
     }
 
     let refreshInFlight = false;
@@ -680,7 +680,7 @@ function useProgressFeed(key: string, goalId: string | undefined) {
               cursorRef.current = page.nextCursor;
               setItems(merged);
               setCursor(page.nextCursor);
-              setRefreshError('');
+              setRefreshError(undefined);
             }
           } catch (err) {
             if (stopped) return;
@@ -744,11 +744,11 @@ function useProgressFeed(key: string, goalId: string | undefined) {
             batchAfterSeq = nextSeq;
           }
           if (!stopped) {
-            setRefreshError('');
+            setRefreshError(undefined);
           }
         }
       } catch {
-        if (!stopped) setRefreshError(t('desktop.goal.reconnecting'));
+        if (!stopped) setRefreshError((current) => current ?? { dismissed: false });
       } finally {
         // Deliver committed batches even if the next request failed.
         if (!stopped && deliveredInCycle.length > 0) {
@@ -795,7 +795,7 @@ function useProgressFeed(key: string, goalId: string | undefined) {
     if (morePending.current || !cursor) return;
     morePending.current = true;
     setLoadingMore(true);
-    setMoreError('');
+    setMoreError(false);
     try {
       if (legacyModeRef.current) {
         const page = await client.goalUpdates(cursor);
@@ -807,7 +807,7 @@ function useProgressFeed(key: string, goalId: string | undefined) {
           cursorRef.current = page.nextCursor;
           setItems(merged);
           setCursor(page.nextCursor);
-          setMoreError('');
+          setMoreError(false);
         }
       } else {
         // Older-page pagination MUST NEVER advance `latestSeqRef.current`!
@@ -825,12 +825,11 @@ function useProgressFeed(key: string, goalId: string | undefined) {
           cursorRef.current = page.nextCursor;
           setItems(merged);
           setCursor(page.nextCursor);
-          setMoreError('');
+          setMoreError(false);
         }
       }
     } catch {
-      if (mounted.current && current === generation.current)
-        setMoreError(t('desktop.goal.olderUpdatesFailed'));
+      if (mounted.current && current === generation.current) setMoreError(true);
     } finally {
       if (current === generation.current) morePending.current = false;
       if (mounted.current && current === generation.current) setLoadingMore(false);
@@ -849,6 +848,10 @@ function useProgressFeed(key: string, goalId: string | undefined) {
     loading,
     loadingMore,
     error: refreshError,
+    dismissError: () =>
+      setRefreshError((current) =>
+        current && current === refreshError ? { dismissed: true } : current,
+      ),
     moreError,
     more,
     isLegacyMode: legacyModeRef.current,
@@ -1150,7 +1153,7 @@ export function useProgressOverlays({
   const [detailOpenSession, setDetailOpenSession] = useState(0);
   const [detail, setDetail] = useState<GoalUpdateV2Detail>();
   const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState('');
+  const [detailError, setDetailError] = useState(false);
 
   const [attachmentDialog, setAttachmentDialog] = useState<{
     progressId: string;
@@ -1158,7 +1161,9 @@ export function useProgressOverlays({
     activeRef: string;
   }>();
   const [attachmentPreview, setAttachmentPreview] = useState<ArtifactPreview>();
-  const [attachmentError, setAttachmentError] = useState('');
+  const [attachmentError, setAttachmentError] = useState<
+    'desktop.artifacts.timeout' | 'desktop.artifacts.readFailed'
+  >();
   const [attachmentReloadTick, setAttachmentReloadTick] = useState(0);
   const [attachmentMaximized, setAttachmentMaximized] = useState(false);
   const [goalError, setGoalError] = useState(false);
@@ -1173,20 +1178,20 @@ export function useProgressOverlays({
     if (!selectedItem) {
       setDetail(undefined);
       setDetailLoading(false);
-      setDetailError('');
+      setDetailError(false);
       return;
     }
     if (isLegacyMode) {
       const fallback = getLegacyDetail?.(selectedItem.updateId);
       setDetail(fallback);
       setDetailLoading(false);
-      setDetailError(fallback ? '' : t('desktop.goal.detailFailed'));
+      setDetailError(!fallback);
       return;
     }
     let active = true;
     setDetail(undefined);
     setDetailLoading(true);
-    setDetailError('');
+    setDetailError(false);
     void client.goalUpdateDetailV2(selectedItem.updateId).then(
       (value) => {
         if (!active) return;
@@ -1195,7 +1200,7 @@ export function useProgressOverlays({
       },
       () => {
         if (!active) return;
-        setDetailError(t('desktop.goal.detailFailed'));
+        setDetailError(true);
         setDetailLoading(false);
       },
     );
@@ -1211,7 +1216,7 @@ export function useProgressOverlays({
     const controller = new AbortController();
     const seq = ++previewSeqRef.current;
     setAttachmentPreview(undefined);
-    setAttachmentError('');
+    setAttachmentError(undefined);
     void client
       .goalUpdateAttachmentPreview(attachmentDialog.progressId, attachmentDialog.activeRef, {
         signal: controller.signal,
@@ -1225,9 +1230,7 @@ export function useProgressOverlays({
         (error) => {
           if (!controller.signal.aborted && previewSeqRef.current === seq) {
             setAttachmentError(
-              isTimeoutError(error)
-                ? t('desktop.artifacts.timeout')
-                : t('desktop.artifacts.readFailed'),
+              isTimeoutError(error) ? 'desktop.artifacts.timeout' : 'desktop.artifacts.readFailed',
             );
           }
         },
@@ -1380,7 +1383,7 @@ export function useProgressOverlays({
                 </p>
               ) : detailError ? (
                 <div className="update-attachment-error" role="alert">
-                  <p className="update-attachment-error-text">{detailError}</p>
+                  <p className="update-attachment-error-text">{t('desktop.goal.detailFailed')}</p>
                   <button
                     type="button"
                     className="update-load-more-btn"
@@ -1505,7 +1508,7 @@ export function useProgressOverlays({
               <div ref={attachmentBodyRef} className={bodyClasses}>
                 {attachmentError ? (
                   <div className="update-attachment-error" role="alert">
-                    <p className="update-attachment-error-text">{attachmentError}</p>
+                    <p className="update-attachment-error-text">{t(attachmentError)}</p>
                     <button
                       type="button"
                       className="update-load-more-btn"
@@ -1798,7 +1801,11 @@ export function GoalUpdatesPanel({
 
   return (
     <div ref={feedRef} className="updates-feed items-progress">
-      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+      {error && !error.dismissed && (
+        <FeedbackToast event={error} tone="danger" onDismiss={feed.dismissError}>
+          {t('desktop.goal.reconnecting')}
+        </FeedbackToast>
+      )}
       {loading && (
         <p role="status">
           <LoadingLabel>{t('desktop.goal.updatesLoading')}</LoadingLabel>
@@ -1840,7 +1847,7 @@ export function GoalUpdatesPanel({
         <div className="update-feed-footer">
           {moreError && (
             <p className="update-feed-error" role="alert">
-              {moreError}
+              {t('desktop.goal.olderUpdatesFailed')}
             </p>
           )}
           <button

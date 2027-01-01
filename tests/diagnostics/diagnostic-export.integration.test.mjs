@@ -224,6 +224,15 @@ test('ZIP retains per-target judgment, exact handoff, failed execution and only 
   assert.equal(result.executions.find((r) => r.collection === 'conversation-views').id, 'main');
   assert.equal(result.manifest.range.from, '2026-11-05T03:14:00.000Z');
   assert.equal(result.manifest.warnings.length, 1);
+  assert.equal(
+    result.manifest.notes[0],
+    '判断与执行记录限定为当前账号和 Agent；运行日志来自本应用进程。',
+  );
+  assert.ok(
+    result.manifest.notes.includes(
+      'Includes messages, decision context, and tool activity from the selected records.',
+    ),
+  );
   assert.equal(result.files['runtime.log'], errorLog);
   assert.equal(result.manifest.currentBuild.token, 'synthetic-build-value');
   assert.equal(

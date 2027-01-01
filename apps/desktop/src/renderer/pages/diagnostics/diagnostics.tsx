@@ -1,7 +1,7 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { desktopBridge, installedWindows, windowsRequest } from '../../host/desktop-bridge.js';
 import { t } from '../../i18n/locale.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { DiagnosticUploadStatus } from '@hi-harness/contracts';
 import { IconButton, Drawer } from '../../ui/components.js';
 import { desktopIdentity } from '../../host/account-client.js';
@@ -81,9 +81,15 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
   const upload = status?.upload;
   const running = upload?.state === 'preparing' || upload?.state === 'uploading';
   const busy = submitting || running || !status;
-  const [error, setError] = useState('');
-  const [saved, setSaved] = useState('');
-  const [warnings, setWarnings] = useState<string[]>([]);
+  const [error, setError] = useState<{ text: () => string }>();
+  const [saved, setSaved] = useState<{
+    filename: string;
+    details: { warnings?: string[]; warningCodes?: string[] };
+  }>();
+  const uploadEvent = useMemo(
+    () => ({ id: upload?.id, state: upload?.state }),
+    [upload?.id, upload?.state],
+  );
   useEffect(() => {
     let closed = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -98,7 +104,7 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
           timer = setTimeout(() => void read(), 1000);
         }
       } catch {
-        if (!closed) setError(t('settings.diagnostics.couldNotLoadFeedbackStatus'));
+        if (!closed) setError({ text: () => t('settings.diagnostics.couldNotLoadFeedbackStatus') });
       }
     }
     void read();
@@ -110,11 +116,10 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
   async function exportArchive(saveLocally = false) {
     const start = new Date(from).getTime(),
       stop = new Date(to).getTime();
-    setError('');
-    setSaved('');
-    setWarnings([]);
+    setError(undefined);
+    setSaved(undefined);
     if (!Number.isFinite(start) || !Number.isFinite(stop) || start >= stop) {
-      setError(t('settings.diagnostics.selectAValidStartAnd'));
+      setError({ text: () => t('settings.diagnostics.selectAValidStartAnd') });
       return;
     }
     setBusy(true);
@@ -139,8 +144,7 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
           warningCodes?: string[];
         };
         if (!result.cancelled) {
-          setSaved(result.filename ?? 'HH-diagnostics.zip');
-          setWarnings(diagnosticWarnings(result));
+          setSaved({ filename: result.filename ?? 'HH-diagnostics.zip', details: result });
         }
       } else if (installedWindows()) {
         const response = await windowsRequest(
@@ -155,8 +159,7 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
           warningCodes?: string[];
         };
         if (!saved.cancelled) {
-          setSaved(saved.filename ?? 'HH-diagnostics.zip');
-          setWarnings(diagnosticWarnings(saved));
+          setSaved({ filename: saved.filename ?? 'HH-diagnostics.zip', details: saved });
         }
       } else {
         const result = await client.exportDiagnostics(input);
@@ -169,12 +172,17 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
         link.click();
         link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 60_000);
-        setSaved(result.filename);
-        setWarnings(diagnosticWarnings(result));
+        setSaved({
+          filename: result.filename,
+          details: {
+            warnings: result.warnings,
+            ...(result.warningCodes && { warningCodes: result.warningCodes }),
+          },
+        });
       }
     } catch (failure) {
       const code = failure instanceof Error ? failure.message : String(failure);
-      setError(diagnosticError(code));
+      setError({ text: () => diagnosticError(code) });
       setRefresh((value) => value + 1);
     } finally {
       setBusy(false);
@@ -258,7 +266,7 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
               type="button"
               onClick={() =>
                 void windowsRequest('openDiagnosticLogs', desktopIdentity() ?? undefined).catch(
-                  () => setError(t('settings.diagnostics.couldNotOpenLogs')),
+                  () => setError({ text: () => t('settings.diagnostics.couldNotOpenLogs') }),
                 )
               }
             >
@@ -292,43 +300,54 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
           </div>
         )}
         {upload?.state === 'succeeded' && (
-          <FeedbackToast description={t('settings.diagnostics.feedbackId') + upload.id}>
+          <FeedbackToast
+            event={uploadEvent}
+            description={t('settings.diagnostics.feedbackId', { id: upload.id })}
+          >
             {t('settings.diagnostics.feedbackUploaded')}
           </FeedbackToast>
         )}
         {upload?.state === 'failed' && (
           <FeedbackToast
+            event={uploadEvent}
             tone="danger"
-            description={t('settings.diagnostics.feedbackId') + upload.id}
+            description={t('settings.diagnostics.feedbackId', { id: upload.id })}
           >
             {diagnosticError(upload.error ?? 'upload_failed')}
           </FeedbackToast>
         )}
         {error && (
           <>
-            <FeedbackToast tone="danger">{error}</FeedbackToast>
+            <FeedbackToast event={error} tone="danger">
+              {error.text()}
+            </FeedbackToast>
             <IconButton
               icon="refresh"
               label={t('settings.diagnostics.refreshStatus')}
               onClick={() => {
-                setError('');
+                setError(undefined);
                 setRefresh((value) => value + 1);
               }}
             />
           </>
         )}
         {saved && (
-          <FeedbackToast>
-            {t('settings.diagnostics.exported')}
-            {saved}
+          <FeedbackToast event={saved}>
+            {t('settings.diagnostics.exported', { filename: saved.filename })}
           </FeedbackToast>
         )}
-        {(upload?.warnings.length || upload?.warningCodes?.length
-          ? diagnosticWarnings(upload)
-          : warnings
-        ).map((warning) => (
-          <FeedbackToast key={warning}>{warning}</FeedbackToast>
-        ))}
+        {upload?.warnings.length || upload?.warningCodes?.length
+          ? diagnosticWarnings(upload).map((warning, index) => (
+              <FeedbackToast key={index} event={uploadEvent}>
+                {warning}
+              </FeedbackToast>
+            ))
+          : saved &&
+            diagnosticWarnings(saved.details).map((warning, index) => (
+              <FeedbackToast key={index} event={saved}>
+                {warning}
+              </FeedbackToast>
+            ))}
       </form>
     </Drawer>
   );

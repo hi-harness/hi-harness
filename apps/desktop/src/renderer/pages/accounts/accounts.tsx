@@ -9,6 +9,7 @@ import { FeedbackToast, useResultToast } from '../../ui/result-toast.js';
 import { hasSetup, presentation } from '../../app/desktop-presentation.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { desktopAgentName, t } from '../../i18n/locale.js';
+import type { MessageKey } from '../../i18n/locale-messages.js';
 import { FirstLogin } from '../../app/desktop-presentation.js';
 import { onboardingKey, readOnboarding } from '../onboarding/onboarding-state.js';
 import { LanguageSettings } from '../settings/language-settings.js';
@@ -340,7 +341,7 @@ export function AccountPanel({
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
-  const [passwordError, setPasswordError] = useState('');
+  const [passwordError, setPasswordError] = useState<{ key: MessageKey } | { code: string }>();
   useEffect(() => {
     if (!signOutConfirm) return;
     function onPointerDown(event: PointerEvent) {
@@ -550,19 +551,33 @@ export function AccountPanel({
   }
   async function changePassword() {
     if (newPassword !== confirmation) {
-      setPasswordError(t('settings.accounts.theNewPasswordsDoNot'));
+      setPasswordError({ key: 'settings.accounts.theNewPasswordsDoNot' });
       return;
     }
     if (new TextEncoder().encode(newPassword).length > 256) {
-      setPasswordError(t('settings.accounts.theNewPasswordCanBe'));
+      setPasswordError({ key: 'settings.accounts.theNewPasswordCanBe' });
       return;
     }
     setBusy(true);
-    setPasswordError('');
+    setPasswordError(undefined);
     try {
       await changeIdentity('changePassword', { currentPassword, newPassword });
     } catch (failure) {
-      setPasswordError(errorText(failure) + ' ' + t('settings.accounts.ifTheUpdateIsUnconfirmed'));
+      const code = failure instanceof Error ? failure.message : '';
+      setPasswordError(
+        [
+          'forbidden',
+          'unauthenticated',
+          'invalid_request',
+          'identity_changed',
+          'rate_limited',
+          'conflict',
+          'local_data_conflict',
+          'login_expired',
+        ].includes(code)
+          ? { code }
+          : { key: 'settings.accounts.ifTheUpdateIsUnconfirmed' },
+      );
       setBusy(false);
     }
   }
@@ -671,7 +686,7 @@ export function AccountPanel({
             type="button"
             disabled={busy}
             onClick={() => {
-              setPasswordError('');
+              setPasswordError(undefined);
               setDialog('password');
             }}
           >
@@ -777,7 +792,7 @@ export function AccountPanel({
               value={currentPassword}
               onChange={(event) => {
                 setCurrentPassword(event.target.value);
-                setPasswordError('');
+                setPasswordError(undefined);
               }}
             />
           </label>
@@ -795,7 +810,7 @@ export function AccountPanel({
               value={newPassword}
               onChange={(event) => {
                 setNewPassword(event.target.value);
-                setPasswordError('');
+                setPasswordError(undefined);
               }}
             />
           </label>
@@ -813,12 +828,22 @@ export function AccountPanel({
               value={confirmation}
               onChange={(event) => {
                 setConfirmation(event.target.value);
-                setPasswordError('');
+                setPasswordError(undefined);
               }}
             />
           </label>
           <p className="account-hint">{t('settings.accounts.useAtLeast10Characters')}</p>
-          {passwordError && <FeedbackToast tone="danger">{passwordError}</FeedbackToast>}
+          {passwordError && (
+            <FeedbackToast
+              tone="danger"
+              event={passwordError}
+              onDismiss={() =>
+                setPasswordError((current) => (current === passwordError ? undefined : current))
+              }
+            >
+              {'key' in passwordError ? t(passwordError.key) : errorText(passwordError.code)}
+            </FeedbackToast>
+          )}
         </SettingsFormDialog>
       )}
     </Drawer>

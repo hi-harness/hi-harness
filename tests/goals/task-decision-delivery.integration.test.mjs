@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { taskConfirmationDisplay } from '../../packages/conversations/dist/task-confirmation-display.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createConversationService } from '../../packages/conversations/dist/index.js';
 import { createTaskConfirmationService } from '../../packages/goals/dist/index.js';
@@ -148,6 +149,29 @@ test('old versions, other identities, malformed feedback and agent status bypass
   );
   assert.equal((await f.conversations.snapshot(context)).turns.length, 0);
 });
+
+test('the original task confirmation receipt survives restart for localized history', async (t) => {
+  const f = await fixture(t);
+  const service = createTaskConfirmationService(f.storage, f.conversations);
+  const result = await service.respond(context, f.task.taskId, f.reply);
+  assert.equal(result.delivery, 'delivered');
+  await f.reopen();
+  const snapshot = await f.conversations.snapshot(context);
+  assert.equal(snapshot.turns.length, 1);
+  const saved = snapshot.messages.find(
+    (message) => message.sourceRef === 'task-confirmation:' + f.task.taskId,
+  );
+  assert.ok(saved, 'The original system message is persisted');
+  assert.equal(saved.displayText, `任务「${f.task.title}」：确认并继续`);
+  const copy = taskConfirmationDisplay(saved);
+  assert.deepEqual(copy, { taskTitle: f.task.title, decision: 'approve', feedback: '' });
+  assert.equal(taskConfirmationDisplay({ ...saved, role: 'user' }), undefined);
+  assert.equal(
+    taskConfirmationDisplay({ ...saved, text: 'older unstructured message' }),
+    undefined,
+  );
+});
+
 test('cancelling a goal blocks a new confirmation without changing the task or queuing delivery', async (t) => {
   const f = await fixture(t);
   const closed = await f.storage.goals.update(context.scope, {

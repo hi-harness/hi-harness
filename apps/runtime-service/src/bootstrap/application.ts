@@ -1500,10 +1500,10 @@ async function startWithProvider(
     registry.policy('hh-goals')?.enabled === false
       ? {}
       : {
-          async goalDraft(context: RequestContext, goalId: string) {
+          async goalDraft(context: RequestContext, goalId: string, locale?: string) {
             const { title, description } = await scopedGoal(context, goalId);
             const draft = await prompts.render({
-              id: 'goal.draft-edit',
+              id: locale === 'en' ? 'goal.draft-edit.en' : 'goal.draft-edit',
               version: '1.0.0',
               variables: { title, description, goalId },
             });
@@ -1515,6 +1515,7 @@ async function startWithProvider(
             input: {
               note: string;
               eventReference: import('@hi-harness/contracts').MessageEventReference;
+              locale?: string;
             },
           ) {
             const goal = await scopedGoal(context, goalId);
@@ -1530,10 +1531,19 @@ async function startWithProvider(
               version: '1.2.0',
               variables: { title: goal.title, note: note ? '我的补充：' + note + '\n\n' : '' },
             });
-            const displayText = draft.text.trim();
+            // Keep the stored event prompt stable across display languages.
+            const original = draft.text.trim();
+            const display =
+              input.locale === 'en'
+                ? await prompts.render({
+                    id: 'goal.draft-attention.en',
+                    version: '1.0.0',
+                    variables: { title: goal.title, note: note ? 'My note: ' + note + '\n\n' : '' },
+                  })
+                : draft;
             return {
-              displayText,
-              text: JSON.stringify({ goalId, eventId }) + '\n\n' + displayText,
+              displayText: display.text.trim(),
+              text: JSON.stringify({ goalId, eventId }) + '\n\n' + original,
             };
           },
           desktopGoals:

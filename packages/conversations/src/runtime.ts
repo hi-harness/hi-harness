@@ -3,6 +3,7 @@ import { sidechatHandoff } from './sidechat-handoff.js';
 import { sidechatTitleGenerator } from './sidechat-title.js';
 import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import { observePreparation } from '@hi-harness/observability';
+import { taskConfirmationDisplay } from './task-confirmation-display.js';
 import { traceServiceObject } from './spans.js';
 import { parseCardResult } from '@hi-harness/contracts';
 import { createPromptService } from '@hi-harness/prompts';
@@ -2083,6 +2084,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       .map((m) => {
         const extension =
           m.role === 'system' && m.sourceRef ? options.messageExtension?.(m.sourceRef) : undefined;
+        const taskConfirmation = taskConfirmationDisplay(m);
         let text = m.displayText ?? m.text;
         const reply = m.userInputReply;
         if (reply) {
@@ -2137,6 +2139,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
               ? { origin: 'platform' as const }
               : {}),
           ...(extension && { extension }),
+          ...(taskConfirmation && { taskConfirmation }),
           ...messageSource(m.sourceRef),
           ...(m.steering ? { steering: m.steering, runId: m.steering.runId } : {}),
           ...(m.userInputRequest ? { userInputRequest: m.userInputRequest } : {}),

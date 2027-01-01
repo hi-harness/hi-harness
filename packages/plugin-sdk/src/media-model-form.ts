@@ -11,6 +11,22 @@ const mediaIcons = {
 };
 const labels = {
   zh: {
+    previewFailed: '试听音频生成失败。',
+    playbackFailed: '音频已生成，但播放失败。',
+    playing: '正在试听',
+    preparing: '正在生成试听…',
+    stopPreview: '停止试听',
+    preview: '试听音色',
+    languages: '常用语言',
+    voice: '音色',
+    voiceId: '音色 ID',
+    realtime: '实时转写模型',
+    providerLabel: '供应商',
+    custom: '自定义兼容服务',
+    signIn: '使用 ChatGPT 账号登录 Codex 后可选。',
+    external: '使用外部供应商',
+    sourceLabel: '生图来源',
+    native: '使用 GPT 内置生图',
     configure: '配置',
     edit: '编辑',
     unset: '未配置',
@@ -32,6 +48,22 @@ const labels = {
     loadFailed: '读取失败，点击配置重试。',
   },
   en: {
+    previewFailed: 'Could not generate preview audio.',
+    playbackFailed: 'Audio was generated, but playback failed.',
+    playing: 'Playing preview',
+    preparing: 'Preparing audio…',
+    stopPreview: 'Stop preview',
+    preview: 'Preview voice',
+    languages: 'Common languages',
+    voice: 'Voice',
+    voiceId: 'Voice ID',
+    realtime: 'Realtime transcription model',
+    providerLabel: 'Provider',
+    custom: 'Custom compatible service',
+    signIn: 'Sign in to Codex with ChatGPT to use this option.',
+    external: 'Use external provider',
+    sourceLabel: 'Image source',
+    native: 'Use GPT built-in image generation',
     configure: 'Configure',
     edit: 'Edit',
     unset: 'Not configured',
@@ -74,18 +106,12 @@ type Saved = {
 };
 export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiModule['mount'] {
   return (element, ctx) => {
-    const locale = ctx.locale === 'en' ? 'en' : 'zh';
-    const t = labels[locale],
-      [title, description] = definition[locale];
+    const readLocale = (): keyof typeof labels => (ctx.locale === 'en' ? 'en' : 'zh');
+    let locale = readLocale();
+    let t = labels[locale];
+    let [title, description] = definition[locale];
     const services = mediaServices(definition.kind, definition.services);
     const image = definition.kind === 'image';
-    const native = locale === 'en' ? 'Use GPT built-in image generation' : '使用 GPT 内置生图';
-    const sourceLabel = locale === 'en' ? 'Image source' : '生图来源';
-    const external = locale === 'en' ? 'Use external provider' : '使用外部供应商';
-    const signIn =
-      locale === 'en'
-        ? 'Sign in to Codex with ChatGPT to use this option.'
-        : '使用 ChatGPT 账号登录 Codex 后可选。';
     const previewCache = new Map<string, Blob>();
     let credentialGeneration = 0;
     function cachePreview(key: string, audio: Blob) {
@@ -99,8 +125,6 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         previewCache.delete(previewCache.keys().next().value!);
     }
     let nativeAvailable = false;
-    const custom = locale === 'en' ? 'Custom compatible service' : '自定义兼容服务';
-    const providerLabel = locale === 'en' ? 'Provider' : '供应商';
     const serviceFor = (url: string) =>
       services.find((service) => service.url === url.replace(/\/+$/, ''));
     const section = document.createElement('section');
@@ -120,11 +144,16 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
     section.querySelector('[data-title]')!.textContent = title;
     section.querySelector('[data-model-icon]')!.innerHTML =
       `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${mediaIcons[definition.kind]}</svg>`;
-    function notify(target: Element, text: string, tone: 'default' | 'danger', persistent = false) {
+    function notify(
+      target: Element,
+      key: keyof typeof t,
+      tone: 'default' | 'danger',
+      persistent = false,
+    ) {
       if (ctx.showFeedback && target instanceof HTMLElement) {
         target.textContent = '';
-        ctx.showFeedback(target, text, tone, persistent);
-      } else target.textContent = text;
+        ctx.showFeedback(target, () => labels[readLocale()][key], tone, persistent);
+      } else target.textContent = t[key];
     }
     const edit = section.querySelector<HTMLButtonElement>(image ? 'button' : '[data-edit]')!;
     const modelToggle = section.querySelector<HTMLInputElement>('[data-model-toggle]');
@@ -135,13 +164,13 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
     element.append(section);
     let current: Saved | null = null,
       loaded = false,
-      dialog: HTMLDialogElement | undefined;
-    function render(value: JsonValue) {
-      current = value as Saved | null;
+      dialog: HTMLDialogElement | undefined,
+      refreshDialogCopy: (() => void) | undefined;
+    function renderSummary() {
       if (image && !current?.enabled) {
-        summary.textContent = nativeAvailable ? native : t.unset;
+        summary.textContent = nativeAvailable ? t.native : t.unset;
       } else {
-        const source = current ? (serviceFor(current.baseUrl)?.name ?? custom) : t.unset;
+        const source = current ? (serviceFor(current.baseUrl)?.name ?? t.custom) : t.unset;
         const model = current?.hasApiKey
           ? current.enabled
             ? current.verified
@@ -151,6 +180,10 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           : t.unset;
         summary.textContent = source === model ? source : [source, model].join(' · ');
       }
+    }
+    function render(value: JsonValue) {
+      current = value as Saved | null;
+      renderSummary();
       loaded = true;
       if (modelToggle) {
         modelToggle.checked = Boolean(current?.enabled);
@@ -187,7 +220,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           window.dispatchEvent(new Event('hh-speech-settings-changed'));
         } catch {
           modelToggle.checked = Boolean(current?.enabled);
-          notify(summary, t.saveFailed, 'danger', true);
+          notify(summary, 'saveFailed', 'danger', true);
         } finally {
           toggling = false;
           modelToggle.disabled = false;
@@ -207,7 +240,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         render(value);
       } catch {
         loaded = false;
-        notify(summary, t.loadFailed, 'danger', true);
+        notify(summary, 'loadFailed', 'danger', true);
       } finally {
         edit.disabled = false;
       }
@@ -218,14 +251,14 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       modal.className = 'settings-form-dialog media-model-dialog';
       modal.setAttribute('aria-label', title);
       modal.innerHTML = `<form><header class="settings-form-heading"><h2></h2></header>
-        <div class="settings-form-body">${image ? `<div class="settings-form-field" role="radiogroup" aria-label="${sourceLabel}"><span>${sourceLabel}</span><label><input type="radio" name="imageSource" value="native"> ${native}</label>${nativeAvailable ? '' : `<small>${signIn}</small>`}<label><input type="radio" name="imageSource" value="external"> ${external}</label></div>` : ''}<label class="settings-form-field">${providerLabel}<select name="provider"></select></label><label class="settings-form-field"><span class="settings-key-heading">API Key <a class="settings-key-link" data-key-link href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">${locale === 'en' ? 'Get API key' : '获取密钥'}</a></span><input type="password" name="key" autocomplete="new-password" spellcheck="false"></label>
+        <div class="settings-form-body">${image ? `<div class="settings-form-field" role="radiogroup" aria-label="${t.sourceLabel}"><span data-source-caption>${t.sourceLabel}</span><label><input type="radio" name="imageSource" value="native"> <span data-native-caption>${t.native}</span></label>${nativeAvailable ? '' : `<small data-native-sign-in>${t.signIn}</small>`}<label><input type="radio" name="imageSource" value="external"> <span data-external-caption>${t.external}</span></label></div>` : ''}<label class="settings-form-field"> <span data-provider-caption>${t.providerLabel}</span><select name="provider"></select></label><label class="settings-form-field"><span class="settings-key-heading">API Key <a class="settings-key-link" data-key-link href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">${locale === 'en' ? 'Get API key' : '获取密钥'}</a></span><input type="password" name="key" autocomplete="new-password" spellcheck="false"></label>
 
-        <label class="settings-form-field">${t.base}<input type="url" name="endpoint" required spellcheck="false"></label>
+        <label class="settings-form-field"> <span data-endpoint-caption>${t.base}</span><input type="url" name="endpoint" required spellcheck="false"></label>
         <div class="settings-form-field" data-choice><span class="settings-key-heading"><label for="media-model-choice">${t.select}</label><button type="button" class="account-link" data-reload>${locale === 'en' ? 'Refresh' : '刷新'}</button></span><select id="media-model-choice" name="model"></select></div>
-        ${definition.kind === 'asr' ? `<label class="settings-form-field" data-realtime>${locale === 'en' ? 'Realtime transcription model' : '实时转写模型'}<input name="realtimeModel" spellcheck="false"></label><label class="settings-form-field" data-realtime-choice>${locale === 'en' ? 'Realtime transcription model' : '实时转写模型'}<select name="realtimeModelChoice"></select></label>` : ''}
-        ${definition.kind === 'tts' ? `<div class="media-model-voice-row"><label class="settings-form-field">${locale === 'en' ? 'Voice ID' : '音色 ID'}<input name="voice" spellcheck="false"></label><label class="settings-form-field" data-voice-choice>${locale === 'en' ? 'Voice' : '音色'}<select name="voiceChoice"></select></label><div class="media-model-preview"><button type="button" class="media-model-text-action" data-preview>${locale === 'en' ? 'Preview voice' : '试听音色'}</button><small class="media-preview-status" data-preview-status role="status" aria-live="polite"></small></div></div>` : ''}
-        ${definition.kind === 'asr' ? `<label class="settings-form-field" data-language>${locale === 'en' ? 'Common languages' : '常用语言'}<select name="language"></select></label>` : ''}
-        <label data-enabled><input type="checkbox" name="enabled"> ${t.enabled}</label>
+        ${definition.kind === 'asr' ? `<label class="settings-form-field" data-realtime><span data-realtime-caption>${t.realtime}</span><input name="realtimeModel" spellcheck="false"></label><label class="settings-form-field" data-realtime-choice><span data-realtime-caption>${t.realtime}</span><select name="realtimeModelChoice"></select></label>` : ''}
+        ${definition.kind === 'tts' ? `<div class="media-model-voice-row"><label class="settings-form-field"><span data-voiceid-caption>${t.voiceId}</span><input name="voice" spellcheck="false"></label><label class="settings-form-field" data-voice-choice><span data-voice-caption>${t.voice}</span><select name="voiceChoice"></select></label><div class="media-model-preview"><button type="button" class="media-model-text-action" data-preview>${t.preview}</button><small class="media-preview-status" data-preview-status role="status" aria-live="polite"></small></div></div>` : ''}
+        ${definition.kind === 'asr' ? `<label class="settings-form-field" data-language><span data-languages-caption>${t.languages}</span><select name="language"></select></label>` : ''}
+        <label data-enabled><input type="checkbox" name="enabled"> <span data-enabled-caption>${t.enabled}</span></label>
         <p role="status" aria-live="polite"></p></div>
         <footer class="settings-form-actions"><button type="button" class="media-model-clear" data-clear>${t.clear}</button><button type="button" data-cancel>${t.cancel}</button><button type="submit"></button></footer></form>`;
       const form = modal.querySelector('form')!;
@@ -241,7 +274,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         };
       }
       for (const service of services) provider.add(new Option(service.name, service.url));
-      provider.add(new Option(custom, 'custom'));
+      provider.add(new Option(t.custom, 'custom'));
       const url = form.elements.namedItem('endpoint') as HTMLInputElement;
       const enabled = form.elements.namedItem('enabled') as HTMLInputElement;
       const model = form.elements.namedItem('model') as HTMLSelectElement;
@@ -279,7 +312,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           if (voice) voice.value = voiceChoice.value;
         };
       const language = form.elements.namedItem('language') as HTMLSelectElement | null;
-      if (language) {
+      function defaultLanguageLabel() {
         const defaultName = ctx.locale?.toLowerCase().startsWith('en')
           ? 'English'
           : ctx.locale?.toLowerCase().startsWith('zh')
@@ -287,11 +320,11 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
             : locale === 'en'
               ? 'Automatic'
               : '自动识别';
+        return `${locale === 'en' ? 'Follow UI language' : '跟随界面语言'} (${defaultName})`;
+      }
+      if (language) {
         const choices = [
-          [
-            'default',
-            `${locale === 'en' ? 'Follow UI language' : '跟随界面语言'} (${defaultName})`,
-          ],
+          ['default', defaultLanguageLabel()],
           ['auto', locale === 'en' ? 'Automatic' : '自动识别'],
           ['zh', '中文'],
           ['en', 'English'],
@@ -324,7 +357,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       };
       const choice = modal.querySelector<HTMLElement>('[data-choice]')!;
       const enableRow = modal.querySelector<HTMLElement>('[data-enabled]')!;
-      const status = modal.querySelector('[role=status]')!;
+      const status = modal.querySelector('p[role=status]')!;
       const submit = form.querySelector<HTMLButtonElement>('[type=submit]')!;
       const reload = form.querySelector<HTMLButtonElement>('[data-reload]')!;
       const clear = form.querySelector<HTMLButtonElement>('[data-clear]')!;
@@ -338,8 +371,8 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       enabled.checked = current?.hasApiKey ? current.enabled : true;
       speechDefaults();
       modal.querySelector('h2')!.textContent = title;
-      if (image) {
-        const help = document.createElement('p');
+      const help = image ? document.createElement('p') : undefined;
+      if (help) {
         help.textContent = description;
         form.querySelector('.settings-form-body')!.prepend(help);
       }
@@ -401,9 +434,9 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           fillModels(ids, selected, current.modelNames);
           verified = true;
           if (ids.length) status.textContent = '';
-          else notify(status, t.empty, 'danger', true);
+          else notify(status, 'empty', 'danger', true);
         } catch {
-          notify(status, t.failed, 'danger', true);
+          notify(status, 'failed', 'danger', true);
         } finally {
           busy = false;
           refresh();
@@ -430,8 +463,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           if (op.url) URL.revokeObjectURL(op.url);
           void ctx.client.request('POST', '/speech/cancel', { id: op.id }).catch(() => {});
         }
-        if (previewButton)
-          previewButton.textContent = locale === 'en' ? 'Preview voice' : '试听音色';
+        if (previewButton) previewButton.textContent = t.preview;
         if (previewStatus) previewStatus.textContent = '';
         previewButton?.removeAttribute('aria-busy');
       }
@@ -446,7 +478,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           previewPhase = 'request';
           const op: Preview = { id: crypto.randomUUID(), cancelled: false };
           preview = op;
-          previewButton.textContent = locale === 'en' ? 'Stop preview' : '停止试听';
+          previewButton.textContent = t.stopPreview;
           const sample =
             locale === 'en'
               ? 'Hello, this is a preview of the selected voice.'
@@ -459,11 +491,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
             credentialGeneration,
           ]);
           let audio = previewCache.get(cacheKey);
-          previewStatus!.textContent = audio
-            ? ''
-            : locale === 'en'
-              ? 'Preparing audio…'
-              : '正在生成试听…';
+          previewStatus!.textContent = audio ? '' : t.preparing;
           previewButton.setAttribute('aria-busy', String(!audio));
           try {
             if (!audio) {
@@ -497,7 +525,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
             op.url = URL.createObjectURL(audio);
             previewPhase = 'playback';
             op.audio = new Audio(op.url);
-            previewStatus!.textContent = locale === 'en' ? 'Playing preview' : '正在试听';
+            previewStatus!.textContent = t.playing;
             await new Promise<void>((resolve, reject) => {
               op.release = resolve;
               op.audio!.onended = () => resolve();
@@ -511,13 +539,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
               stopPreview();
               notify(
                 previewStatus!,
-                locale === 'en'
-                  ? previewPhase === 'playback'
-                    ? 'Audio was generated, but playback failed.'
-                    : 'Could not generate preview audio.'
-                  : previewPhase === 'playback'
-                    ? '音频已生成，但播放失败。'
-                    : '试听音频生成失败。',
+                previewPhase === 'playback' ? 'playbackFailed' : 'previewFailed',
                 'danger',
                 true,
               );
@@ -527,22 +549,11 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       const enabledSwitch = !image ? ctx.mountSwitch?.(enabled, t.enabled) : undefined;
       enabled.onchange = () => enabledSwitch?.update();
       const selects = [
-        ...(language
-          ? [ctx.mountSelect?.(language, locale === 'en' ? 'Common languages' : '常用语言')]
-          : []),
-        ctx.mountSelect?.(provider, providerLabel),
+        ...(language ? [ctx.mountSelect?.(language, t.languages)] : []),
+        ctx.mountSelect?.(provider, t.providerLabel),
         ctx.mountSelect?.(model, t.select),
-        ...(realtimeChoice
-          ? [
-              ctx.mountSelect?.(
-                realtimeChoice,
-                locale === 'en' ? 'Realtime transcription model' : '实时转写模型',
-              ),
-            ]
-          : []),
-        ...(voiceChoice
-          ? [ctx.mountSelect?.(voiceChoice, locale === 'en' ? 'Voice' : '音色')]
-          : []),
+        ...(realtimeChoice ? [ctx.mountSelect?.(realtimeChoice, t.realtime)] : []),
+        ...(voiceChoice ? [ctx.mountSelect?.(voiceChoice, t.voice)] : []),
       ];
       function refresh() {
         // Explicit display keeps the host's grid field style from overriding hidden.
@@ -625,6 +636,52 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           (!builtin &&
             (verified ? !model.value : !url.validity.valid || (!key.value.trim() && !reuse)));
       }
+      refreshDialogCopy = () => {
+        const captions = {
+          h2: title,
+          '[data-source-caption]': t.sourceLabel,
+          '[data-native-caption]': t.native,
+          '[data-external-caption]': t.external,
+          '[data-native-sign-in]': t.signIn,
+          '[data-provider-caption]': t.providerLabel,
+          '[data-endpoint-caption]': t.base,
+          '[data-enabled-caption]': t.enabled,
+          '[data-key-link]': locale === 'en' ? 'Get API key' : '获取密钥',
+          'label[for=media-model-choice]': t.select,
+          '[data-reload]': locale === 'en' ? 'Refresh' : '刷新',
+          '[data-clear]': t.clear,
+          '[data-cancel]': t.cancel,
+          'select[name=provider] option[value=custom]': t.custom,
+          'option[value=""]': t.select,
+          '[data-realtime-caption]': t.realtime,
+          '[data-voiceid-caption]': t.voiceId,
+          '[data-voice-caption]': t.voice,
+          '[data-languages-caption]': t.languages,
+          '[data-preview]': preview ? t.stopPreview : t.preview,
+          'select[name=language] option[value=default]': defaultLanguageLabel(),
+          'select[name=language] option[value=auto]': locale === 'en' ? 'Automatic' : '自动识别',
+        };
+        for (const [selector, text] of Object.entries(captions)) {
+          modal.querySelectorAll(selector).forEach((node) => {
+            node.textContent = text;
+          });
+        }
+        modal.setAttribute('aria-label', title);
+        form.querySelector('[role=radiogroup]')?.setAttribute('aria-label', t.sourceLabel);
+        provider.setAttribute('aria-label', t.providerLabel);
+        model.setAttribute('aria-label', t.select);
+        enabled.setAttribute('aria-label', t.enabled);
+        realtimeChoice?.setAttribute('aria-label', t.realtime);
+        voiceChoice?.setAttribute('aria-label', t.voice);
+        language?.setAttribute('aria-label', t.languages);
+        if (preview && previewStatus)
+          previewStatus.textContent = previewPhase === 'playback' ? t.playing : t.preparing;
+        if (busy && status.textContent) status.textContent = t.checking;
+        key.placeholder =
+          current?.hasApiKey && current.baseUrl === url.value ? t.savedKey : 'API Key';
+        if (help) help.textContent = description;
+        refresh();
+      };
       function invalidate() {
         verified = false;
         model.replaceChildren();
@@ -668,7 +725,10 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         enabledSwitch?.unmount();
         selects.forEach((select) => select?.unmount());
         modal.remove();
-        if (dialog === modal) dialog = undefined;
+        if (dialog === modal) {
+          dialog = undefined;
+          refreshDialogCopy = undefined;
+        }
         edit.focus();
       };
       async function apply(body: Record<string, JsonValue>) {
@@ -698,7 +758,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
             enabled: false,
           });
         } catch {
-          notify(status, t.saveFailed, 'danger');
+          notify(status, 'saveFailed', 'danger');
         } finally {
           busy = false;
           cancel.disabled = false;
@@ -749,7 +809,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
             if (!modal.open) return;
             const ids = catalog.models;
             if (!Array.isArray(ids) || !ids.length) {
-              notify(status, t.empty, 'danger', true);
+              notify(status, 'empty', 'danger', true);
               return;
             }
             fillModels(
@@ -766,7 +826,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
             verified = true;
           }
         } catch {
-          notify(status, saving ? t.saveFailed : t.failed, 'danger', !saving);
+          notify(status, saving ? 'saveFailed' : 'failed', 'danger', !saving);
         } finally {
           busy = false;
           cancel.disabled = false;
@@ -787,6 +847,22 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
     };
     void load();
     return {
+      updateLocale() {
+        locale = readLocale();
+        t = labels[locale];
+        [title, description] = definition[locale];
+        const header = section.querySelector('h3');
+        if (header) header.textContent = locale === 'en' ? 'Image generation' : '图像生成';
+        const caption = section.querySelector('.setup-model-description');
+        if (caption) caption.textContent = description;
+        section.querySelector('[data-title]')!.textContent = title;
+        modelToggle?.setAttribute('aria-label', t.enabled);
+        outsideSwitch?.update();
+        action.textContent = t.configure;
+        if (loaded) renderSummary();
+        else if (edit.disabled) summary.textContent = t.loading;
+        refreshDialogCopy?.();
+      },
       unmount() {
         dialog?.close();
         dialog?.remove();

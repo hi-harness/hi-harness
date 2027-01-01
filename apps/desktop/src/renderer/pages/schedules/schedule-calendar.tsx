@@ -67,21 +67,26 @@ export function frequency(rule: Schedule['rule']): string {
       return t('settings.schedules.customSchedule', { expression: rule.expression });
     }
   }
-  for (const [seconds, unit] of [
-    [86400, t('settings.schedules.days')],
-    [3600, t('settings.schedules.hours')],
-    [60, t('settings.schedules.minutes')],
+  for (const [seconds, singular, plural] of [
+    [86400, 'settings.schedules.everyDay', 'settings.schedules.days'],
+    [3600, 'settings.schedules.everyHour', 'settings.schedules.hours'],
+    [60, 'settings.schedules.everyMinute', 'settings.schedules.minutes'],
   ] as const) {
+    if (rule.seconds === seconds) return t(singular);
     if (rule.seconds % seconds === 0)
-      return t('settings.schedules.every', { value: rule.seconds / seconds, unit: unit });
+      return t('settings.schedules.every', { value: rule.seconds / seconds, unit: t(plural) });
   }
-  return t('settings.schedules.everySeconds', { seconds: rule.seconds });
+  return rule.seconds === 1
+    ? t('settings.schedules.everySecond')
+    : t('settings.schedules.everySeconds', { seconds: rule.seconds });
 }
 
 export function timing(d: ScheduleForm) {
   const sep = desktopLanguage() === 'en' ? ', ' : '、';
   if (d.frequency === 'interval')
-    return t('settings.schedules.every', { value: d.amount, unit: unitLabel(d.unit) });
+    return Number(d.amount) === 1
+      ? frequency({ kind: 'interval', seconds: d.unit })
+      : t('settings.schedules.every', { value: d.amount, unit: unitLabel(d.unit) });
   if (d.frequency === 'once') return d.date + ' ' + d.times[0];
   if (d.frequency === 'custom')
     return d.expression

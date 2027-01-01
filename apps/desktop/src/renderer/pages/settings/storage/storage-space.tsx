@@ -4,7 +4,7 @@ import { FeedbackToast } from '../../../ui/result-toast.js';
 import { desktopBridge, installedWindows, windowsRequest } from '../../../host/desktop-bridge.js';
 import { t } from '../../../i18n/locale.js';
 import { LoadingLabel } from '../../../ui/loading.js';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { desktopIdentity } from '../../../host/account-client.js';
 import { SettingsFormDialog } from '../settings-form-dialog.js';
 import { StorageInstancesSection } from './storage-instances.js';
@@ -45,6 +45,10 @@ type Snapshot = {
   cleanable: Record<CleanupKind, number>;
 };
 type CleanupResult = { removed: number; skipped: number; failed: number };
+type CleanupError =
+  | 'settings.storageSpace.someFilesCouldNotBe'
+  | 'settings.storageSpace.theCleanupResultIsUnconfirmed'
+  | 'settings.storageSpace.couldNotReadStorageUsage';
 
 function size(bytes: number) {
   if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(2) + ' GiB';
@@ -71,55 +75,56 @@ async function request<T>(
 export function useStorageSpace(active: boolean) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [busy, setBusy] = useState<'refresh' | CleanupKind>();
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useState<{ messages: CleanupError[] }>();
+  const [notice, setNotice] = useState<{ removed: number }>();
   const [previewValid, setPreviewValid] = useState(false);
   const running = useRef(false);
+  const visit = useRef(0);
 
   const update = useCallback(async (cleanup?: { kind: CleanupKind; id: string }) => {
     if (running.current) return;
     running.current = true;
+    const started = visit.current;
     setBusy(cleanup?.kind ?? 'refresh');
-    setError('');
-    setNotice('');
+    setError(undefined);
+    setNotice(undefined);
+    const messages: CleanupError[] = [];
     setPreviewValid(false);
     try {
       if (cleanup) {
         try {
           const result = await request<CleanupResult>('cleanStorageSpace', cleanup);
-          if (result.removed)
-            setNotice(t('settings.storageSpace.removedFiles', { removed: result.removed }));
+          if (result.removed && visit.current === started) setNotice({ removed: result.removed });
           if (result.skipped || result.failed)
-            setError(t('settings.storageSpace.someFilesCouldNotBe'));
+            messages.push('settings.storageSpace.someFilesCouldNotBe');
         } catch {
-          setError(t('settings.storageSpace.theCleanupResultIsUnconfirmed'));
+          messages.push('settings.storageSpace.theCleanupResultIsUnconfirmed');
         }
       }
       try {
         setSnapshot(await request<Snapshot>('storageSpace'));
         setPreviewValid(true);
       } catch {
-        setError((previous) =>
-          [previous, t('settings.storageSpace.couldNotReadStorageUsage')].filter(Boolean).join(''),
-        );
+        messages.push('settings.storageSpace.couldNotReadStorageUsage');
       }
     } finally {
+      // A pending initial read is shared by visits. Its failure must remain actionable.
+      if (messages.length && (!cleanup || visit.current === started)) setError({ messages });
       running.current = false;
       setBusy(undefined);
     }
   }, []);
 
-  const clearNotice = useCallback(() => setNotice(''), []);
-  const clearError = useCallback(() => setError(''), []);
-
   useEffect(() => {
     if (active && !snapshot) void update();
   }, [active, snapshot, update]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active) {
-      setNotice('');
-      setError('');
+      // The snapshot is shared, but feedback belongs to the visit that requested it.
+      visit.current++;
+      setNotice(undefined);
+      setError(undefined);
     }
   }, [active]);
 
@@ -129,19 +134,21 @@ export function useStorageSpace(active: boolean) {
     clean: (kind: CleanupKind) => {
       if (snapshot && previewValid) void update({ kind, id: snapshot.id });
     },
-    clearNotice,
-    clearError,
     snapshot,
     busy,
     error,
     notice,
+    dismissNotice: (event: typeof notice) =>
+      setNotice((current) => (current === event ? undefined : current)),
+    dismissError: (event: typeof error) =>
+      setError((current) => (current === event ? undefined : current)),
     previewValid,
   };
 }
 
 export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useStorageSpace> }) {
   const [confirm, setConfirm] = useState<{ kind: CleanupKind; snapshotId: string }>();
-  const { snapshot, busy } = storage;
+  const { snapshot, busy, notice, error } = storage;
   const rows = snapshot
     ? categories.map(([key, label]) => ({ key, label: t(label), bytes: snapshot.usage[key] }))
     : [];
@@ -243,12 +250,14 @@ export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useS
           </>
         )}
         <StorageInstancesSection active={storage.active} />
-        {storage.notice && (
-          <FeedbackToast onDismiss={storage.clearNotice}>{storage.notice}</FeedbackToast>
+        {notice && (
+          <FeedbackToast event={notice} onDismiss={() => storage.dismissNotice(notice)}>
+            {t('settings.storageSpace.removedFiles', { removed: notice.removed })}
+          </FeedbackToast>
         )}
-        {storage.error && (
-          <FeedbackToast tone="danger" onDismiss={storage.clearError}>
-            {storage.error}
+        {error && (
+          <FeedbackToast event={error} onDismiss={() => storage.dismissError(error)} tone="danger">
+            {error.messages.map((key) => t(key)).join(' ')}
           </FeedbackToast>
         )}
       </div>

@@ -24,6 +24,8 @@ export interface PluginChatActions {
 }
 export interface PluginUiInstance {
   unmount(): void;
+  /** Update product copy without replacing inputs or disrupting pending work. */
+  updateLocale?(): void;
   updateChat?(state: PluginChatState): void;
   beforeSubmit?(): Promise<void>;
 }
@@ -31,7 +33,7 @@ export interface PluginUiContext {
   /** Display localized feedback in the originating window or dialog. */
   showFeedback?(
     source: HTMLElement,
-    message: string,
+    message: string | (() => string),
     tone: 'default' | 'danger',
     persistent?: boolean,
   ): void;

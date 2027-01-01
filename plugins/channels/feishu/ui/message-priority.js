@@ -45,8 +45,16 @@ export function mountMessagePriority(root, context, request) {
   root.append(page, feedback, reload);
   let policy;
   let picker;
+  let refreshPage = [];
+  let loading = true;
+  function bind(refresh, list = refreshPage) {
+    list.push(refresh);
+    refresh();
+  }
   async function load() {
     reload.hidden = true;
+    loading = true;
+    refreshPage = [];
     page.replaceChildren();
     feedback.textContent = t('loading');
     try {
@@ -56,31 +64,55 @@ export function mountMessagePriority(root, context, request) {
       draw();
     } catch {
       if (context.signal.aborted) return;
-      showFeedback(context, feedback, t('loadError'), 'danger');
+      showFeedback(context, feedback, () => t('loadError'), 'danger');
       reload.hidden = false;
+    } finally {
+      loading = false;
     }
   }
   function draw(focusList) {
     picker = undefined;
-    page.replaceChildren(element('p', 'description', t('standard')));
+    refreshPage = [];
+    const description = element('p', 'description');
+    bind(() => {
+      description.textContent = t('standard');
+    });
+    page.replaceChildren(description);
     for (const list of ['attention', 'muted']) {
       const section = element('section', '');
       const head = element('header', '');
       const add = button(t('add'), 'text-action add', () => openPicker(list, section, add));
-      add.setAttribute('aria-label', t('add') + ' · ' + t(list));
-      head.append(element('h3', '', t(list)), add);
-      section.append(head, element('p', 'description', t(list + 'Help')));
+      const heading = element('h3');
+      const description = element('p', 'description');
+      bind(() => {
+        add.textContent = t('add');
+        add.setAttribute('aria-label', t('add') + ' · ' + t(list));
+        heading.textContent = t(list);
+        description.textContent = t(list + 'Help');
+      });
+      head.append(heading, add);
+      section.append(head, description);
       const chips = element('div', 'chips');
       for (const item of policy[list]) {
         const chip = element('span', 'chip');
         const name = element('span', 'chip-label', label(item));
         name.title = item.type === 'rule' ? name.textContent : item.id;
         const remove = button('×', 'remove', () => change(null, item, list));
-        remove.setAttribute('aria-label', t('remove') + ' ' + label(item));
+        bind(() => {
+          name.textContent = label(item);
+          name.title = item.type === 'rule' ? name.textContent : item.id;
+          remove.setAttribute('aria-label', t('remove') + ' ' + label(item));
+        });
         chip.append(name, remove);
         chips.append(chip);
       }
-      if (!chips.childElementCount) chips.append(element('small', '', t('empty')));
+      if (!chips.childElementCount) {
+        const empty = element('small');
+        bind(() => {
+          empty.textContent = t('empty');
+        });
+        chips.append(empty);
+      }
       section.append(chips);
       page.append(section);
       if (focusList === list) add.focus();
@@ -98,7 +130,7 @@ export function mountMessagePriority(root, context, request) {
       draw(focusList);
     } catch {
       if (context.signal.aborted) return;
-      showFeedback(context, feedback, t('saveError'), 'danger');
+      showFeedback(context, feedback, () => t('saveError'), 'danger');
       reload.hidden = false;
     }
   }
@@ -113,7 +145,18 @@ export function mountMessagePriority(root, context, request) {
       picker = undefined;
       add.focus();
     };
-    picker = { close };
+    let refreshResults = [];
+    let pending = true;
+    picker = {
+      close,
+      updateLocale() {
+        search.placeholder = t('search');
+        search.setAttribute('aria-label', t('search'));
+        cancel.textContent = t('cancel');
+        if (pending) progress.textContent = t('loading');
+        for (const refresh of refreshResults) refresh();
+      },
+    };
     add.hidden = true;
     const search = element('input', 'url');
     search.type = 'search';
@@ -147,6 +190,7 @@ export function mountMessagePriority(root, context, request) {
         names.add(key);
       }
       function filter() {
+        refreshResults = [];
         results.replaceChildren();
         const term = search.value.trim().toLocaleLowerCase();
         const matches = available.filter((item) =>
@@ -157,26 +201,47 @@ export function mountMessagePriority(root, context, request) {
           const name = element('span', '', label(item));
           name.title = item.type === 'rule' ? name.textContent : item.id;
           const other = list === 'attention' ? 'muted' : 'attention';
-          const caption = [t(item.type)];
-          if (duplicates.has(item.type + ':' + label(item))) caption.push(item.id);
-          if (policy[other].some((saved) => same(item, saved)))
-            caption.push(t('move') + ' ' + t(list));
-          choice.append(name, element('small', '', caption.join(' · ')));
+          const description = element('small');
+          const duplicate = duplicates.has(item.type + ':' + label(item));
+          bind(() => {
+            name.textContent = label(item);
+            name.title = item.type === 'rule' ? name.textContent : item.id;
+            const caption = [t(item.type)];
+            if (duplicate) caption.push(item.id);
+            if (policy[other].some((saved) => same(item, saved)))
+              caption.push(t('move') + ' ' + t(list));
+            description.textContent = caption.join(' · ');
+          }, refreshResults);
+          choice.append(name, description);
           results.append(choice);
         }
-        progress.textContent =
-          matches.length > 50 ? t('refine') : matches.length ? '' : t('noMatches');
+        bind(() => {
+          progress.textContent =
+            matches.length > 50 ? t('refine') : matches.length ? '' : t('noMatches');
+        }, refreshResults);
       }
       search.oninput = filter;
       filter();
     } catch {
       if (context.signal.aborted || !box.isConnected) return;
-      showFeedback(context, progress, t('loadError'), 'danger');
-      results.append(button(t('retry'), 'text-action', () => openPicker(list, section, add)));
+      showFeedback(context, progress, () => t('loadError'), 'danger');
+      const retry = button(t('retry'), 'text-action', () => openPicker(list, section, add));
+      bind(() => {
+        retry.textContent = t('retry');
+      }, refreshResults);
+      results.append(retry);
+    } finally {
+      pending = false;
     }
   }
   void load();
   return {
+    updateLocale() {
+      reload.textContent = t('retry');
+      if (loading) feedback.textContent = t('loading');
+      for (const refresh of refreshPage) refresh();
+      picker?.updateLocale();
+    },
     unmount() {
       root.replaceChildren();
     },

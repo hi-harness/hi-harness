@@ -266,6 +266,8 @@ async function create(api) {
 
 ### 添加桌面设置页
 
+桌面宿主通过 `context.locale` 提供当前语言。`mount` 可以返回可选方法 `updateLocale()`，在界面挂载或切换语言时就地更新标签，保留输入内容和进行中的请求。若提示需要在显示期间随语言切换，可将返回字符串的同步函数作为 `context.showFeedback` 的第二个参数。请在函数内读取 `context.locale`，避免产生副作用。需要保留原文时直接传入字符串。
+
 仓库中的 `tests/fixtures/clock` 是一份完整的本地测试包，未发布到 npm。在 `package.json` 的 `hhPlugin.ui` 中声明 `contractVersion: 1`、`entries.desktop`、`files` 和 `contributions`。入口是导出 `mount(element, context)` 的浏览器 JS 模块。每个文件列出相对包内 `ui/` 的 `path` 和内容的十六进制 `sha256`，修改资源后需更新摘要。新增独立设置页时，以 `kind: "page"`、`target: "app.navigation"` 和 `mode: "append"` 声明。界面脚本在桌面 WebView 中运行，也必须可信。
 
 本地测试包安装后，打开 **设置 → 测试时钟**。页面从插件的 `GET /status` 读取时间、账号和助手 ID，可切换本地时区与 UTC，也可手动同步。停用插件会移除页面并撤销旧资源地址。在仓库根目录运行 `node --import ./scripts/dev/distribution.mjs --test tests/plugins/npm-install.integration.test.mjs`，可用临时本机 npm 仓库验证安装和资源读取。

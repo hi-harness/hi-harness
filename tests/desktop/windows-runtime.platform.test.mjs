@@ -428,6 +428,7 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
     ['GET', '/v1/tasks/task-id'],
     ['POST', '/v1/schedules/plan-1/edit'],
     ['GET', '/v1/goals/goal-id/edit-draft'],
+    ['GET', '/v1/goals/goal-id/edit-draft?locale=en'],
     ['POST', '/v1/goals/goal-id/edit'],
     ['POST', '/v1/goals/goal-id/attention'],
   ]) {
@@ -455,6 +456,9 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
     '/v1/tasks?limit=20&view=needs_me&worker=agent',
     '/v1/goals/goal-id/attention',
     '/v1/goals/goal-id/edit',
+    '/v1/goals/goal-id/attention?locale=en',
+    '/v1/goals/goal-id/edit-draft?locale=zh-CN',
+    '/v1/goals/goal-id/edit-draft?locale=en&extra=1',
     '/v1/chat/conversations/chat-id/approvals?runId=run_1&extra=1',
     '/v1/chat/conversations/chat-id/approvals?runId=',
     '/v1/chat/conversations/chat-id/edit-draft',

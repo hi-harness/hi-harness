@@ -2,6 +2,7 @@ import { useBackdropDismiss } from '../../ui/use-backdrop-dismiss.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
+import type { MessageKey } from '../../i18n/locale-messages.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { useEffect, useRef, useState, type FormEvent, type Key, type ReactNode } from 'react';
 import { Button } from '@heroui/react/button';
@@ -633,21 +634,21 @@ export function MemoryDetail({
   const [editing, setEditing] = useState(initiallyEditing);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ key: MessageKey }>();
   const cancelDelete = () => {
     if (deleting) return;
     setConfirmDelete(false);
-    setError('');
+    setError(undefined);
   };
   const remove = async () => {
     setDeleting(true);
     onBusyChange?.(true);
-    setError('');
+    setError(undefined);
     try {
       await client.deleteMemoryEntry(entry.memoryId, entry.revision);
       onChanged(entry, 'deleted');
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : t('desktop.memory.deleteFailed'));
+      setError(memoryMutationFailure(failure, 'desktop.memory.deleteFailed'));
       setDeleting(false);
       onBusyChange?.(false);
     }
@@ -707,19 +708,16 @@ export function MemoryDetail({
               </p>
               {entry.importance && (
                 <p className="memory-detail-note">
-                  {t('desktop.memory.scoreReason')}
-                  {entry.importance.reason}
+                  {t('desktop.memory.scoreReason')} {entry.importance.reason}
                 </p>
               )}
               {entry.uncertainty && (
                 <p className="memory-detail-note">
-                  {t('desktop.memory.uncertainty')}
-                  {entry.uncertainty}
+                  {t('desktop.memory.uncertainty')} {entry.uncertainty}
                 </p>
               )}
               <p className="memory-detail-meta">
-                {t('desktop.memory.created')}
-                {entry.createdAt.slice(0, 16).replace('T', ' ')}
+                {t('desktop.memory.created')} {entry.createdAt.slice(0, 16).replace('T', ' ')}
                 {entry.updatedAt &&
                   t('desktop.memory.updated', {
                     time: String(entry.updatedAt.slice(0, 16).replace('T', ' ')),
@@ -756,7 +754,7 @@ export function MemoryDetail({
                         {source.sourceConversation && (
                           <>
                             <p className="memory-detail-meta">
-                              {t('desktop.memory.sourceSession')}
+                              {t('desktop.memory.sourceSession')}{' '}
                               {source.sourceConversation.title ?? source.sourceConversation.id}
                               {source.sourceConversation.kind &&
                                 t('desktop.memory.sourceKind', {
@@ -779,7 +777,7 @@ export function MemoryDetail({
                             </p>
                             {source.sourceConversation.messages?.length ? (
                               <p className="memory-detail-meta">
-                                {t('desktop.memory.messages')}
+                                {t('desktop.memory.messages')}{' '}
                                 {source.sourceConversation.messages
                                   .map(
                                     (message) =>
@@ -807,7 +805,15 @@ export function MemoryDetail({
             </div>
           </div>
           <footer className="memory-dialog-footer">
-            {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+            {error && (
+              <FeedbackToast
+                tone="danger"
+                event={error}
+                onDismiss={() => setError((current) => (current === error ? undefined : current))}
+              >
+                {t(error.key)}
+              </FeedbackToast>
+            )}
             {confirmDelete ? (
               <>
                 <span className="memory-detail-score">{t('desktop.memory.deleteQuestion')}</span>
@@ -875,7 +881,7 @@ function MemoryEdit({
   onSave(input: MemoryFields): Promise<void>;
 }) {
   const [form, setForm] = useState(initial);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ key: MessageKey }>();
   const [busy, setBusy] = useState(false);
   const content = useRef<HTMLTextAreaElement>(null);
   const changed =
@@ -886,24 +892,18 @@ function MemoryEdit({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!form.title.trim() || !form.content.trim()) {
-      setError(t('desktop.memory.requiredFields'));
+      setError({ key: 'desktop.memory.requiredFields' });
       return;
     }
     setBusy(true);
-    setError('');
+    setError(undefined);
     try {
       await onSave({
         ...form,
         title: form.title.trim(),
       });
     } catch (failure) {
-      setError(
-        failure instanceof Error && failure.message.includes('conflict')
-          ? t('desktop.memory.changed')
-          : failure instanceof Error
-            ? failure.message
-            : t('desktop.memory.saveFailed'),
-      );
+      setError(memoryMutationFailure(failure, 'desktop.memory.saveFailed'));
       setBusy(false);
     }
   };
@@ -962,7 +962,15 @@ function MemoryEdit({
             onChange={(event) => setForm({ ...form, content: event.target.value })}
           />
         </label>
-        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+        {error && (
+          <FeedbackToast
+            tone="danger"
+            event={error}
+            onDismiss={() => setError((current) => (current === error ? undefined : current))}
+          >
+            {t(error.key)}
+          </FeedbackToast>
+        )}
       </div>
       <footer className="memory-dialog-footer">
         <button type="button" className="pill" disabled={busy} onClick={onClose}>
@@ -982,4 +990,14 @@ function MemoryEdit({
       </footer>
     </form>
   );
+}
+
+function memoryMutationFailure(
+  error: unknown,
+  fallback: 'desktop.memory.saveFailed' | 'desktop.memory.deleteFailed',
+): { key: MessageKey } {
+  const code = error instanceof Error ? error.message : '';
+  if (code === 'conflict') return { key: 'desktop.memory.changed' };
+  if (code === 'not_found') return { key: 'desktop.memory.entryUnavailable' };
+  return { key: fallback };
 }

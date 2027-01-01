@@ -77,7 +77,7 @@ export function WorkspaceTaskSheet({
   const { title, worker, state, description, checkAt, dueAt, dependsOn } = fields;
   const [busy, setBusy] = useState(false);
   const dependencyError = useRef(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ text: () => string }>();
   const [confirm, setConfirm] = useState<'delete' | 'complete'>();
   const heading = useRef<HTMLTextAreaElement>(null);
   const body = useRef<HTMLTextAreaElement>(null);
@@ -114,7 +114,7 @@ export function WorkspaceTaskSheet({
   const valid = changed && title.trim() && description.trim() && !error && !disabled;
   function change(patch: Partial<TaskFields>, lines = criteria) {
     if (patch.dependsOn && dependencyError.current) {
-      setError('');
+      setError(undefined);
       dependencyError.current = false;
     }
     const value = { base, fields: { ...fields, ...patch }, criteria: lines };
@@ -124,7 +124,7 @@ export function WorkspaceTaskSheet({
   function cancel() {
     drafts.delete(id);
     setDraft(undefined);
-    setError('');
+    setError(undefined);
     setConfirm(undefined);
     if (onCancel) onCancel();
     else if (!task) onBack();
@@ -156,7 +156,7 @@ export function WorkspaceTaskSheet({
     } catch (cause) {
       if (confirm === 'complete') throw cause;
       dependencyError.current = cause instanceof Error && cause.message === 'invalid_dependency';
-      setError(taskEditFailure(cause));
+      setError({ text: () => taskEditFailure(cause) });
     } finally {
       setBusy(false);
       if (confirm === 'delete') setConfirm(undefined);
@@ -331,7 +331,11 @@ export function WorkspaceTaskSheet({
               onConfirm={() => submit()}
             />
           )}
-          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+          {error && (
+            <FeedbackToast event={error} tone="danger">
+              {error.text()}
+            </FeedbackToast>
+          )}
           <TextArea
             className="sheet-title"
             ref={heading}

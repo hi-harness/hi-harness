@@ -1115,7 +1115,7 @@ export async function routeRuntime(
   if (parts.length === 4 && parts[0] === 'v1' && parts[1] === 'goals') {
     const goalId = parts[2]!;
     if (parts[3] === 'edit-draft' && request.method === 'GET' && services.goalDraft) {
-      send(await services.goalDraft(context, goalId));
+      send(await services.goalDraft(context, goalId, url.searchParams.get('locale') ?? undefined));
       return true;
     }
     if (parts[3] === 'attention' && request.method === 'POST' && services.goalAttentionDraft) {
@@ -1132,6 +1132,7 @@ export async function routeRuntime(
         await services.goalAttentionDraft(context, goalId, {
           note: v.note,
           eventReference: event.data,
+          ...(v.locale === 'en' && { locale: v.locale }),
         }),
       );
       return true;

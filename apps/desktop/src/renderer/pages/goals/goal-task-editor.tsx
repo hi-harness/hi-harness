@@ -67,7 +67,7 @@ export function TaskConditions({
 }) {
   const [edit, setEdit] = useState<{ number: number; text: string; task: Task }>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ text: () => string }>();
   const [confirmDelete, setConfirmDelete] = useState(false);
   async function submit(remove = false) {
     if (!edit || busy || error) return;
@@ -81,7 +81,7 @@ export function TaskConditions({
       onSaved(await actions.update(edit.task, { doneWhen }));
       setEdit(undefined);
     } catch (cause) {
-      setError(taskEditFailure(cause));
+      setError({ text: () => taskEditFailure(cause) });
     } finally {
       setBusy(false);
     }
@@ -98,7 +98,7 @@ export function TaskConditions({
                 disabled={readOnly || !!edit}
                 onClick={() => {
                   setEdit({ number: i + 1, text, task });
-                  setError('');
+                  setError(undefined);
                   setConfirmDelete(false);
                 }}
               >
@@ -117,7 +117,7 @@ export function TaskConditions({
           className="account-link"
           onClick={() => {
             setEdit({ number: 0, text: '', task });
-            setError('');
+            setError(undefined);
             setConfirmDelete(false);
           }}
         >
@@ -144,7 +144,11 @@ export function TaskConditions({
               onChange={(e) => setEdit({ ...edit, text: e.target.value })}
             />
           </label>
-          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+          {error && (
+            <FeedbackToast event={error} tone="danger">
+              {error.text()}
+            </FeedbackToast>
+          )}
           <div className="goal-rule-actions">
             {!!edit.number && (
               <button

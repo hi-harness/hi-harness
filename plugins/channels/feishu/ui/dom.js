@@ -15,5 +15,5 @@ export function showFeedback(context, target, message, tone) {
   if (context.showFeedback) {
     target.textContent = '';
     context.showFeedback(target, message, tone);
-  } else target.textContent = message;
+  } else target.textContent = typeof message === 'function' ? message() : message;
 }
