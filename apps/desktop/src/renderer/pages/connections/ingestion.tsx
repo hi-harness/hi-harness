@@ -95,10 +95,12 @@ const formatTime = (value: string) =>
   new Date(value).toLocaleString(desktopLanguage(), { hour12: false });
 
 export function IngestionPanel({
+  remote = false,
   goals,
   onOpenMain,
   onOpenProgress,
 }: {
+  remote?: boolean;
   goals: readonly GoalSummary[];
   onOpenMain(): void;
   onOpenProgress(): void;
@@ -226,7 +228,7 @@ export function IngestionPanel({
     if (!supportsActivity) return;
     let nativeError = '';
     try {
-      if (nativeDesktop) setDesktop(await notificationStatus());
+      if (nativeDesktop && !remote) setDesktop(await notificationStatus());
     } catch (error) {
       nativeError = errorText(error);
     }
@@ -350,6 +352,7 @@ export function IngestionPanel({
       className="page ingestion-page grouped-settings"
       aria-label={t('settings.ingestion.activity')}
     >
+      {remote && <p className="activity-availability">{t('settings.gateways.localOnly')}</p>}
       {!supportsActivity && (
         <div className="settings-group activity-empty">
           <Icon name="clock" />

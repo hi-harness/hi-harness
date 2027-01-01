@@ -5,6 +5,7 @@ import { createServer, type Server } from 'node:http';
 import { isAbsolute } from 'node:path';
 import type {
   ApprovalDecision,
+  CapabilityContext,
   CapabilityDescriptor,
   ControlReceipt,
   DriverCapabilities,
@@ -119,7 +120,7 @@ function buildAcpPromptBlocks(
 }
 
 function trackPrompt(
-  client: AcpClient,
+  client: AcpConnection,
   sessionId: string,
   prompt: string | Record<string, unknown>[],
 ): ActivePrompt {
@@ -203,6 +204,8 @@ export interface AcpSessionResult {
 }
 
 export interface AcpStartOptions {
+  /** Available when opening a transport for a specific saved session. */
+  resumeId?: string;
   managedWorkspace?: true;
   signal?: AbortSignal;
   command: string;
@@ -213,6 +216,7 @@ export interface AcpStartOptions {
 }
 
 const maxFrameBytes = 16 * 1024 * 1024;
+const disconnectGraceMs = 500;
 const maxMcpBodyBytes = 2 * 1024 * 1024;
 const MCP_SERVER_NAME = 'hh';
 
@@ -232,6 +236,12 @@ export function asAcpRecord(value: unknown): Record<string, unknown> | undefined
     ? (value as Record<string, unknown>)
     : undefined;
 }
+
+/** Transport operations used by the session driver. */
+export type AcpConnection = Pick<
+  AcpClient,
+  'alive' | 'request' | 'notify' | 'stop' | 'onPromptResult' | 'onNotification' | 'onServerRequest'
+>;
 
 /** Stdio JSON-RPC 2.0 client shared by native ACP CLI drivers. */
 export class AcpClient {
@@ -254,6 +264,12 @@ export class AcpClient {
       () => undefined,
       () => undefined,
     );
+    // Settle pending requests immediately, but let the peer drain stdin and finish cleanup.
+    const disconnected = () =>
+      void this.shutdown('runtime_connection_lost', disconnectGraceMs).catch(() => {});
+    child.stdin.on('error', disconnected);
+    child.stdout.once('end', disconnected);
+    child.stdout.on('error', disconnected);
     child.stdout.on('data', (chunk: Buffer) => this.handleStdout(chunk));
     child.stderr.resume();
     child.on('error', (error) => this.failAll(error));
@@ -267,6 +283,7 @@ export class AcpClient {
   get alive(): boolean {
     return (
       !this.stopped &&
+      this.process.stdin.writable &&
       this.process.exitCode === null &&
       this.process.signalCode === null &&
       !this.process.killed
@@ -312,9 +329,9 @@ export class AcpClient {
   }
 
   private handleStdout(chunk: Buffer): void {
+    if (this.stopped) return;
     this.buffer = Buffer.concat([this.buffer, chunk]);
     if (this.buffer.length > maxFrameBytes) {
-      this.buffer = Buffer.alloc(0);
       this.failAll(new AcpTransportError('runtime_connection_lost', 'ACP frame exceeded limit'));
       void this.stop().catch(() => {});
       return;
@@ -384,7 +401,7 @@ export class AcpClient {
   }
 
   private write(payload: Record<string, unknown>): void {
-    if (this.stopped || this.process.stdin.destroyed) return;
+    if (!this.alive) return;
     this.process.stdin.write(JSON.stringify(payload) + '\n');
   }
 
@@ -427,28 +444,35 @@ export class AcpClient {
     });
   }
 
-  async stop(
+  stop(
     reason: 'runtime_timeout' | 'runtime_connection_lost' = 'runtime_connection_lost',
   ): Promise<void> {
+    return this.shutdown(reason, 0);
+  }
+
+  private async shutdown(reason: AcpTransportError['reason'], graceMs: number): Promise<void> {
     if (this.stopped) return this.closedPromise;
     this.stopped = true;
+    this.buffer = Buffer.alloc(0);
     this.failAll(new AcpTransportError(reason));
     try {
       this.process.stdin.end();
     } catch {}
-    if (this.process.exitCode === null && this.process.signalCode === null) {
+    const signal = (name: NodeJS.Signals) => {
+      if (this.process.exitCode !== null || this.process.signalCode !== null) return;
       try {
-        this.process.kill('SIGTERM');
+        this.process.kill(name);
       } catch {}
-      const timer = setTimeout(() => {
-        if (this.process.exitCode === null && this.process.signalCode === null) {
-          try {
-            this.process.kill('SIGKILL');
-          } catch {}
-        }
-      }, 2_000);
+    };
+    let terminate: ReturnType<typeof setTimeout> | undefined;
+    if (graceMs) terminate = setTimeout(() => signal('SIGTERM'), graceMs);
+    else signal('SIGTERM');
+    const force = setTimeout(() => signal('SIGKILL'), graceMs + 2_000);
+    try {
       await this.closedPromise;
-      clearTimeout(timer);
+    } finally {
+      clearTimeout(terminate);
+      clearTimeout(force);
     }
     return this.closedPromise;
   }
@@ -643,7 +667,7 @@ export interface AcpSessionDriverOptions {
 }
 
 export interface AcpManagedSession {
-  client: AcpClient;
+  client: AcpConnection;
   bridge?: AcpMcpHttpBridge;
   snapshot: Snapshot;
   version: string;
@@ -956,7 +980,7 @@ export abstract class AcpSessionDriver implements DriverPort {
   protected async resolveDiscoveredModels(
     created: AcpSessionResult,
     _env: NodeJS.ProcessEnv,
-    _client: AcpClient,
+    _client: AcpConnection,
   ): Promise<{ models: HarnessModel[]; cacheable: boolean }> {
     const models = extractAcpModels(created, (item) => this.modelProvider(item));
     return { models, cacheable: models.length > 0 };
@@ -981,7 +1005,7 @@ export abstract class AcpSessionDriver implements DriverPort {
   }
 
   protected async applySessionModel(
-    client: AcpClient,
+    client: AcpConnection,
     nativeId: string,
     modelId: string,
     modelConfigId?: string,
@@ -1012,8 +1036,24 @@ export abstract class AcpSessionDriver implements DriverPort {
     throw new Error('In-session model change unsupported');
   }
 
+  protected modelSelectionProperties(): Record<string, Json> {
+    return { id: { type: 'string' } };
+  }
+
+  protected async applySelection(
+    client: AcpConnection,
+    id: string,
+    selection: ModelSelection,
+    activeModelId: string | undefined,
+    configId: string | undefined,
+    preferConfigOption = false,
+  ) {
+    if (selection.id !== activeModelId)
+      await this.applySessionModel(client, id, selection.id, configId, preferConfigOption);
+  }
+
   protected async applySessionMode(
-    client: AcpClient,
+    client: AcpConnection,
     nativeId: string,
     permission: Snapshot['permission'],
     availableModes?: readonly AcpModeInfo[],
@@ -1024,7 +1064,9 @@ export abstract class AcpSessionDriver implements DriverPort {
     await client.request('session/set_mode', { sessionId: nativeId, modeId }, 15_000);
   }
 
-  protected launchClient(options: AcpStartOptions) {
+  protected launchClient(
+    options: AcpStartOptions,
+  ): Promise<{ client: AcpConnection; info: AcpInitializeResult }> {
     return AcpClient.start(options);
   }
 
@@ -1032,8 +1074,13 @@ export abstract class AcpSessionDriver implements DriverPort {
     cwd: string,
     sessionEnv?: Snapshot['env'],
     signal?: AbortSignal,
-    startContext: { hasTools?: boolean; modelId?: string; managedWorkspace?: true } = {},
-  ): Promise<{ client: AcpClient; info: AcpInitializeResult; env: NodeJS.ProcessEnv }> {
+    startContext: {
+      hasTools?: boolean;
+      modelId?: string;
+      managedWorkspace?: true;
+      resumeId?: string;
+    } = {},
+  ): Promise<{ client: AcpConnection; info: AcpInitializeResult; env: NodeJS.ProcessEnv }> {
     const command = this.options.command || this.defaultCommand;
     const args = this.buildStartArgs({
       hasTools: Boolean(startContext.hasTools),
@@ -1041,6 +1088,7 @@ export abstract class AcpSessionDriver implements DriverPort {
     });
     const env = await this.buildEnv(signal, sessionEnv, cwd);
     const started = await this.launchClient({
+      ...(startContext.resumeId ? { resumeId: startContext.resumeId } : {}),
       ...(signal ? { signal } : {}),
       command,
       args,
@@ -1095,8 +1143,11 @@ export abstract class AcpSessionDriver implements DriverPort {
     };
   }
 
-  async describeCapabilities(): Promise<DriverCapabilities> {
+  async describeCapabilities(context: CapabilityContext = {}): Promise<DriverCapabilities> {
     const info = await this.describe();
+    const session = context.nativeSessionId
+      ? this.sessions.get(context.nativeSessionId)
+      : undefined;
     const ready: CapabilityDescriptor =
       info.availability === 'ready'
         ? { status: 'supported' }
@@ -1134,7 +1185,10 @@ export abstract class AcpSessionDriver implements DriverPort {
         'session.instructions': ready,
         'session.updateInstructions': ready,
         'session.updateModel': ready,
-        'turn.start': ready,
+        'turn.start':
+          session && !session.client.alive
+            ? { status: 'unavailable', reason: 'ACP session disconnected' }
+            : ready,
         'turn.reconcile': {
           status: 'unsupported',
           reason: `${this.label} ACP has no durable run reconciliation`,
@@ -1155,7 +1209,7 @@ export abstract class AcpSessionDriver implements DriverPort {
           scope: 'session',
           schema: {
             type: 'object',
-            properties: { id: { type: 'string' } },
+            properties: this.modelSelectionProperties(),
             required: ['id'],
             additionalProperties: false,
           },
@@ -1244,10 +1298,11 @@ export abstract class AcpSessionDriver implements DriverPort {
     const bridge = snapshot.tools.length
       ? await AcpMcpHttpBridge.start(snapshot.tools, this.mcpBridgeOptions())
       : undefined;
-    let client: AcpClient | undefined;
+    let client: AcpConnection | undefined;
     try {
       const started = await this.startClient(cwd, snapshot.env, signal, {
         hasTools: Boolean(bridge),
+        ...(resumeId ? { resumeId } : {}),
         ...(snapshot.managedWorkspace && snapshot.cwd && snapshot.purpose !== 'sidechat'
           ? { managedWorkspace: true }
           : {}),
@@ -1286,6 +1341,8 @@ export abstract class AcpSessionDriver implements DriverPort {
         params,
         30_000,
       );
+      if (resumeId && result.sessionId && resumeId !== result.sessionId)
+        throw new Error('ACP resume returned a different session ID');
       const nativeId = result.sessionId || resumeId;
       if (!nativeId) throw new Error(`${this.label} ACP returned no sessionId`);
 
@@ -1313,11 +1370,12 @@ export abstract class AcpSessionDriver implements DriverPort {
           throw new Error('model_provider_unavailable');
       }
       const initialModelId = replacing ? replacing.initialModelId : activeModelId;
-      if (targetModelId && targetModelId !== activeModelId) {
-        await this.applySessionModel(
+      if (targetModelId) {
+        await this.applySelection(
           client,
           nativeId,
-          targetModelId,
+          { ...requestedSelection, id: targetModelId },
+          activeModelId,
           modelConfigId,
           !hasNativeModels && Boolean(modelConfigId),
         );
@@ -1460,20 +1518,26 @@ export abstract class AcpSessionDriver implements DriverPort {
   private async selectBoundModel(
     nativeId: string,
     session: AcpManagedSession,
-    target: string,
+    selection: ModelSelection,
     signal?: AbortSignal,
   ): Promise<AcpManagedSession> {
     const owner = session.run;
     try {
-      await this.applySessionModel(session.client, nativeId, target, session.modelConfigId);
-      session.activeModelId = target;
+      await this.applySelection(
+        session.client,
+        nativeId,
+        selection,
+        session.activeModelId,
+        session.modelConfigId,
+      );
+      session.activeModelId = selection.id;
       return session;
     } catch (error) {
-      if (!this.isStaleModelError(error, target)) throw error;
+      if (!this.isStaleModelError(error, selection.id)) throw error;
       if (session.run !== owner || session.quarantined)
         throw new Error(`${this.label} session busy`);
       try {
-        return await this.replaceWorker(nativeId, session, target, signal);
+        return await this.replaceWorker(nativeId, session, selection.id, signal);
       } catch (cause) {
         if (cause instanceof AcpTransportError)
           throw new Error('Could not resume ACP session to select the requested model', { cause });
@@ -1498,15 +1562,28 @@ export abstract class AcpSessionDriver implements DriverPort {
     const target = requested
       ? this.resolveNativeModelId(requested, session.nativeModels)
       : session.initialModelId;
-    if (target !== session.activeModelId) {
-      if (!target) throw new Error('In-session model change unsupported');
-      session = await this.selectBoundModel(nativeId, session, target);
+    if (!target && session.activeModelId) throw new Error('In-session model change unsupported');
+    if (target) {
+      session = await this.selectBoundModel(nativeId, session, { ...requested, id: target });
     }
     if (target) session.resolvedModelId = target;
     else delete session.resolvedModelId;
     session.resolvedSelectionKey = modelSelectionKey(requested);
     if (model) session.snapshot.model = model;
     else delete session.snapshot.model;
+  }
+
+  private requireRunSession(nativeId: string) {
+    const session = this.sessions.get(nativeId);
+    if (!session) throw new Error('Native session not bound');
+    if (session.quarantined) throw new Error(`${this.label} session retired after cancellation`);
+    if (session.run) throw new Error(`${this.label} session busy`);
+    if (!session.client.alive) throw new AcpTransportError('runtime_connection_lost');
+    return session;
+  }
+
+  async prepareRun(nativeId: string): Promise<void> {
+    this.requireRunSession(nativeId);
   }
 
   async run(
@@ -1517,12 +1594,8 @@ export abstract class AcpSessionDriver implements DriverPort {
     execution?: DriverExecution,
     inputBlocks?: PromptInputBlocks,
   ): Promise<RunResult> {
-    const bound = this.sessions.get(nativeId);
-    if (!bound) throw new Error('Native session not bound');
+    const bound = this.requireRunSession(nativeId);
     let session = bound;
-    if (session.quarantined) throw new Error(`${this.label} session retired after cancellation`);
-    if (session.run) throw new Error(`${this.label} session busy`);
-    if (!session.client.alive) throw new AcpTransportError('runtime_connection_lost');
     signal?.throwIfAborted();
     if (
       inputBlocks?.some((block) => block.type === 'image') &&
@@ -1565,9 +1638,19 @@ export abstract class AcpSessionDriver implements DriverPort {
       }
       promptStart = text.length;
     };
-    const invoke: ToolInvoker = (...args) => {
+    const invoke: ToolInvoker = async (name, input, callId) => {
       replaySafe = false;
-      return callTool(...args);
+      // Some peers omit ACP tool updates. Only actual execution counts as progress,
+      // so rejected requests and cached replies cannot keep a stalled turn alive.
+      let started = false;
+      try {
+        return await callTool(name, input, callId, () => {
+          started = true;
+          if (!run.cancelled) run.activity();
+        });
+      } finally {
+        if (started && !run.cancelled) run.activity();
+      }
     };
     const activeNativeTools = new Map<string, { name: string }>();
 
@@ -1807,14 +1890,14 @@ export abstract class AcpSessionDriver implements DriverPort {
         session.resolvedModelId !== undefined && session.resolvedSelectionKey === selectionKey
           ? session.resolvedModelId
           : this.resolveNativeModelId(requested, session.nativeModels);
-      if (targetModelId && targetModelId !== session.activeModelId) {
-        recovering = new AbortController();
+      if (targetModelId) {
+        if (targetModelId !== session.activeModelId) recovering = new AbortController();
         try {
           session = await this.selectBoundModel(
             nativeId,
             session,
-            targetModelId,
-            recovering.signal,
+            { ...requested, id: targetModelId },
+            recovering?.signal,
           );
         } finally {
           recovering = undefined;
