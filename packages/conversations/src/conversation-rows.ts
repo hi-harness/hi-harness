@@ -13,6 +13,7 @@ import type { StorageTransaction, StoredRecord, ConversationRowQuery } from '@hi
 import { deleteWorkRequest } from './work-requests.js';
 import type { WorkRequestRef } from './work-requests.js';
 import type { SidechatHandoffRecord, sidechatHandoffCollection } from './sidechat-handoffs.js';
+import type { SelfSettleRecord, selfSettleCollection } from './sidechat-self-settle.js';
 import type { SidechatTitleInput } from './ports.js';
 
 export interface Control {
@@ -92,6 +93,7 @@ export type Values = {
   [activeSteeringCollection]: ActiveSteering;
   'conversation-run-index': string;
   [sidechatHandoffCollection]: SidechatHandoffRecord;
+  [selfSettleCollection]: SelfSettleRecord;
 };
 export type KeyedCollection = Exclude<
   keyof Values,

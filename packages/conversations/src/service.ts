@@ -85,6 +85,7 @@ import {
   sidechatResultRef,
   dispatchedSidechatResult,
 } from './sidechat-handoffs.js';
+import { requestSelfSettle } from './sidechat-self-settle.js';
 import {
   deleteWorkRequest,
   getWorkRequest,
@@ -4093,6 +4094,12 @@ export function createManagedConversationService(
         const record = await state.get(sidechatHandoffCollection, conversationId);
         return record && sidechatHandoffView(record);
       }),
+    selfSettle(context, input) {
+      return transaction(context, async (state) => {
+        await requireConversation(state, input.conversationId);
+        await requestSelfSettle(state, input);
+      });
+    },
     appendExternalMessage(context, input) {
       return transaction(context, (state) => appendExternalMessageInState(state, input));
     },

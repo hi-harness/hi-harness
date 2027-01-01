@@ -176,6 +176,11 @@ export interface ConversationService {
     context: RequestContext,
     conversationId: string,
   ): Promise<import('@hi-harness/contracts').SidechatHandoff | undefined>;
+  /** Records an agent's request to settle its own conversation; applies when that run finishes. */
+  selfSettle(
+    context: RequestContext,
+    input: { conversationId: string; runId: string },
+  ): Promise<void>;
   /** Atomically returns/creates the unique main conversation of the selected Agent. */
   main(context: RequestContext): Promise<ConversationView>;
   goal(

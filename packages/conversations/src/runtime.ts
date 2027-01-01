@@ -61,6 +61,7 @@ import { messageReferenceMetadata } from './message-references.js';
 import { applyEvent, summarize } from './record.js';
 import { initialSidechatPermission } from './runtime-selection.js';
 import { readSidechatHandoffs } from './sidechat-handoffs.js';
+import { readSelfSettles, selfSettleApplies } from './sidechat-self-settle.js';
 import { snapshotEvents } from './snapshot-events.js';
 import { getRunDetail, putRunDetail } from './run-details.js';
 import {
@@ -194,7 +195,14 @@ const sidechatReviewWindowMs = 24 * 60 * 60_000;
 async function sidechatActivity(
   tx: StorageTransaction,
   session: SidechatSummary,
-): Promise<Pick<SidechatSummary, 'status' | 'updatedAt'> & { turnId?: string }> {
+): Promise<
+  Pick<SidechatSummary, 'status' | 'updatedAt'> & {
+    turnId?: string;
+    /** Effective end state of the selected turn; present only once it ended. */
+    state?: string;
+    runId?: string | undefined;
+  }
+> {
   const { conversationId } = session;
   // The empty message window selects just nonterminal turns and the latest turn by index.
   // A native session may stay open between turns, or not exist yet for an accepted message.
@@ -247,6 +255,8 @@ async function sidechatActivity(
       if (queued) return { status: 'running', updatedAt: queued.updatedAt };
       return {
         turnId: turn.turnId,
+        state,
+        runId: turn.runId,
         status:
           state === 'succeeded' && Date.now() - Date.parse(updatedAt) < sidechatReviewWindowMs
             ? 'review'
@@ -3227,20 +3237,42 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             tx,
             sessions.map((session) => session.conversationId),
           );
+          const selfSettles = await readSelfSettles(
+            tx,
+            sessions.map((session) => session.conversationId),
+          );
           for (const session of sessions) {
-            const { turnId, ...activity } = await sidechatActivity(tx, session);
+            const {
+              turnId,
+              state: turnState,
+              runId: turnRunId,
+              ...activity
+            } = await sidechatActivity(tx, session);
             Object.assign(session, activity);
             const handoff = handoffs.get(session.conversationId);
-            if (!handoff) continue;
-            session.handoff = handoff;
-            // A report covers one turn. Later work in the same sidechat needs its own.
+            if (handoff) {
+              session.handoff = handoff;
+              // A report covers one turn. Later work in the same sidechat needs its own.
+              if (
+                handoff.status === 'reported' &&
+                handoff.turnId === turnId &&
+                (session.status === 'review' || session.status === 'done')
+              ) {
+                session.autoSettled = true;
+                session.settledReason = 'spoken_to_main';
+              }
+            }
+            // An agent settle request covers one turn; a failed or later run stays active.
             if (
-              handoff.status === 'reported' &&
-              handoff.turnId === turnId &&
-              (session.status === 'review' || session.status === 'done')
+              selfSettleApplies(
+                session,
+                turnState,
+                turnRunId,
+                selfSettles.get(session.conversationId),
+              )
             ) {
               session.autoSettled = true;
-              session.settledReason = 'spoken_to_main';
+              session.settledReason = 'task_done';
             }
           }
         });

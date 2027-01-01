@@ -93,6 +93,10 @@ For a received result, `sidechat_list` returns the exact citation as `resultRef`
 
 The sidechat list excludes native Codex sessions outside hi harness. Opening the list does not scan the Codex history directory.
 
+## Settle a conversation on request
+
+A conversation other than Main Chat can call `settle_conversation` with no arguments when the user explicitly says it is done ("we are done here", "settle this"). The Runtime records the request bound to the current run, and the conversation settles (`autoSettled` with `settledReason: "task_done"`) only when that run finishes successfully and is still the latest turn. A turn that fails, awaits approval or is stopped shows `attention` instead and never settles. Any later turn makes the request stale, so it must be asked for again. The tool is not available in Main Chat, and agents never call it on their own initiative.
+
 ## Preview an idea
 
 For a prompt, the desktop can request a preview with the same locale and validated selection used for starting the idea. For example, a built-in idea that takes no parameters accepts this call.
