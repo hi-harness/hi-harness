@@ -13,7 +13,10 @@ import {
 } from '@hi-harness/contracts';
 import type { ConversationService } from '@hi-harness/conversations';
 import type { CreateScheduleInput, SchedulerService } from '@hi-harness/scheduler';
-import type { StorageService } from '@hi-harness/storage';
+import {
+  DEFAULT_SCHEDULES_COLLECTION as collection,
+  type StorageService,
+} from '@hi-harness/storage';
 
 type Kind = 'welcome' | 'dataQuality' | 'communicationReview';
 interface DefaultSchedule {
@@ -21,7 +24,6 @@ interface DefaultSchedule {
   input: CreateScheduleInput;
   scheduleId?: string;
 }
-const collection = 'default-schedules';
 const recordId = (context: RequestContext, kind: Kind | 'selfCheck') =>
   JSON.stringify([context.principalId, kind]);
 

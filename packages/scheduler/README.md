@@ -6,7 +6,7 @@
 
 CRUD 保持 operationId、版本 CAS 与来源归属规则。一个计划最多在原记录内保存一个私有 pending；提交结果未知时保留原 requestId、正文、目标和策略，重试不跟随后续编辑。完成表示投递已被接收，不表示 Agent 执行成功。`startWindowSeconds` 仅限制开始时间，不是执行超时。
 
-宿主可用 `findByOperationId(context, operationId)` 按原创建身份只读查找，未找到返回 undefined；不会创建计划或复活已删除计划，工具不新增入口。用于创建回执未知后 Goal 已结束等场景，避免靠重放 create 来探测状态。
+宿主可用 `findByOperationId(context, operationId)` 按原创建身份只读查找，未找到返回 undefined；不会创建计划或复活已删除计划，工具不新增入口。宿主确定要终止尚未收到创建回执的计划时，调用 `cancelByOperationId(context, operationId)`。它按原身份取消已提交的计划，计划不存在时在同一键下写入不可见的删除标记。与并发创建发生写入冲突时，宿主保留待清理记录供重试。
 
 周期计划采用 `once` 补触发策略且配置启动窗口时，未冻结的积压只选择最近已到期的一轮，再判断它是否仍在有效窗口内；不因旧轮次过期而连带跳过当前有效轮次，也不逐轮重放历史。已经冻结或提交结果未知的投递继续沿用原身份，不重新选择轮次。
 

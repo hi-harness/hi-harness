@@ -16,7 +16,7 @@ Wiki 管理列表按账号与 Agent 的创建时间、类型索引读取。读�
 
 缓存按记录整体淘汰，字符串预算 64 MiB（每 UTF-16 code unit 按 2 字节计），记录与投影合计最多 2048 项；超大条目不缓存。写删立即失效，事务内写过的记录在提交前不进入缓存，因此回滚不会残留未提交值。其他连接的提交由事务开始后的 data_version 检查使缓存失效；可信 runSqlite 写入或 schema 变化同样失效，纯查询保留缓存。关闭连接清空缓存。list/searchEvents 沿用原批量查询。
 
-GoalStore.createWithCount 在同一事务中创建 Goal 并统计该用户当前作用域内的可见 Goal，包含所有状态和领域。
+GoalStore.createWithCount 在同一事务中创建 Goal 并统计该用户当前作用域内的可见 Goal，包含所有状态和领域。可信宿主传入 `enrollDefaultSchedules: true` 时，create、createWithCount 和 createFirst 将初始计划登记记录与新 Goal 和会话一并提交。相同 operationId 重试只返回原 Goal，保留原安装进度。
 
 Goal/GoalSession、Task、GoalProgress 沿用 release 专用表与接口：Goal 创建同时建立唯一会话；Task 依赖校验和删除清理由同一事务完成；Progress 写入统一的 progress 表，按 scope 内的 operationId 幂等追加；subject 为空表示不挂任何对象，feed 按 owner 分页并随查询返回对象标题。所有存储入口共用串行操作队列，不在事务内嵌套同一 handle 的领域调用，也不等待网络、模型或用户。
 

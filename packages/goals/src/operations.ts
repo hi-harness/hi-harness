@@ -45,7 +45,14 @@ function storedTimes({ checkAt, dueAt }: TaskTimes) {
   }
 }
 
-export function createGoalTaskService(storage: Pick<SqliteStorageHandle, 'goals' | 'tasks'>) {
+export function createGoalTaskService(
+  storage: Pick<SqliteStorageHandle, 'goals' | 'tasks'>,
+  { enrollDefaultSchedules = false }: { enrollDefaultSchedules?: boolean } = {},
+) {
+  function creation<T extends Definition>(context: RequestContext, input: T) {
+    checkTitle(input.title);
+    return { enrollDefaultSchedules, ...input, ownerPrincipalId: context.principalId };
+  }
   function owned(context: RequestContext, goal: Awaited<ReturnType<GoalStore['get']>>) {
     return (
       goal?.scope.tenantId === context.scope.tenantId &&
@@ -146,25 +153,13 @@ export function createGoalTaskService(storage: Pick<SqliteStorageHandle, 'goals'
   }
   return {
     createGoal(context: RequestContext, input: Definition) {
-      checkTitle(input.title);
-      return storage.goals.create(context.scope, {
-        ...input,
-        ownerPrincipalId: context.principalId,
-      });
+      return storage.goals.create(context.scope, creation(context, input));
     },
     createGoalWithCount(context: RequestContext, input: Definition) {
-      checkTitle(input.title);
-      return storage.goals.createWithCount(context.scope, {
-        ...input,
-        ownerPrincipalId: context.principalId,
-      });
+      return storage.goals.createWithCount(context.scope, creation(context, input));
     },
     createGoalIfEmpty(context: RequestContext, input: Definition & { operationId: string }) {
-      checkTitle(input.title);
-      return storage.goals.createFirst(context.scope, {
-        ...input,
-        ownerPrincipalId: context.principalId,
-      });
+      return storage.goals.createFirst(context.scope, creation(context, input));
     },
     versions: (context: RequestContext) =>
       storage.goals.versions(context.scope, context.principalId),

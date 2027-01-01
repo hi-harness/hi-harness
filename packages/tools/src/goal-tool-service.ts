@@ -189,7 +189,9 @@ function quotaHint(window: ReturnType<typeof publishWindow>, now: Date, used: nu
 export function createGoalToolService(
   storage: GoalToolStorage,
   options: GoalToolServiceOptions = {},
-  operations = createGoalTaskService(storage),
+  operations = createGoalTaskService(storage, {
+    enrollDefaultSchedules: Boolean(options.onGoalCreated),
+  }),
 ): ToolService {
   const definitions = goalToolDefinitions.filter(
     (tool) =>

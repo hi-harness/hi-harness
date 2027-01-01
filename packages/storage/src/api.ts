@@ -371,7 +371,20 @@ export type GoalRecord = Goal;
 /** All domain storage uses the same trusted tenant/account/Agent scope. */
 export type GoalStorageScope = DataScope;
 
+export const DEFAULT_SCHEDULES_COLLECTION = 'default-schedules';
+
+/** The Runtime resumes this installation row after a restart. */
+export function goalScheduleEnrollment(principalId: string, goalId: string) {
+  const kind = 'goal-maintenance';
+  return {
+    id: JSON.stringify([principalId, kind, goalId]),
+    value: { kind, principalId, goalId, cadence: 'twice-daily', plans: {} } as const,
+  };
+}
+
 export interface CreateStoredGoalInput {
+  /** Trusted host opt-in. Only a newly inserted Goal receives an installation row. */
+  enrollDefaultSchedules?: boolean;
   /** Trusted product operation identity; repeated confirmation returns the same Goal. */
   operationId?: string;
   domain?: string | null;

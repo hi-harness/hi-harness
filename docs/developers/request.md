@@ -117,6 +117,8 @@ The client SDK’s `followGoal` sends `POST /v1/goals`. Send the user’s goal d
 
 The response is a `Goal`. Retain its `goalId` for goal queries and its `revision` for guarded edits. `goalSessionId` identifies the goal’s execution context; `homeConversationId` identifies the home conversation. Let the service assign both.
 
+When default check-ins are enabled, the Runtime saves the goal, its session and a request to install its schedules in one transaction. Installation runs after the commit. If the Runtime exits during setup, it resumes the installation on restart and preserves any schedules you edited or deleted. Keep the original `goalId` if the response includes `trigger_registration_failed`.
+
 For **Follow this** in desktop Activity, keep the selected event’s `eventId` and `decisionBatchId` together in `eventReference`. After a successful Main Chat dispatch, Main can use the selected event even when the route was `noAction` and the temporary dispatch file has been removed. Oversized previews retain the event ID for `events_search`.
 
 ## Save a manual goal edit

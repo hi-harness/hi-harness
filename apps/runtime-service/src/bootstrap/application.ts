@@ -559,7 +559,7 @@ async function startWithProvider(
       : {}),
   });
   // Both desktop and tool creation use the same service and the original request scope.
-  const tasks = createGoalTaskService(storage);
+  const tasks = createGoalTaskService(storage, { enrollDefaultSchedules: true });
   const goalTasks: typeof tasks = {
     ...tasks,
     async createTask(context, input) {

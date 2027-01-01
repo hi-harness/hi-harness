@@ -53,3 +53,8 @@ export interface SchedulerService {
   delete(context: RequestContext, scheduleId: string, expectedVersion: number): Promise<void>;
   processDue(context: RequestContext): Promise<void>;
 }
+
+export interface HostSchedulerService extends SchedulerService {
+  /** Stop a host-owned creation even if its schedule has not committed yet. */
+  cancelByOperationId(context: RequestContext, operationId: string): Promise<void>;
+}

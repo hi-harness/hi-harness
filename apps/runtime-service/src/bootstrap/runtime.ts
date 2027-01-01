@@ -687,7 +687,12 @@ export async function assembleRuntime(
   });
   // Each Goal's directory under dataRoot is also its native Runtime cwd.
   const goalsRoot = join(storage.databasePath, '..', '..', 'goals');
-  const goalTasks = integration?.goalTasks ?? createGoalTaskService(storage);
+  const goalTasks =
+    integration?.goalTasks ??
+    createGoalTaskService(storage, {
+      // The conversation-only wrapper below also runs on hosts without schedules.
+      enrollDefaultSchedules: Boolean(integration?.onGoalCreated),
+    });
   const goalWorkspace = createGoalWorkspace(storage, {
     root: goalsRoot,
     onError: (error, goalId) => console.warn(`goal workspace ${goalId}:`, error),

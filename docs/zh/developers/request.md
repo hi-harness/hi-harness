@@ -117,6 +117,8 @@ const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'zh-CN
 
 返回值为 `Goal`。使用 `goalId` 查询目标，编辑时保留 `revision` 以检测版本冲突。`goalSessionId` 标识目标的执行上下文，`homeConversationId` 标识主会话，二者均由服务分配。
 
+启用默认巡检时，Runtime 在同一事务中保存目标、目标会话和定时任务登记记录。提交后才开始安装定时任务。如果 Runtime 在此期间退出，重启后会继续安装，并保留你对定时任务的修改和删除。即使回执包含 `trigger_registration_failed`，也请继续使用原来的 `goalId`。
+
 桌面活动记录的 **加以关注** 会把选中事件的 `eventId` 和当时的 `decisionBatchId` 一同放入 `eventReference`。主聊完成判断后，即使该事件被标为 `noAction`、临时材料文件已清理，主聊仍可读取这条事件。较长材料的预览保留事件 ID，供 `events_search` 按需回查。
 
 ## 保存手动修改的目标

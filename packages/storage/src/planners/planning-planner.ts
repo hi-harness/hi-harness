@@ -14,6 +14,8 @@ import {
   type TaskConfirmationReceipt,
 } from '@hi-harness/contracts';
 import {
+  DEFAULT_SCHEDULES_COLLECTION,
+  goalScheduleEnrollment,
   HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
   HUMAN_TASK_NOTICES_COLLECTION,
   HUMAN_TASK_NOTICES_PENDING_COLLECTION,
@@ -309,6 +311,17 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
         state: toGoalSessionState(goalId, goalSessionId, input.ownerPrincipalId),
       },
     ];
+    if (input.enrollDefaultSchedules) {
+      mutations.push({
+        op: 'record.put',
+        scope,
+        streamDomain: 'main',
+        collection: DEFAULT_SCHEDULES_COLLECTION,
+        ...goalScheduleEnrollment(goal.ownerPrincipalId, goalId),
+        revision: 1,
+        expectedRevision: null,
+      });
+    }
     return { goal, mutations };
   }
 

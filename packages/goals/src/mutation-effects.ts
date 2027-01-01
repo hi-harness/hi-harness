@@ -3,7 +3,7 @@ import { createLogger } from '@hi-harness/observability';
 const log = createLogger('goals');
 
 export interface GoalMutationHooks {
-  /** Creation-only enrollment, after persistence; never called by edits or reads. */
+  /** Start installation after the Goal and its enrollment commit. Edits and reads never call this. */
   onGoalCreated?(
     context: RequestContext,
     goalId: string,

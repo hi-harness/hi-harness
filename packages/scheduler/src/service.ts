@@ -19,7 +19,7 @@ import type {
   StorageTransaction,
   StoredRecord,
 } from '@hi-harness/storage';
-import type { ScheduledDelivery, SchedulerService } from './api.js';
+import type { ScheduledDelivery, HostSchedulerService } from './api.js';
 import { createClock, clockScope } from './clock.js';
 import { latestFire, nextFire } from './time.js';
 
@@ -75,7 +75,7 @@ export function createSchedulerService(deps: {
   hasEventRequest?(context: RequestContext, requestId: string): Promise<boolean>;
   canStartBackground?: import('@hi-harness/contracts').BackgroundAdmissionCheck;
   now?: () => number;
-}): SchedulerService {
+}): HostSchedulerService {
   const now = deps.now ?? Date.now;
   const timer = createClock(now);
   const scopes = new Map<string, ScopeState>();
@@ -204,6 +204,10 @@ export function createSchedulerService(deps: {
     await tx.put(collection, { id: row.id, expectedRevision: row.revision, value: saved });
     return saved;
   }
+  function cancel(tx: StorageTransaction, row: StoredRecord<Record>) {
+    if (row.value.state === 'completed' || row.value.state === 'cancelled') return row.value;
+    return save(tx, row, { ...row.value, state: 'cancelled', nextFireAt: null });
+  }
   async function mutation(
     context: RequestContext,
     run: (tx: StorageTransaction) => Promise<Record>,
@@ -212,7 +216,7 @@ export function createSchedulerService(deps: {
     remember(context, record);
     return view(record);
   }
-  const service: SchedulerService = {
+  const service: HostSchedulerService = {
     clock: timer.clock,
     async resume(context, target) {
       await initialize(context);
@@ -388,9 +392,27 @@ export function createSchedulerService(deps: {
       return mutation(context, async (tx) => {
         const row = await owned(tx, context, id);
         expect(row, version);
-        if (row.value.state === 'completed' || row.value.state === 'cancelled') return row.value;
-        return save(tx, row, { ...row.value, state: 'cancelled', nextFireAt: null });
+        return cancel(tx, row);
       });
+    },
+    async cancelByOperationId(context, operationId) {
+      const id = hash([context.principalId, operationId]);
+      const cancelled = await deps.storage.transaction(context, async (tx) => {
+        const row = await tx.get<Record>(collection, id);
+        if (!row) {
+          // Compete with create's insert on the same key. A validated but uncommitted
+          // create must still see a tombstone after its caller forgets this operation.
+          await tx.put(collection, {
+            id,
+            expectedRevision: null,
+            value: { ownerPrincipalId: context.principalId, deleted: true, state: 'cancelled' },
+          });
+          return;
+        }
+        if (row.value.deleted || row.value.ownerPrincipalId !== context.principalId) return;
+        return cancel(tx, row);
+      });
+      if (cancelled) remember(context, cancelled);
     },
     async delete(context, id, version) {
       await mutation(context, async (tx) => {

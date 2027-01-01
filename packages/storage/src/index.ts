@@ -1,6 +1,8 @@
 export type * from './api.js';
 export {
   conversationMessageKey,
+  DEFAULT_SCHEDULES_COLLECTION,
+  goalScheduleEnrollment,
   HUMAN_TASK_NOTICES_COLLECTION,
   HUMAN_TASK_NOTICES_PENDING_COLLECTION,
   HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,

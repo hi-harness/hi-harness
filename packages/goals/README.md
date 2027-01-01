@@ -25,7 +25,7 @@ Goal 会话调用 advanceGoal 时，在查询目标和交付消息前返回 forb
 
 验收：只返回 active Goal、最近进展和未完成 Task，分页完整；委派来源/归属/状态检查，重复调用不重复入队。相关回归见[goal-management.e2e.test.mjs](../../tests/goals/goal-management.e2e.test.mjs)。
 
-新确认从 ready 转入 confirming 时，若宿主装配 `onGoalCreated`，持久记录本次新 Goal 默认计划登记资格；实际 create 后调用该回调，激活重试沿同一 Goal/计划身份恢复。旧 confirming/confirmed 不补装。登记失败仍返回已确认结果及 `trigger_registration_failed`，不把已保存 Goal 报告为创建失败；业务保存与宿主首次登记之间没有跨模块原子提交，须如实保留此崩溃窗口。
+宿主装配 `onGoalCreated` 时，草稿从 ready 转入 confirming 会记录默认计划登记资格。创建事务同时保存新 Goal 和初始登记记录，提交后才调用该回调。确认重试沿用原草稿的登记资格和操作标识，未登记的旧 confirming/confirmed 草稿不补装。回调失败仍返回已确认结果及 `trigger_registration_failed`。
 
 开始跟进的 `requestId` 标识本次用户操作，重试沿用同一个值；新的开始操作使用新值。草稿仍按账号、连接、周期与 O/KR 复用；
 

@@ -51,11 +51,11 @@ Pi 旁聊的原生历史根由装配层设置为 `dataRoot/native/pi`，Runtime 
 
 新建及尚未登记的活跃普通 Goal 自动登记默认维护：每天 11:30、19:30 事件与待办巡检（最迟一小时启动）和 20 点职责复盘（23 点前启动），均复用 Goal 会话。采用设备本地时区，无法确定时使用 UTC；均为 missedFirePolicy=once，使用 `schedule.goal-checkin@1.1.0` / `schedule.goal-review@1.1.0`。复盘投递原 Goal，由它按实际能力委派 subagent 并承接核验结果，不默认另开原生会话或通知链。目标固定为该 Goal session，不改投 Main；Prompt 使用真实 hi harness Goal conversation 与 `dataRoot/goals/<goalId>/reviews/index.md`，创建会话不启动模型。升级时按账号分页补装。原五次巡检计划按原 ID 一次性更新，分别识别默认时间和内置指令，保留用户改过的字段及暂停状态。创建后先检查默认计划，业务检查使用独立业务计划。
 
-默认维护复用既有 default-schedules 私有集合，创建信号与一次性存量补装登记；创建与后续编辑按 Goal 串行，重试不丢失已知的新建意图。稳定 operationId 使中途失败/重入复用原计划：未确认的创建保留精确输入，确认后仅保存计划 ID，不再重复保存完整指令。终态取消完成后清理登记，避免已结束 Goal 的历史与指令累积在恢复扫描中。创建回执未知时通过 Scheduler.findByOperationId 只读核对并取消，不为结束中的 Goal 补建计划。
+默认维护复用既有 default-schedules 私有集合，新建 Goal 同事务登记，存量由一次性升级补装；创建与后续编辑按 Goal 串行，重试不丢失已知的新建意图。稳定 operationId 使中途失败/重入复用原计划：未确认的创建保留精确输入，确认后仅保存计划 ID，不再重复保存完整指令。终态取消完成后清理登记，避免已结束 Goal 的历史与指令累积在恢复扫描中。创建回执未知时通过 `Scheduler.cancelByOperationId` 取消已提交的计划。若计划尚未提交，Scheduler 在同一创建标识下写入删除标记，阻止先前通过目标校验的请求迟到落库。写入冲突时保留登记，下次重试或重启继续清理。
 
 每个 scope/principal 启动仅分页扫描一次登记集合（每页 100），首次补装按页扫描活跃及暂停 Goal，之后仅恢复登记；变更按 Goal ID 定向处理，失败复用 Scheduler clock 定向重试。重启不重写用户 instruction，也不复活手动 paused、cancelled 或删除的计划。Goal paused 时使用 Scheduler 的 deferred/parked 目标挂起，计划可仍显示 active，但不会启动执行；恢复仅唤醒既有目标。终态取消已登记的默认计划，不中止已开始的 Run，未知副作用保留原发生身份。
 
-业务 Goal 提交与首次 default-schedules 安装意图写入是两个提交；两者之间进程崩溃可能留下没有默认计划的新 Goal，不能以扫描回填存量掩盖此窗口。首次意图已持久化后，模板/会话准备、创建回执或终态取消失败均可定向恢复；注册失败沿工具/确认回执给 trigger_registration_failed，不诱导用户重建 Goal。`tests/goals/goal-schedule-recovery.integration.test.mjs` 验证用户删除计划、改写指令后，普通编辑和重启均保留其选择。
+开启默认维护的宿主在同一事务中保存 Goal、Goal Session 和空的安装记录。事务提交后才准备会话、渲染模板和调用 Scheduler。安装进度按读到的版本保存，避免并发恢复覆盖已确认的计划。创建回调前退出也能在重启时恢复。安装失败时工具或确认回执返回 `trigger_registration_failed`，用户无需重建 Goal。回归见 `tests/goals/goal-schedule-recovery.integration.test.mjs`。
 
 `@hi-harness/runtime-service/config-paths` 是纯 JavaScript 路径入口，仅使用 node:path，由 TypeScript 检查并生成类型。它作为唯一源码导出供首次构建前的开发启动器使用；产品文件 IO 仍经 @hi-harness/fs。相对文件路径基于声明它的 JSON，storage.dataRoot 统一供服务和集成采集使用，旧 dataDirectory 冲突会在副作用前拒绝。readRuntimeState(dataRoot) 优先读取生成的 runtime-state.json，仅在缺失时兼容旧 runtime.json；人工 Profile 文件推荐命名 runtime-profiles.json。规则与迁移步骤统一见配置文档。
 

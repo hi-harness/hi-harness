@@ -292,6 +292,8 @@ export function createGoalFollowups<Source>(
       const copy = followupCopy(draft.locale);
       const goal = await goals.createGoal(context, {
         operationId: `followup:${id}`,
+        // Older confirming drafts never opted in, even on an enabled host.
+        enrollDefaultSchedules: registerDefaults === true,
         title: copy.title(draft.title),
         kind: 'ongoing',
         homeConversationId: draft.conversationId,

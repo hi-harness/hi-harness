@@ -77,7 +77,9 @@ export function createDesktopGoals(
   conversations: ConversationService,
   workspace: GoalWorkspace,
   hooks: GoalMutationHooks,
-  ops = createGoalTaskService(storage),
+  ops = createGoalTaskService(storage, {
+    enrollDefaultSchedules: Boolean(hooks.onGoalCreated),
+  }),
 ) {
   // Reserve the order before the write. A slow workspace hook must not let a
   // later revision reach the same session first. Independent goals stay parallel.
