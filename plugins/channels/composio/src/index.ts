@@ -9,7 +9,6 @@ import {
 import { z } from 'zod';
 import {
   ChannelError,
-  type ChannelSettings,
   type ChannelCapability,
   type ChannelChange,
   type AuthorizationStatus,
@@ -18,9 +17,18 @@ import {
 } from '@hi-harness/contracts';
 import type { ChannelPluginFactory } from '@hi-harness/plugin-sdk';
 import { readOptionalTextFile, writePrivateTextFile, removePrivateFile } from '@hi-harness/fs';
-import { projectAccess, readProject, projectRequest } from './project.js';
+import {
+  fetchProjectData,
+  fetchConnectedAccount,
+  projectAccess,
+  readProject,
+  projectRequest,
+  api,
+} from './project.js';
+import { createEnvironmentMonitor } from './realtime.js';
+import { createSupervisor, runtimeOptions, type RuntimeOptions } from './supervisor.js';
 import { applicationCatalog, presentation } from './catalog.js';
-import { activityPreview, activityTitle, displayFields } from './activity.js';
+import { activityTitle, displayFields } from './activity.js';
 
 export const manifest = {
   id: 'composio',
@@ -32,6 +40,18 @@ export const manifest = {
 } as const;
 const slug = z.string().regex(/^[a-z0-9_][a-z0-9_-]{0,127}$/);
 const jsonObject = z.record(z.string(), z.json());
+const activeTriggers = z.object({
+  items: z.array(
+    z.object({
+      id: z.string(),
+      connected_account_id: z.string(),
+      disabled_at: z.string().nullable(),
+      trigger_name: z.string(),
+      trigger_config: jsonObject.nullish(),
+    }),
+  ),
+  next_cursor: z.string().nullish(),
+});
 const remoteTool = z.object({
   slug: z.string(),
   name: z.string(),
@@ -96,7 +116,10 @@ function owner(context: RequestContext) {
 export const channelPlugin: ChannelPluginFactory = {
   id: manifest.id,
   configurationOptional: true,
-  async configure(_value, { dataDirectory }) {
+  async configure(_value, context) {
+    const { dataDirectory } = context;
+    const runtime = (context as { [runtimeOptions]?: RuntimeOptions })[runtimeOptions] ?? {};
+    const monitor = createEnvironmentMonitor(runtime);
     const directoryFor = (context: RequestContext) =>
       join(dataDirectory, 'channels', 'composio', owner(context));
     const catalog = applicationCatalog(
@@ -106,7 +129,9 @@ export const channelPlugin: ChannelPluginFactory = {
     const creating = new Map<string, Promise<string>>();
     return {
       manifest,
-      async close() {},
+      async close() {
+        monitor.stop();
+      },
       applications(context, query) {
         return catalog.page(directoryFor(context), query);
       },
@@ -134,7 +159,7 @@ export const channelPlugin: ChannelPluginFactory = {
               defaultHeaders: { 'x-org-id': project.org, 'x-project-id': project.id },
               allowTracking: false,
               logLevel: 'silent',
-              baseURL: 'https://backend.composio.dev',
+              baseURL: runtime.apiBaseUrl ?? api,
             }),
           };
         }
@@ -370,18 +395,49 @@ export const channelPlugin: ChannelPluginFactory = {
             manifest,
             presentation: presentation(id),
             async create(host) {
-              const { project, sdk } = await client();
+              let { project, sdk } = await client();
               let linked: string | undefined;
               let accountLabel: string | undefined;
-              let listening = false;
-              let stopped = false;
-              let retry: ReturnType<typeof setTimeout> | undefined;
-              let state: ChannelSettings['listener'] = 'idle';
-              let lastReceivedAt: string | undefined;
-              let subscriptions: ChannelSettings['subscriptions'] = [];
               const titles = new Map<string, string>();
-              const writes = new Set<Promise<unknown>>();
-              async function githubAccountLabel(connectedAccountId: string) {
+              const title = (name: string) => titles.get(name) ?? activityTitle(name, id);
+              const supervisor = createSupervisor({
+                host,
+                runtime,
+                monitor,
+                user,
+                id,
+                title,
+                list({ project, linked }, signal, checkCooldown) {
+                  return pages(async (cursor) => {
+                    checkCooldown();
+                    const query = new URLSearchParams({
+                      connected_account_ids: linked,
+                      limit: '50',
+                    });
+                    if (cursor) query.set('cursor', cursor);
+                    const page = activeTriggers.parse(
+                      await fetchProjectData(
+                        project,
+                        '/api/v3.1/trigger_instances/active?' + query,
+                        signal,
+                        runtime,
+                      ),
+                    );
+                    return {
+                      items: page.items
+                        .filter((t) => !t.disabled_at && t.connected_account_id === linked)
+                        .map((t) => ({
+                          id: t.id,
+                          label: title(t.trigger_name),
+                          scope: displayFields(t.trigger_config ?? {}),
+                        })),
+                      nextCursor: page.next_cursor,
+                    };
+                  });
+                },
+              });
+              const { lifetime } = supervisor;
+              async function githubAccountLabel(sdk: Composio, connectedAccountId: string) {
                 try {
                   const { status, data } = await sdk.tools.proxyExecute(
                     {
@@ -390,7 +446,7 @@ export const channelPlugin: ChannelPluginFactory = {
                       connectedAccountId,
                       userId: user,
                     },
-                    { signal: AbortSignal.any([host.signal, AbortSignal.timeout(5000)]) },
+                    { signal: AbortSignal.any([lifetime, AbortSignal.timeout(5000)]) },
                   );
                   const profile = githubProfile.safeParse(data);
                   if (status === 200 && profile.success) return '@' + profile.data.login;
@@ -412,116 +468,67 @@ export const channelPlugin: ChannelPluginFactory = {
                 return tool;
               }
               async function getEvent(name: string) {
-                const event = await sdk.triggers.getType(name, { signal: host.signal });
+                const event = await sdk.triggers.getType(name, { signal: lifetime });
                 if (event.toolkit.slug.toLowerCase() !== id || event.slug !== name)
                   throw new ChannelError('unsupported');
                 titles.set(event.slug, event.name);
                 return event;
               }
-              async function active() {
-                if (!linked) return;
-                subscriptions = await pages(async (cursor) => {
-                  const page = await sdk.triggers.listActive(
-                    { connectedAccountIds: [linked!], limit: 100, ...(cursor ? { cursor } : {}) },
-                    { signal: host.signal },
-                  );
-                  return {
-                    items: page.items
-                      .filter((t) => !t.disabledAt && t.connectedAccountId === linked)
-                      .map((t) => ({
-                        id: t.id,
-                        label: titles.get(t.triggerName) ?? activityTitle(t.triggerName, id),
-                        scope: displayFields(jsonObject.parse(t.triggerConfig)),
-                      })),
-                    nextCursor: page.nextCursor,
-                  };
-                });
-              }
-              function reportFailure(phase: string) {
-                if (host.signal.aborted) return;
-                const now = new Date().toISOString();
-                host.reportSyncStatus?.({
-                  groupId: 'events',
-                  runId: randomUUID(),
-                  state: 'failed',
-                  phase,
-                  startedAt: now,
-                  lastProgressAt: now,
-                  endedAt: now,
-                  error: 'unavailable',
-                });
-              }
-              function failed(phase: string) {
-                if (stopped || host.signal.aborted) return;
-                state = 'unavailable';
-                reportFailure(phase);
-                retry ??= setTimeout(() => {
-                  retry = undefined;
-                  void reconcile(true);
-                }, 15000).unref();
-              }
-              let pending: Promise<void> = Promise.resolve();
-              function reconcile(restart = false) {
-                const next = pending.then(async () => {
-                  if (stopped || host.signal.aborted) return;
-                  try {
-                    await active();
-                    if (stopped || host.signal.aborted) return;
-                    if (listening && (restart || !subscriptions.length)) {
-                      await sdk.triggers.unsubscribe();
-                      listening = false;
-                    }
-                    if (!subscriptions.length) {
-                      state = 'idle';
-                      return;
-                    }
-                    if (listening) return;
-                    state = 'waiting';
-                    await sdk.triggers.subscribe(
-                      (message) => {
-                        if (
-                          stopped ||
-                          host.signal.aborted ||
-                          message.userId !== user ||
-                          message.metadata.connectedAccount.id !== linked ||
-                          !subscriptions.some((s) => s.id === message.id)
-                        )
-                          return;
-                        const timestamp = new Date().toISOString();
-                        const work = (async () => {
-                          const raw = z.json().parse(message.payload ?? {});
-                          const preview = activityPreview(
-                            titles.get(message.triggerSlug) ??
-                              activityTitle(message.triggerSlug, id),
-                            raw,
-                          );
-                          await host.publish({
-                            request_id: randomUUID(),
-                            timestamp,
-                            client: {
-                              os: 'cloud',
-                              app: id,
-                              detail: { trigger: message.triggerSlug, subscription: message.id },
-                            },
-                            body: { ...preview, raw },
-                            decision_preview: { body: preview },
-                          });
-                          lastReceivedAt = timestamp;
-                          state = 'receiving';
-                        })();
-                        writes.add(work);
-                        void work.catch(() => failed('publish')).finally(() => writes.delete(work));
-                      },
-                      { userId: user, ...(linked ? { connectedAccountId: linked } : {}) },
-                      () => failed('subscription'),
+              let lookup = 0;
+              async function validate(refresh = false) {
+                const revision = ++lookup;
+                try {
+                  const next = refresh ? await client() : { project, sdk };
+                  const accountId = await account(next.project.id);
+                  if (!accountId) {
+                    if (linked) throw new ChannelError('unauthorized');
+                    const info = toolkitAuth.parse(
+                      await fetchProjectData(
+                        next.project,
+                        '/api/v3.1/toolkits/' + id,
+                        AbortSignal.any([
+                          lifetime,
+                          AbortSignal.timeout(runtime.accountTimeoutMs ?? 15_000),
+                        ]),
+                        runtime,
+                      ),
                     );
-                    listening = true;
-                  } catch {
-                    failed('subscription');
+                    if (!info.auth_config_details.some((s) => s.mode === 'NO_AUTH'))
+                      throw new ChannelError('unauthorized');
+                    if (revision === lookup && !lifetime.aborted) ({ project, sdk } = next);
+                    return;
                   }
-                });
-                pending = next;
-                return next;
+                  const signal = AbortSignal.any([
+                    lifetime,
+                    AbortSignal.timeout(runtime.accountTimeoutMs ?? 15_000),
+                  ]);
+                  const current = await fetchConnectedAccount(
+                    next.project,
+                    accountId,
+                    signal,
+                    runtime,
+                  );
+                  if (
+                    current.id !== accountId ||
+                    current.is_disabled ||
+                    current.status !== 'ACTIVE' ||
+                    current.toolkit.slug.toLowerCase() !== id
+                  )
+                    throw new ChannelError('unauthorized');
+                  const label =
+                    id === 'github'
+                      ? await githubAccountLabel(next.sdk, accountId)
+                      : current.alias || current.word_id || undefined;
+                  lifetime.throwIfAborted();
+                  if (revision !== lookup) return;
+                  ({ project, sdk } = next);
+                  linked = accountId;
+                  accountLabel = label;
+                  supervisor.start({ project, sdk, linked });
+                } catch (error) {
+                  if (revision === lookup && !lifetime.aborted) supervisor.accountFailed(error);
+                  throw error instanceof ChannelError ? error : new ChannelError('unavailable');
+                }
               }
               return {
                 account: () => accountLabel,
@@ -530,31 +537,9 @@ export const channelPlugin: ChannelPluginFactory = {
                   outbound: false,
                   resumable: false,
                 }),
-                async start() {
-                  linked = await account(project.id);
-                  if (linked) {
-                    const current = await sdk.connectedAccounts.get(linked);
-                    if (current.status !== 'ACTIVE' || current.toolkit.slug.toLowerCase() !== id)
-                      throw new ChannelError('unauthorized');
-                    const label =
-                      id === 'github'
-                        ? githubAccountLabel(linked)
-                        : current.alias || current.wordId || undefined;
-                    [accountLabel] = await Promise.all([label, reconcile()]);
-                  } else {
-                    const info = await metadata(project);
-                    if (!info.auth_config_details.some((s) => s.mode === 'NO_AUTH'))
-                      throw new ChannelError('unauthorized');
-                  }
-                },
-                async stop() {
-                  stopped = true;
-                  clearTimeout(retry);
-                  await sdk.triggers.unsubscribe();
-                  await pending;
-                  await sdk.triggers.unsubscribe();
-                  await Promise.allSettled(writes);
-                },
+                start: () => validate(),
+                refreshAccounts: () => validate(true),
+                stop: supervisor.stop,
                 async discover(q) {
                   const limit = q.limit ?? 12;
                   if (q.kind === 'tools') {
@@ -614,7 +599,7 @@ export const channelPlugin: ChannelPluginFactory = {
                   do {
                     const page = await sdk.triggers.listTypes(
                       { toolkits: [id], limit: 100, ...(cursor ? { cursor } : {}) },
-                      { signal: host.signal },
+                      { signal: lifetime },
                     );
                     for (const t of page.items) {
                       titles.set(t.slug, t.name);
@@ -636,27 +621,27 @@ export const channelPlugin: ChannelPluginFactory = {
                   };
                 },
                 async settings() {
-                  return {
-                    subscriptions,
-                    listener: state,
-                    ...(lastReceivedAt ? { lastReceivedAt } : {}),
-                  };
+                  return supervisor.settings();
                 },
                 async configure(change: ChannelChange) {
-                  if (!linked) throw new ChannelError('unsupported');
-                  if (change.action === 'subscribe') {
-                    await getEvent(change.trigger);
-                    await sdk.triggers.create(user, change.trigger, {
-                      connectedAccountId: linked,
-                      triggerConfig: change.config,
-                    });
-                  } else {
-                    await active();
-                    if (!subscriptions.some((t) => t.id === change.id))
-                      throw new ChannelError('invalid_input');
-                    await sdk.triggers.delete(change.id);
-                  }
-                  await reconcile();
+                  const connectedAccountId = linked;
+                  if (!connectedAccountId) throw new ChannelError('unsupported');
+                  if (change.action === 'unsubscribe') return supervisor.configure(change);
+                  return supervisor.configure({
+                    action: 'subscribe',
+                    async create() {
+                      await getEvent(change.trigger);
+                      await sdk.triggers.create(
+                        user,
+                        change.trigger,
+                        {
+                          connectedAccountId,
+                          triggerConfig: change.config,
+                        },
+                        { signal: lifetime },
+                      );
+                    },
+                  });
                 },
                 async invokeTool(name, input) {
                   await getTool(name);

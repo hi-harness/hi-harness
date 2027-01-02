@@ -102,6 +102,27 @@ test('selection stays within the login organization and two connections cannot r
   assert.equal(await readProject(directory), undefined);
 });
 
+test('failed response cleanup cannot replace the project request error', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-project-error-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const project = { id: 'p', org: 'o', userKey: 'fixture' };
+  const cancelled = [];
+  const statuses = [401, 403, 503];
+  t.mock.method(globalThis, 'fetch', async () => {
+    const status = statuses.shift();
+    const stream = new ReadableStream({
+      cancel() {
+        cancelled.push(status);
+        throw new Error('Connection already closed');
+      },
+    });
+    return new Response(stream, { status });
+  });
+  for (const code of ['unauthorized', 'insufficient_scope', 'unavailable'])
+    await assert.rejects(projectRequest(root, project, '/api/v3.1/toolkits'), { code });
+  assert.deepEqual(cancelled, [401, 403, 503]);
+});
+
 test('developer setup and enabled project configs are distinguished before opening a hosted link', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-auth-options-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -232,3 +253,27 @@ test('a deferred catalog needs no logo network and only resolves known keys for 
   assert.equal(requests, 3);
   await deployment.close();
 });
+
+test(
+  'background account lookup encodes IDs and cannot hang on error cancellation or malformed JSON',
+  { timeout: 2000 },
+  async (t) => {
+    const { fetchConnectedAccount } = await import('../dist/project.js');
+    const project = { id: 'p', org: 'o', userKey: 'fixture' };
+    const responses = [
+      new Response(new ReadableStream({ cancel: () => new Promise(() => {}) }), { status: 401 }),
+      new Response(null, { status: 204 }),
+      new Response(''),
+      new Response('{'),
+    ];
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+      assert.equal(url, 'https://backend.composio.dev/api/v3.1/connected_accounts/ca%2F%3F');
+      assert.equal(options.redirect, 'error');
+      return responses.shift();
+    });
+    for (const code of ['unauthorized', 'unavailable', 'unavailable', 'unavailable'])
+      await assert.rejects(fetchConnectedAccount(project, 'ca/?', AbortSignal.timeout(1000)), {
+        code,
+      });
+  },
+);
